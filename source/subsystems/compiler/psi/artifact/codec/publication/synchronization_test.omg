@@ -2,7 +2,8 @@
 // Mirrors `source-rust/subsystems/compiler/psi/artifact/codec/synchronization.rs::tests`
 // including `#19349` declared calling-policy review before provider selection.
 
-use publication/synchronization.omg as sync;
+use publication/synchronization.omg;
+use tests/fixtures/entry/program.omg as entry_fixture;
 
 public trait SynchronizationTests {
     machine run()
@@ -10,22 +11,216 @@ public trait SynchronizationTests {
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
-        true -> ok(),
-        _ -> fail()
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
+}
 
-    machine ok() {
+machine ordinary_operation(
+) -> |synchronization|::SyncOperationRow {
+    |synchronization|::SyncOperationRow {
+        row: |synchronization|::sync_row_other(|synchronization|::TAG_ORDINARY),
+        is_policy_allowed: true,
+        ..
     }
+}
 
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
+machine direct_call_operation(
+    callee_id: u64,
+    has_suspension_crossing: bool8
+) -> |synchronization|::SyncOperationRow {
+    |synchronization|::SyncOperationRow {
+        row: |synchronization|::sync_row_other(|synchronization|::TAG_ORDINARY),
+        has_suspension_crossing: has_suspension_crossing,
+        is_policy_allowed: true,
+        has_direct_callee: true,
+        direct_callee_id: callee_id
+    }
+}
+
+machine boundary_call_operation(
+    boundary_id: u64,
+    has_suspension_crossing: bool8,
+    is_policy_allowed: bool8
+) -> |synchronization|::SyncOperationRow {
+    |synchronization|::SyncOperationRow {
+        row: |synchronization|::sync_row_boundary_call(boundary_id),
+        has_suspension_crossing: has_suspension_crossing,
+        is_policy_allowed: is_policy_allowed,
+        ..
+    }
+}
+
+machine wire_operation(
+    wire_tag: u8
+) -> |synchronization|::SyncOperationRow {
+    |synchronization|::SyncOperationRow {
+        row: |synchronization|::sync_row_for_wire_op(wire_tag, 0u8, 0u64),
+        is_policy_allowed: |synchronization|::is_policy_wire_operation(wire_tag),
+        ..
+    }
+}
+
+machine ordinary_block(
+    operation_start: u64,
+    operation_count: u64
+) -> |synchronization|::SyncBlockRow {
+    |synchronization|::SyncBlockRow {
+        op_start: operation_start,
+        op_count: operation_count,
+        terminator_kind: |synchronization|::TERM_POLICY_ALLOWED,
+        ..
+    }
+}
+
+machine block_with_terminator(
+    operation_start: u64,
+    operation_count: u64,
+    terminator_kind: u8
+) -> |synchronization|::SyncBlockRow {
+    |synchronization|::SyncBlockRow {
+        op_start: operation_start,
+        op_count: operation_count,
+        terminator_kind: terminator_kind,
+        ..
+    }
+}
+
+machine ordinary_machine(
+    machine_id: u64,
+    block_start: u64,
+    block_count: u64
+) -> |synchronization|::SyncMachineRow {
+    |synchronization|::SyncMachineRow {
+        machine_id: machine_id,
+        block_start: block_start,
+        block_count: block_count,
+        ..
+    }
+}
+
+machine suspending_machine(
+    machine_id: u64,
+    block_start: u64,
+    block_count: u64
+) -> |synchronization|::SyncMachineRow {
+    |synchronization|::SyncMachineRow {
+        machine_id: machine_id,
+        block_start: block_start,
+        block_count: block_count,
+        published_may_suspend: true,
+        ..
+    }
+}
+
+machine published_entry_summary(
+    entry_id: u64,
+    has_suspension_tables: bool8,
+    has_calling_policy_requests: bool8
+) -> |synchronization|::SyncModuleSummary {
+    |synchronization|::SyncModuleSummary {
+        entry_kind: |synchronization|::ENTRY_MACHINE,
+        entry_id: entry_id,
+        has_suspension_tables: has_suspension_tables,
+        catalog_all_local: true,
+        registrations_ok: true,
+        has_calling_policy_requests: has_calling_policy_requests,
+        ..
+    }
+}
+
+machine entryless_summary(
+    catalog_all_local: bool8,
+    has_calling_policy_requests: bool8
+) -> |synchronization|::SyncModuleSummary {
+    |synchronization|::SyncModuleSummary {
+        entry_kind: |synchronization|::ENTRY_NONE,
+        catalog_all_local: catalog_all_local,
+        registrations_ok: true,
+        has_calling_policy_requests: has_calling_policy_requests,
+        ..
+    }
+}
+
+machine transfer_tables(
+    declared_plan_count: u64,
+    has_invocation_scope: bool8
+) -> |synchronization|::TransferModuleTables {
+    |synchronization|::TransferModuleTables {
+        declared_plan_count: declared_plan_count,
+        has_invocation_scope: has_invocation_scope,
+        ..
+    }
+}
+
+machine boundary_decl(
+    boundary_id: u64,
+    execution_kind: u8
+) -> |synchronization|::BoundaryDeclRow {
+    |synchronization|::BoundaryDeclRow {
+        boundary_id: boundary_id,
+        has_declaration: true,
+        execution_kind: execution_kind,
+        ..
+    }
+}
+
+machine interrupt_helper_app(
+    operation_id: u64,
+    static_machine_ordinal: u32,
+    identity_id: u64,
+    declaration_id: u64,
+    contract_digest: [u8; 32]
+) -> |synchronization|::InterruptHelperAppRow {
+    |synchronization|::InterruptHelperAppRow {
+        registrar_machine_id: 10u64,
+        registrar_operation_id: operation_id,
+        static_machine_ordinal: static_machine_ordinal,
+        body_identity_id: identity_id,
+        body_declaration_id: declaration_id,
+        body_contract_digest: contract_digest,
+        committed_published_contract_digest: contract_digest,
+        write_frame_ok: true,
+        ..
+    }
+}
+
+machine base_pure_callback_input(
+    caller_holds_tokens: bool8,
+    has_trap_crash_route: bool8
+) -> |synchronization|::PureCallbackContractInput {
+    |synchronization|::PureCallbackContractInput {
+        caller_holds_tokens: caller_holds_tokens,
+        envelope_invocations_empty: true,
+        envelope_termination_ok: true,
+        proof_synchronous_entries_empty: true,
+        proof_terminates: true,
+        proof_termination_premises_empty: true,
+        has_trap_crash_route: has_trap_crash_route,
+        ..
+    }
+}
+
+machine base_closed_callable_input(
+    descriptor_count: u64,
+    input_count: u64
+) -> |synchronization|::ClosedCallableCrossingInput {
+    |synchronization|::ClosedCallableCrossingInput {
+        entry_is_machine: true,
+        resolved_callable_ok: true,
+        descriptor_count: descriptor_count,
+        input_count: input_count,
+        all_descriptors_local_checked: true,
+        all_inputs_contract_present: true,
+        has_suspension_crossing: true,
+        ..
     }
 }
 
@@ -34,414 +229,264 @@ public machine test_sync_row_admission_and_report_accounting()
     crashes? Trap
 {
     // 1. `declarations_do_not_authorize_suspension_or_unknown_tags` across all 256 u8 tags.
-    require_true(|sync|::sync_row_reviewed(|sync|::sync_row_may_block()));
+    require_true(|synchronization|::sync_row_reviewed(|synchronization|::sync_row_may_block()));
     check_all_other_tags(0u16);
 
     // 2. `report_retains_first_obligation_and_counts_later_rows`: [0, 71, 255, 0, 72].
-    mutable report: |sync|::SynchronizationReport = |sync|::empty_sync_report();
-    |sync|::sync_report_observe(@mutable report, 0u8);
-    |sync|::sync_report_observe(@mutable report, 71u8);
-    |sync|::sync_report_observe(@mutable report, 255u8);
-    |sync|::sync_report_observe(@mutable report, 0u8);
-    |sync|::sync_report_observe(@mutable report, 72u8);
+    mutable report: |synchronization|::SynchronizationReport = |synchronization|::empty_sync_report();
+    |synchronization|::sync_report_observe(@mutable report, 0u8);
+    |synchronization|::sync_report_observe(@mutable report, 71u8);
+    |synchronization|::sync_report_observe(@mutable report, 255u8);
+    |synchronization|::sync_report_observe(@mutable report, 0u8);
+    |synchronization|::sync_report_observe(@mutable report, 72u8);
     require_true(report.rows == 5u64 && report.obligations == 3u64 && report.has_first && report.first_row == 2u64 && report.first_tag == 71u8);
 
     // 3. `reviewed_boundary` distinguishes interrupt install/helpers, reentrant providers,
     //    and owned activations from ordinary sealed primitives.
-    let boundaries: [|sync|::BoundaryDeclRow; 5] = [
-        |sync|::BoundaryDeclRow {
-            boundary_id: 1u64,
-            has_declaration: true,
-            execution_kind: |sync|::BOUNDARY_EXEC_ORDINARY,
-            has_synchronous_entries: false,
-            is_activation_operation: false,
-            is_local_provider_native: false,
-            is_local_provider_publication: false,
-            is_pending_package_provider: false
-        },
-        |sync|::BoundaryDeclRow {
+    let boundaries: [|synchronization|::BoundaryDeclRow; 5] = [
+        boundary_decl(1u64, |synchronization|::BOUNDARY_EXEC_ORDINARY),
+        |synchronization|::BoundaryDeclRow {
             boundary_id: 2u64,
             has_declaration: true,
-            execution_kind: |sync|::BOUNDARY_EXEC_PROVIDER,
+            execution_kind: |synchronization|::BOUNDARY_EXEC_PROVIDER,
             has_synchronous_entries: true,
-            is_activation_operation: false,
             is_local_provider_native: true,
             is_local_provider_publication: true,
-            is_pending_package_provider: true
+            is_pending_package_provider: true,
+            ..
         },
-        |sync|::BoundaryDeclRow {
+        |synchronization|::BoundaryDeclRow {
             boundary_id: 3u64,
             has_declaration: true,
-            execution_kind: |sync|::BOUNDARY_EXEC_STATIC_INTERRUPT_INSTALL,
+            execution_kind: |synchronization|::BOUNDARY_EXEC_STATIC_INTERRUPT_INSTALL,
             has_synchronous_entries: true,
-            is_activation_operation: false,
-            is_local_provider_native: false,
-            is_local_provider_publication: false,
-            is_pending_package_provider: false
+            ..
         },
-        |sync|::BoundaryDeclRow {
+        |synchronization|::BoundaryDeclRow {
             boundary_id: 4u64,
             has_declaration: true,
-            execution_kind: |sync|::BOUNDARY_EXEC_OWNED_ACTIVATION,
-            has_synchronous_entries: false,
+            execution_kind: |synchronization|::BOUNDARY_EXEC_OWNED_ACTIVATION,
             is_activation_operation: true,
-            is_local_provider_native: false,
-            is_local_provider_publication: false,
-            is_pending_package_provider: false
+            ..
         },
-        |sync|::BoundaryDeclRow {
+        |synchronization|::BoundaryDeclRow {
             boundary_id: 5u64,
-            has_declaration: false,
-            execution_kind: |sync|::BOUNDARY_EXEC_ORDINARY,
-            has_synchronous_entries: false,
-            is_activation_operation: false,
-            is_local_provider_native: false,
-            is_local_provider_publication: false,
-            is_pending_package_provider: false
+            execution_kind: |synchronization|::BOUNDARY_EXEC_ORDINARY,
+            ..
         }
     ];
-    require_true(|sync|::reviewed_boundary(@boundaries[..], 1u64, false));
-    require_true(!|sync|::reviewed_boundary(@boundaries[..], 2u64, true));
-    require_true(!|sync|::reviewed_boundary(@boundaries[..], 3u64, false));
-    require_true(|sync|::reviewed_boundary(@boundaries[..], 3u64, true));
-    require_true(!|sync|::reviewed_boundary(@boundaries[..], 4u64, true));
-    require_true(|sync|::reviewed_boundary(@boundaries[..], 5u64, false));
-    require_true(!|sync|::reviewed_boundary(@boundaries[..], 99u64, true));
+    require_true(|synchronization|::reviewed_boundary(@boundaries[..], 1u64, false));
+    require_true(!|synchronization|::reviewed_boundary(@boundaries[..], 2u64, true));
+    require_true(!|synchronization|::reviewed_boundary(@boundaries[..], 3u64, false));
+    require_true(|synchronization|::reviewed_boundary(@boundaries[..], 3u64, true));
+    require_true(!|synchronization|::reviewed_boundary(@boundaries[..], 4u64, true));
+    require_true(|synchronization|::reviewed_boundary(@boundaries[..], 5u64, false));
+    require_true(!|synchronization|::reviewed_boundary(@boundaries[..], 99u64, true));
 
     machine check_all_other_tags(
-        tag: u16
+        tag_value: u16
     )
-        requires tag <= 256u16
-        terminates by 256u16 - tag
+        requires tag_value <= 256u16
+        terminates by 256u16 - tag_value
         crashes? Trap
     {
-        match tag < 256u16 {
+        match tag_value < 256u16 {
             false -> {},
             true -> {
-                let target: u8 = tag as u8;
-                let row: |sync|::SynchronizationRow = |sync|::sync_row_other(target);
-                require_true(|sync|::sync_row_reviewed(row) == (target == 0u8));
-                require_true(|sync|::sync_row_reviewed_for_publication(row) == (target == 0u8 || target == 141u8 || target == 142u8));
-                check_all_other_tags(tag + 1u16)
+                let target_tag: u8 = tag_value as u8;
+                let row: |synchronization|::SynchronizationRow = |synchronization|::sync_row_other(target_tag);
+                require_true(|synchronization|::sync_row_reviewed(row) == (target_tag == 0u8));
+                require_true(|synchronization|::sync_row_reviewed_for_publication(row) == (target_tag == 0u8 || target_tag == 141u8 || target_tag == 142u8));
+                check_all_other_tags(tag_value + 1u16)
             }
         };
     }
+}
+
+data PolicyTestFixture {
+    machines: [|synchronization|::SyncMachineRow; 3];
+    blocks: [|synchronization|::SyncBlockRow; 3];
+    declared: [|synchronization|::DeclaredPolicyRow; 2];
 }
 
 public machine test_sync_publication_and_calling_policy_review()
     satisfies SynchronizationTests::run
     crashes? Trap
 {
-    let no_boundaries: [|sync|::BoundaryDeclRow; 0] = [];
+    let no_boundaries: [|synchronization|::BoundaryDeclRow; 0] = [];
     // Machines sorted strictly by sparse IDs:
     //   10 = registrar / entry
     //   20 = policy root (calls 30)
     //   30 = policy leaf helper
-    let base_ops: [|sync|::SyncOperationRow; 3] = [
-        // op 0 (machine 10): ordinary op
-        |sync|::SyncOperationRow {
-            row: |sync|::sync_row_other(|sync|::TAG_ORDINARY),
-            has_suspension_crossing: false,
-            is_policy_allowed: true,
-            has_direct_callee: false,
-            direct_callee_id: 0u64
-        },
-        // op 1 (machine 20): direct call to 30
-        |sync|::SyncOperationRow {
-            row: |sync|::sync_row_other(|sync|::TAG_ORDINARY),
-            has_suspension_crossing: false,
-            is_policy_allowed: true,
-            has_direct_callee: true,
-            direct_callee_id: 30u64
-        },
-        // op 2 (machine 30): ordinary leaf arithmetic
-        |sync|::SyncOperationRow {
-            row: |sync|::sync_row_other(|sync|::TAG_ORDINARY),
-            has_suspension_crossing: false,
-            is_policy_allowed: true,
-            has_direct_callee: false,
-            direct_callee_id: 0u64
-        }
+    let base_operations: [|synchronization|::SyncOperationRow; 3] = [
+        ordinary_operation(),
+        direct_call_operation(30u64, false),
+        ordinary_operation()
     ];
-    let base_blocks: [|sync|::SyncBlockRow; 3] = [
-        |sync|::SyncBlockRow {
-            op_start: 0u64,
-            op_count: 1u64,
-            terminator_kind: |sync|::TERM_POLICY_ALLOWED,
-            exit_boundary_id: 0u64,
-            has_assembly_exit: false,
-            has_cleanup_invoke: false
-        },
-        |sync|::SyncBlockRow {
-            op_start: 1u64,
-            op_count: 1u64,
-            terminator_kind: |sync|::TERM_POLICY_ALLOWED,
-            exit_boundary_id: 0u64,
-            has_assembly_exit: false,
-            has_cleanup_invoke: false
-        },
-        |sync|::SyncBlockRow {
-            op_start: 2u64,
-            op_count: 1u64,
-            terminator_kind: |sync|::TERM_POLICY_ALLOWED,
-            exit_boundary_id: 0u64,
-            has_assembly_exit: false,
-            has_cleanup_invoke: false
-        }
-    ];
-    let base_machines: [|sync|::SyncMachineRow; 3] = [
-        |sync|::SyncMachineRow {
-            machine_id: 10u64,
-            block_start: 0u64,
-            block_count: 1u64,
-            published_may_block: false,
-            published_may_suspend: false,
-            declared_must_block: false,
-            declared_must_suspend: false,
-            is_callback_registrar_or_body: false
-        },
-        |sync|::SyncMachineRow {
-            machine_id: 20u64,
-            block_start: 1u64,
-            block_count: 1u64,
-            published_may_block: false,
-            published_may_suspend: false,
-            declared_must_block: false,
-            declared_must_suspend: false,
-            is_callback_registrar_or_body: false
-        },
-        |sync|::SyncMachineRow {
-            machine_id: 30u64,
-            block_start: 2u64,
-            block_count: 1u64,
-            published_may_block: false,
-            published_may_suspend: false,
-            declared_must_block: false,
-            declared_must_suspend: false,
-            is_callback_registrar_or_body: false
-        }
-    ];
-    let declared: [|sync|::DeclaredPolicyRow; 2] = [
-        |sync|::DeclaredPolicyRow { machine_id: 20u64, policy_declaration_ok: true },
-        |sync|::DeclaredPolicyRow { machine_id: 99u64, policy_declaration_ok: false }
-    ];
-    let published_summary: |sync|::SyncModuleSummary = |sync|::SyncModuleSummary {
-        entry_kind: |sync|::ENTRY_MACHINE,
-        entry_id: 10u64,
-        caller_owned_transfers: false,
-        direct_transfer_closed: false,
-        has_task_activation_demands: false,
-        has_suspension_tables: false,
-        has_callback_applications_or_registrar: false,
-        has_installed_interrupts: false,
-        interrupts_reviewed: false,
-        catalog_all_local: true,
-        registrations_ok: true,
-        has_calling_policy_requests: true
+    let fixture: PolicyTestFixture = PolicyTestFixture {
+        machines: [
+            ordinary_machine(10u64, 0u64, 1u64),
+            ordinary_machine(20u64, 1u64, 1u64),
+            ordinary_machine(30u64, 2u64, 1u64)
+        ],
+        blocks: [
+            ordinary_block(0u64, 1u64),
+            ordinary_block(1u64, 1u64),
+            ordinary_block(2u64, 1u64)
+        ],
+        declared: [
+            |synchronization|::DeclaredPolicyRow { machine_id: 20u64, policy_declaration_ok: true },
+            |synchronization|::DeclaredPolicyRow { machine_id: 99u64, policy_declaration_ok: false }
+        ]
     };
+    let published_summary: |synchronization|::SyncModuleSummary = published_entry_summary(10u64, false, true);
+    let entryless: |synchronization|::SyncModuleSummary = entryless_summary(true, true);
     mutable seen: [bool8; 4] = [false, false, false, false];
     mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     // 1. Positive (`#19349`): declared policy root (20) is admitted on a published program.
-    require_true(|sync|::admits_published_policy(
-        false,
-        @published_summary,
-        @no_boundaries[..],
-        @base_machines[..],
-        @base_blocks[..],
-        @base_ops[..],
-        @declared[..],
-        20u64,
-        @mutable seen[..],
-        @mutable queue[..]
-    ));
+    require_true(policy_admitted(@fixture, false, @published_summary, @base_operations[..], 20u64, @mutable seen[..], @mutable queue[..]));
 
     // 2. Negative (`#19349`): undeclared helper (30) and registrar entry (10) are NOT admitted,
     //    untrusted received module is NOT admitted, and entryless module is NOT admitted.
-    require_true(!|sync|::admits_published_policy(
-        false,
-        @published_summary,
-        @no_boundaries[..],
-        @base_machines[..],
-        @base_blocks[..],
-        @base_ops[..],
-        @declared[..],
-        30u64,
-        @mutable seen[..],
-        @mutable queue[..]
-    ));
-    require_true(!|sync|::admits_published_policy(
-        false,
-        @published_summary,
-        @no_boundaries[..],
-        @base_machines[..],
-        @base_blocks[..],
-        @base_ops[..],
-        @declared[..],
-        10u64,
-        @mutable seen[..],
-        @mutable queue[..]
-    ));
-    require_true(!|sync|::admits_published_policy(
-        true,
-        @published_summary,
-        @no_boundaries[..],
-        @base_machines[..],
-        @base_blocks[..],
-        @base_ops[..],
-        @declared[..],
-        20u64,
-        @mutable seen[..],
-        @mutable queue[..]
-    ));
+    require_true(!policy_admitted(@fixture, false, @published_summary, @base_operations[..], 30u64, @mutable seen[..], @mutable queue[..]));
+    require_true(!policy_admitted(@fixture, false, @published_summary, @base_operations[..], 10u64, @mutable seen[..], @mutable queue[..]));
+    require_true(!policy_admitted(@fixture, true, @published_summary, @base_operations[..], 20u64, @mutable seen[..], @mutable queue[..]));
 
     // 3. Hardware op (141) in leaf machine 30: publication admits it, Psi execution refuses (30, 141),
     //    and `admits_published_policy` refuses root 20 because its direct-call closure reaches tag 141!
-    mutable hw_ops: [|sync|::SyncOperationRow; 3] = base_ops;
-    hw_ops[2u64].row = |sync|::sync_row_other(|sync|::TAG_HARDWARE_OP);
-    hw_ops[2u64].is_policy_allowed = false;
-    let hw_pub: |sync|::SyncReviewResult = |sync|::admit_psi_publication(
+    mutable hardware_operations: [|synchronization|::SyncOperationRow; 3] = base_operations;
+    hardware_operations[2u64].row = |synchronization|::sync_row_other(|synchronization|::TAG_HARDWARE_OP);
+    hardware_operations[2u64].is_policy_allowed = false;
+    let hardware_publication: |synchronization|::SyncReviewResult = |synchronization|::admit_psi_publication(
         @published_summary,
         @no_boundaries[..],
-        @base_machines[..],
-        @base_blocks[..],
-        @hw_ops[..]
+        @fixture.machines[..],
+        @fixture.blocks[..],
+        @hardware_operations[..]
     );
-    require_true(hw_pub.admitted);
-    let hw_psi: |sync|::SyncReviewResult = |sync|::first_unreviewed_row(
+    require_true(hardware_publication.admitted);
+    let hardware_psi: |synchronization|::SyncReviewResult = |synchronization|::first_unreviewed_row(
         @published_summary,
         @no_boundaries[..],
-        @base_machines[..],
-        @base_blocks[..],
-        @hw_ops[..],
-        |sync|::ENTRY_MACHINE,
+        @fixture.machines[..],
+        @fixture.blocks[..],
+        @hardware_operations[..],
+        |synchronization|::ENTRY_MACHINE,
         10u64
     );
-    require_true(!hw_psi.admitted && hw_psi.machine_id == 30u64 && hw_psi.tag == |sync|::TAG_HARDWARE_OP);
-    require_true(!|sync|::admits_published_policy(
-        false,
-        @published_summary,
-        @no_boundaries[..],
-        @base_machines[..],
-        @base_blocks[..],
-        @hw_ops[..],
-        @declared[..],
-        20u64,
-        @mutable seen[..],
-        @mutable queue[..]
-    ));
+    require_true(!hardware_psi.admitted && hardware_psi.machine_id == 30u64 && hardware_psi.tag == |synchronization|::TAG_HARDWARE_OP);
+    require_true(!policy_admitted(@fixture, false, @published_summary, @hardware_operations[..], 20u64, @mutable seen[..], @mutable queue[..]));
 
     // 4. Entryless package review with raw BorrowAt (tag 77) in machine 10 without callbacks (`#19349`):
     //    `first_unreviewed_publication_row` flags (10, 77), while `package_policies` admits disjoint
     //    policy root [20] and rejects once root 20 directly calls machine 10.
-    mutable raw_ops: [|sync|::SyncOperationRow; 3] = base_ops;
-    raw_ops[0u64].row = |sync|::sync_row_other(|sync|::TAG_BORROW_AT);
-    raw_ops[0u64].is_policy_allowed = false;
-    let entryless_summary: |sync|::SyncModuleSummary = |sync|::SyncModuleSummary {
-        entry_kind: |sync|::ENTRY_NONE,
-        entry_id: 0u64,
-        caller_owned_transfers: false,
-        direct_transfer_closed: false,
-        has_task_activation_demands: false,
-        has_suspension_tables: false,
-        has_callback_applications_or_registrar: false,
-        has_installed_interrupts: false,
-        interrupts_reviewed: false,
-        catalog_all_local: true,
-        registrations_ok: true,
-        has_calling_policy_requests: true
-    };
-    let raw_pub: |sync|::SyncReviewResult = |sync|::first_unreviewed_publication_row(
-        @entryless_summary,
+    mutable raw_operations: [|synchronization|::SyncOperationRow; 3] = base_operations;
+    raw_operations[0u64].row = |synchronization|::sync_row_other(|synchronization|::TAG_BORROW_AT);
+    raw_operations[0u64].is_policy_allowed = false;
+    let raw_publication: |synchronization|::SyncReviewResult = |synchronization|::first_unreviewed_publication_row(
+        @entryless,
         @no_boundaries[..],
-        @base_machines[..],
-        @base_blocks[..],
-        @raw_ops[..],
-        |sync|::ENTRY_MACHINE,
+        @fixture.machines[..],
+        @fixture.blocks[..],
+        @raw_operations[..],
+        |synchronization|::ENTRY_MACHINE,
         20u64
     );
-    require_true(!raw_pub.admitted && raw_pub.machine_id == 10u64 && raw_pub.tag == |sync|::TAG_BORROW_AT);
-    mutable roots_out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let package_ok: |sync|::PolicyReviewResult = |sync|::package_policies(
-        @entryless_summary,
-        @no_boundaries[..],
-        @base_machines[..],
-        @base_blocks[..],
-        @raw_ops[..],
-        @declared[..],
-        @mutable roots_out[..],
+    require_true(!raw_publication.admitted && raw_publication.machine_id == 10u64 && raw_publication.tag == |synchronization|::TAG_BORROW_AT);
+    mutable roots_output: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let package_ok: |synchronization|::PolicyReviewResult = review_package_policies(
+        @fixture,
+        @entryless,
+        @raw_operations[..],
+        @mutable roots_output[..],
         @mutable seen[..],
         @mutable queue[..]
     );
-    require_true(package_ok.status == |sync|::POLICY_OK && package_ok.root_count == 1u64 && roots_out[0u64] == 20u64);
+    require_true(package_ok.status == |synchronization|::POLICY_OK && package_ok.root_count == 1u64 && roots_output[0u64] == 20u64);
 
     // Negative twin: policy root 20 directly calls machine 10 (containing BorrowAt) -> refused!
-    raw_ops[1u64].direct_callee_id = 10u64;
-    let package_bad: |sync|::PolicyReviewResult = |sync|::package_policies(
-        @entryless_summary,
-        @no_boundaries[..],
-        @base_machines[..],
-        @base_blocks[..],
-        @raw_ops[..],
-        @declared[..],
-        @mutable roots_out[..],
+    raw_operations[1u64].direct_callee_id = 10u64;
+    let package_bad: |synchronization|::PolicyReviewResult = review_package_policies(
+        @fixture,
+        @entryless,
+        @raw_operations[..],
+        @mutable roots_output[..],
         @mutable seen[..],
         @mutable queue[..]
     );
-    require_true(package_bad.status == |sync|::POLICY_ERR_UNSUPPORTED_OPERATION && package_bad.machine_id == 10u64);
+    require_true(package_bad.status == |synchronization|::POLICY_ERR_UNSUPPORTED_OPERATION && package_bad.machine_id == 10u64);
 
     // Negative twin: `package_policies` rejects a module with an entry.
-    let package_has_entry: |sync|::PolicyReviewResult = |sync|::package_policies(
+    let package_has_entry: |synchronization|::PolicyReviewResult = review_package_policies(
+        @fixture,
         @published_summary,
-        @no_boundaries[..],
-        @base_machines[..],
-        @base_blocks[..],
-        @base_ops[..],
-        @declared[..],
-        @mutable roots_out[..],
+        @base_operations[..],
+        @mutable roots_output[..],
         @mutable seen[..],
         @mutable queue[..]
     );
-    require_true(package_has_entry.status == |sync|::POLICY_ERR_REQUIRES_ENTRYLESS);
+    require_true(package_has_entry.status == |synchronization|::POLICY_ERR_REQUIRES_ENTRYLESS);
+
+    machine policy_admitted(
+        fixture: @PolicyTestFixture,
+        received_untrusted: bool8,
+        summary: @|synchronization|::SyncModuleSummary,
+        operations: @[|synchronization|::SyncOperationRow],
+        policy_machine_id: u64,
+        visited: @mutable [bool8],
+        work_queue: @mutable [u64]
+    ) -> bool8
+        requires 3u64 <= visited.length
+    {
+        let no_boundaries: [|synchronization|::BoundaryDeclRow; 0] = [];
+        |synchronization|::admits_published_policy(
+            received_untrusted,
+            summary,
+            @no_boundaries[..],
+            @fixture.machines[..],
+            @fixture.blocks[..],
+            operations,
+            @fixture.declared[..],
+            policy_machine_id,
+            visited,
+            work_queue
+        )
+    }
+
+    machine review_package_policies(
+        fixture: @PolicyTestFixture,
+        summary: @|synchronization|::SyncModuleSummary,
+        operations: @[|synchronization|::SyncOperationRow],
+        roots: @mutable [u64],
+        visited: @mutable [bool8],
+        work_queue: @mutable [u64]
+    ) -> |synchronization|::PolicyReviewResult
+        requires 3u64 <= visited.length
+    {
+        let no_boundaries: [|synchronization|::BoundaryDeclRow; 0] = [];
+        |synchronization|::package_policies(
+            summary,
+            @no_boundaries[..],
+            @fixture.machines[..],
+            @fixture.blocks[..],
+            operations,
+            @fixture.declared[..],
+            roots,
+            visited,
+            work_queue
+        )
+    }
 }
 
-machine fill_digest32(
-    value: u8
-) -> [u8; 32] {
-    [
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value,
-        value
-    ]
+data BuildWaitFixture {
+    summary: |synchronization|::SyncModuleSummary;
+    boundaries: [|synchronization|::BoundaryDeclRow; 1];
+    machines: [|synchronization|::SyncMachineRow; 2];
+    blocks: [|synchronization|::SyncBlockRow; 2];
+    sync_operations: [|synchronization|::SyncOperationRow; 2];
+    transfer_operations: [|synchronization|::TransferOperationRow; 2];
+    plans: [|synchronization|::SuspensionCallPlanRow; 2];
 }
 
 // Mirrors `synchronization/transfers.rs` (`#19068`) and `review_registrations`:
@@ -454,295 +499,237 @@ public machine test_sync_build_waits_and_callback_registrations()
     // 1. Build dependency waits (`#19068`):
     //    Machine 10 (entry, may_suspend) -> direct call (op 100, crossing 1) to machine 20 (may_suspend)
     //    Machine 20 -> boundary wait (op 200, crossing 2) on provider unit boundary 7.
-    let wait_machines: [|sync|::SyncMachineRow; 2] = [
-        |sync|::SyncMachineRow {
-            machine_id: 10u64,
-            block_start: 0u64,
-            block_count: 1u64,
-            published_may_block: false,
-            published_may_suspend: true,
-            declared_must_block: false,
-            declared_must_suspend: false,
-            is_callback_registrar_or_body: false
-        },
-        |sync|::SyncMachineRow {
-            machine_id: 20u64,
-            block_start: 1u64,
-            block_count: 1u64,
-            published_may_block: false,
-            published_may_suspend: true,
-            declared_must_block: false,
-            declared_must_suspend: false,
-            is_callback_registrar_or_body: false
-        }
-    ];
-    let wait_blocks: [|sync|::SyncBlockRow; 2] = [
-        |sync|::SyncBlockRow {
-            op_start: 0u64,
-            op_count: 1u64,
-            terminator_kind: |sync|::TERM_POLICY_ALLOWED,
-            exit_boundary_id: 0u64,
-            has_assembly_exit: false,
-            has_cleanup_invoke: false
-        },
-        |sync|::SyncBlockRow {
-            op_start: 1u64,
-            op_count: 1u64,
-            terminator_kind: |sync|::TERM_POLICY_ALLOWED,
-            exit_boundary_id: 0u64,
-            has_assembly_exit: false,
-            has_cleanup_invoke: false
-        }
-    ];
-    let wait_boundaries: [|sync|::BoundaryDeclRow; 1] = [|sync|::BoundaryDeclRow { boundary_id: 7u64, has_declaration: true, execution_kind: |sync|::BOUNDARY_EXEC_PROVIDER, has_synchronous_entries: false, is_activation_operation: false, is_local_provider_native: false, is_local_provider_publication: false, is_pending_package_provider: false }];
-    let wait_transfer_boundaries: [|sync|::TransferBoundaryRow; 1] = [|sync|::TransferBoundaryRow { boundary_id: 7u64, result_is_unit: true, is_provider_execution: true }];
-    let wait_sync_ops: [|sync|::SyncOperationRow; 2] = [
-        |sync|::SyncOperationRow {
-            row: |sync|::sync_row_other(|sync|::TAG_ORDINARY),
-            has_suspension_crossing: true,
-            is_policy_allowed: true,
-            has_direct_callee: true,
-            direct_callee_id: 20u64
-        },
-        |sync|::SyncOperationRow {
-            row: |sync|::sync_row_boundary_call(7u64),
-            has_suspension_crossing: true,
-            is_policy_allowed: false,
-            has_direct_callee: false,
-            direct_callee_id: 0u64
-        }
-    ];
-    let wait_transfer_ops: [|sync|::TransferOperationRow; 2] = [
-        |sync|::TransferOperationRow {
-            operation_id: 100u64,
-            row: |sync|::sync_row_other(|sync|::TAG_ORDINARY),
-            has_suspension_crossing: true,
-            crossing_id: 1u64,
-            has_direct_callee: true,
-            direct_callee_id: 20u64
-        },
-        |sync|::TransferOperationRow {
-            operation_id: 200u64,
-            row: |sync|::sync_row_boundary_call(7u64),
-            has_suspension_crossing: true,
-            crossing_id: 2u64,
-            has_direct_callee: false,
-            direct_callee_id: 0u64
-        }
-    ];
-    let waits: [|sync|::BuildCallSite; 1] = [|sync|::BuildCallSite { machine_id: 20u64, operation_id: 200u64, boundary_id: 7u64 }];
-    let plans: [|sync|::SuspensionCallPlanRow; 2] = [
-        |sync|::SuspensionCallPlanRow {
+    let wait_fixture: BuildWaitFixture = BuildWaitFixture {
+        summary: published_entry_summary(10u64, true, false),
+        boundaries: [boundary_decl(7u64, |synchronization|::BOUNDARY_EXEC_PROVIDER)],
+        machines: [
+            suspending_machine(10u64, 0u64, 1u64),
+            suspending_machine(20u64, 1u64, 1u64)
+        ],
+        blocks: [ordinary_block(0u64, 1u64), ordinary_block(1u64, 1u64)],
+        sync_operations: [
+            direct_call_operation(20u64, true),
+            boundary_call_operation(7u64, true, false)
+        ],
+        transfer_operations: [
+            |synchronization|::TransferOperationRow {
+                operation_id: 100u64,
+                row: |synchronization|::sync_row_other(|synchronization|::TAG_ORDINARY),
+                has_suspension_crossing: true,
+                crossing_id: 1u64,
+                has_direct_callee: true,
+                direct_callee_id: 20u64
+            },
+            |synchronization|::TransferOperationRow {
+                operation_id: 200u64,
+                row: |synchronization|::sync_row_boundary_call(7u64),
+                has_suspension_crossing: true,
+                crossing_id: 2u64,
+                ..
+            }
+        ],
+        plans: [
+            |synchronization|::SuspensionCallPlanRow {
+                operation_id: 100u64,
+                crossing_id: 1u64,
+                target_kind: |synchronization|::SUSP_TARGET_MACHINE,
+                target_id: 20u64
+            },
+            |synchronization|::SuspensionCallPlanRow {
+                operation_id: 200u64,
+                crossing_id: 2u64,
+                target_kind: |synchronization|::SUSP_TARGET_BOUNDARY,
+                target_id: 7u64
+            }
+        ]
+    };
+    let wait_transfer_boundaries: [|synchronization|::TransferBoundaryRow; 1] = [|synchronization|::TransferBoundaryRow { boundary_id: 7u64, result_is_unit: true, is_provider_execution: true }];
+    let waits: [|synchronization|::BuildCallSite; 1] = [|synchronization|::BuildCallSite { machine_id: 20u64, operation_id: 200u64, boundary_id: 7u64 }];
+    let sites: [|synchronization|::SuspensionCallSiteRow; 2] = [
+        |synchronization|::SuspensionCallSiteRow {
             operation_id: 100u64,
             crossing_id: 1u64,
-            target_kind: |sync|::SUSP_TARGET_MACHINE,
+            target_kind: |synchronization|::SUSP_TARGET_MACHINE,
             target_id: 20u64
         },
-        |sync|::SuspensionCallPlanRow {
+        |synchronization|::SuspensionCallSiteRow {
             operation_id: 200u64,
             crossing_id: 2u64,
-            target_kind: |sync|::SUSP_TARGET_BOUNDARY,
+            target_kind: |synchronization|::SUSP_TARGET_BOUNDARY,
             target_id: 7u64
         }
     ];
-    let sites: [|sync|::SuspensionCallSiteRow; 2] = [
-        |sync|::SuspensionCallSiteRow {
-            operation_id: 100u64,
-            crossing_id: 1u64,
-            target_kind: |sync|::SUSP_TARGET_MACHINE,
-            target_id: 20u64
-        },
-        |sync|::SuspensionCallSiteRow {
-            operation_id: 200u64,
-            crossing_id: 2u64,
-            target_kind: |sync|::SUSP_TARGET_BOUNDARY,
-            target_id: 7u64
-        }
-    ];
-    let summary: |sync|::SyncModuleSummary = |sync|::SyncModuleSummary {
-        entry_kind: |sync|::ENTRY_MACHINE,
-        entry_id: 10u64,
-        caller_owned_transfers: false,
-        direct_transfer_closed: false,
-        has_task_activation_demands: false,
-        has_suspension_tables: true,
-        has_callback_applications_or_registrar: false,
-        has_installed_interrupts: false,
-        interrupts_reviewed: false,
-        catalog_all_local: true,
-        registrations_ok: true,
-        has_calling_policy_requests: false
-    };
-    let tables: |sync|::TransferModuleTables = |sync|::TransferModuleTables {
-        declared_plan_count: 2u64,
-        has_task_activation_demands: false,
-        has_callable_descriptors: false,
-        has_provider_candidates: false,
-        has_callback_applications: false,
-        has_installed_interrupts: false,
-        has_invocation_scope: true
-    };
+    let tables: |synchronization|::TransferModuleTables = transfer_tables(2u64, true);
     mutable covered: [bool8; 4] = [false, false, false, false];
 
     // Positive: exact emitted wait site + matching suspension plan/site passes.
-    let success_sync_review_result: |sync|::SyncReviewResult = |sync|::review_build_waits(
-        @summary,
-        @tables,
-        @wait_boundaries[..],
-        @wait_transfer_boundaries[..],
-        @wait_machines[..],
-        @wait_blocks[..],
-        @wait_sync_ops[..],
-        @wait_transfer_ops[..],
-        @waits[..],
-        @plans[..],
-        @sites[..],
-        @mutable covered[..]
-    );
-    require_true(success_sync_review_result.admitted);
+    require_true(check_build_waits(@wait_fixture, @tables, @wait_transfer_boundaries[..], @waits[..], @sites[..], @mutable covered[..]));
 
     // Negative: missing invocation scope refused.
-    mutable no_scope: |sync|::TransferModuleTables = tables;
-    no_scope.has_invocation_scope = false;
-    require_true(!|sync|::review_build_waits(
-        @summary,
-        @no_scope,
-        @wait_boundaries[..],
-        @wait_transfer_boundaries[..],
-        @wait_machines[..],
-        @wait_blocks[..],
-        @wait_sync_ops[..],
-        @wait_transfer_ops[..],
-        @waits[..],
-        @plans[..],
-        @sites[..],
-        @mutable covered[..]
-    ).admitted);
+    let no_scope: |synchronization|::TransferModuleTables = transfer_tables(2u64, false);
+    require_true(!check_build_waits(@wait_fixture, @no_scope, @wait_transfer_boundaries[..], @waits[..], @sites[..], @mutable covered[..]));
 
     // Negative: wrong emitted wait operation ID refused.
-    let wrong_waits: [|sync|::BuildCallSite; 1] = [|sync|::BuildCallSite { machine_id: 20u64, operation_id: 999u64, boundary_id: 7u64 }];
-    require_true(!|sync|::review_build_waits(
-        @summary,
-        @tables,
-        @wait_boundaries[..],
-        @wait_transfer_boundaries[..],
-        @wait_machines[..],
-        @wait_blocks[..],
-        @wait_sync_ops[..],
-        @wait_transfer_ops[..],
-        @wrong_waits[..],
-        @plans[..],
-        @sites[..],
-        @mutable covered[..]
-    ).admitted);
+    let wrong_waits: [|synchronization|::BuildCallSite; 1] = [|synchronization|::BuildCallSite { machine_id: 20u64, operation_id: 999u64, boundary_id: 7u64 }];
+    require_true(!check_build_waits(@wait_fixture, @tables, @wait_transfer_boundaries[..], @wrong_waits[..], @sites[..], @mutable covered[..]));
 
     // Negative: non-unit boundary result refused.
-    let non_unit_tb: [|sync|::TransferBoundaryRow; 1] = [|sync|::TransferBoundaryRow { boundary_id: 7u64, result_is_unit: false, is_provider_execution: true }];
-    require_true(!|sync|::review_build_waits(
-        @summary,
-        @tables,
-        @wait_boundaries[..],
-        @non_unit_tb[..],
-        @wait_machines[..],
-        @wait_blocks[..],
-        @wait_sync_ops[..],
-        @wait_transfer_ops[..],
-        @waits[..],
-        @plans[..],
-        @sites[..],
-        @mutable covered[..]
-    ).admitted);
+    let non_unit_boundaries: [|synchronization|::TransferBoundaryRow; 1] = [|synchronization|::TransferBoundaryRow { boundary_id: 7u64, result_is_unit: false, is_provider_execution: true }];
+    require_true(!check_build_waits(@wait_fixture, @tables, @non_unit_boundaries[..], @waits[..], @sites[..], @mutable covered[..]));
 
     // Negative: mismatched site target ID refused.
-    mutable bad_sites: [|sync|::SuspensionCallSiteRow; 2] = sites;
+    mutable bad_sites: [|synchronization|::SuspensionCallSiteRow; 2] = sites;
     bad_sites[1u64].target_id = 8u64;
-    require_true(!|sync|::review_build_waits(
-        @summary,
-        @tables,
-        @wait_boundaries[..],
-        @wait_transfer_boundaries[..],
-        @wait_machines[..],
-        @wait_blocks[..],
-        @wait_sync_ops[..],
-        @wait_transfer_ops[..],
-        @waits[..],
-        @plans[..],
-        @bad_sites[..],
-        @mutable covered[..]
-    ).admitted);
+    require_true(!check_build_waits(@wait_fixture, @tables, @wait_transfer_boundaries[..], @waits[..], @bad_sites[..], @mutable covered[..]));
 
     // 2. Callback registration binder review (`review_callback_registrations`):
-    let pub_c: [u8; 32] = fill_digest32(42u8);
-    let body_c: [u8; 32] = fill_digest32(84u8);
-    let binder: |sync|::CallbackBinderSiteRow = |sync|::CallbackBinderSiteRow {
+    let published_commitment: [u8; 32] = |entry_fixture|::sample_digest(42u8);
+    let body_commitment: [u8; 32] = |entry_fixture|::sample_digest(84u8);
+    let binder: |synchronization|::CallbackBinderSiteRow = |synchronization|::CallbackBinderSiteRow {
         registrar_machine_id: 10u64,
         registrar_operation_id: 50u64,
-        static_machine_ordinal: 0u32,
-        invokes_synchronously: false,
-        storage_unresolved: false,
-        requirement_digest: 777u64
+        requirement_digest: 777u64,
+        ..
     };
-    let app: |sync|::CallbackApplicationRow = |sync|::CallbackApplicationRow {
+    let application: |synchronization|::CallbackApplicationRow = |synchronization|::CallbackApplicationRow {
         registrar_machine_id: 10u64,
         registrar_operation_id: 50u64,
-        static_machine_ordinal: 0u32,
         has_boundary: true,
         boundary_id: 3u64,
         entry_admitted: true,
         requirement_digest: 777u64,
         requirement_non_empty: true,
-        published_contract_digest: pub_c,
+        published_contract_digest: published_commitment,
         owner_application_digest: 888u64,
         owner_application_non_empty: true,
         body_declaration_id: 500u64,
-        body_contract_digest: body_c
+        body_contract_digest: body_commitment,
+        ..
     };
-    let inb: |sync|::CallbackInboundBoundaryRow = |sync|::CallbackInboundBoundaryRow {
+    let inbound: |synchronization|::CallbackInboundBoundaryRow = |synchronization|::CallbackInboundBoundaryRow {
         boundary_id: 3u64,
         has_declaration: true,
         identity_digest: 777u64,
-        source_contract_digest: pub_c,
+        source_contract_digest: published_commitment,
         has_calling_abi: true,
         declaring_application_digest: 888u64
     };
-    let body: |sync|::CallbackBodyDeclRow = |sync|::CallbackBodyDeclRow {
+    let body: |synchronization|::CallbackBodyDeclRow = |synchronization|::CallbackBodyDeclRow {
         machine_id: 30u64,
         declaration_id: 500u64,
-        contract_digest: body_c
+        contract_digest: body_commitment
     };
-    let cand: |sync|::CallbackProviderCandidateRow = |sync|::CallbackProviderCandidateRow { boundary_id: 3u64, candidate_machine_id: 30u64 };
+    let candidate: |synchronization|::CallbackProviderCandidateRow = |synchronization|::CallbackProviderCandidateRow {
+        boundary_id: 3u64,
+        candidate_machine_id: 30u64
+    };
 
-    let binders: [|sync|::CallbackBinderSiteRow; 1] = [binder];
-    let apps: [|sync|::CallbackApplicationRow; 1] = [app];
-    let inbounds: [|sync|::CallbackInboundBoundaryRow; 1] = [inb];
-    let bodies: [|sync|::CallbackBodyDeclRow; 1] = [body];
-    let candidates: [|sync|::CallbackProviderCandidateRow; 1] = [cand];
+    let binders: [|synchronization|::CallbackBinderSiteRow; 1] = [binder];
+    let applications: [|synchronization|::CallbackApplicationRow; 1] = [application];
+    let inbounds: [|synchronization|::CallbackInboundBoundaryRow; 1] = [inbound];
+    let bodies: [|synchronization|::CallbackBodyDeclRow; 1] = [body];
+    let candidates: [|synchronization|::CallbackProviderCandidateRow; 1] = [candidate];
     mutable matched: [bool8; 2] = [false, false];
 
     // Positive: exact bijective match passes.
-    require_true(|sync|::review_callback_registrations(@binders[..], @apps[..], @inbounds[..], @bodies[..], @candidates[..], @mutable matched[..]) == |sync|::CALLBACK_REVIEW_OK);
+    require_true(|synchronization|::review_callback_registrations(
+        @binders[..],
+        @applications[..],
+        @inbounds[..],
+        @bodies[..],
+        @candidates[..],
+        @mutable matched[..]
+    ) == |synchronization|::CALLBACK_REVIEW_OK);
 
     // Negative: duplicate application slot rejected.
-    let dup_apps: [|sync|::CallbackApplicationRow; 2] = [app, app];
-    require_true(|sync|::review_callback_registrations(@binders[..], @dup_apps[..], @inbounds[..], @bodies[..], @candidates[..], @mutable matched[..]) == |sync|::CALLBACK_ERR_DUPLICATE);
+    let duplicate_applications: [|synchronization|::CallbackApplicationRow; 2] = [application, application];
+    require_true(|synchronization|::review_callback_registrations(
+        @binders[..],
+        @duplicate_applications[..],
+        @inbounds[..],
+        @bodies[..],
+        @candidates[..],
+        @mutable matched[..]
+    ) == |synchronization|::CALLBACK_ERR_DUPLICATE);
 
     // Negative: synchronous binder rejected.
-    mutable sync_binder: |sync|::CallbackBinderSiteRow = binder;
-    sync_binder.invokes_synchronously = true;
-    let sync_binders: [|sync|::CallbackBinderSiteRow; 1] = [sync_binder];
-    require_true(|sync|::review_callback_registrations(@sync_binders[..], @apps[..], @inbounds[..], @bodies[..], @candidates[..], @mutable matched[..]) == |sync|::CALLBACK_ERR_SYNCHRONOUS);
+    mutable synchronous_binder: |synchronization|::CallbackBinderSiteRow = binder;
+    synchronous_binder.invokes_synchronously = true;
+    let synchronous_binders: [|synchronization|::CallbackBinderSiteRow; 1] = [synchronous_binder];
+    require_true(|synchronization|::review_callback_registrations(
+        @synchronous_binders[..],
+        @applications[..],
+        @inbounds[..],
+        @bodies[..],
+        @candidates[..],
+        @mutable matched[..]
+    ) == |synchronization|::CALLBACK_ERR_SYNCHRONOUS);
 
     // Negative: ambiguous duplicate callback body rejected.
-    let dup_bodies: [|sync|::CallbackBodyDeclRow; 2] = [body, body];
-    require_true(|sync|::review_callback_registrations(@binders[..], @apps[..], @inbounds[..], @dup_bodies[..], @candidates[..], @mutable matched[..]) == |sync|::CALLBACK_ERR_MISSING_OR_AMBIGUOUS_BODY);
+    let duplicate_bodies: [|synchronization|::CallbackBodyDeclRow; 2] = [body, body];
+    require_true(|synchronization|::review_callback_registrations(
+        @binders[..],
+        @applications[..],
+        @inbounds[..],
+        @duplicate_bodies[..],
+        @candidates[..],
+        @mutable matched[..]
+    ) == |synchronization|::CALLBACK_ERR_MISSING_OR_AMBIGUOUS_BODY);
 
     // Negative: missing provider candidate rejected.
-    let no_cands: [|sync|::CallbackProviderCandidateRow; 0] = [];
-    require_true(|sync|::review_callback_registrations(@binders[..], @apps[..], @inbounds[..], @bodies[..], @no_cands[..], @mutable matched[..]) == |sync|::CALLBACK_ERR_MISSING_PROVIDER_CANDIDATE);
+    let empty_candidates: [|synchronization|::CallbackProviderCandidateRow; 0] = [];
+    require_true(|synchronization|::review_callback_registrations(
+        @binders[..],
+        @applications[..],
+        @inbounds[..],
+        @bodies[..],
+        @empty_candidates[..],
+        @mutable matched[..]
+    ) == |synchronization|::CALLBACK_ERR_MISSING_PROVIDER_CANDIDATE);
 
     // Negative: extra unmatched callback application rejected.
-    let no_binders: [|sync|::CallbackBinderSiteRow; 0] = [];
-    require_true(|sync|::review_callback_registrations(@no_binders[..], @apps[..], @inbounds[..], @bodies[..], @candidates[..], @mutable matched[..]) == |sync|::CALLBACK_ERR_UNMATCHED_APPLICATION);
+    let empty_binders: [|synchronization|::CallbackBinderSiteRow; 0] = [];
+    require_true(|synchronization|::review_callback_registrations(
+        @empty_binders[..],
+        @applications[..],
+        @inbounds[..],
+        @bodies[..],
+        @candidates[..],
+        @mutable matched[..]
+    ) == |synchronization|::CALLBACK_ERR_UNMATCHED_APPLICATION);
+
+    machine check_build_waits(
+        fixture: @BuildWaitFixture,
+        module_tables: @|synchronization|::TransferModuleTables,
+        transfer_boundaries: @[|synchronization|::TransferBoundaryRow],
+        wait_sites: @[|synchronization|::BuildCallSite],
+        call_sites: @[|synchronization|::SuspensionCallSiteRow],
+        covered_slots: @mutable [bool8]
+    ) -> bool8
+        requires 2u64 <= covered_slots.length
+    {
+        |synchronization|::review_build_waits(
+            @fixture.summary,
+            module_tables,
+            @fixture.boundaries[..],
+            transfer_boundaries,
+            @fixture.machines[..],
+            @fixture.blocks[..],
+            @fixture.sync_operations[..],
+            @fixture.transfer_operations[..],
+            wait_sites,
+            @fixture.plans[..],
+            call_sites,
+            covered_slots
+        ).admitted
+    }
+}
+
+data InterruptScopeFixture {
+    registrations: [|synchronization|::InterruptRegistrationRow; 1];
+    selections: [|synchronization|::InterruptMachineSelectionRow; 6];
+    inbounds: [|synchronization|::CallbackInboundBoundaryRow; 1];
+    bodies: [|synchronization|::CallbackBodyDeclRow; 5];
 }
 
 // Mirrors `synchronization/interrupts.rs` (`helpers_match` & `reviewed`):
@@ -753,238 +740,146 @@ public machine test_sync_static_interrupt_scope_review()
     satisfies SynchronizationTests::run
     crashes? Trap
 {
-    let fill_digest32_result: [u8; 32] = fill_digest32(11u8);
-    let fill_digest32_result_2: [u8; 32] = fill_digest32(22u8);
-    let fill_digest32_result_3: [u8; 32] = fill_digest32(33u8);
-    let fill_digest32_result_4: [u8; 32] = fill_digest32(44u8);
-    let fill_digest32_result_5: [u8; 32] = fill_digest32(55u8);
-    let fill_digest32_result_6: [u8; 32] = fill_digest32(66u8);
+    let digest_helper_1: [u8; 32] = |entry_fixture|::sample_digest(11u8);
+    let digest_helper_2: [u8; 32] = |entry_fixture|::sample_digest(22u8);
+    let digest_helper_3: [u8; 32] = |entry_fixture|::sample_digest(33u8);
+    let digest_controller: [u8; 32] = |entry_fixture|::sample_digest(44u8);
+    let digest_callback: [u8; 32] = |entry_fixture|::sample_digest(55u8);
+    let digest_published: [u8; 32] = |entry_fixture|::sample_digest(66u8);
 
     // Selections pool:
     //   [0..4] for StaticInterruptInstall (ordinal 0 is predicate placeholder, 1..=3 are helpers)
     //   [4..5] for StaticInterruptBeginCompletion (ordinal 0 is controller helper)
     //   [5..6] for registrar callback entry 0
-    let selections: [|sync|::InterruptMachineSelectionRow; 6] = [
-        |sync|::InterruptMachineSelectionRow { identity_id: 0u64, contract_commitment: fill_digest32(0u8) },
-        |sync|::InterruptMachineSelectionRow {
-            identity_id: 101u64,
-            contract_commitment: fill_digest32_result
-        },
-        |sync|::InterruptMachineSelectionRow {
-            identity_id: 102u64,
-            contract_commitment: fill_digest32_result_2
-        },
-        |sync|::InterruptMachineSelectionRow {
-            identity_id: 103u64,
-            contract_commitment: fill_digest32_result_3
-        },
-        |sync|::InterruptMachineSelectionRow {
-            identity_id: 104u64,
-            contract_commitment: fill_digest32_result_4
-        },
-        |sync|::InterruptMachineSelectionRow {
-            identity_id: 105u64,
-            contract_commitment: fill_digest32_result_5
-        }
-    ];
-    let calls: [|sync|::InterruptHelperCallRow; 2] = [
-        |sync|::InterruptHelperCallRow {
+    let fixture: InterruptScopeFixture = InterruptScopeFixture {
+        registrations: [|synchronization|::InterruptRegistrationRow { registrar_boundary_id: 52u64, installer_boundary_id: 50u64, registrar_selection_start: 5u64, registrar_selection_count: 1u64, callback_start: 0u64, callback_count: 1u64 }],
+        selections: [
+            |synchronization|::InterruptMachineSelectionRow {
+                identity_id: 0u64,
+                contract_commitment: |entry_fixture|::sample_digest(0u8)
+            },
+            |synchronization|::InterruptMachineSelectionRow { identity_id: 101u64, contract_commitment: digest_helper_1 },
+            |synchronization|::InterruptMachineSelectionRow { identity_id: 102u64, contract_commitment: digest_helper_2 },
+            |synchronization|::InterruptMachineSelectionRow { identity_id: 103u64, contract_commitment: digest_helper_3 },
+            |synchronization|::InterruptMachineSelectionRow { identity_id: 104u64, contract_commitment: digest_controller },
+            |synchronization|::InterruptMachineSelectionRow { identity_id: 105u64, contract_commitment: digest_callback }
+        ],
+        inbounds: [|synchronization|::CallbackInboundBoundaryRow { boundary_id: 60u64, has_declaration: true, identity_digest: 900u64, source_contract_digest: digest_published, has_calling_abi: true, declaring_application_digest: 901u64 }],
+        bodies: [
+            |synchronization|::CallbackBodyDeclRow {
+                machine_id: 1u64,
+                declaration_id: 201u64,
+                contract_digest: digest_helper_1
+            },
+            |synchronization|::CallbackBodyDeclRow {
+                machine_id: 2u64,
+                declaration_id: 202u64,
+                contract_digest: digest_helper_2
+            },
+            |synchronization|::CallbackBodyDeclRow {
+                machine_id: 3u64,
+                declaration_id: 203u64,
+                contract_digest: digest_helper_3
+            },
+            |synchronization|::CallbackBodyDeclRow {
+                machine_id: 4u64,
+                declaration_id: 204u64,
+                contract_digest: digest_controller
+            },
+            |synchronization|::CallbackBodyDeclRow {
+                machine_id: 5u64,
+                declaration_id: 205u64,
+                contract_digest: digest_callback
+            }
+        ]
+    };
+    let calls: [|synchronization|::InterruptHelperCallRow; 2] = [
+        |synchronization|::InterruptHelperCallRow {
             machine_id: 10u64,
             operation_id: 1u64,
             boundary_id: 50u64,
             boundary_has_callbacks: true,
-            execution_kind: |sync|::INTERRUPT_EXEC_INSTALL,
+            execution_kind: |synchronization|::INTERRUPT_EXEC_INSTALL,
             selection_start: 0u64,
             selection_count: 4u64
         },
-        |sync|::InterruptHelperCallRow {
+        |synchronization|::InterruptHelperCallRow {
             machine_id: 10u64,
             operation_id: 2u64,
             boundary_id: 51u64,
             boundary_has_callbacks: false,
-            execution_kind: |sync|::INTERRUPT_EXEC_BEGIN_COMPLETION,
+            execution_kind: |synchronization|::INTERRUPT_EXEC_BEGIN_COMPLETION,
             selection_start: 4u64,
             selection_count: 1u64
         }
     ];
-    let helpers: [|sync|::InterruptHelperAppRow; 4] = [
-        |sync|::InterruptHelperAppRow {
-            registrar_machine_id: 10u64,
-            registrar_operation_id: 1u64,
-            static_machine_ordinal: 1u32,
-            entry_admitted: false,
-            has_boundary: false,
-            body_identity_id: 101u64,
-            body_declaration_id: 201u64,
-            body_contract_digest: fill_digest32_result,
-            committed_published_contract_digest: fill_digest32_result,
-            write_frame_ok: true
-        },
-        |sync|::InterruptHelperAppRow {
-            registrar_machine_id: 10u64,
-            registrar_operation_id: 1u64,
-            static_machine_ordinal: 2u32,
-            entry_admitted: false,
-            has_boundary: false,
-            body_identity_id: 102u64,
-            body_declaration_id: 202u64,
-            body_contract_digest: fill_digest32_result_2,
-            committed_published_contract_digest: fill_digest32_result_2,
-            write_frame_ok: true
-        },
-        |sync|::InterruptHelperAppRow {
-            registrar_machine_id: 10u64,
-            registrar_operation_id: 1u64,
-            static_machine_ordinal: 3u32,
-            entry_admitted: false,
-            has_boundary: false,
-            body_identity_id: 103u64,
-            body_declaration_id: 203u64,
-            body_contract_digest: fill_digest32_result_3,
-            committed_published_contract_digest: fill_digest32_result_3,
-            write_frame_ok: true
-        },
-        |sync|::InterruptHelperAppRow {
-            registrar_machine_id: 10u64,
-            registrar_operation_id: 2u64,
-            static_machine_ordinal: 0u32,
-            entry_admitted: false,
-            has_boundary: false,
-            body_identity_id: 104u64,
-            body_declaration_id: 204u64,
-            body_contract_digest: fill_digest32_result_4,
-            committed_published_contract_digest: fill_digest32_result_4,
-            write_frame_ok: true
-        }
+    let helpers: [|synchronization|::InterruptHelperAppRow; 4] = [
+        interrupt_helper_app(1u64, 1u32, 101u64, 201u64, digest_helper_1),
+        interrupt_helper_app(1u64, 2u32, 102u64, 202u64, digest_helper_2),
+        interrupt_helper_app(1u64, 3u32, 103u64, 203u64, digest_helper_3),
+        interrupt_helper_app(2u64, 0u32, 104u64, 204u64, digest_controller)
     ];
-    let registrations: [|sync|::InterruptRegistrationRow; 1] = [|sync|::InterruptRegistrationRow { registrar_boundary_id: 52u64, installer_boundary_id: 50u64, registrar_selection_start: 5u64, registrar_selection_count: 1u64, callback_start: 0u64, callback_count: 1u64 }];
-    let reg_callbacks: [|sync|::InterruptRegistrationCallbackRow; 1] = [|sync|::InterruptRegistrationCallbackRow { static_machine_ordinal: 0u32, has_boundary: true, boundary_id: 60u64, requirement_digest: 900u64, published_contract_digest: fill_digest32_result_6, body_identity_id: 105u64, body_declaration_id: 205u64, body_contract_digest: fill_digest32_result_5 }];
-    let inbounds: [|sync|::CallbackInboundBoundaryRow; 1] = [|sync|::CallbackInboundBoundaryRow { boundary_id: 60u64, has_declaration: true, identity_digest: 900u64, source_contract_digest: fill_digest32_result_6, has_calling_abi: true, declaring_application_digest: 901u64 }];
-    let bodies: [|sync|::CallbackBodyDeclRow; 5] = [
-        |sync|::CallbackBodyDeclRow {
-            machine_id: 1u64,
-            declaration_id: 201u64,
-            contract_digest: fill_digest32_result
-        },
-        |sync|::CallbackBodyDeclRow {
-            machine_id: 2u64,
-            declaration_id: 202u64,
-            contract_digest: fill_digest32_result_2
-        },
-        |sync|::CallbackBodyDeclRow {
-            machine_id: 3u64,
-            declaration_id: 203u64,
-            contract_digest: fill_digest32_result_3
-        },
-        |sync|::CallbackBodyDeclRow {
-            machine_id: 4u64,
-            declaration_id: 204u64,
-            contract_digest: fill_digest32_result_4
-        },
-        |sync|::CallbackBodyDeclRow {
-            machine_id: 5u64,
-            declaration_id: 205u64,
-            contract_digest: fill_digest32_result_5
-        }
-    ];
+    let registration_callbacks: [|synchronization|::InterruptRegistrationCallbackRow; 1] = [|synchronization|::InterruptRegistrationCallbackRow { static_machine_ordinal: 0u32, has_boundary: true, boundary_id: 60u64, requirement_digest: 900u64, published_contract_digest: digest_published, body_identity_id: 105u64, body_declaration_id: 205u64, body_contract_digest: digest_callback }];
     mutable matched: [bool8; 4] = [false, false, false, false];
 
     // 1. Positive: full static interrupt scope passes cleanly.
-    require_true(|sync|::review_static_interrupt_scope(
-        true,
-        @calls[..],
-        @registrations[..],
-        @selections[..],
-        @helpers[..],
-        @reg_callbacks[..],
-        @inbounds[..],
-        @bodies[..],
-        @mutable matched[..]
-    ));
+    require_true(check_interrupt_scope(@fixture, true, @calls[..], @helpers[..], @registration_callbacks[..], @mutable matched[..]));
 
     // 2. Negative: failed sealing validation refuses immediately.
-    require_true(!|sync|::review_static_interrupt_scope(
-        false,
-        @calls[..],
-        @registrations[..],
-        @selections[..],
-        @helpers[..],
-        @reg_callbacks[..],
-        @inbounds[..],
-        @bodies[..],
-        @mutable matched[..]
-    ));
+    require_true(!check_interrupt_scope(@fixture, false, @calls[..], @helpers[..], @registration_callbacks[..], @mutable matched[..]));
 
     // 3. Negative: unrelated callback registrar boundary cannot hide inside interrupt scope.
-    let bad_calls: [|sync|::InterruptHelperCallRow; 3] = [
+    let unrelated_calls: [|synchronization|::InterruptHelperCallRow; 3] = [
         calls[0u64],
         calls[1u64],
-        |sync|::InterruptHelperCallRow {
+        |synchronization|::InterruptHelperCallRow {
             machine_id: 10u64,
             operation_id: 3u64,
             boundary_id: 999u64,
             boundary_has_callbacks: true,
-            execution_kind: |sync|::INTERRUPT_EXEC_OTHER,
-            selection_start: 0u64,
-            selection_count: 0u64
+            execution_kind: |synchronization|::INTERRUPT_EXEC_OTHER,
+            ..
         }
     ];
-    require_true(!|sync|::review_static_interrupt_scope(
-        true,
-        @bad_calls[..],
-        @registrations[..],
-        @selections[..],
-        @helpers[..],
-        @reg_callbacks[..],
-        @inbounds[..],
-        @bodies[..],
-        @mutable matched[..]
-    ));
+    require_true(!check_interrupt_scope(@fixture, true, @unrelated_calls[..], @helpers[..], @registration_callbacks[..], @mutable matched[..]));
 
     // 4. Negative: helper with mismatched write-frame committed contract is refused.
-    mutable bad_helpers: [|sync|::InterruptHelperAppRow; 4] = helpers;
-    bad_helpers[1u64].committed_published_contract_digest = fill_digest32_result;
-    require_true(!|sync|::review_static_interrupt_scope(
-        true,
-        @calls[..],
-        @registrations[..],
-        @selections[..],
-        @bad_helpers[..],
-        @reg_callbacks[..],
-        @inbounds[..],
-        @bodies[..],
-        @mutable matched[..]
-    ));
+    mutable mismatched_helpers: [|synchronization|::InterruptHelperAppRow; 4] = helpers;
+    mismatched_helpers[1u64].committed_published_contract_digest = digest_helper_1;
+    require_true(!check_interrupt_scope(@fixture, true, @calls[..], @mismatched_helpers[..], @registration_callbacks[..], @mutable matched[..]));
 
     // 5. Negative: helper marked `entry_admitted = true` is refused.
-    mutable admitted_helpers: [|sync|::InterruptHelperAppRow; 4] = helpers;
+    mutable admitted_helpers: [|synchronization|::InterruptHelperAppRow; 4] = helpers;
     admitted_helpers[0u64].entry_admitted = true;
-    require_true(!|sync|::review_static_interrupt_scope(
-        true,
-        @calls[..],
-        @registrations[..],
-        @selections[..],
-        @admitted_helpers[..],
-        @reg_callbacks[..],
-        @inbounds[..],
-        @bodies[..],
-        @mutable matched[..]
-    ));
+    require_true(!check_interrupt_scope(@fixture, true, @calls[..], @admitted_helpers[..], @registration_callbacks[..], @mutable matched[..]));
 
     // 6. Negative: mismatched registrar callback ordinal or contract is refused.
-    mutable bad_reg_cbs: [|sync|::InterruptRegistrationCallbackRow; 1] = reg_callbacks;
-    bad_reg_cbs[0u64].published_contract_digest = fill_digest32_result_5;
-    require_true(!|sync|::review_static_interrupt_scope(
-        true,
-        @calls[..],
-        @registrations[..],
-        @selections[..],
-        @helpers[..],
-        @bad_reg_cbs[..],
-        @inbounds[..],
-        @bodies[..],
-        @mutable matched[..]
-    ));
+    mutable bad_registration_callbacks: [|synchronization|::InterruptRegistrationCallbackRow; 1] = registration_callbacks;
+    bad_registration_callbacks[0u64].published_contract_digest = digest_callback;
+    require_true(!check_interrupt_scope(@fixture, true, @calls[..], @helpers[..], @bad_registration_callbacks[..], @mutable matched[..]));
+
+    machine check_interrupt_scope(
+        fixture: @InterruptScopeFixture,
+        sealing_valid: bool8,
+        call_rows: @[|synchronization|::InterruptHelperCallRow],
+        helper_rows: @[|synchronization|::InterruptHelperAppRow],
+        callback_rows: @[|synchronization|::InterruptRegistrationCallbackRow],
+        matched_slots: @mutable [bool8]
+    ) -> bool8
+        requires helper_rows.length <= matched_slots.length
+    {
+        |synchronization|::review_static_interrupt_scope(
+            sealing_valid,
+            call_rows,
+            @fixture.registrations[..],
+            @fixture.selections[..],
+            helper_rows,
+            callback_rows,
+            @fixture.inbounds[..],
+            @fixture.bodies[..],
+            matched_slots
+        )
+    }
 }
 
 public machine test_portable_provider_calls_publication_review()
@@ -995,98 +890,83 @@ public machine test_portable_provider_calls_publication_review()
     // machine 10 calls suspending Provider boundary 200 (non-unit result allowed in portable mode),
     // with matching frontier plan & site -> admitted during Publication, refused without portable
     // provider crossing or when frontier plan/site mismatches or boundary is non-Provider.
-    let summary: |sync|::SyncModuleSummary = |sync|::SyncModuleSummary {
-        entry_kind: |sync|::ENTRY_MACHINE,
-        entry_id: 10u64,
-        caller_owned_transfers: false,
-        direct_transfer_closed: false,
-        has_task_activation_demands: false,
-        has_suspension_tables: true,
-        has_callback_applications_or_registrar: false,
-        has_installed_interrupts: false,
-        interrupts_reviewed: false,
-        catalog_all_local: true,
-        registrations_ok: true,
-        has_calling_policy_requests: false
-    };
-    let tables: |sync|::TransferModuleTables = |sync|::TransferModuleTables {
-        declared_plan_count: 1u64,
-        has_task_activation_demands: false,
-        has_callable_descriptors: false,
-        has_provider_candidates: false,
-        has_callback_applications: false,
-        has_installed_interrupts: false,
-        has_invocation_scope: false
-    };
-    let boundaries: [|sync|::BoundaryDeclRow; 1] = [|sync|::BoundaryDeclRow { boundary_id: 200u64, has_declaration: true, execution_kind: |sync|::BOUNDARY_EXEC_PROVIDER, has_synchronous_entries: false, is_activation_operation: false, is_local_provider_native: false, is_local_provider_publication: true, is_pending_package_provider: false }];
-    let transfer_boundaries: [|sync|::TransferBoundaryRow; 1] = [|sync|::TransferBoundaryRow { boundary_id: 200u64, result_is_unit: false, is_provider_execution: true }];
-    let machines: [|sync|::SyncMachineRow; 1] = [|sync|::SyncMachineRow { machine_id: 10u64, block_start: 0u64, block_count: 1u64, published_may_block: false, published_may_suspend: true, declared_must_block: false, declared_must_suspend: false, is_callback_registrar_or_body: false }];
-    let blocks: [|sync|::SyncBlockRow; 1] = [|sync|::SyncBlockRow { op_start: 0u64, op_count: 1u64, terminator_kind: |sync|::TERM_POLICY_ALLOWED, exit_boundary_id: 0u64, has_assembly_exit: false, has_cleanup_invoke: false }];
-    let sync_ops: [|sync|::SyncOperationRow; 1] = [|sync|::SyncOperationRow { row: |sync|::sync_row_boundary_call(200u64), has_suspension_crossing: true, is_policy_allowed: true, has_direct_callee: false, direct_callee_id: 0u64 }];
-    let transfer_ops: [|sync|::TransferOperationRow; 1] = [|sync|::TransferOperationRow { operation_id: 5u64, row: |sync|::sync_row_boundary_call(200u64), has_suspension_crossing: true, crossing_id: 1u64, has_direct_callee: false, direct_callee_id: 0u64 }];
-    let op_checks_ok: [|sync|::PortableTransferOpCheck; 1] = [|sync|::PortableTransferOpCheck { may_suspend_known: true, call_may_suspend: true, frontier_plan_matches: true, frontier_site_matches: true }];
-    let plans: [|sync|::SuspensionCallPlanRow; 1] = [|sync|::SuspensionCallPlanRow { operation_id: 5u64, crossing_id: 1u64, target_kind: |sync|::SUSP_TARGET_BOUNDARY, target_id: 200u64 }];
-    let sites: [|sync|::SuspensionCallSiteRow; 1] = [|sync|::SuspensionCallSiteRow { operation_id: 5u64, crossing_id: 1u64, target_kind: |sync|::SUSP_TARGET_BOUNDARY, target_id: 200u64 }];
+    let summary: |synchronization|::SyncModuleSummary = published_entry_summary(10u64, true, false);
+    let tables: |synchronization|::TransferModuleTables = transfer_tables(1u64, false);
+    let boundaries: [|synchronization|::BoundaryDeclRow; 1] = [|synchronization|::BoundaryDeclRow { boundary_id: 200u64, has_declaration: true, execution_kind: |synchronization|::BOUNDARY_EXEC_PROVIDER, is_local_provider_publication: true,.. }];
+    let transfer_boundaries: [|synchronization|::TransferBoundaryRow; 1] = [|synchronization|::TransferBoundaryRow { boundary_id: 200u64, result_is_unit: false, is_provider_execution: true }];
+    let machines: [|synchronization|::SyncMachineRow; 1] = [suspending_machine(10u64, 0u64, 1u64)];
+    let blocks: [|synchronization|::SyncBlockRow; 1] = [ordinary_block(0u64, 1u64)];
+    let sync_operations: [|synchronization|::SyncOperationRow; 1] = [boundary_call_operation(200u64, true, true)];
+    let transfer_operations: [|synchronization|::TransferOperationRow; 1] = [|synchronization|::TransferOperationRow { operation_id: 5u64, row: |synchronization|::sync_row_boundary_call(200u64), has_suspension_crossing: true, crossing_id: 1u64,.. }];
+    let op_checks_ok: [|synchronization|::PortableTransferOpCheck; 1] = [|synchronization|::PortableTransferOpCheck { may_suspend_known: true, call_may_suspend: true, frontier_plan_matches: true, frontier_site_matches: true }];
+    let plans: [|synchronization|::SuspensionCallPlanRow; 1] = [|synchronization|::SuspensionCallPlanRow { operation_id: 5u64, crossing_id: 1u64, target_kind: |synchronization|::SUSP_TARGET_BOUNDARY, target_id: 200u64 }];
+    let sites: [|synchronization|::SuspensionCallSiteRow; 1] = [|synchronization|::SuspensionCallSiteRow { operation_id: 5u64, crossing_id: 1u64, target_kind: |synchronization|::SUSP_TARGET_BOUNDARY, target_id: 200u64 }];
     mutable covered: [bool8; 2];
 
     // 1. Positive: valid portable provider crossing admits Publication even with TAG_SUSPENSION.
-    require_true(|sync|::portable_provider_calls_valid(
+    require_true(|synchronization|::portable_provider_calls_valid(
         @tables,
         @machines[..],
         @transfer_boundaries[..],
         @blocks[..],
-        @transfer_ops[..],
+        @transfer_operations[..],
         @op_checks_ok[..],
         @plans[..],
         @sites[..],
         @mutable covered[..]
     ));
-    let pub_ok: |sync|::SyncReviewResult = |sync|::admit_psi_publication_portable(
+    let portable_ok: |synchronization|::SyncReviewResult = |synchronization|::admit_psi_publication_portable(
         @summary,
         @tables,
         @boundaries[..],
         @transfer_boundaries[..],
         @machines[..],
         @blocks[..],
-        @sync_ops[..],
-        @transfer_ops[..],
+        @sync_operations[..],
+        @transfer_operations[..],
         @op_checks_ok[..],
         @plans[..],
         @sites[..],
         @mutable covered[..]
     );
-    require_true(pub_ok.admitted);
+    require_true(portable_ok.admitted);
 
     // 2. Negative: non-portable `admit_psi_publication` still refuses TAG_SUSPENSION (121).
-    let pub_plain: |sync|::SyncReviewResult = |sync|::admit_psi_publication(@summary, @boundaries[..], @machines[..], @blocks[..], @sync_ops[..]);
-    require_true(!pub_plain.admitted && pub_plain.tag == |sync|::TAG_SUSPENSION);
+    let plain_result: |synchronization|::SyncReviewResult = |synchronization|::admit_psi_publication(
+        @summary,
+        @boundaries[..],
+        @machines[..],
+        @blocks[..],
+        @sync_operations[..]
+    );
+    require_true(!plain_result.admitted && plain_result.tag == |synchronization|::TAG_SUSPENSION);
 
     // 3. Negative: mismatched frontier plan or site rejects portable admission.
-    let op_checks_bad_plan: [|sync|::PortableTransferOpCheck; 1] = [|sync|::PortableTransferOpCheck { may_suspend_known: true, call_may_suspend: true, frontier_plan_matches: false, frontier_site_matches: true }];
-    let pub_bad_plan: |sync|::SyncReviewResult = |sync|::admit_psi_publication_portable(
+    let op_checks_bad_plan: [|synchronization|::PortableTransferOpCheck; 1] = [|synchronization|::PortableTransferOpCheck { may_suspend_known: true, call_may_suspend: true, frontier_plan_matches: false, frontier_site_matches: true }];
+    let bad_plan_result: |synchronization|::SyncReviewResult = |synchronization|::admit_psi_publication_portable(
         @summary,
         @tables,
         @boundaries[..],
         @transfer_boundaries[..],
         @machines[..],
         @blocks[..],
-        @sync_ops[..],
-        @transfer_ops[..],
+        @sync_operations[..],
+        @transfer_operations[..],
         @op_checks_bad_plan[..],
         @plans[..],
         @sites[..],
         @mutable covered[..]
     );
-    require_true(!pub_bad_plan.admitted && pub_bad_plan.tag == |sync|::TAG_SUSPENSION);
+    require_true(!bad_plan_result.admitted && bad_plan_result.tag == |synchronization|::TAG_SUSPENSION);
 
     // 4. Negative: non-provider boundary fails closed.
-    let non_provider_boundaries: [|sync|::TransferBoundaryRow; 1] = [|sync|::TransferBoundaryRow { boundary_id: 200u64, result_is_unit: true, is_provider_execution: false }];
-    require_true(!|sync|::portable_provider_calls_valid(
+    let non_provider_boundaries: [|synchronization|::TransferBoundaryRow; 1] = [|synchronization|::TransferBoundaryRow { boundary_id: 200u64, result_is_unit: true, is_provider_execution: false }];
+    require_true(!|synchronization|::portable_provider_calls_valid(
         @tables,
         @machines[..],
         @non_provider_boundaries[..],
         @blocks[..],
-        @transfer_ops[..],
+        @transfer_operations[..],
         @op_checks_ok[..],
         @plans[..],
         @sites[..],
@@ -1094,26 +974,18 @@ public machine test_portable_provider_calls_publication_review()
     ));
 
     // 5. Negative: zero provider crossings (`has_provider_crossing == false`) fails closed even with 0 plans.
-    let empty_tables: |sync|::TransferModuleTables = |sync|::TransferModuleTables {
-        declared_plan_count: 0u64,
-        has_task_activation_demands: false,
-        has_callable_descriptors: false,
-        has_provider_candidates: false,
-        has_callback_applications: false,
-        has_installed_interrupts: false,
-        has_invocation_scope: false
-    };
-    let non_susp_ops: [|sync|::TransferOperationRow; 1] = [|sync|::TransferOperationRow { operation_id: 5u64, row: |sync|::sync_row_boundary_call(200u64), has_suspension_crossing: false, crossing_id: 0u64, has_direct_callee: false, direct_callee_id: 0u64 }];
-    let op_checks_non_susp: [|sync|::PortableTransferOpCheck; 1] = [|sync|::PortableTransferOpCheck { may_suspend_known: true, call_may_suspend: false, frontier_plan_matches: true, frontier_site_matches: true }];
-    let empty_plans: [|sync|::SuspensionCallPlanRow; 0] = [];
-    let empty_sites: [|sync|::SuspensionCallSiteRow; 0] = [];
-    require_true(!|sync|::portable_provider_calls_valid(
+    let empty_tables: |synchronization|::TransferModuleTables = transfer_tables(0u64, false);
+    let non_suspending_operations: [|synchronization|::TransferOperationRow; 1] = [|synchronization|::TransferOperationRow { operation_id: 5u64, row: |synchronization|::sync_row_boundary_call(200u64),.. }];
+    let op_checks_non_suspending: [|synchronization|::PortableTransferOpCheck; 1] = [|synchronization|::PortableTransferOpCheck { may_suspend_known: true, call_may_suspend: false, frontier_plan_matches: true, frontier_site_matches: true }];
+    let empty_plans: [|synchronization|::SuspensionCallPlanRow; 0] = [];
+    let empty_sites: [|synchronization|::SuspensionCallSiteRow; 0] = [];
+    require_true(!|synchronization|::portable_provider_calls_valid(
         @empty_tables,
         @machines[..],
         @transfer_boundaries[..],
         @blocks[..],
-        @non_susp_ops[..],
-        @op_checks_non_susp[..],
+        @non_suspending_operations[..],
+        @op_checks_non_suspending[..],
         @empty_plans[..],
         @empty_sites[..],
         @mutable covered[..]
@@ -1127,69 +999,36 @@ public machine test_package_policies_heapsort_dedup_and_exact_capacity_compactio
     // Entryless package with calling policy requests and an unreviewed non-policy op on machine 0
     // so `package_policies` must collect, heapsort, deduplicate, and review declared policy roots.
     // 24 reverse-ordered unique policy roots (IDs 10..33) duplicated twice + skipped undeclared rows
-    // inside an exact-capacity `roots_out` buffer of length 24 exercises compact-on-full + bsearch dedup.
-    let no_boundaries: [|sync|::BoundaryDeclRow; 0] = [];
-    mutable operations: [|sync|::SyncOperationRow; 25] = zero_value::<[|sync|::SyncOperationRow; 25]>();
-    mutable blocks: [|sync|::SyncBlockRow; 25] = zero_value::<[|sync|::SyncBlockRow; 25]>();
-    mutable machines: [|sync|::SyncMachineRow; 25] = zero_value::<[|sync|::SyncMachineRow; 25]>();
-    mutable declared: [|sync|::DeclaredPolicyRow; 52] = zero_value::<[|sync|::DeclaredPolicyRow; 52]>();
+    // inside an exact-capacity `roots_output` buffer of length 24 exercises compact-on-full + bsearch dedup.
+    let no_boundaries: [|synchronization|::BoundaryDeclRow; 0] = [];
+    mutable operations: [|synchronization|::SyncOperationRow; 25] = zero_value::<[|synchronization|::SyncOperationRow; 25]>();
+    mutable blocks: [|synchronization|::SyncBlockRow; 25] = zero_value::<[|synchronization|::SyncBlockRow; 25]>();
+    mutable machines: [|synchronization|::SyncMachineRow; 25] = zero_value::<[|synchronization|::SyncMachineRow; 25]>();
+    mutable declared: [|synchronization|::DeclaredPolicyRow; 52] = zero_value::<[|synchronization|::DeclaredPolicyRow; 52]>();
 
     // Machine 0: contains a non-publication-reviewed BorrowAt op so `pub_res.admitted == false`,
     // forcing `package_policies` down the declared-root collection path.
-    operations[0u64] = |sync|::SyncOperationRow {
-        row: |sync|::sync_row_other(|sync|::TAG_BORROW_AT),
-        has_suspension_crossing: false,
-        is_policy_allowed: false,
-        has_direct_callee: false,
-        direct_callee_id: 0u64
+    operations[0u64] = |synchronization|::SyncOperationRow {
+        row: |synchronization|::sync_row_other(|synchronization|::TAG_BORROW_AT),
+        ..
     };
-    blocks[0u64] = |sync|::SyncBlockRow {
-        op_start: 0u64,
-        op_count: 1u64,
-        terminator_kind: |sync|::TERM_POLICY_ALLOWED,
-        exit_boundary_id: 0u64,
-        has_assembly_exit: false,
-        has_cleanup_invoke: false
-    };
-    machines[0u64] = |sync|::SyncMachineRow {
-        machine_id: 1u64,
-        block_start: 0u64,
-        block_count: 1u64,
-        published_may_block: false,
-        published_may_suspend: false,
-        declared_must_block: false,
-        declared_must_suspend: false,
-        is_callback_registrar_or_body: false
-    };
+    blocks[0u64] = ordinary_block(0u64, 1u64);
+    machines[0u64] = ordinary_machine(1u64, 0u64, 1u64);
 
     seed_policy_machines(@mutable operations[..], @mutable blocks[..], @mutable machines[..], 0u64, 24u64);
     seed_declared_rows(@mutable declared[..], 0u64, 24u64);
     // Add 4 extra duplicate / disabled rows after the 48 reverse-ordered rows.
-    declared[48u64] = |sync|::DeclaredPolicyRow { machine_id: 10u64, policy_declaration_ok: true };
-    declared[49u64] = |sync|::DeclaredPolicyRow { machine_id: 33u64, policy_declaration_ok: true };
-    declared[50u64] = |sync|::DeclaredPolicyRow { machine_id: 999u64, policy_declaration_ok: false };
-    declared[51u64] = |sync|::DeclaredPolicyRow { machine_id: 20u64, policy_declaration_ok: true };
+    declared[48u64] = |synchronization|::DeclaredPolicyRow { machine_id: 10u64, policy_declaration_ok: true };
+    declared[49u64] = |synchronization|::DeclaredPolicyRow { machine_id: 33u64, policy_declaration_ok: true };
+    declared[50u64] = |synchronization|::DeclaredPolicyRow { machine_id: 999u64, policy_declaration_ok: false };
+    declared[51u64] = |synchronization|::DeclaredPolicyRow { machine_id: 20u64, policy_declaration_ok: true };
 
-    let summary: |sync|::SyncModuleSummary = |sync|::SyncModuleSummary {
-        entry_kind: |sync|::ENTRY_NONE,
-        entry_id: 0u64,
-        caller_owned_transfers: false,
-        direct_transfer_closed: false,
-        has_task_activation_demands: false,
-        has_suspension_tables: false,
-        has_callback_applications_or_registrar: false,
-        has_installed_interrupts: false,
-        interrupts_reviewed: false,
-        catalog_all_local: true,
-        registrations_ok: true,
-        has_calling_policy_requests: true
-    };
-
+    let summary: |synchronization|::SyncModuleSummary = entryless_summary(true, true);
     mutable roots_exact: [u64; 24] = zero_value::<[u64; 24]>();
     mutable seen: [bool8; 32] = zero_value::<[bool8; 32]>();
     mutable queue: [u64; 32] = zero_value::<[u64; 32]>();
 
-    let outcome: |sync|::PolicyReviewResult = |sync|::package_policies(
+    let outcome: |synchronization|::PolicyReviewResult = |synchronization|::package_policies(
         @summary,
         @no_boundaries[..],
         @machines[..],
@@ -1200,12 +1039,12 @@ public machine test_package_policies_heapsort_dedup_and_exact_capacity_compactio
         @mutable seen[..],
         @mutable queue[..]
     );
-    require_true(outcome.status == |sync|::POLICY_OK && outcome.root_count == 24u64);
+    require_true(outcome.status == |synchronization|::POLICY_OK && outcome.root_count == 24u64);
     verify_sorted_roots(@roots_exact[..], 0u64, 24u64);
 
     // Negative twin: undersized roots buffer (23 < 24 unique roots) fails closed with POLICY_ERR_SCRATCH_OVERFLOW.
     mutable roots_short: [u64; 23] = zero_value::<[u64; 23]>();
-    let short_result: |sync|::PolicyReviewResult = |sync|::package_policies(
+    let short_result: |synchronization|::PolicyReviewResult = |synchronization|::package_policies(
         @summary,
         @no_boundaries[..],
         @machines[..],
@@ -1216,67 +1055,45 @@ public machine test_package_policies_heapsort_dedup_and_exact_capacity_compactio
         @mutable seen[..],
         @mutable queue[..]
     );
-    require_true(short_result.status == |sync|::POLICY_ERR_SCRATCH_OVERFLOW);
+    require_true(short_result.status == |synchronization|::POLICY_ERR_SCRATCH_OVERFLOW);
 
     machine seed_policy_machines(
-        ops_buf: @mutable [|sync|::SyncOperationRow],
-        blocks_buf: @mutable [|sync|::SyncBlockRow],
-        machines_buf: @mutable [|sync|::SyncMachineRow],
+        operation_rows: @mutable [|synchronization|::SyncOperationRow],
+        block_rows: @mutable [|synchronization|::SyncBlockRow],
+        machine_rows: @mutable [|synchronization|::SyncMachineRow],
         index: u64,
         count: u64
     )
-        requires count <= 24u64 && index <= count && ops_buf.length >= 25u64 && blocks_buf.length >= 25u64 && machines_buf.length >= 25u64
+        requires count <= 24u64 && index <= count && operation_rows.length >= 25u64 && block_rows.length >= 25u64 && machine_rows.length >= 25u64
         terminates by count - index
     {
         match index < count {
             false -> {},
             true -> {
                 let slot: u64 = index + 1u64;
-                ops_buf[slot] = |sync|::SyncOperationRow {
-                    row: |sync|::sync_row_other(|sync|::TAG_ORDINARY),
-                    has_suspension_crossing: false,
-                    is_policy_allowed: true,
-                    has_direct_callee: false,
-                    direct_callee_id: 0u64
-                };
-                blocks_buf[slot] = |sync|::SyncBlockRow {
-                    op_start: slot,
-                    op_count: 1u64,
-                    terminator_kind: |sync|::TERM_POLICY_ALLOWED,
-                    exit_boundary_id: 0u64,
-                    has_assembly_exit: false,
-                    has_cleanup_invoke: false
-                };
-                machines_buf[slot] = |sync|::SyncMachineRow {
-                    machine_id: 10u64 + index,
-                    block_start: slot,
-                    block_count: 1u64,
-                    published_may_block: false,
-                    published_may_suspend: false,
-                    declared_must_block: false,
-                    declared_must_suspend: false,
-                    is_callback_registrar_or_body: false
-                };
-                seed_policy_machines(ops_buf, blocks_buf, machines_buf, index + 1u64, count)
+                operation_rows[slot] = ordinary_operation();
+                block_rows[slot] = ordinary_block(slot, 1u64);
+                machine_rows[slot] = ordinary_machine(10u64 + index, slot, 1u64);
+                seed_policy_machines(operation_rows, block_rows, machine_rows, index + 1u64, count)
             }
         };
     }
 
     machine seed_declared_rows(
-        decl_buf: @mutable [|sync|::DeclaredPolicyRow],
+        declared_rows: @mutable [|synchronization|::DeclaredPolicyRow],
         index: u64,
         count: u64
     )
-        requires count <= 24u64 && index <= count && decl_buf.length >= 52u64
+        requires count <= 24u64 && index <= count && declared_rows.length >= 52u64
         terminates by count - index
     {
         match index < count {
             false -> {},
             true -> {
-                let mid: u64 = 33u64 - index;
-                decl_buf[index * 2u64] = |sync|::DeclaredPolicyRow { machine_id: mid, policy_declaration_ok: true };
-                decl_buf[index * 2u64 + 1u64] = |sync|::DeclaredPolicyRow { machine_id: mid, policy_declaration_ok: true };
-                seed_declared_rows(decl_buf, index + 1u64, count)
+                let machine_id: u64 = 33u64 - index;
+                declared_rows[index * 2u64] = |synchronization|::DeclaredPolicyRow { machine_id: machine_id, policy_declaration_ok: true };
+                declared_rows[index * 2u64 + 1u64] = |synchronization|::DeclaredPolicyRow { machine_id: machine_id, policy_declaration_ok: true };
+                seed_declared_rows(declared_rows, index + 1u64, count)
             }
         };
     }
@@ -1308,85 +1125,46 @@ public machine test_closed_module_callable_crossing_twins()
 {
     // Positive twin 1: closed-module entry with no callable/structural params admits
     // suspending callable input contract when all ceilings are resolved.
-    let closed_input_suspends: |sync|::ClosedCallableCrossingResult = |sync|::review_closed_callable_crossing(|sync|::ClosedCallableCrossingInput {
-        has_closed_descriptors: false,
-        entry_is_machine: true,
-        entry_has_callable_param: false,
-        entry_has_structural_param: false,
-        resolved_callable_ok: true,
-        unresolved_ceiling_count: 0u64,
-        descriptor_count: 0u64,
-        input_count: 1u64,
-        all_descriptors_local_checked: true,
-        all_inputs_contract_present: true,
-        any_descriptor_may_suspend: false,
-        any_input_envelope_suspends: true,
-        has_suspension_crossing: true,
-        call_may_suspend_in_known: false,
-        call_may_suspend_in_value: false
-    });
+    mutable suspending_input: |synchronization|::ClosedCallableCrossingInput = base_closed_callable_input(0u64, 1u64);
+    suspending_input.any_input_envelope_suspends = true;
+    let closed_input_suspends: |synchronization|::ClosedCallableCrossingResult = |synchronization|::review_closed_callable_crossing(suspending_input);
     require_true(closed_input_suspends.valid && closed_input_suspends.suspends);
 
     // Positive twin 2: non-suspending closed descriptor reconciles conservative
     // suspension crossing through `call_may_suspend_in == Some(true)`.
-    let reconciled_crossing: |sync|::ClosedCallableCrossingResult = |sync|::review_closed_callable_crossing(|sync|::ClosedCallableCrossingInput {
-        has_closed_descriptors: true,
-        entry_is_machine: true,
-        entry_has_callable_param: false,
-        entry_has_structural_param: false,
-        resolved_callable_ok: true,
-        unresolved_ceiling_count: 0u64,
-        descriptor_count: 1u64,
-        input_count: 0u64,
-        all_descriptors_local_checked: true,
-        all_inputs_contract_present: true,
-        any_descriptor_may_suspend: false,
-        any_input_envelope_suspends: false,
-        has_suspension_crossing: true,
-        call_may_suspend_in_known: true,
-        call_may_suspend_in_value: true
-    });
+    mutable reconciled_input: |synchronization|::ClosedCallableCrossingInput = base_closed_callable_input(1u64, 0u64);
+    reconciled_input.has_closed_descriptors = true;
+    reconciled_input.call_may_suspend_in_known = true;
+    reconciled_input.call_may_suspend_in_value = true;
+    let reconciled_crossing: |synchronization|::ClosedCallableCrossingResult = |synchronization|::review_closed_callable_crossing(reconciled_input);
     require_true(reconciled_crossing.valid && reconciled_crossing.suspends);
 
     // Negative twin 1: entry machine taking a callable parameter fails closed without closed descriptors.
-    let open_entry_refused: |sync|::ClosedCallableCrossingResult = |sync|::review_closed_callable_crossing(|sync|::ClosedCallableCrossingInput {
-        has_closed_descriptors: false,
-        entry_is_machine: true,
-        entry_has_callable_param: true,
-        entry_has_structural_param: false,
-        resolved_callable_ok: true,
-        unresolved_ceiling_count: 0u64,
-        descriptor_count: 0u64,
-        input_count: 1u64,
-        all_descriptors_local_checked: true,
-        all_inputs_contract_present: true,
-        any_descriptor_may_suspend: false,
-        any_input_envelope_suspends: true,
-        has_suspension_crossing: true,
-        call_may_suspend_in_known: true,
-        call_may_suspend_in_value: true
-    });
-    require_true(!open_entry_refused.valid);
+    mutable open_entry_input: |synchronization|::ClosedCallableCrossingInput = suspending_input;
+    open_entry_input.entry_has_callable_param = true;
+    open_entry_input.call_may_suspend_in_known = true;
+    open_entry_input.call_may_suspend_in_value = true;
+    require_true(!|synchronization|::review_closed_callable_crossing(open_entry_input).valid);
 
     // Negative twin 2: unresolved ceiling or missing input contract fails closed.
-    let unresolved_ceiling_refused: |sync|::ClosedCallableCrossingResult = |sync|::review_closed_callable_crossing(|sync|::ClosedCallableCrossingInput {
-        has_closed_descriptors: false,
-        entry_is_machine: true,
-        entry_has_callable_param: false,
-        entry_has_structural_param: false,
-        resolved_callable_ok: true,
-        unresolved_ceiling_count: 1u64,
-        descriptor_count: 1u64,
-        input_count: 0u64,
-        all_descriptors_local_checked: true,
-        all_inputs_contract_present: true,
-        any_descriptor_may_suspend: true,
-        any_input_envelope_suspends: false,
-        has_suspension_crossing: true,
-        call_may_suspend_in_known: false,
-        call_may_suspend_in_value: false
-    });
-    require_true(!unresolved_ceiling_refused.valid);
+    mutable unresolved_ceiling_input: |synchronization|::ClosedCallableCrossingInput = base_closed_callable_input(1u64, 0u64);
+    unresolved_ceiling_input.unresolved_ceiling_count = 1u64;
+    unresolved_ceiling_input.any_descriptor_may_suspend = true;
+    require_true(!|synchronization|::review_closed_callable_crossing(unresolved_ceiling_input).valid);
+}
+
+data DormantPortableFixture {
+    summary: |synchronization|::SyncModuleSummary;
+    tables: |synchronization|::TransferModuleTables;
+    boundaries: [|synchronization|::BoundaryDeclRow; 1];
+    transfer_boundaries: [|synchronization|::TransferBoundaryRow; 1];
+    machines: [|synchronization|::SyncMachineRow; 2];
+    blocks: [|synchronization|::SyncBlockRow; 2];
+    sync_operations: [|synchronization|::SyncOperationRow; 2];
+    transfer_operations: [|synchronization|::TransferOperationRow; 2];
+    op_checks: [|synchronization|::PortableTransferOpCheck; 2];
+    plans: [|synchronization|::SuspensionCallPlanRow; 1];
+    sites: [|synchronization|::SuspensionCallSiteRow; 1];
 }
 
 public machine test_dormant_portable_provider_calls_admission()
@@ -1394,162 +1172,73 @@ public machine test_dormant_portable_provider_calls_admission()
     crashes? Trap
 {
     // Mirrors `#24447` (`transfers.rs::dormant_portable_provider_calls` + `synchronization.rs`).
-    let summary: |sync|::SyncModuleSummary = |sync|::SyncModuleSummary {
-        entry_kind: |sync|::ENTRY_MACHINE,
-        entry_id: 1u64,
-        caller_owned_transfers: false,
-        direct_transfer_closed: false,
-        has_task_activation_demands: false,
-        has_suspension_tables: true,
-        has_callback_applications_or_registrar: false,
-        has_installed_interrupts: false,
-        interrupts_reviewed: false,
-        catalog_all_local: true,
-        registrations_ok: true,
-        has_calling_policy_requests: false
+    let fixture: DormantPortableFixture = DormantPortableFixture {
+        summary: published_entry_summary(1u64, true, false),
+        tables: transfer_tables(1u64, false),
+        boundaries: [|synchronization|::BoundaryDeclRow { boundary_id: 200u64, has_declaration: true, execution_kind: |synchronization|::BOUNDARY_EXEC_PROVIDER, is_local_provider_native: true, is_local_provider_publication: true,.. }],
+        transfer_boundaries: [|synchronization|::TransferBoundaryRow { boundary_id: 200u64, result_is_unit: true, is_provider_execution: true }],
+        machines: [
+            ordinary_machine(1u64, 0u64, 1u64),
+            suspending_machine(2u64, 1u64, 1u64)
+        ],
+        blocks: [ordinary_block(0u64, 1u64), ordinary_block(1u64, 1u64)],
+        sync_operations: [
+            ordinary_operation(),
+            boundary_call_operation(200u64, true, false)
+        ],
+        transfer_operations: [
+            |synchronization|::TransferOperationRow {
+                operation_id: 1u64,
+                row: |synchronization|::sync_row_other(|synchronization|::TAG_ORDINARY),
+                ..
+            },
+            |synchronization|::TransferOperationRow {
+                operation_id: 5u64,
+                row: |synchronization|::sync_row_boundary_call(200u64),
+                has_suspension_crossing: true,
+                crossing_id: 11u64,
+                ..
+            }
+        ],
+        op_checks: [
+            |synchronization|::PortableTransferOpCheck {
+                may_suspend_known: true,
+                call_may_suspend: false,
+                frontier_plan_matches: true,
+                frontier_site_matches: true
+            },
+            |synchronization|::PortableTransferOpCheck {
+                may_suspend_known: true,
+                call_may_suspend: true,
+                frontier_plan_matches: true,
+                frontier_site_matches: true
+            }
+        ],
+        plans: [|synchronization|::SuspensionCallPlanRow { operation_id: 5u64, crossing_id: 11u64, target_kind: |synchronization|::SUSP_TARGET_BOUNDARY, target_id: 200u64 }],
+        sites: [|synchronization|::SuspensionCallSiteRow { operation_id: 5u64, crossing_id: 11u64, target_kind: |synchronization|::SUSP_TARGET_BOUNDARY, target_id: 200u64 }]
     };
-    let tables: |sync|::TransferModuleTables = |sync|::TransferModuleTables {
-        declared_plan_count: 1u64,
-        has_task_activation_demands: false,
-        has_callable_descriptors: false,
-        has_provider_candidates: false,
-        has_callback_applications: false,
-        has_installed_interrupts: false,
-        has_invocation_scope: false
-    };
-    let boundaries: [|sync|::BoundaryDeclRow; 1] = [|sync|::BoundaryDeclRow { boundary_id: 200u64, has_declaration: true, execution_kind: |sync|::BOUNDARY_EXEC_PROVIDER, has_synchronous_entries: false, is_activation_operation: false, is_local_provider_native: true, is_local_provider_publication: true, is_pending_package_provider: false }];
-    let transfer_boundaries: [|sync|::TransferBoundaryRow; 1] = [|sync|::TransferBoundaryRow { boundary_id: 200u64, result_is_unit: true, is_provider_execution: true }];
-    let machines: [|sync|::SyncMachineRow; 2] = [
-        |sync|::SyncMachineRow {
-            machine_id: 1u64,
-            block_start: 0u64,
-            block_count: 1u64,
-            published_may_block: false,
-            published_may_suspend: false,
-            declared_must_block: false,
-            declared_must_suspend: false,
-            is_callback_registrar_or_body: false
-        },
-        |sync|::SyncMachineRow {
-            machine_id: 2u64,
-            block_start: 1u64,
-            block_count: 1u64,
-            published_may_block: false,
-            published_may_suspend: true,
-            declared_must_block: false,
-            declared_must_suspend: false,
-            is_callback_registrar_or_body: false
-        }
-    ];
-    let blocks: [|sync|::SyncBlockRow; 2] = [
-        |sync|::SyncBlockRow {
-            op_start: 0u64,
-            op_count: 1u64,
-            terminator_kind: |sync|::TERM_POLICY_ALLOWED,
-            exit_boundary_id: 0u64,
-            has_assembly_exit: false,
-            has_cleanup_invoke: false
-        },
-        |sync|::SyncBlockRow {
-            op_start: 1u64,
-            op_count: 1u64,
-            terminator_kind: |sync|::TERM_POLICY_ALLOWED,
-            exit_boundary_id: 0u64,
-            has_assembly_exit: false,
-            has_cleanup_invoke: false
-        }
-    ];
-    let sync_ops: [|sync|::SyncOperationRow; 2] = [
-        |sync|::SyncOperationRow {
-            row: |sync|::sync_row_other(|sync|::TAG_ORDINARY),
-            has_suspension_crossing: false,
-            is_policy_allowed: true,
-            has_direct_callee: false,
-            direct_callee_id: 0u64
-        },
-        |sync|::SyncOperationRow {
-            row: |sync|::sync_row_boundary_call(200u64),
-            has_suspension_crossing: true,
-            is_policy_allowed: false,
-            has_direct_callee: false,
-            direct_callee_id: 0u64
-        }
-    ];
-    let transfer_ops: [|sync|::TransferOperationRow; 2] = [
-        |sync|::TransferOperationRow {
-            operation_id: 1u64,
-            row: |sync|::sync_row_other(|sync|::TAG_ORDINARY),
-            has_suspension_crossing: false,
-            crossing_id: 0u64,
-            has_direct_callee: false,
-            direct_callee_id: 0u64
-        },
-        |sync|::TransferOperationRow {
-            operation_id: 5u64,
-            row: |sync|::sync_row_boundary_call(200u64),
-            has_suspension_crossing: true,
-            crossing_id: 11u64,
-            has_direct_callee: false,
-            direct_callee_id: 0u64
-        }
-    ];
-    let op_checks: [|sync|::PortableTransferOpCheck; 2] = [
-        |sync|::PortableTransferOpCheck {
-            may_suspend_known: true,
-            call_may_suspend: false,
-            frontier_plan_matches: true,
-            frontier_site_matches: true
-        },
-        |sync|::PortableTransferOpCheck {
-            may_suspend_known: true,
-            call_may_suspend: true,
-            frontier_plan_matches: true,
-            frontier_site_matches: true
-        }
-    ];
-    let empty_candidates: [|sync|::ProviderCandidateEdge; 0] = [];
+    let empty_candidates: [|synchronization|::ProviderCandidateEdge; 0] = [];
     let empty_catalog: [u64; 0] = [];
-    let plans: [|sync|::SuspensionCallPlanRow; 1] = [|sync|::SuspensionCallPlanRow { operation_id: 5u64, crossing_id: 11u64, target_kind: |sync|::SUSP_TARGET_BOUNDARY, target_id: 200u64 }];
-    let sites: [|sync|::SuspensionCallSiteRow; 1] = [|sync|::SuspensionCallSiteRow { operation_id: 5u64, crossing_id: 11u64, target_kind: |sync|::SUSP_TARGET_BOUNDARY, target_id: 200u64 }];
     mutable covered: [bool8; 1];
     mutable live: [bool8; 2];
     mutable worklist: [u64; 2];
 
     // 1. Positive: unreachable suspending provider crossing is admitted for both Psi and Native.
-    let psi_ok: |sync|::SyncReviewResult = |sync|::admit_psi_with_dormant_portable(
-        @summary,
-        @tables,
-        @boundaries[..],
-        @transfer_boundaries[..],
-        @machines[..],
-        @blocks[..],
-        @sync_ops[..],
-        @transfer_ops[..],
-        @op_checks[..],
+    require_true(admit_dormant_psi(@fixture, @fixture.tables, @mutable covered[..], @mutable live[..], @mutable worklist[..]).admitted);
+    let native_ok: |synchronization|::SyncReviewResult = |synchronization|::admit_psi_native_with_dormant_portable(
+        @fixture.summary,
+        @fixture.tables,
+        @fixture.boundaries[..],
+        @fixture.transfer_boundaries[..],
+        @fixture.machines[..],
+        @fixture.blocks[..],
+        @fixture.sync_operations[..],
+        @fixture.transfer_operations[..],
+        @fixture.op_checks[..],
         @empty_candidates[..],
         @empty_catalog[..],
-        @plans[..],
-        @sites[..],
-        @mutable covered[..],
-        @mutable live[..],
-        @mutable worklist[..]
-    );
-    require_true(psi_ok.admitted);
-
-    let native_ok: |sync|::SyncReviewResult = |sync|::admit_psi_native_with_dormant_portable(
-        @summary,
-        @tables,
-        @boundaries[..],
-        @transfer_boundaries[..],
-        @machines[..],
-        @blocks[..],
-        @sync_ops[..],
-        @transfer_ops[..],
-        @op_checks[..],
-        @empty_candidates[..],
-        @empty_catalog[..],
-        @plans[..],
-        @sites[..],
+        @fixture.plans[..],
+        @fixture.sites[..],
         @mutable covered[..],
         @mutable live[..],
         @mutable worklist[..]
@@ -1557,147 +1246,137 @@ public machine test_dormant_portable_provider_calls_admission()
     require_true(native_ok.admitted);
 
     // 2. Negative: absent entry root cannot authorize dormant crossings.
-    require_true(!|sync|::dormant_portable_provider_calls_valid(
-        |sync|::ENTRY_NONE,
+    require_true(!check_dormant_valid(
+        @fixture,
+        |synchronization|::ENTRY_NONE,
         0u64,
-        @tables,
-        @machines[..],
-        @transfer_boundaries[..],
-        @blocks[..],
-        @transfer_ops[..],
-        @op_checks[..],
-        @empty_candidates[..],
-        @empty_catalog[..],
-        @plans[..],
-        @sites[..],
+        @fixture.machines[..],
+        @fixture.transfer_operations[..],
         @mutable covered[..],
         @mutable live[..],
         @mutable worklist[..]
     ));
 
     // 3. Negative: live body marked `published_may_suspend` fails closed.
-    let live_susp_machines: [|sync|::SyncMachineRow; 2] = [
-        |sync|::SyncMachineRow {
-            machine_id: 1u64,
-            block_start: 0u64,
-            block_count: 1u64,
-            published_may_block: false,
-            published_may_suspend: true,
-            declared_must_block: false,
-            declared_must_suspend: false,
-            is_callback_registrar_or_body: false
-        },
-        machines[1u64]
-    ];
-    require_true(!|sync|::dormant_portable_provider_calls_valid(
-        |sync|::ENTRY_MACHINE,
+    let live_suspending_machines: [|synchronization|::SyncMachineRow; 2] = [suspending_machine(1u64, 0u64, 1u64), fixture.machines[1u64]];
+    require_true(!check_dormant_valid(
+        @fixture,
+        |synchronization|::ENTRY_MACHINE,
         1u64,
-        @tables,
-        @live_susp_machines[..],
-        @transfer_boundaries[..],
-        @blocks[..],
-        @transfer_ops[..],
-        @op_checks[..],
-        @empty_candidates[..],
-        @empty_catalog[..],
-        @plans[..],
-        @sites[..],
+        @live_suspending_machines[..],
+        @fixture.transfer_operations[..],
         @mutable covered[..],
         @mutable live[..],
         @mutable worklist[..]
     ));
 
     // 4. Negative: direct call from live entry into dormant suspending machine fails closed.
-    let calling_ops: [|sync|::TransferOperationRow; 2] = [
-        |sync|::TransferOperationRow {
+    let calling_operations: [|synchronization|::TransferOperationRow; 2] = [
+        |synchronization|::TransferOperationRow {
             operation_id: 1u64,
-            row: |sync|::sync_row_other(|sync|::TAG_ORDINARY),
-            has_suspension_crossing: false,
-            crossing_id: 0u64,
+            row: |synchronization|::sync_row_other(|synchronization|::TAG_ORDINARY),
             has_direct_callee: true,
-            direct_callee_id: 2u64
+            direct_callee_id: 2u64,
+            ..
         },
-        transfer_ops[1u64]
+        fixture.transfer_operations[1u64]
     ];
-    require_true(!|sync|::dormant_portable_provider_calls_valid(
-        |sync|::ENTRY_MACHINE,
+    require_true(!check_dormant_valid(
+        @fixture,
+        |synchronization|::ENTRY_MACHINE,
         1u64,
-        @tables,
-        @machines[..],
-        @transfer_boundaries[..],
-        @blocks[..],
-        @calling_ops[..],
-        @op_checks[..],
-        @empty_candidates[..],
-        @empty_catalog[..],
-        @plans[..],
-        @sites[..],
+        @fixture.machines[..],
+        @calling_operations[..],
         @mutable covered[..],
         @mutable live[..],
         @mutable worklist[..]
     ));
 
     // 5. Negative: `declared_must_suspend` on dormant machine still fails closed.
-    let must_susp_machines: [|sync|::SyncMachineRow; 2] = [
-        machines[0u64],
-        |sync|::SyncMachineRow {
-            machine_id: 2u64,
-            block_start: 1u64,
-            block_count: 1u64,
-            published_may_block: false,
-            published_may_suspend: true,
-            declared_must_block: false,
-            declared_must_suspend: true,
-            is_callback_registrar_or_body: false
-        }
-    ];
-    require_true(!|sync|::dormant_portable_provider_calls_valid(
-        |sync|::ENTRY_MACHINE,
+    mutable must_suspend_dormant: |synchronization|::SyncMachineRow = fixture.machines[1u64];
+    must_suspend_dormant.declared_must_suspend = true;
+    let must_suspend_machines: [|synchronization|::SyncMachineRow; 2] = [fixture.machines[0u64], must_suspend_dormant];
+    require_true(!check_dormant_valid(
+        @fixture,
+        |synchronization|::ENTRY_MACHINE,
         1u64,
-        @tables,
-        @must_susp_machines[..],
-        @transfer_boundaries[..],
-        @blocks[..],
-        @transfer_ops[..],
-        @op_checks[..],
-        @empty_candidates[..],
-        @empty_catalog[..],
-        @plans[..],
-        @sites[..],
+        @must_suspend_machines[..],
+        @fixture.transfer_operations[..],
         @mutable covered[..],
         @mutable live[..],
         @mutable worklist[..]
     ));
 
     // 6. Negative: tampered plan count rejects both Psi and Native dormant admission.
-    let bad_tables: |sync|::TransferModuleTables = |sync|::TransferModuleTables {
-        declared_plan_count: 2u64,
-        has_task_activation_demands: false,
-        has_callable_descriptors: false,
-        has_provider_candidates: false,
-        has_callback_applications: false,
-        has_installed_interrupts: false,
-        has_invocation_scope: false
-    };
-    let psi_bad: |sync|::SyncReviewResult = |sync|::admit_psi_with_dormant_portable(
-        @summary,
-        @bad_tables,
-        @boundaries[..],
-        @transfer_boundaries[..],
-        @machines[..],
-        @blocks[..],
-        @sync_ops[..],
-        @transfer_ops[..],
-        @op_checks[..],
-        @empty_candidates[..],
-        @empty_catalog[..],
-        @plans[..],
-        @sites[..],
-        @mutable covered[..],
-        @mutable live[..],
-        @mutable worklist[..]
-    );
-    require_true(!psi_bad.admitted && psi_bad.tag == |sync|::TAG_SUSPENSION);
+    let bad_tables: |synchronization|::TransferModuleTables = transfer_tables(2u64, false);
+    let psi_bad: |synchronization|::SyncReviewResult = admit_dormant_psi(@fixture, @bad_tables, @mutable covered[..], @mutable live[..], @mutable worklist[..]);
+    require_true(!psi_bad.admitted && psi_bad.tag == |synchronization|::TAG_SUSPENSION);
+
+    machine admit_dormant_psi(
+        fixture: @DormantPortableFixture,
+        module_tables: @|synchronization|::TransferModuleTables,
+        covered_slots: @mutable [bool8],
+        live_slots: @mutable [bool8],
+        queue_slots: @mutable [u64]
+    ) -> |synchronization|::SyncReviewResult
+        requires 1u64 <= covered_slots.length
+        requires 2u64 <= live_slots.length && 2u64 <= queue_slots.length
+    {
+        let empty_candidates: [|synchronization|::ProviderCandidateEdge; 0] = [];
+        let empty_catalog: [u64; 0] = [];
+        |synchronization|::admit_psi_with_dormant_portable(
+            @fixture.summary,
+            module_tables,
+            @fixture.boundaries[..],
+            @fixture.transfer_boundaries[..],
+            @fixture.machines[..],
+            @fixture.blocks[..],
+            @fixture.sync_operations[..],
+            @fixture.transfer_operations[..],
+            @fixture.op_checks[..],
+            @empty_candidates[..],
+            @empty_catalog[..],
+            @fixture.plans[..],
+            @fixture.sites[..],
+            covered_slots,
+            live_slots,
+            queue_slots
+        )
+    }
+
+    machine check_dormant_valid(
+        fixture: @DormantPortableFixture,
+        entry_kind: u8,
+        entry_id: u64,
+        machine_rows: @[|synchronization|::SyncMachineRow],
+        operation_rows: @[|synchronization|::TransferOperationRow],
+        covered_slots: @mutable [bool8],
+        live_slots: @mutable [bool8],
+        queue_slots: @mutable [u64]
+    ) -> bool8
+        requires operation_rows.length == 2u64 && 1u64 <= covered_slots.length
+        requires machine_rows.length <= live_slots.length && machine_rows.length <= queue_slots.length
+    {
+        let empty_candidates: [|synchronization|::ProviderCandidateEdge; 0] = [];
+        let empty_catalog: [u64; 0] = [];
+        |synchronization|::dormant_portable_provider_calls_valid(
+            entry_kind,
+            entry_id,
+            @fixture.tables,
+            machine_rows,
+            @fixture.transfer_boundaries[..],
+            @fixture.blocks[..],
+            operation_rows,
+            @fixture.op_checks[..],
+            @empty_candidates[..],
+            @empty_catalog[..],
+            @fixture.plans[..],
+            @fixture.sites[..],
+            covered_slots,
+            live_slots,
+            queue_slots
+        )
+    }
 }
 
 public machine test_tokenless_native_borrow_pure_callback_contract()
@@ -1705,65 +1384,27 @@ public machine test_tokenless_native_borrow_pure_callback_contract()
     crashes? Trap
 {
     // Mirrors `#24525` `linear/flow.rs::pure_callback_contract`.
-    let allowed: [|sync|::AllowedUnsafeAtomRow; 2] = [
-        |sync|::AllowedUnsafeAtomRow { atom_service_id: 101u64, parent_service_id: 900u64 },
-        |sync|::AllowedUnsafeAtomRow { atom_service_id: 102u64, parent_service_id: 900u64 }
+    let allowed: [|synchronization|::AllowedUnsafeAtomRow; 2] = [
+        |synchronization|::AllowedUnsafeAtomRow { atom_service_id: 101u64, parent_service_id: 900u64 },
+        |synchronization|::AllowedUnsafeAtomRow { atom_service_id: 102u64, parent_service_id: 900u64 }
     ];
     let borrow_and_unsafe: [u64; 2] = [101u64, 900u64];
     let unsafe_only: [u64; 1] = [900u64];
     let foreign_service: [u64; 1] = [777u64];
     let empty_reach: [u64; 0] = [];
-    let tokenless_trap: |sync|::PureCallbackContractInput = |sync|::PureCallbackContractInput {
-        caller_holds_tokens: false,
-        envelope_suspends: false,
-        envelope_blocks: false,
-        envelope_invocations_empty: true,
-        envelope_termination_ok: true,
-        proof_may_suspend: false,
-        proof_may_block: false,
-        proof_synchronous_entries_empty: true,
-        proof_terminates: true,
-        proof_termination_premises_empty: true,
-        has_trap_crash_route: true,
-        touches_linear_sync_token: false
-    };
-    let holding_tokens_trap: |sync|::PureCallbackContractInput = |sync|::PureCallbackContractInput {
-        caller_holds_tokens: true,
-        envelope_suspends: false,
-        envelope_blocks: false,
-        envelope_invocations_empty: true,
-        envelope_termination_ok: true,
-        proof_may_suspend: false,
-        proof_may_block: false,
-        proof_synchronous_entries_empty: true,
-        proof_terminates: true,
-        proof_termination_premises_empty: true,
-        has_trap_crash_route: true,
-        touches_linear_sync_token: false
-    };
-    let holding_tokens_pure: |sync|::PureCallbackContractInput = |sync|::PureCallbackContractInput {
-        caller_holds_tokens: true,
-        envelope_suspends: false,
-        envelope_blocks: false,
-        envelope_invocations_empty: true,
-        envelope_termination_ok: true,
-        proof_may_suspend: false,
-        proof_may_block: false,
-        proof_synchronous_entries_empty: true,
-        proof_terminates: true,
-        proof_termination_premises_empty: true,
-        has_trap_crash_route: false,
-        touches_linear_sync_token: false
-    };
+    let tokenless_trap: |synchronization|::PureCallbackContractInput = base_pure_callback_input(false, true);
+    let holding_tokens_trap: |synchronization|::PureCallbackContractInput = base_pure_callback_input(true, true);
+    let holding_tokens_pure: |synchronization|::PureCallbackContractInput = base_pure_callback_input(true, false);
+
     // Positive: tokenless caller admits native borrow + Unsafe parent + Trap.
-    require_true(|sync|::pure_callback_contract_admitted(tokenless_trap, @borrow_and_unsafe[..], @borrow_and_unsafe[..], @allowed[..]));
-    require_true(|sync|::pure_callback_contract_admitted(holding_tokens_pure, @empty_reach[..], @empty_reach[..], @allowed[..]));
+    require_true(|synchronization|::pure_callback_contract_admitted(tokenless_trap, @borrow_and_unsafe[..], @borrow_and_unsafe[..], @allowed[..]));
+    require_true(|synchronization|::pure_callback_contract_admitted(holding_tokens_pure, @empty_reach[..], @empty_reach[..], @allowed[..]));
     // Negative: bare `Unsafe` parent without allowed atom, or unknown service, fails closed.
-    require_true(!|sync|::pure_callback_contract_admitted(tokenless_trap, @unsafe_only[..], @unsafe_only[..], @allowed[..]));
-    require_true(!|sync|::pure_callback_contract_admitted(tokenless_trap, @foreign_service[..], @empty_reach[..], @allowed[..]));
+    require_true(!|synchronization|::pure_callback_contract_admitted(tokenless_trap, @unsafe_only[..], @unsafe_only[..], @allowed[..]));
+    require_true(!|synchronization|::pure_callback_contract_admitted(tokenless_trap, @foreign_service[..], @empty_reach[..], @allowed[..]));
     // Negative: caller holding tokens refuses both Trap and native-borrow reach.
-    require_true(!|sync|::pure_callback_contract_admitted(holding_tokens_trap, @empty_reach[..], @empty_reach[..], @allowed[..]));
-    require_true(!|sync|::pure_callback_contract_admitted(holding_tokens_pure, @borrow_and_unsafe[..], @empty_reach[..], @allowed[..]));
+    require_true(!|synchronization|::pure_callback_contract_admitted(holding_tokens_trap, @empty_reach[..], @empty_reach[..], @allowed[..]));
+    require_true(!|synchronization|::pure_callback_contract_admitted(holding_tokens_pure, @borrow_and_unsafe[..], @empty_reach[..], @allowed[..]));
 }
 
 public machine test_acyclic_sync_closure_and_callback_target_resolution()
@@ -1772,38 +1413,33 @@ public machine test_acyclic_sync_closure_and_callback_target_resolution()
 {
     // Mirrors `#24563` `synchronization.rs::local_provider_choice` + `linear/flow.rs`.
     // 0 -> (svc 1 -> 1), 0 -> (svc 2 -> 2), 1 -> (svc 2 -> 2): diamond DAG (acyclic, valid).
-    let dag_reqs: [|sync|::SyncRequirementNode; 3] = [
-        |sync|::SyncRequirementNode {
+    let dag_requirements: [|synchronization|::SyncRequirementNode; 3] = [
+        |synchronization|::SyncRequirementNode {
             boundary_id: 10u64,
             is_local_provider: true,
             entry_service_start: 0u64,
             entry_service_count: 2u64
         },
-        |sync|::SyncRequirementNode {
+        |synchronization|::SyncRequirementNode {
             boundary_id: 11u64,
             is_local_provider: true,
             entry_service_start: 2u64,
             entry_service_count: 1u64
         },
-        |sync|::SyncRequirementNode {
-            boundary_id: 12u64,
-            is_local_provider: true,
-            entry_service_start: 0u64,
-            entry_service_count: 0u64
-        }
+        |synchronization|::SyncRequirementNode { boundary_id: 12u64, is_local_provider: true, .. }
     ];
-    let dag_edges: [|sync|::SyncServiceEdge; 3] = [
-        |sync|::SyncServiceEdge {
+    let dag_edges: [|synchronization|::SyncServiceEdge; 3] = [
+        |synchronization|::SyncServiceEdge {
             service_id: 1u64,
             service_exists: true,
             child_requirement_index: 1u64
         },
-        |sync|::SyncServiceEdge {
+        |synchronization|::SyncServiceEdge {
             service_id: 2u64,
             service_exists: true,
             child_requirement_index: 2u64
         },
-        |sync|::SyncServiceEdge {
+        |synchronization|::SyncServiceEdge {
             service_id: 2u64,
             service_exists: true,
             child_requirement_index: 2u64
@@ -1812,8 +1448,8 @@ public machine test_acyclic_sync_closure_and_callback_target_resolution()
     mutable states: [u8; 3];
     mutable frame_nodes: [u64; 3];
     mutable frame_edges: [u64; 3];
-    require_true(|sync|::local_provider_choice_acyclic_closure(
-        @dag_reqs[..],
+    require_true(|synchronization|::local_provider_choice_acyclic_closure(
+        @dag_requirements[..],
         @dag_edges[..],
         0u64,
         @mutable states[..],
@@ -1822,34 +1458,34 @@ public machine test_acyclic_sync_closure_and_callback_target_resolution()
     ));
 
     // Negative 1: cycle 0 -> 1 -> 0 fails closed.
-    let cycle_edges: [|sync|::SyncServiceEdge; 2] = [
-        |sync|::SyncServiceEdge {
+    let cycle_edges: [|synchronization|::SyncServiceEdge; 2] = [
+        |synchronization|::SyncServiceEdge {
             service_id: 1u64,
             service_exists: true,
             child_requirement_index: 1u64
         },
-        |sync|::SyncServiceEdge {
+        |synchronization|::SyncServiceEdge {
             service_id: 2u64,
             service_exists: true,
             child_requirement_index: 0u64
         }
     ];
-    let cycle_reqs: [|sync|::SyncRequirementNode; 2] = [
-        |sync|::SyncRequirementNode {
+    let cycle_requirements: [|synchronization|::SyncRequirementNode; 2] = [
+        |synchronization|::SyncRequirementNode {
             boundary_id: 10u64,
             is_local_provider: true,
             entry_service_start: 0u64,
             entry_service_count: 1u64
         },
-        |sync|::SyncRequirementNode {
+        |synchronization|::SyncRequirementNode {
             boundary_id: 11u64,
             is_local_provider: true,
             entry_service_start: 1u64,
             entry_service_count: 1u64
         }
     ];
-    require_true(!|sync|::local_provider_choice_acyclic_closure(
-        @cycle_reqs[..],
+    require_true(!|synchronization|::local_provider_choice_acyclic_closure(
+        @cycle_requirements[..],
         @cycle_edges[..],
         0u64,
         @mutable states[..],
@@ -1858,18 +1494,13 @@ public machine test_acyclic_sync_closure_and_callback_target_resolution()
     ));
 
     // Negative 2: non-local reachable child fails closed.
-    let nonlocal_reqs: [|sync|::SyncRequirementNode; 3] = [
-        dag_reqs[0u64],
-        dag_reqs[1u64],
-        |sync|::SyncRequirementNode {
-            boundary_id: 12u64,
-            is_local_provider: false,
-            entry_service_start: 0u64,
-            entry_service_count: 0u64
-        }
+    let nonlocal_requirements: [|synchronization|::SyncRequirementNode; 3] = [
+        dag_requirements[0u64],
+        dag_requirements[1u64],
+        |synchronization|::SyncRequirementNode { boundary_id: 12u64, is_local_provider: false, .. }
     ];
-    require_true(!|sync|::local_provider_choice_acyclic_closure(
-        @nonlocal_reqs[..],
+    require_true(!|synchronization|::local_provider_choice_acyclic_closure(
+        @nonlocal_requirements[..],
         @dag_edges[..],
         0u64,
         @mutable states[..],
@@ -1878,8 +1509,8 @@ public machine test_acyclic_sync_closure_and_callback_target_resolution()
     ));
 
     // Negative 3: missing service entry fails closed.
-    let missing_svc_edges: [|sync|::SyncServiceEdge; 3] = [
-        |sync|::SyncServiceEdge {
+    let missing_service_edges: [|synchronization|::SyncServiceEdge; 3] = [
+        |synchronization|::SyncServiceEdge {
             service_id: 1u64,
             service_exists: false,
             child_requirement_index: 1u64
@@ -1887,9 +1518,9 @@ public machine test_acyclic_sync_closure_and_callback_target_resolution()
         dag_edges[1u64],
         dag_edges[2u64]
     ];
-    require_true(!|sync|::local_provider_choice_acyclic_closure(
-        @dag_reqs[..],
-        @missing_svc_edges[..],
+    require_true(!|synchronization|::local_provider_choice_acyclic_closure(
+        @dag_requirements[..],
+        @missing_service_edges[..],
         0u64,
         @mutable states[..],
         @mutable frame_nodes[..],
@@ -1897,11 +1528,11 @@ public machine test_acyclic_sync_closure_and_callback_target_resolution()
     ));
 
     // Callback target resolution twins (`linear/flow.rs`).
-    require_true(|sync|::callback_target_descriptors_admitted(true, false, false, |sync|::CALLBACK_TARGET_OPAQUE));
-    require_true(|sync|::callback_target_descriptors_admitted(false, true, true, |sync|::CALLBACK_TARGET_CALLABLE));
-    require_true(!|sync|::callback_target_descriptors_admitted(false, true, false, |sync|::CALLBACK_TARGET_CALLABLE));
-    require_true(!|sync|::callback_target_descriptors_admitted(false, true, true, |sync|::CALLBACK_TARGET_DECLARATION));
-    require_true(!|sync|::callback_target_descriptors_admitted(false, true, true, |sync|::CALLBACK_TARGET_OPAQUE));
+    require_true(|synchronization|::callback_target_descriptors_admitted(true, false, false, |synchronization|::CALLBACK_TARGET_OPAQUE));
+    require_true(|synchronization|::callback_target_descriptors_admitted(false, true, true, |synchronization|::CALLBACK_TARGET_CALLABLE));
+    require_true(!|synchronization|::callback_target_descriptors_admitted(false, true, false, |synchronization|::CALLBACK_TARGET_CALLABLE));
+    require_true(!|synchronization|::callback_target_descriptors_admitted(false, true, true, |synchronization|::CALLBACK_TARGET_DECLARATION));
+    require_true(!|synchronization|::callback_target_descriptors_admitted(false, true, true, |synchronization|::CALLBACK_TARGET_OPAQUE));
 }
 
 public machine test_non_waiting_terminating_callback_admission()
@@ -1909,22 +1540,10 @@ public machine test_non_waiting_terminating_callback_admission()
     crashes? Trap
 {
     // Mirrors `#24596` `linear/flow.rs::pure_callback_contract`.
-    let services: [|sync|::ServiceWaitWakeRow; 3] = [
-        |sync|::ServiceWaitWakeRow {
-            service_id: 1u64,
-            is_wait_wake: false,
-            has_wait_wake_parent: false
-        },
-        |sync|::ServiceWaitWakeRow {
-            service_id: 2u64,
-            is_wait_wake: true,
-            has_wait_wake_parent: false
-        },
-        |sync|::ServiceWaitWakeRow {
-            service_id: 3u64,
-            is_wait_wake: false,
-            has_wait_wake_parent: true
-        }
+    let services: [|synchronization|::ServiceWaitWakeRow; 3] = [
+        |synchronization|::ServiceWaitWakeRow { service_id: 1u64, .. },
+        |synchronization|::ServiceWaitWakeRow { service_id: 2u64, is_wait_wake: true, .. },
+        |synchronization|::ServiceWaitWakeRow { service_id: 3u64, has_wait_wake_parent: true, .. }
     ];
     let non_waiting_reach: [u64; 1] = [1u64];
     let wait_wake_reach: [u64; 1] = [2u64];
@@ -1932,37 +1551,16 @@ public machine test_non_waiting_terminating_callback_admission()
     let unknown_reach: [u64; 1] = [99u64];
     let empty_reach: [u64; 0] = [];
 
-    let tokenless_with_premises: |sync|::PureCallbackContractInput = |sync|::PureCallbackContractInput {
-        caller_holds_tokens: false,
-        envelope_suspends: false,
-        envelope_blocks: false,
-        envelope_invocations_empty: false,
-        envelope_termination_ok: true,
-        proof_may_suspend: false,
-        proof_may_block: false,
-        proof_synchronous_entries_empty: false,
-        proof_terminates: true,
-        proof_termination_premises_empty: false,
-        has_trap_crash_route: true,
-        touches_linear_sync_token: false
-    };
-    let holding_tokens_with_premises: |sync|::PureCallbackContractInput = |sync|::PureCallbackContractInput {
-        caller_holds_tokens: true,
-        envelope_suspends: false,
-        envelope_blocks: false,
-        envelope_invocations_empty: true,
-        envelope_termination_ok: true,
-        proof_may_suspend: false,
-        proof_may_block: false,
-        proof_synchronous_entries_empty: true,
-        proof_terminates: true,
-        proof_termination_premises_empty: false,
-        has_trap_crash_route: false,
-        touches_linear_sync_token: false
-    };
+    mutable tokenless_with_premises: |synchronization|::PureCallbackContractInput = base_pure_callback_input(false, true);
+    tokenless_with_premises.envelope_invocations_empty = false;
+    tokenless_with_premises.proof_synchronous_entries_empty = false;
+    tokenless_with_premises.proof_termination_premises_empty = false;
+
+    mutable holding_tokens_with_premises: |synchronization|::PureCallbackContractInput = base_pure_callback_input(true, false);
+    holding_tokens_with_premises.proof_termination_premises_empty = false;
 
     // Tokenless caller admits non-WaitWake reach, sync entries, Trap, and discharged premises.
-    require_true(|sync|::pure_callback_contract_admitted_non_waiting(
+    require_true(|synchronization|::pure_callback_contract_admitted_non_waiting(
         tokenless_with_premises,
         @non_waiting_reach[..],
         @non_waiting_reach[..],
@@ -1970,21 +1568,21 @@ public machine test_non_waiting_terminating_callback_admission()
         @services[..]
     ));
     // Negative twins: WaitWake service, WaitWake parent, or unknown service fails closed.
-    require_true(!|sync|::pure_callback_contract_admitted_non_waiting(
+    require_true(!|synchronization|::pure_callback_contract_admitted_non_waiting(
         tokenless_with_premises,
         @wait_wake_reach[..],
         @empty_reach[..],
         @empty_reach[..],
         @services[..]
     ));
-    require_true(!|sync|::pure_callback_contract_admitted_non_waiting(
+    require_true(!|synchronization|::pure_callback_contract_admitted_non_waiting(
         tokenless_with_premises,
         @empty_reach[..],
         @wait_wake_child_reach[..],
         @empty_reach[..],
         @services[..]
     ));
-    require_true(!|sync|::pure_callback_contract_admitted_non_waiting(
+    require_true(!|synchronization|::pure_callback_contract_admitted_non_waiting(
         tokenless_with_premises,
         @empty_reach[..],
         @empty_reach[..],
@@ -1992,7 +1590,7 @@ public machine test_non_waiting_terminating_callback_admission()
         @services[..]
     ));
     // Caller holding live tokens still refuses non-empty termination premises.
-    require_true(!|sync|::pure_callback_contract_admitted_non_waiting(
+    require_true(!|synchronization|::pure_callback_contract_admitted_non_waiting(
         holding_tokens_with_premises,
         @empty_reach[..],
         @empty_reach[..],
@@ -2001,10 +1599,10 @@ public machine test_non_waiting_terminating_callback_admission()
     ));
 }
 
-machine expected_policy_wire_op(
-    op_tag: u8
+machine expected_policy_wire_operation(
+    operation_tag: u8
 ) -> bool8 {
-    transition op_tag {
+    transition operation_tag {
         1u8 -> true,
         2u8 -> true,
         9u8 -> true,
@@ -2054,93 +1652,93 @@ public machine test_wire_tag_policy_and_sync_classifiers()
     crashes? Trap
 {
     // Mirrors `#29478` (`fc8865ec3`) positive/negative twins and `admission.rs:445-482`.
-    require_true(|sync|::is_policy_wire_operation(117u8)); // EstablishPrimitiveLocal
-    require_true(|sync|::is_policy_wire_operation(116u8)); // WriteOnlyPrimitiveStore (restricted)
-    require_true(|sync|::is_policy_wire_operation(124u8)); // MoveStructuralValue
-    require_true(|sync|::is_policy_wire_operation(157u8)); // StoreStructuralField (streaming)
-    require_true(!|sync|::is_policy_wire_operation(61u8)); // retired EstablishPrimitiveLocal
-    require_true(!|sync|::is_policy_wire_operation(121u8)); // RegisterAccess
-    require_true(!|sync|::is_policy_wire_operation(126u8)); // RegisterObservation / CpuPause
-    require_true(!|sync|::is_policy_wire_operation(93u8)); // AtomicAccess
-    require_true(!|sync|::is_policy_wire_operation(119u8)); // AtomicFence
-    require_true(!|sync|::is_policy_wire_operation(131u8)); // AtomicAccess (restricted)
-    require_true(!|sync|::is_policy_wire_operation(145u8)); // BorrowAt
-    require_true(!|sync|::is_policy_wire_operation(158u8)); // BorrowAt (bounded slice)
-    require_true(!|sync|::is_policy_wire_operation(146u8)); // UpgradeMutability
-    require_true(!|sync|::is_policy_wire_operation(154u8)); // FxState
-    require_true(!|sync|::is_policy_wire_operation(159u8)); // CpuSupports
-    require_true(!|sync|::is_policy_wire_operation(109u8)); // retired SelectImplementation
-    require_true(!|sync|::is_policy_wire_operation(110u8)); // retired CallDynamic
+    require_true(|synchronization|::is_policy_wire_operation(117u8)); // EstablishPrimitiveLocal
+    require_true(|synchronization|::is_policy_wire_operation(116u8)); // WriteOnlyPrimitiveStore (restricted)
+    require_true(|synchronization|::is_policy_wire_operation(124u8)); // MoveStructuralValue
+    require_true(|synchronization|::is_policy_wire_operation(157u8)); // StoreStructuralField (streaming)
+    require_true(!|synchronization|::is_policy_wire_operation(61u8)); // retired EstablishPrimitiveLocal
+    require_true(!|synchronization|::is_policy_wire_operation(121u8)); // RegisterAccess
+    require_true(!|synchronization|::is_policy_wire_operation(126u8)); // RegisterObservation / CpuPause
+    require_true(!|synchronization|::is_policy_wire_operation(93u8)); // AtomicAccess
+    require_true(!|synchronization|::is_policy_wire_operation(119u8)); // AtomicFence
+    require_true(!|synchronization|::is_policy_wire_operation(131u8)); // AtomicAccess (restricted)
+    require_true(!|synchronization|::is_policy_wire_operation(145u8)); // BorrowAt
+    require_true(!|synchronization|::is_policy_wire_operation(158u8)); // BorrowAt (bounded slice)
+    require_true(!|synchronization|::is_policy_wire_operation(146u8)); // UpgradeMutability
+    require_true(!|synchronization|::is_policy_wire_operation(154u8)); // FxState
+    require_true(!|synchronization|::is_policy_wire_operation(159u8)); // CpuSupports
+    require_true(!|synchronization|::is_policy_wire_operation(109u8)); // retired SelectImplementation
+    require_true(!|synchronization|::is_policy_wire_operation(110u8)); // retired CallDynamic
 
     check_all_wire_tags(0u16);
 
     // Explicit `sync_row_for_wire_op` spot checks matching `visit.rs` and `encoding.md`.
-    let b_row: |sync|::SynchronizationRow = |sync|::sync_row_for_wire_op(35u8, 0u8, 9u64);
-    require_true(b_row.kind == |sync|::SYNC_ROW_BOUNDARY_CALL && b_row.boundary_id == 9u64 && |sync|::sync_row_tag(b_row) == 38u8);
-    let c_row: |sync|::SynchronizationRow = |sync|::sync_row_for_wire_op(139u8, 0u8, 0u64);
-    require_true(c_row.kind == |sync|::SYNC_ROW_CATALOG_CALL && |sync|::sync_row_tag(c_row) == 111u8);
-    let a_ok: |sync|::SynchronizationRow = |sync|::sync_row_for_wire_op(93u8, 74u8, 0u64);
-    require_true(a_ok.kind == |sync|::SYNC_ROW_ATOMIC && |sync|::sync_row_tag(a_ok) == 74u8);
-    let a_bad: |sync|::SynchronizationRow = |sync|::sync_row_for_wire_op(131u8, 76u8, 0u64);
-    require_true(a_bad.kind == |sync|::SYNC_ROW_OTHER && a_bad.tag == 255u8);
-    let f_row: |sync|::SynchronizationRow = |sync|::sync_row_for_wire_op(119u8, 0u8, 0u64);
-    require_true(f_row.kind == |sync|::SYNC_ROW_FENCE && |sync|::sync_row_tag(f_row) == 76u8);
-    require_true(!|sync|::sync_row_reviewed(f_row) && !|sync|::sync_row_reviewed_for_publication(f_row));
-    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(127u8, 0u8, 0u64)) == 125u8);
-    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(129u8, 0u8, 0u64)) == 125u8);
-    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(130u8, 0u8, 0u64)) == 125u8);
-    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(128u8, 0u8, 0u64)) == 126u8);
-    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(126u8, 0u8, 0u64)) == 141u8);
-    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(154u8, 0u8, 0u64)) == 141u8);
-    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(145u8, 0u8, 0u64)) == 77u8);
-    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(158u8, 0u8, 0u64)) == 77u8);
-    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(146u8, 0u8, 0u64)) == 78u8);
-    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(159u8, 0u8, 0u64)) == 0u8);
+    let boundary_row: |synchronization|::SynchronizationRow = |synchronization|::sync_row_for_wire_op(35u8, 0u8, 9u64);
+    require_true(boundary_row.kind == |synchronization|::SYNC_ROW_BOUNDARY_CALL && boundary_row.boundary_id == 9u64 && |synchronization|::sync_row_tag(boundary_row) == 38u8);
+    let catalog_row: |synchronization|::SynchronizationRow = |synchronization|::sync_row_for_wire_op(139u8, 0u8, 0u64);
+    require_true(catalog_row.kind == |synchronization|::SYNC_ROW_CATALOG_CALL && |synchronization|::sync_row_tag(catalog_row) == 111u8);
+    let atomic_valid_row: |synchronization|::SynchronizationRow = |synchronization|::sync_row_for_wire_op(93u8, 74u8, 0u64);
+    require_true(atomic_valid_row.kind == |synchronization|::SYNC_ROW_ATOMIC && |synchronization|::sync_row_tag(atomic_valid_row) == 74u8);
+    let atomic_invalid_row: |synchronization|::SynchronizationRow = |synchronization|::sync_row_for_wire_op(131u8, 76u8, 0u64);
+    require_true(atomic_invalid_row.kind == |synchronization|::SYNC_ROW_OTHER && atomic_invalid_row.tag == 255u8);
+    let fence_row: |synchronization|::SynchronizationRow = |synchronization|::sync_row_for_wire_op(119u8, 0u8, 0u64);
+    require_true(fence_row.kind == |synchronization|::SYNC_ROW_FENCE && |synchronization|::sync_row_tag(fence_row) == 76u8);
+    require_true(!|synchronization|::sync_row_reviewed(fence_row) && !|synchronization|::sync_row_reviewed_for_publication(fence_row));
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(127u8, 0u8, 0u64)) == 125u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(129u8, 0u8, 0u64)) == 125u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(130u8, 0u8, 0u64)) == 125u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(128u8, 0u8, 0u64)) == 126u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(126u8, 0u8, 0u64)) == 141u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(154u8, 0u8, 0u64)) == 141u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(145u8, 0u8, 0u64)) == 77u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(158u8, 0u8, 0u64)) == 77u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(146u8, 0u8, 0u64)) == 78u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(159u8, 0u8, 0u64)) == 0u8);
     // Retired and unassigned tags fail closed to 255.
-    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(0u8, 0u8, 0u64)) == 255u8);
-    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(48u8, 0u8, 0u64)) == 255u8);
-    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(55u8, 0u8, 0u64)) == 255u8);
-    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(61u8, 0u8, 0u64)) == 255u8);
-    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(109u8, 0u8, 0u64)) == 255u8);
-    require_true(|sync|::sync_row_tag(|sync|::sync_row_for_wire_op(160u8, 0u8, 0u64)) == 255u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(0u8, 0u8, 0u64)) == 255u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(48u8, 0u8, 0u64)) == 255u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(55u8, 0u8, 0u64)) == 255u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(61u8, 0u8, 0u64)) == 255u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(109u8, 0u8, 0u64)) == 255u8);
+    require_true(|synchronization|::sync_row_tag(|synchronization|::sync_row_for_wire_op(160u8, 0u8, 0u64)) == 255u8);
 
     machine check_all_wire_tags(
-        tag: u16
+        tag_value: u16
     )
-        requires tag <= 256u16
-        terminates by 256u16 - tag
+        requires tag_value <= 256u16
+        terminates by 256u16 - tag_value
         crashes? Trap
     {
-        match tag < 256u16 {
+        match tag_value < 256u16 {
             false -> {},
             true -> {
-                let op: u8 = tag as u8;
-                let admitted: bool8 = |sync|::is_policy_wire_operation(op);
-                require_true(admitted == expected_policy_wire_op(op));
+                let operation_tag: u8 = tag_value as u8;
+                let admitted: bool8 = |synchronization|::is_policy_wire_operation(operation_tag);
+                require_true(admitted == expected_policy_wire_operation(operation_tag));
                 match admitted {
                     true -> {
-                        let row: |sync|::SynchronizationRow = |sync|::sync_row_for_wire_op(op, 0u8, 0u64);
-                        require_true(row.kind == |sync|::SYNC_ROW_OTHER && row.tag == |sync|::TAG_ORDINARY);
+                        let row: |synchronization|::SynchronizationRow = |synchronization|::sync_row_for_wire_op(operation_tag, 0u8, 0u64);
+                        require_true(row.kind == |synchronization|::SYNC_ROW_OTHER && row.tag == |synchronization|::TAG_ORDINARY);
                     },
                     false -> {}
                 };
-                let term_kind: u8 = |sync|::sync_term_kind_for_wire_tag(op);
-                let expected_term: u8 = match op {
-                    2u8 -> |sync|::TERM_POLICY_ALLOWED,
-                    4u8 -> |sync|::TERM_POLICY_ALLOWED,
-                    13u8 -> |sync|::TERM_POLICY_ALLOWED,
-                    14u8 -> |sync|::TERM_POLICY_ALLOWED,
-                    15u8 -> |sync|::TERM_POLICY_ALLOWED,
-                    16u8 -> |sync|::TERM_POLICY_ALLOWED,
-                    18u8 -> |sync|::TERM_POLICY_ALLOWED,
-                    20u8 -> |sync|::TERM_POLICY_ALLOWED,
-                    17u8 -> |sync|::TERM_PROCESS_EXIT,
-                    21u8 -> |sync|::TERM_PRIVILEGE_EXIT,
-                    19u8 -> |sync|::TERM_INVOKE_NO_NORMAL,
-                    _ -> |sync|::TERM_INVALID
+                let terminator_kind: u8 = |synchronization|::sync_term_kind_for_wire_tag(operation_tag);
+                let expected_terminator: u8 = match operation_tag {
+                    2u8 -> |synchronization|::TERM_POLICY_ALLOWED,
+                    4u8 -> |synchronization|::TERM_POLICY_ALLOWED,
+                    13u8 -> |synchronization|::TERM_POLICY_ALLOWED,
+                    14u8 -> |synchronization|::TERM_POLICY_ALLOWED,
+                    15u8 -> |synchronization|::TERM_POLICY_ALLOWED,
+                    16u8 -> |synchronization|::TERM_POLICY_ALLOWED,
+                    18u8 -> |synchronization|::TERM_POLICY_ALLOWED,
+                    20u8 -> |synchronization|::TERM_POLICY_ALLOWED,
+                    17u8 -> |synchronization|::TERM_PROCESS_EXIT,
+                    21u8 -> |synchronization|::TERM_PRIVILEGE_EXIT,
+                    19u8 -> |synchronization|::TERM_INVOKE_NO_NORMAL,
+                    _ -> |synchronization|::TERM_INVALID
                 };
-                require_true(term_kind == expected_term);
-                check_all_wire_tags(tag + 1u16)
+                require_true(terminator_kind == expected_terminator);
+                check_all_wire_tags(tag_value + 1u16)
             }
         };
     }
@@ -2150,144 +1748,159 @@ public machine test_inventory_review_parity_and_terminator_fail_closed()
     satisfies SynchronizationTests::run
     crashes? Trap
 {
-    let no_boundaries: [|sync|::BoundaryDeclRow; 0] = [];
-    let no_machines: [|sync|::SyncMachineRow; 0] = [];
-    let no_blocks: [|sync|::SyncBlockRow; 0] = [];
-    let no_ops: [|sync|::SyncOperationRow; 0] = [];
+    let no_boundaries: [|synchronization|::BoundaryDeclRow; 0] = [];
+    let no_machines: [|synchronization|::SyncMachineRow; 0] = [];
+    let no_blocks: [|synchronization|::SyncBlockRow; 0] = [];
+    let no_operations: [|synchronization|::SyncOperationRow; 0] = [];
     let no_envelopes: [bool8; 0] = [];
-    let default_opts: |sync|::InventoryReviewOptions = |sync|::InventoryReviewOptions {
-        descriptors_empty: false,
-        has_fence: false,
-        prepared: false,
-        provider_crossings_ok: false
-    };
-    let entryless: |sync|::SyncModuleSummary = |sync|::SyncModuleSummary {
-        entry_kind: |sync|::ENTRY_NONE,
-        entry_id: 0u64,
-        caller_owned_transfers: false,
-        direct_transfer_closed: false,
-        has_task_activation_demands: false,
-        has_suspension_tables: false,
-        has_callback_applications_or_registrar: false,
-        has_installed_interrupts: false,
-        interrupts_reviewed: false,
-        catalog_all_local: false,
-        registrations_ok: true,
-        has_calling_policy_requests: false
-    };
+    let default_options: |synchronization|::InventoryReviewOptions = |synchronization|::InventoryReviewOptions { .. };
+    let entryless: |synchronization|::SyncModuleSummary = entryless_summary(false, false);
 
     // 1. Empty declaration-only inventory passes, while global 121/122/153 fail closed.
-    require_true(|sync|::review_inventory(@entryless, @no_boundaries[..], @no_machines[..], @no_blocks[..], @no_ops[..], default_opts, @no_envelopes[..]).status == |sync|::POLICY_OK);
-
-    mutable with_susp: |sync|::SyncModuleSummary = entryless;
-    with_susp.has_suspension_tables = true;
-    require_true(|sync|::review_inventory(@with_susp, @no_boundaries[..], @no_machines[..], @no_blocks[..], @no_ops[..], default_opts, @no_envelopes[..]).tag == 121u8);
-
-    mutable with_irq: |sync|::SyncModuleSummary = entryless;
-    with_irq.has_installed_interrupts = true;
-    with_irq.interrupts_reviewed = true;
-    require_true(|sync|::review_inventory(@with_irq, @no_boundaries[..], @no_machines[..], @no_blocks[..], @no_ops[..], default_opts, @no_envelopes[..]).tag == 153u8);
-
-    // 2. Open callable parameter (`CallMachine`, 111) admitted only when descriptors_empty.
-    let mach: [|sync|::SyncMachineRow; 1] = [|sync|::SyncMachineRow { machine_id: 1u64, block_start: 0u64, block_count: 1u64, published_may_block: false, published_may_suspend: false, declared_must_block: false, declared_must_suspend: false, is_callback_registrar_or_body: false }];
-    let blk: [|sync|::SyncBlockRow; 1] = [|sync|::SyncBlockRow { op_start: 0u64, op_count: 1u64, terminator_kind: |sync|::TERM_POLICY_ALLOWED, exit_boundary_id: 0u64, has_assembly_exit: false, has_cleanup_invoke: false }];
-    let cat_op: [|sync|::SyncOperationRow; 1] = [|sync|::SyncOperationRow { row: |sync|::sync_row_catalog_call(), has_suspension_crossing: false, is_policy_allowed: false, has_direct_callee: false, direct_callee_id: 0u64 }];
-    let open_desc_opts: |sync|::InventoryReviewOptions = |sync|::InventoryReviewOptions {
-        descriptors_empty: true,
-        has_fence: false,
-        prepared: false,
-        provider_crossings_ok: false
-    };
-    require_true(|sync|::review_inventory(@entryless, @no_boundaries[..], @mach[..], @blk[..], @cat_op[..], open_desc_opts, @no_envelopes[..]).status == |sync|::POLICY_OK);
-    let foreign_desc: |sync|::PolicyReviewResult = |sync|::review_inventory(
+    require_true(|synchronization|::review_inventory(
         @entryless,
         @no_boundaries[..],
-        @mach[..],
-        @blk[..],
-        @cat_op[..],
-        default_opts,
+        @no_machines[..],
+        @no_blocks[..],
+        @no_operations[..],
+        default_options,
         @no_envelopes[..]
-    );
-    require_true(foreign_desc.status == |sync|::POLICY_ERR_INVENTORY_REFUSED && foreign_desc.machine_id == 1u64 && foreign_desc.tag == 111u8);
+    ).status == |synchronization|::POLICY_OK);
+
+    mutable with_suspension: |synchronization|::SyncModuleSummary = entryless;
+    with_suspension.has_suspension_tables = true;
+    require_true(|synchronization|::review_inventory(
+        @with_suspension,
+        @no_boundaries[..],
+        @no_machines[..],
+        @no_blocks[..],
+        @no_operations[..],
+        default_options,
+        @no_envelopes[..]
+    ).tag == 121u8);
+
+    mutable with_interrupts: |synchronization|::SyncModuleSummary = entryless;
+    with_interrupts.has_installed_interrupts = true;
+    with_interrupts.interrupts_reviewed = true;
+    require_true(|synchronization|::review_inventory(
+        @with_interrupts,
+        @no_boundaries[..],
+        @no_machines[..],
+        @no_blocks[..],
+        @no_operations[..],
+        default_options,
+        @no_envelopes[..]
+    ).tag == 153u8);
+
+    // 2. Open callable parameter (`CallMachine`, 111) admitted only when descriptors_empty.
+    let single_machine: [|synchronization|::SyncMachineRow; 1] = [ordinary_machine(1u64, 0u64, 1u64)];
+    let single_block: [|synchronization|::SyncBlockRow; 1] = [ordinary_block(0u64, 1u64)];
+    let catalog_operation: [|synchronization|::SyncOperationRow; 1] = [|synchronization|::SyncOperationRow { row: |synchronization|::sync_row_catalog_call(),.. }];
+    let open_descriptor_options: |synchronization|::InventoryReviewOptions = |synchronization|::InventoryReviewOptions { descriptors_empty: true, .. };
+    require_true(review_single(@entryless, @catalog_operation[..], open_descriptor_options, @no_envelopes[..]).status == |synchronization|::POLICY_OK);
+    let foreign_descriptor: |synchronization|::PolicyReviewResult = review_single(@entryless, @catalog_operation[..], default_options, @no_envelopes[..]);
+    require_true(foreign_descriptor.status == |synchronization|::POLICY_ERR_INVENTORY_REFUSED && foreign_descriptor.machine_id == 1u64 && foreign_descriptor.tag == 111u8);
 
     // 3. AtomicFence (76) requires has_fence && prepared && per-machine envelope in inventory,
     //    and remains refused by executable publication.
-    let fence_op: [|sync|::SyncOperationRow; 1] = [|sync|::SyncOperationRow { row: |sync|::sync_row_fence(), has_suspension_crossing: false, is_policy_allowed: false, has_direct_callee: false, direct_callee_id: 0u64 }];
-    let fence_opts: |sync|::InventoryReviewOptions = |sync|::InventoryReviewOptions {
-        descriptors_empty: false,
-        has_fence: true,
-        prepared: true,
-        provider_crossings_ok: false
-    };
-    let env_ok: [bool8; 1] = [true];
-    let env_bad: [bool8; 1] = [false];
-    require_true(|sync|::review_inventory(@entryless, @no_boundaries[..], @mach[..], @blk[..], @fence_op[..], fence_opts, @env_ok[..]).status == |sync|::POLICY_OK);
-    let fence_no_env: |sync|::PolicyReviewResult = |sync|::review_inventory(
+    let fence_operation: [|synchronization|::SyncOperationRow; 1] = [|synchronization|::SyncOperationRow { row: |synchronization|::sync_row_fence(),.. }];
+    let fence_options: |synchronization|::InventoryReviewOptions = |synchronization|::InventoryReviewOptions { has_fence: true, prepared: true, .. };
+    let envelope_ok: [bool8; 1] = [true];
+    let envelope_missing: [bool8; 1] = [false];
+    require_true(review_single(@entryless, @fence_operation[..], fence_options, @envelope_ok[..]).status == |synchronization|::POLICY_OK);
+    let fence_no_envelope: |synchronization|::PolicyReviewResult = review_single(@entryless, @fence_operation[..], fence_options, @envelope_missing[..]);
+    require_true(fence_no_envelope.status == |synchronization|::POLICY_ERR_INVENTORY_REFUSED && fence_no_envelope.machine_id == 1u64 && fence_no_envelope.tag == 76u8);
+    let fence_short_envelope: |synchronization|::PolicyReviewResult = review_single(@entryless, @fence_operation[..], fence_options, @no_envelopes[..]);
+    require_true(fence_short_envelope.status == |synchronization|::POLICY_ERR_INVENTORY_REFUSED && fence_short_envelope.tag == 76u8);
+    let fence_unprepared: |synchronization|::InventoryReviewOptions = |synchronization|::InventoryReviewOptions { has_fence: true, .. };
+    require_true(review_single(@entryless, @fence_operation[..], fence_unprepared, @envelope_ok[..]).tag == 76u8);
+    let fence_publication: |synchronization|::SyncReviewResult = |synchronization|::admit_psi_publication(
         @entryless,
         @no_boundaries[..],
-        @mach[..],
-        @blk[..],
-        @fence_op[..],
-        fence_opts,
-        @env_bad[..]
+        @single_machine[..],
+        @single_block[..],
+        @fence_operation[..]
     );
-    require_true(fence_no_env.status == |sync|::POLICY_ERR_INVENTORY_REFUSED && fence_no_env.machine_id == 1u64 && fence_no_env.tag == 76u8);
-    let fence_short_env: |sync|::PolicyReviewResult = |sync|::review_inventory(
-        @entryless,
-        @no_boundaries[..],
-        @mach[..],
-        @blk[..],
-        @fence_op[..],
-        fence_opts,
-        @no_envelopes[..]
-    );
-    require_true(fence_short_env.status == |sync|::POLICY_ERR_INVENTORY_REFUSED && fence_short_env.tag == 76u8);
-    let fence_unprepared: |sync|::InventoryReviewOptions = |sync|::InventoryReviewOptions {
-        descriptors_empty: false,
-        has_fence: true,
-        prepared: false,
-        provider_crossings_ok: false
-    };
-    require_true(|sync|::review_inventory(@entryless, @no_boundaries[..], @mach[..], @blk[..], @fence_op[..], fence_unprepared, @env_ok[..]).tag == 76u8);
-    let fence_pub: |sync|::SyncReviewResult = |sync|::admit_psi_publication(@entryless, @no_boundaries[..], @mach[..], @blk[..], @fence_op[..]);
-    require_true(!fence_pub.admitted && fence_pub.machine_id == 1u64 && fence_pub.tag == 76u8);
+    require_true(!fence_publication.admitted && fence_publication.machine_id == 1u64 && fence_publication.tag == 76u8);
 
     // 4. Suspension (121) in inventory admitted only with provider_crossings_ok && prepared.
-    let susp_opts_ok: |sync|::InventoryReviewOptions = |sync|::InventoryReviewOptions {
-        descriptors_empty: false,
-        has_fence: false,
+    let suspension_options_ok: |synchronization|::InventoryReviewOptions = |synchronization|::InventoryReviewOptions {
         prepared: true,
-        provider_crossings_ok: true
+        provider_crossings_ok: true,
+        ..
     };
-    let susp_op: [|sync|::SyncOperationRow; 1] = [|sync|::SyncOperationRow { row: |sync|::sync_row_other(121u8), has_suspension_crossing: false, is_policy_allowed: false, has_direct_callee: false, direct_callee_id: 0u64 }];
-    require_true(|sync|::review_inventory(@with_susp, @no_boundaries[..], @mach[..], @blk[..], @susp_op[..], susp_opts_ok, @no_envelopes[..]).status == |sync|::POLICY_OK);
-    let susp_opts_unprepared: |sync|::InventoryReviewOptions = |sync|::InventoryReviewOptions {
-        descriptors_empty: false,
-        has_fence: false,
-        prepared: false,
-        provider_crossings_ok: true
-    };
-    require_true(|sync|::review_inventory(@with_susp, @no_boundaries[..], @mach[..], @blk[..], @susp_op[..], susp_opts_unprepared, @no_envelopes[..]).tag == 121u8);
+    let suspension_operation: [|synchronization|::SyncOperationRow; 1] = [|synchronization|::SyncOperationRow { row: |synchronization|::sync_row_other(121u8),.. }];
+    require_true(review_single(@with_suspension, @suspension_operation[..], suspension_options_ok, @no_envelopes[..]).status == |synchronization|::POLICY_OK);
+    let suspension_unprepared: |synchronization|::InventoryReviewOptions = |synchronization|::InventoryReviewOptions { provider_crossings_ok: true, .. };
+    require_true(review_single(@with_suspension, @suspension_operation[..], suspension_unprepared, @no_envelopes[..]).tag == 121u8);
 
     // 5. Terminator fail-closed checks: TERM_INVALID fails closed (255), while
     //    TERM_INVOKE_NO_NORMAL passes ordinary inventory/publication yet is refused in policy review.
-    let ord_op: [|sync|::SyncOperationRow; 1] = [|sync|::SyncOperationRow { row: |sync|::sync_row_other(|sync|::TAG_ORDINARY), has_suspension_crossing: false, is_policy_allowed: true, has_direct_callee: false, direct_callee_id: 0u64 }];
-    let bad_term_blk: [|sync|::SyncBlockRow; 1] = [|sync|::SyncBlockRow { op_start: 0u64, op_count: 1u64, terminator_kind: |sync|::TERM_INVALID, exit_boundary_id: 0u64, has_assembly_exit: false, has_cleanup_invoke: false }];
-    let bad_term_res: |sync|::SyncReviewResult = |sync|::admit_psi_publication(@entryless, @no_boundaries[..], @mach[..], @bad_term_blk[..], @ord_op[..]);
-    require_true(!bad_term_res.admitted && bad_term_res.machine_id == 1u64 && bad_term_res.tag == 255u8);
+    let ordinary_single_operation: [|synchronization|::SyncOperationRow; 1] = [ordinary_operation()];
+    let bad_terminator_block: [|synchronization|::SyncBlockRow; 1] = [block_with_terminator(0u64, 1u64, |synchronization|::TERM_INVALID)];
+    let bad_terminator_result: |synchronization|::SyncReviewResult = |synchronization|::admit_psi_publication(
+        @entryless,
+        @no_boundaries[..],
+        @single_machine[..],
+        @bad_terminator_block[..],
+        @ordinary_single_operation[..]
+    );
+    require_true(!bad_terminator_result.admitted && bad_terminator_result.machine_id == 1u64 && bad_terminator_result.tag == 255u8);
 
-    let invoke_term_blk: [|sync|::SyncBlockRow; 1] = [|sync|::SyncBlockRow { op_start: 0u64, op_count: 1u64, terminator_kind: |sync|::TERM_INVOKE_NO_NORMAL, exit_boundary_id: 0u64, has_assembly_exit: false, has_cleanup_invoke: false }];
-    require_true(|sync|::admit_psi_publication(@entryless, @no_boundaries[..], @mach[..], @invoke_term_blk[..], @ord_op[..]).admitted);
+    let invoke_terminator_block: [|synchronization|::SyncBlockRow; 1] = [block_with_terminator(0u64, 1u64, |synchronization|::TERM_INVOKE_NO_NORMAL)];
+    require_true(|synchronization|::admit_psi_publication(
+        @entryless,
+        @no_boundaries[..],
+        @single_machine[..],
+        @invoke_terminator_block[..],
+        @ordinary_single_operation[..]
+    ).admitted);
     let single_root: [u64; 1] = [1u64];
     mutable seen: [bool8; 1] = [false];
     mutable queue: [u64; 2] = [0u64, 0u64];
-    require_true(|sync|::review_policy_bodies(@mach[..], @invoke_term_blk[..], @ord_op[..], @single_root[..], 1u64, @mutable seen[..], @mutable queue[..]).status == |sync|::POLICY_ERR_UNSUPPORTED_EXIT);
+    require_true(|synchronization|::review_policy_bodies(
+        @single_machine[..],
+        @invoke_terminator_block[..],
+        @ordinary_single_operation[..],
+        @single_root[..],
+        1u64,
+        @mutable seen[..],
+        @mutable queue[..]
+    ).status == |synchronization|::POLICY_ERR_UNSUPPORTED_EXIT);
 
     // 6. Calling-policy package review twin driven by wire op classification:
     //    EstablishPrimitiveLocal (117u8) is admitted; RegisterAccess (121u8) is refused.
-    let prim_op: [|sync|::SyncOperationRow; 1] = [|sync|::SyncOperationRow { row: |sync|::sync_row_for_wire_op(117u8, 0u8, 0u64), has_suspension_crossing: false, is_policy_allowed: |sync|::is_policy_wire_operation(117u8), has_direct_callee: false, direct_callee_id: 0u64 }];
-    require_true(|sync|::review_policy_bodies(@mach[..], @blk[..], @prim_op[..], @single_root[..], 1u64, @mutable seen[..], @mutable queue[..]).status == |sync|::POLICY_OK);
+    let primitive_operation: [|synchronization|::SyncOperationRow; 1] = [wire_operation(117u8)];
+    require_true(|synchronization|::review_policy_bodies(
+        @single_machine[..],
+        @single_block[..],
+        @primitive_operation[..],
+        @single_root[..],
+        1u64,
+        @mutable seen[..],
+        @mutable queue[..]
+    ).status == |synchronization|::POLICY_OK);
 
-    let reg_op: [|sync|::SyncOperationRow; 1] = [|sync|::SyncOperationRow { row: |sync|::sync_row_for_wire_op(121u8, 0u8, 0u64), has_suspension_crossing: false, is_policy_allowed: |sync|::is_policy_wire_operation(121u8), has_direct_callee: false, direct_callee_id: 0u64 }];
-    require_true(|sync|::review_policy_bodies(@mach[..], @blk[..], @reg_op[..], @single_root[..], 1u64, @mutable seen[..], @mutable queue[..]).status == |sync|::POLICY_ERR_UNSUPPORTED_OPERATION);
+    let register_operation: [|synchronization|::SyncOperationRow; 1] = [wire_operation(121u8)];
+    require_true(|synchronization|::review_policy_bodies(
+        @single_machine[..],
+        @single_block[..],
+        @register_operation[..],
+        @single_root[..],
+        1u64,
+        @mutable seen[..],
+        @mutable queue[..]
+    ).status == |synchronization|::POLICY_ERR_UNSUPPORTED_OPERATION);
+
+    machine review_single(
+        summary: @|synchronization|::SyncModuleSummary,
+        operations: @[|synchronization|::SyncOperationRow],
+        options: |synchronization|::InventoryReviewOptions,
+        envelopes: @[bool8]
+    ) -> |synchronization|::PolicyReviewResult {
+        let no_boundaries: [|synchronization|::BoundaryDeclRow; 0] = [];
+        let single_machine: [|synchronization|::SyncMachineRow; 1] = [ordinary_machine(1u64, 0u64, 1u64)];
+        let single_block: [|synchronization|::SyncBlockRow; 1] = [ordinary_block(0u64, 1u64)];
+        |synchronization|::review_inventory(summary, @no_boundaries[..], @single_machine[..], @single_block[..], operations, options, envelopes)
+    }
 }
