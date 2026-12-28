@@ -3,6 +3,7 @@ use {omega}/language/core/collections/slice.omg;
 use platforms/linux/input.omg as linux_input;
 use platforms/linux/wayland/input.omg as seat;
 use platforms/linux/wayland/keyboard.omg;
+use platforms/linux/wayland/controls.omg;
 use {system}/input/platforms/linux/input.omg as transport;
 use window.omg as api;
 use {system}/arguments/arguments.omg;
@@ -592,6 +593,24 @@ machine reply(
     Transport::send(descriptor, @packet, 12, 16384) == 12
 }
 
+public machine request(
+    window: @mutable |api|::Window,
+    action: |api|::WindowAction
+) -> bool8 {
+    mutable packet: [u32; 64];
+    let length: u64 = |controls|::encode(window, action, @mutable packet);
+    let issued: bool8 = window.backend == 1 && window.configured && !window.hidden && length != 0 && Transport::send(window.descriptor, @packet, length, 16384) == (length as i64);
+    match issued && length > 8 {
+        true -> {
+            window.input.buttons.left = false;
+            window.input.drag_capture = false;
+            window.wayland_button_serial = 0;
+        },
+        false -> {}
+    };
+    issued
+}
+
 machine pump(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event,
@@ -762,6 +781,7 @@ machine handle(
         // The latest proposal takes effect only after xdg_surface.configure.
         words[0] == 9 && (words[1] & 65535) == 0 && (words[1] >> 16) >= 20 -> {
             propose_size(window, words[2], words[3]);
+            window.wayland_pending_maximized = |controls|::maximized(words);
         },
         words[0] == 9 && words[1] == 0x80001 -> {
             event.kind = |api|::CLOSE_REQUESTED;
@@ -850,6 +870,7 @@ public machine accept_size(
     };
     window.pending_width = 0;
     window.pending_height = 0;
+    window.wayland_maximized = window.wayland_pending_maximized;
     window.configured = true;
     match |api|::report_resize(window, event, width, height) {
         true -> {},
@@ -1111,6 +1132,9 @@ public machine wayland_close(
             mutable fresh: |api|::WaylandSelection;
             window.selection = fresh;
             window.wayland_cursor = |api|::WaylandCursor { .. };
+            window.wayland_button_serial = 0;
+            window.wayland_pending_maximized = false;
+            window.wayland_maximized = false;
             window.scale = |api|::WaylandScale { .. };
             window.display_size.width = 0;
             window.display_size.height = 0;
@@ -1216,6 +1240,9 @@ public machine wayland_open(
                     window.seat = 0;
                     window.pointer_inside = false;
                     window.wayland_cursor = |api|::WaylandCursor { .. };
+                    window.wayland_button_serial = 0;
+                    window.wayland_pending_maximized = false;
+                    window.wayland_maximized = false;
                     window.pointer_id = 0;
                     window.keyboard_id = 0;
                     |linux_input|::begin(window);

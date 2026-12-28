@@ -126,6 +126,22 @@ machine configure<'selection>(
         linux_x86_64,
         entry_field(|reflect|::parameter(|imports|::X64Imports::change_property::table))
     );
+    Build::bind_native::<|imports|::X64Imports::motif_hints>(
+        builder,
+        linux_x86_64,
+        entry_field(|reflect|::parameter(|imports|::X64Imports::motif_hints::table))
+    );
+    Build::bind_native::<|imports|::X64Imports::send_event>(builder, linux_x86_64, entry_field(|reflect|::parameter(|imports|::X64Imports::send_event::table)));
+    Build::bind_native::<|imports|::X64Imports::ungrab_pointer>(
+        builder,
+        linux_x86_64,
+        entry_field(|reflect|::parameter(|imports|::X64Imports::ungrab_pointer::table))
+    );
+    Build::bind_native::<|imports|::X64Imports::iconify_window>(
+        builder,
+        linux_x86_64,
+        entry_field(|reflect|::parameter(|imports|::X64Imports::iconify_window::table))
+    );
     Build::bind_native::<|imports|::X64Imports::set_normal_hints>(
         builder,
         linux_x86_64,
@@ -266,6 +282,26 @@ machine configure<'selection>(
         builder,
         linux_arm64,
         entry_field(|reflect|::parameter(|imports|::Arm64Imports::change_property::table))
+    );
+    Build::bind_native::<|imports|::Arm64Imports::motif_hints>(
+        builder,
+        linux_arm64,
+        entry_field(|reflect|::parameter(|imports|::Arm64Imports::motif_hints::table))
+    );
+    Build::bind_native::<|imports|::Arm64Imports::send_event>(
+        builder,
+        linux_arm64,
+        entry_field(|reflect|::parameter(|imports|::Arm64Imports::send_event::table))
+    );
+    Build::bind_native::<|imports|::Arm64Imports::ungrab_pointer>(
+        builder,
+        linux_arm64,
+        entry_field(|reflect|::parameter(|imports|::Arm64Imports::ungrab_pointer::table))
+    );
+    Build::bind_native::<|imports|::Arm64Imports::iconify_window>(
+        builder,
+        linux_arm64,
+        entry_field(|reflect|::parameter(|imports|::Arm64Imports::iconify_window::table))
     );
     Build::bind_native::<|imports|::Arm64Imports::set_normal_hints>(
         builder,
