@@ -294,6 +294,7 @@ public const EMIT_BATCH_PENDING: u32 = 410u32;
 public data EmitScratch {
     selections: |selections|::OptimizationSelections;
     current_frame: |physical|::PhysicalStackFunction;
+    current_outgoing_bytes: u64;
     pending_functions: u64;
     pending_total: u64;
     pending_profile: u8;

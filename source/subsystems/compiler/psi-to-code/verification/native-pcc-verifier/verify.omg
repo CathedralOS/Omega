@@ -892,6 +892,194 @@ machine verify_inter_function_padding(
     }
 }
 
+// Grow-only per-invocation scratch reused across every function in a witness
+// verification pass. Starting each buffer at capacity 0 performs zero OS page
+// syscalls for unused architecture/probe/obligation buffers and eliminates
+// per-function DynamicBuffer allocate/release churn (`~7-8` syscalls/function).
+data VerifyScratch [linear] {
+    homes: |dynamic_buffer|::DynamicBuffer<|witness|::HomeEntry>;
+    op_spans: |dynamic_buffer|::DynamicBuffer<|witness|::OpSpan>;
+    decoded_x86: |dynamic_buffer|::DynamicBuffer<DecodedX86Record>;
+    decoded_a64: |dynamic_buffer|::DynamicBuffer<DecodedAarch64Record>;
+    emitted_psi_ops: |dynamic_buffer|::DynamicBuffer<u32>;
+    protected_spans: |dynamic_buffer|::DynamicBuffer<ProtectedSpanRange>;
+    verified_probe_spans: |dynamic_buffer|::DynamicBuffer<u64>;
+    unreachable_ranges: |dynamic_buffer|::DynamicBuffer<UnreachableRange>;
+    backed_local: |dynamic_buffer|::DynamicBuffer<u32>;
+    backed_traps: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+data VerifyScratchOutcome {
+    case Failed;
+    case Ok(scratch: VerifyScratch);
+}
+
+machine release_verify_scratch(
+    scratch: VerifyScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let VerifyScratch {
+        homes,
+        op_spans,
+        decoded_x86,
+        decoded_a64,
+        emitted_psi_ops,
+        protected_spans,
+        verified_probe_spans,
+        unreachable_ranges,
+        backed_local,
+        backed_traps
+    } = move scratch;
+    |dynamic_buffer|::release::<u32>(move backed_traps);
+    |dynamic_buffer|::release::<u32>(move backed_local);
+    |dynamic_buffer|::release::<UnreachableRange>(move unreachable_ranges);
+    |dynamic_buffer|::release::<u64>(move verified_probe_spans);
+    |dynamic_buffer|::release::<ProtectedSpanRange>(move protected_spans);
+    |dynamic_buffer|::release::<u32>(move emitted_psi_ops);
+    |dynamic_buffer|::release::<DecodedAarch64Record>(move decoded_a64);
+    |dynamic_buffer|::release::<DecodedX86Record>(move decoded_x86);
+    |dynamic_buffer|::release::<|witness|::OpSpan>(move op_spans);
+    |dynamic_buffer|::release::<|witness|::HomeEntry>(move homes);
+}
+
+machine create_verify_scratch(
+) -> VerifyScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: VerifyScratchOutcome = match |dynamic_buffer|::allocate::<|witness|::HomeEntry>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> VerifyScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as homes } ->
+            match |dynamic_buffer|::allocate::<|witness|::OpSpan>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|witness|::HomeEntry>(move homes);
+                    VerifyScratchOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as op_spans } ->
+                    match |dynamic_buffer|::allocate::<DecodedX86Record>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|witness|::OpSpan>(move op_spans);
+                            |dynamic_buffer|::release::<|witness|::HomeEntry>(move homes);
+                            VerifyScratchOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as decoded_x86 } ->
+                            match |dynamic_buffer|::allocate::<DecodedAarch64Record>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<DecodedX86Record>(move decoded_x86);
+                                    |dynamic_buffer|::release::<|witness|::OpSpan>(move op_spans);
+                                    |dynamic_buffer|::release::<|witness|::HomeEntry>(move homes);
+                                    VerifyScratchOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as decoded_a64 } ->
+                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<DecodedAarch64Record>(move decoded_a64);
+                                            |dynamic_buffer|::release::<DecodedX86Record>(move decoded_x86);
+                                            |dynamic_buffer|::release::<|witness|::OpSpan>(move op_spans);
+                                            |dynamic_buffer|::release::<|witness|::HomeEntry>(move homes);
+                                            VerifyScratchOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as emitted_psi_ops } ->
+                                            create_verify_scratch_tail(move homes, move op_spans, move decoded_x86, move decoded_a64, move emitted_psi_ops)
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+
+    machine create_verify_scratch_tail(
+        homes: |dynamic_buffer|::DynamicBuffer<|witness|::HomeEntry>,
+        op_spans: |dynamic_buffer|::DynamicBuffer<|witness|::OpSpan>,
+        decoded_x86: |dynamic_buffer|::DynamicBuffer<DecodedX86Record>,
+        decoded_a64: |dynamic_buffer|::DynamicBuffer<DecodedAarch64Record>,
+        emitted_psi_ops: |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> VerifyScratchOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let tail_outcome: VerifyScratchOutcome = match |dynamic_buffer|::allocate::<ProtectedSpanRange>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u32>(move emitted_psi_ops);
+                |dynamic_buffer|::release::<DecodedAarch64Record>(move decoded_a64);
+                |dynamic_buffer|::release::<DecodedX86Record>(move decoded_x86);
+                |dynamic_buffer|::release::<|witness|::OpSpan>(move op_spans);
+                |dynamic_buffer|::release::<|witness|::HomeEntry>(move homes);
+                VerifyScratchOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as protected_spans } ->
+                match |dynamic_buffer|::allocate::<u64>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<ProtectedSpanRange>(move protected_spans);
+                        |dynamic_buffer|::release::<u32>(move emitted_psi_ops);
+                        |dynamic_buffer|::release::<DecodedAarch64Record>(move decoded_a64);
+                        |dynamic_buffer|::release::<DecodedX86Record>(move decoded_x86);
+                        |dynamic_buffer|::release::<|witness|::OpSpan>(move op_spans);
+                        |dynamic_buffer|::release::<|witness|::HomeEntry>(move homes);
+                        VerifyScratchOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as verified_probe_spans } ->
+                        match |dynamic_buffer|::allocate::<UnreachableRange>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u64>(move verified_probe_spans);
+                                |dynamic_buffer|::release::<ProtectedSpanRange>(move protected_spans);
+                                |dynamic_buffer|::release::<u32>(move emitted_psi_ops);
+                                |dynamic_buffer|::release::<DecodedAarch64Record>(move decoded_a64);
+                                |dynamic_buffer|::release::<DecodedX86Record>(move decoded_x86);
+                                |dynamic_buffer|::release::<|witness|::OpSpan>(move op_spans);
+                                |dynamic_buffer|::release::<|witness|::HomeEntry>(move homes);
+                                VerifyScratchOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as unreachable_ranges } ->
+                                match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<UnreachableRange>(move unreachable_ranges);
+                                        |dynamic_buffer|::release::<u64>(move verified_probe_spans);
+                                        |dynamic_buffer|::release::<ProtectedSpanRange>(move protected_spans);
+                                        |dynamic_buffer|::release::<u32>(move emitted_psi_ops);
+                                        |dynamic_buffer|::release::<DecodedAarch64Record>(move decoded_a64);
+                                        |dynamic_buffer|::release::<DecodedX86Record>(move decoded_x86);
+                                        |dynamic_buffer|::release::<|witness|::OpSpan>(move op_spans);
+                                        |dynamic_buffer|::release::<|witness|::HomeEntry>(move homes);
+                                        VerifyScratchOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as backed_local } ->
+                                        match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                |dynamic_buffer|::release::<u32>(move backed_local);
+                                                |dynamic_buffer|::release::<UnreachableRange>(move unreachable_ranges);
+                                                |dynamic_buffer|::release::<u64>(move verified_probe_spans);
+                                                |dynamic_buffer|::release::<ProtectedSpanRange>(move protected_spans);
+                                                |dynamic_buffer|::release::<u32>(move emitted_psi_ops);
+                                                |dynamic_buffer|::release::<DecodedAarch64Record>(move decoded_a64);
+                                                |dynamic_buffer|::release::<DecodedX86Record>(move decoded_x86);
+                                                |dynamic_buffer|::release::<|witness|::OpSpan>(move op_spans);
+                                                |dynamic_buffer|::release::<|witness|::HomeEntry>(move homes);
+                                                VerifyScratchOutcome::Failed
+                                            },
+                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as backed_traps } ->
+                                                VerifyScratchOutcome::Ok {
+                                                    scratch: VerifyScratch {
+                                                        homes: move homes,
+                                                        op_spans: move op_spans,
+                                                        decoded_x86: move decoded_x86,
+                                                        decoded_a64: move decoded_a64,
+                                                        emitted_psi_ops: move emitted_psi_ops,
+                                                        protected_spans: move protected_spans,
+                                                        verified_probe_spans: move verified_probe_spans,
+                                                        unreachable_ranges: move unreachable_ranges,
+                                                        backed_local: move backed_local,
+                                                        backed_traps: move backed_traps
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        };
+        tail_outcome
+    }
+}
+
 machine verify_all_functions(
     view: @|witness|::WitnessView,
     witness_bytes: @[u8],
@@ -920,7 +1108,6 @@ machine verify_all_functions(
                         @mutable function_ranges
                     );
                     |dynamic_buffer|::release::<u64>(move seen_machines);
-                    |dynamic_buffer|::release::<FunctionRangeRow>(move function_ranges);
                     match prep_err {
                         NativePccError::None -> {
                             mutable report: VerificationReport = VerificationReport {
@@ -934,13 +1121,35 @@ machine verify_all_functions(
                                 verified_traps: 0u64,
                                 verified_certificates: 0u64
                             };
-                            let fn_err: NativePccError = verify_functions_loop(view, witness_bytes, psi_index, text_bytes, @mutable report, 0u64, fn_count);
+                            let fn_err: NativePccError = match create_verify_scratch() {
+                                VerifyScratchOutcome::Failed -> NativePccError::AllocationFailed,
+                                VerifyScratchOutcome::Ok { scratch as raw_scratch } -> {
+                                    mutable scratch: VerifyScratch = move raw_scratch;
+                                    let loop_err: NativePccError = verify_functions_loop(
+                                        view,
+                                        witness_bytes,
+                                        psi_index,
+                                        text_bytes,
+                                        |dynamic_buffer|::as_slice::<FunctionRangeRow>(@function_ranges),
+                                        @mutable scratch,
+                                        @mutable report,
+                                        0u64,
+                                        fn_count
+                                    );
+                                    release_verify_scratch(move scratch);
+                                    loop_err
+                                }
+                            };
+                            |dynamic_buffer|::release::<FunctionRangeRow>(move function_ranges);
                             match fn_err {
                                 NativePccError::None -> VerificationOutcome::Ok { report: report },
                                 _ -> VerificationOutcome::Failed { error: fn_err }
                             }
                         },
-                        _ -> VerificationOutcome::Failed { error: prep_err }
+                        _ -> {
+                            |dynamic_buffer|::release::<FunctionRangeRow>(move function_ranges);
+                            VerificationOutcome::Failed { error: prep_err }
+                        }
                     }
                 }
             }
@@ -1123,6 +1332,8 @@ machine verify_functions_loop(
     witness_bytes: @[u8],
     psi_index: @|psi|::PsiVerificationIndex,
     text_bytes: @[u8],
+    function_ranges: @[FunctionRangeRow],
+    scratch: @mutable VerifyScratch,
     report: @mutable VerificationReport,
     function_index: u64,
     function_count: u64
@@ -1159,9 +1370,30 @@ machine verify_functions_loop(
                                     let code_bytes: @[u8] = @text_bytes[start..start + byte_len];
                                     let err: NativePccError = match {
                                         view.header.architecture == |witness|::ARCH_X86_64 ->
-                                            verify_x86_64_function(view, witness_bytes, @func, view.header.abi, code_bytes, machine_slot, psi_index, report),
+                                            verify_x86_64_function(
+                                                view,
+                                                witness_bytes,
+                                                @func,
+                                                view.header.abi,
+                                                code_bytes,
+                                                machine_slot,
+                                                psi_index,
+                                                function_ranges,
+                                                scratch,
+                                                report
+                                            ),
                                         view.header.architecture == |witness|::ARCH_AARCH64 ->
-                                            verify_aarch64_function(view, witness_bytes, @func, view.header.abi, code_bytes, machine_slot, psi_index, report),
+                                            verify_aarch64_function(
+                                                view,
+                                                witness_bytes,
+                                                @func,
+                                                view.header.abi,
+                                                code_bytes,
+                                                machine_slot,
+                                                psi_index,
+                                                scratch,
+                                                report
+                                            ),
                                         _ ->
                                             NativePccError::WitnessCodec {
                                                 error: |witness|::WitnessCodecError::UnknownArchitecture { tag: view.header.architecture }
@@ -1170,7 +1402,17 @@ machine verify_functions_loop(
                                     match err {
                                         NativePccError::None -> {
                                             report.verified_functions = report.verified_functions +| 1u64;
-                                            verify_functions_loop(view, witness_bytes, psi_index, text_bytes, report, function_index + 1u64, function_count)
+                                            verify_functions_loop(
+                                                view,
+                                                witness_bytes,
+                                                psi_index,
+                                                text_bytes,
+                                                function_ranges,
+                                                scratch,
+                                                report,
+                                                function_index + 1u64,
+                                                function_count
+                                            )
                                         },
                                         _ -> err
                                     }
@@ -1456,6 +1698,8 @@ machine verify_x86_64_function(
     code_bytes: @[u8],
     machine_slot: u64,
     psi_index: @|psi|::PsiVerificationIndex,
+    function_ranges: @[FunctionRangeRow],
+    scratch: @mutable VerifyScratch,
     report: @mutable VerificationReport
 ) -> NativePccError
     reaches |virtual_memory|::OsPageMemory
@@ -1484,7 +1728,7 @@ machine verify_x86_64_function(
     };
 
     let outcome: NativePccError = match rz_err {
-        NativePccError::None -> verify_x86_64_allocated(view, witness_bytes, func, abi, code_bytes, machine_slot, psi_index, report),
+        NativePccError::None -> verify_x86_64_allocated(view, witness_bytes, func, abi, code_bytes, machine_slot, psi_index, function_ranges, scratch, report),
         _ -> rz_err
     };
     outcome
@@ -1498,78 +1742,46 @@ machine verify_x86_64_allocated(
     code_bytes: @[u8],
     machine_slot: u64,
     psi_index: @|psi|::PsiVerificationIndex,
+    function_ranges: @[FunctionRangeRow],
+    scratch: @mutable VerifyScratch,
     report: @mutable VerificationReport
 ) -> NativePccError
     reaches |virtual_memory|::OsPageMemory
 {
-    let home_cap: u64 = match func.home_count > 0u32 {
-        true -> func.home_count as u64,
-        false -> 4u64
-    };
-    let span_cap: u64 = match func.op_span_count > 0u32 {
-        true -> func.op_span_count as u64,
-        false -> 4u64
-    };
-    let est_x86: u64 = (func.code_byte_count as u64) / 3u64;
-    let insn_cap: u64 = match est_x86 > 8u64 {
-        true -> est_x86,
-        false -> 8u64
-    };
+    |dynamic_buffer|::clear::<|witness|::HomeEntry>(@mutable scratch.homes);
+    |dynamic_buffer|::clear::<|witness|::OpSpan>(@mutable scratch.op_spans);
+    |dynamic_buffer|::clear::<DecodedX86Record>(@mutable scratch.decoded_x86);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.emitted_psi_ops);
+    |dynamic_buffer|::clear::<ProtectedSpanRange>(@mutable scratch.protected_spans);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.backed_local);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.backed_traps);
 
-    let outcome: NativePccError = match |dynamic_buffer|::allocate::<|witness|::HomeEntry>(home_cap) {
-        |dynamic_buffer|::CreateOutcome::Failed -> NativePccError::AllocationFailed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as homes_raw } -> {
-            mutable homes: |dynamic_buffer|::DynamicBuffer<|witness|::HomeEntry> = move homes_raw;
-            match |dynamic_buffer|::allocate::<|witness|::OpSpan>(span_cap) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<|witness|::HomeEntry>(move homes);
-                    NativePccError::AllocationFailed
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as spans_raw } -> {
-                    mutable op_spans: |dynamic_buffer|::DynamicBuffer<|witness|::OpSpan> = move spans_raw;
-                    match |dynamic_buffer|::allocate::<DecodedX86Record>(insn_cap) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<|witness|::OpSpan>(move op_spans);
-                            |dynamic_buffer|::release::<|witness|::HomeEntry>(move homes);
-                            NativePccError::AllocationFailed
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as insns_raw } -> {
-                            mutable decoded_insns: |dynamic_buffer|::DynamicBuffer<DecodedX86Record> = move insns_raw;
-                            match |dynamic_buffer|::allocate::<u32>(span_cap) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<DecodedX86Record>(move decoded_insns);
-                                    |dynamic_buffer|::release::<|witness|::OpSpan>(move op_spans);
-                                    |dynamic_buffer|::release::<|witness|::HomeEntry>(move homes);
-                                    NativePccError::AllocationFailed
-                                },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as emitted_raw } -> {
-                                    mutable emitted_psi_ops: |dynamic_buffer|::DynamicBuffer<u32> = move emitted_raw;
-                                    let err: NativePccError = verify_x86_64_core(
-                                        view,
-                                        witness_bytes,
-                                        func,
-                                        abi,
-                                        code_bytes,
-                                        machine_slot,
-                                        psi_index,
-                                        @mutable homes,
-                                        @mutable op_spans,
-                                        @mutable decoded_insns,
-                                        @mutable emitted_psi_ops,
-                                        report
-                                    );
-                                    |dynamic_buffer|::release::<u32>(move emitted_psi_ops);
-                                    |dynamic_buffer|::release::<DecodedX86Record>(move decoded_insns);
-                                    |dynamic_buffer|::release::<|witness|::OpSpan>(move op_spans);
-                                    |dynamic_buffer|::release::<|witness|::HomeEntry>(move homes);
-                                    err
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let est_x86: u64 = (func.code_byte_count as u64) / 3u64;
+    let cap_ok: bool8 = |dynamic_buffer|::ensure_capacity_in_place::<|witness|::HomeEntry>(@mutable scratch.homes, func.home_count as u64) && |dynamic_buffer|::ensure_capacity_in_place::<|witness|::OpSpan>(
+        @mutable scratch.op_spans,
+        func.op_span_count as u64
+    ) && |dynamic_buffer|::ensure_capacity_in_place::<DecodedX86Record>(@mutable scratch.decoded_x86, est_x86);
+    let outcome: NativePccError = match cap_ok {
+        false -> NativePccError::AllocationFailed,
+        true ->
+            verify_x86_64_core(
+                view,
+                witness_bytes,
+                func,
+                abi,
+                code_bytes,
+                machine_slot,
+                psi_index,
+                function_ranges,
+                @mutable scratch.homes,
+                @mutable scratch.op_spans,
+                @mutable scratch.decoded_x86,
+                @mutable scratch.emitted_psi_ops,
+                @mutable scratch.protected_spans,
+                @mutable scratch.backed_local,
+                @mutable scratch.backed_traps,
+                report
+            )
     };
     outcome
 }
@@ -1812,10 +2024,14 @@ machine verify_x86_64_core(
     code_bytes: @[u8],
     machine_slot: u64,
     psi_index: @|psi|::PsiVerificationIndex,
+    function_ranges: @[FunctionRangeRow],
     homes: @mutable |dynamic_buffer|::DynamicBuffer<|witness|::HomeEntry>,
     op_spans: @mutable |dynamic_buffer|::DynamicBuffer<|witness|::OpSpan>,
     decoded_insns: @mutable |dynamic_buffer|::DynamicBuffer<DecodedX86Record>,
     emitted_psi_ops: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    protected_spans: @mutable |dynamic_buffer|::DynamicBuffer<ProtectedSpanRange>,
+    backed_local: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    backed_traps: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     report: @mutable VerificationReport
 ) -> NativePccError
     reaches |virtual_memory|::OsPageMemory
@@ -1892,10 +2108,14 @@ machine verify_x86_64_core(
                                 code_bytes,
                                 machine_slot,
                                 psi_index,
+                                function_ranges,
                                 |dynamic_buffer|::as_slice::<|witness|::HomeEntry>(homes),
                                 spans_slice,
                                 records_slice,
                                 emitted_psi_ops,
+                                protected_spans,
+                                backed_local,
+                                backed_traps,
                                 is_checked_assembly,
                                 report
                             )
@@ -1918,10 +2138,14 @@ machine verify_x86_64_semantics(
     code_bytes: @[u8],
     machine_slot: u64,
     psi_index: @|psi|::PsiVerificationIndex,
+    function_ranges: @[FunctionRangeRow],
     homes_slice: @[|witness|::HomeEntry],
     op_spans: @[|witness|::OpSpan],
     decoded_insns: @[DecodedX86Record],
     emitted_psi_ops: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    protected_spans: @mutable |dynamic_buffer|::DynamicBuffer<ProtectedSpanRange>,
+    backed_local: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    backed_traps: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     is_checked_assembly: bool8,
     report: @mutable VerificationReport
 ) -> NativePccError
@@ -1934,6 +2158,8 @@ machine verify_x86_64_semantics(
     let register_abi: u8 = x86_register_abi(abi, machine_row.direct_only);
     let abi_callee_gpr: u16 = x86_abi_callee_saved_gpr_mask(register_abi);
     let abi_callee_vec: u32 = x86_abi_callee_saved_vec_mask(register_abi);
+    let tracked_callee_gpr: u16 = abi_callee_gpr | (expected_callee_gpr & x86_abi_callee_saved_gpr_mask(abi));
+    let tracked_callee_vec: u32 = abi_callee_vec | (expected_callee_vec & x86_abi_callee_saved_vec_mask(abi));
     let is_framed: bool8 = func.committed_frame_bytes > 0u32 || expected_callee_gpr != 0u16 || expected_callee_vec != 0u32;
 
     let pro_hdr_err: NativePccError = match {
@@ -1951,8 +2177,8 @@ machine verify_x86_64_semantics(
             let pro_err: NativePccError = verify_x86_prologue(
                 func,
                 decoded_insns,
-                abi_callee_gpr,
-                abi_callee_vec,
+                tracked_callee_gpr,
+                tracked_callee_vec,
                 expected_callee_gpr,
                 expected_callee_vec,
                 is_checked_assembly
@@ -1967,11 +2193,14 @@ machine verify_x86_64_semantics(
                         decoded_insns,
                         abi_callee_gpr,
                         abi_callee_vec,
+                        tracked_callee_gpr,
+                        tracked_callee_vec,
                         expected_callee_gpr,
                         expected_callee_vec,
                         is_framed,
                         is_checked_assembly,
-                        emitted_psi_ops
+                        emitted_psi_ops,
+                        protected_spans
                     );
                     match body_err {
                         NativePccError::None -> {
@@ -1979,7 +2208,19 @@ machine verify_x86_64_semantics(
                             let unique_ops: u64 = dedup_sorted_u32(|dynamic_buffer|::as_mut_slice::<u32>(emitted_psi_ops));
                             let home_agree_err: NativePccError = match is_checked_assembly {
                                 true -> NativePccError::None,
-                                false -> verify_x86_home_agreement(func, abi, register_abi, machine_slot, psi_index, homes_slice, op_spans, decoded_insns, 0u64)
+                                false ->
+                                    verify_x86_home_agreement(
+                                        func,
+                                        abi,
+                                        register_abi,
+                                        machine_slot,
+                                        psi_index,
+                                        function_ranges,
+                                        homes_slice,
+                                        op_spans,
+                                        decoded_insns,
+                                        0u64
+                                    )
                             };
                             match home_agree_err {
                                 NativePccError::None ->
@@ -1992,6 +2233,8 @@ machine verify_x86_64_semantics(
                                         |dynamic_buffer|::as_slice::<u32>(emitted_psi_ops),
                                         unique_ops,
                                         decoded_insns,
+                                        backed_local,
+                                        backed_traps,
                                         report
                                     ),
                                 _ -> home_agree_err
@@ -2396,38 +2639,35 @@ machine verify_x86_body_and_epilogues(
     decoded_insns: @[DecodedX86Record],
     abi_callee_gpr: u16,
     abi_callee_vec: u32,
+    tracked_callee_gpr: u16,
+    tracked_callee_vec: u32,
     expected_callee_gpr: u16,
     expected_callee_vec: u32,
     is_framed: bool8,
     is_checked_assembly: bool8,
-    emitted_psi_ops: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    emitted_psi_ops: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    protected_spans: @mutable |dynamic_buffer|::DynamicBuffer<ProtectedSpanRange>
 ) -> NativePccError
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: NativePccError = match |dynamic_buffer|::allocate::<ProtectedSpanRange>(4u64) {
-        |dynamic_buffer|::CreateOutcome::Failed -> NativePccError::AllocationFailed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as prot_raw } -> {
-            mutable protected_spans: |dynamic_buffer|::DynamicBuffer<ProtectedSpanRange> = move prot_raw;
-            let err: NativePccError = run_x86_body_with_protected(
-                func,
-                abi,
-                code_bytes,
-                op_spans,
-                decoded_insns,
-                abi_callee_gpr,
-                abi_callee_vec,
-                expected_callee_gpr,
-                expected_callee_vec,
-                is_framed,
-                is_checked_assembly,
-                emitted_psi_ops,
-                @mutable protected_spans
-            );
-            |dynamic_buffer|::release::<ProtectedSpanRange>(move protected_spans);
-            err
-        }
-    };
-    outcome
+    |dynamic_buffer|::clear::<ProtectedSpanRange>(protected_spans);
+    run_x86_body_with_protected(
+        func,
+        abi,
+        code_bytes,
+        op_spans,
+        decoded_insns,
+        abi_callee_gpr,
+        abi_callee_vec,
+        tracked_callee_gpr,
+        tracked_callee_vec,
+        expected_callee_gpr,
+        expected_callee_vec,
+        is_framed,
+        is_checked_assembly,
+        emitted_psi_ops,
+        protected_spans
+    )
 
     machine run_x86_body_with_protected(
         func_ref: @|witness|::FunctionWitnessHeader,
@@ -2437,6 +2677,8 @@ machine verify_x86_body_and_epilogues(
         records: @[DecodedX86Record],
         abi_gpr: u16,
         abi_vec: u32,
+        tracked_gpr: u16,
+        tracked_vec: u32,
         exp_gpr: u16,
         exp_vec: u32,
         framed: bool8,
@@ -2465,6 +2707,8 @@ machine verify_x86_body_and_epilogues(
             records,
             abi_gpr,
             abi_vec,
+            tracked_gpr,
+            tracked_vec,
             exp_gpr,
             exp_vec,
             framed,
@@ -2816,6 +3060,8 @@ machine verify_x86_body_and_epilogues(
         records: @[DecodedX86Record],
         abi_gpr: u16,
         abi_vec: u32,
+        tracked_gpr: u16,
+        tracked_vec: u32,
         exp_gpr: u16,
         exp_vec: u32,
         framed: bool8,
@@ -2894,7 +3140,7 @@ machine verify_x86_body_and_epilogues(
                                 let is_epi: bool8 = (span.flags & |witness|::OP_SPAN_FLAG_EPILOGUE) != 0u16;
                                 match {
                                     is_pro -> NativePccError::None,
-                                    is_epi -> step_x86_epilogue_insn(machine_id, rec, abi_gpr, abi_vec, has_epi, epi_idx, epi_sp, epi_gpr, epi_vec),
+                                    is_epi -> step_x86_epilogue_insn(machine_id, rec, tracked_gpr, tracked_vec, has_epi, epi_idx, epi_sp, epi_gpr, epi_vec),
                                     _ -> {
                                         let b_err: NativePccError = match checked_asm {
                                             true -> NativePccError::None,
@@ -2943,6 +3189,8 @@ machine verify_x86_body_and_epilogues(
                                     records,
                                     abi_gpr,
                                     abi_vec,
+                                    tracked_gpr,
+                                    tracked_vec,
                                     exp_gpr,
                                     exp_vec,
                                     framed,
@@ -3427,11 +3675,94 @@ machine check_x86_body_insn(
     }
 }
 
+machine find_function_range_by_start(
+    ranges: @[FunctionRangeRow],
+    target_start: u64
+) -> u64
+    reaches none
+{
+    search(ranges, target_start, 0u64, ranges.length)
+
+    machine search(
+        items: @[FunctionRangeRow],
+        target: u64,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi && hi <= items.length
+        terminates by hi - lo
+        reaches none
+    {
+        let found: u64 = match lo == hi {
+            true -> NO_SLOT,
+            false -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let value: u64 = items[mid].start;
+                match {
+                    value == target -> mid,
+                    value < target -> search(items, target, mid + 1u64, hi),
+                    _ -> search(items, target, lo, mid)
+                }
+            }
+        };
+        found
+    }
+}
+
+machine resolve_x86_direct_call_abi(
+    abi: u8,
+    span_psi_op_id: u32,
+    func_section_offset: u32,
+    record: DecodedX86Record,
+    direct_abi_from_op: u8,
+    function_ranges: @[FunctionRangeRow],
+    psi_index: @|psi|::PsiVerificationIndex
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match span_psi_op_id != 0u32 {
+        true -> direct_abi_from_op,
+        false ->
+            match abi == |witness|::ABI_MICROSOFT_X64 && record.insn.has_rel_branch_target {
+                false -> abi,
+                true -> {
+                    let next_offset: i64 = (func_section_offset as i64) + (record.offset as i64) + (record.insn.len as i64);
+                    let target_signed: i64 = next_offset + (record.insn.rel_branch_target as i64);
+                    match target_signed >= 0i64 {
+                        false -> abi,
+                        true -> {
+                            let position: u64 = find_function_range_by_start(function_ranges, target_signed as u64);
+                            match position != NO_SLOT && position < function_ranges.length {
+                                false -> abi,
+                                true -> {
+                                    let callee_id: u64 = function_ranges[position].machine_id;
+                                    match callee_id == 0u64 {
+                                        true -> abi,
+                                        false -> {
+                                            let callee_slot: u64 = |psi|::psi_index_find_machine(psi_index, callee_id);
+                                            match callee_slot != |psi|::NO_INDEX {
+                                                true -> x86_register_abi(abi, |psi|::psi_index_machine_row(psi_index, callee_slot).direct_only),
+                                                false -> abi
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
 machine compute_x86_span_reg_effects(
     abi: u8,
     register_abi: u8,
+    func_section_offset: u32,
     machine_slot: u64,
     psi_index: @|psi|::PsiVerificationIndex,
+    function_ranges: @[FunctionRangeRow],
     op_spans: @[|witness|::OpSpan],
     decoded_insns: @[DecodedX86Record],
     span_index: u64
@@ -3477,7 +3808,20 @@ machine compute_x86_span_reg_effects(
                 read_vec: 0u32,
                 written_vec: 0u32
             };
-            accum(abi, register_abi, direct_abi, target_span.flags, decoded_insns, span_index, first, @mutable effects);
+            accum(
+                abi,
+                register_abi,
+                target_span.psi_op_id,
+                func_section_offset,
+                direct_abi,
+                target_span.flags,
+                function_ranges,
+                psi_index,
+                decoded_insns,
+                span_index,
+                first,
+                @mutable effects
+            );
             effects
         }
     };
@@ -3486,8 +3830,12 @@ machine compute_x86_span_reg_effects(
     machine accum(
         abi_val: u8,
         reg_abi: u8,
+        span_psi_op_id: u32,
+        section_offset: u32,
         dir_abi: u8,
         span_flags: u16,
+        ranges: @[FunctionRangeRow],
+        p_idx: @|psi|::PsiVerificationIndex,
         records: @[DecodedX86Record],
         target_span_idx: u64,
         idx: u64,
@@ -3506,8 +3854,9 @@ machine compute_x86_span_reg_effects(
                 eff.written_vec = eff.written_vec | insn.vec_writes;
                 match insn.kind {
                     |x86|::X86InsnKind::CallRel -> {
-                        let clob_g: u16 = x86_abi_call_clobbered_gpr_mask(dir_abi);
-                        let clob_v: u32 = x86_abi_call_clobbered_vec_mask(dir_abi);
+                        let call_abi: u8 = resolve_x86_direct_call_abi(abi_val, span_psi_op_id, section_offset, records[idx], dir_abi, ranges, p_idx);
+                        let clob_g: u16 = x86_abi_call_clobbered_gpr_mask(call_abi);
+                        let clob_v: u32 = x86_abi_call_clobbered_vec_mask(call_abi);
                         eff.read_gpr = eff.read_gpr | clob_g;
                         eff.written_gpr = eff.written_gpr | clob_g;
                         eff.read_vec = eff.read_vec | clob_v;
@@ -3528,8 +3877,9 @@ machine compute_x86_span_reg_effects(
                     |x86|::X86InsnKind::JumpRel ->
                         match (span_flags & |witness|::OP_SPAN_FLAG_TAIL_CALL) != 0u16 {
                             true -> {
-                                eff.read_gpr = eff.read_gpr | x86_abi_call_clobbered_gpr_mask(dir_abi);
-                                eff.read_vec = eff.read_vec | x86_abi_call_clobbered_vec_mask(dir_abi);
+                                let tail_abi: u8 = resolve_x86_direct_call_abi(abi_val, span_psi_op_id, section_offset, records[idx], dir_abi, ranges, p_idx);
+                                eff.read_gpr = eff.read_gpr | x86_abi_call_clobbered_gpr_mask(tail_abi);
+                                eff.read_vec = eff.read_vec | x86_abi_call_clobbered_vec_mask(tail_abi);
                             },
                             false -> {}
                         },
@@ -3557,7 +3907,7 @@ machine compute_x86_span_reg_effects(
                     |x86|::X86InsnKind::StringOp -> {},
                     |x86|::X86InsnKind::Atomic -> {}
                 };
-                accum(abi_val, reg_abi, dir_abi, span_flags, records, target_span_idx, idx + 1u64, eff)
+                accum(abi_val, reg_abi, span_psi_op_id, section_offset, dir_abi, span_flags, ranges, p_idx, records, target_span_idx, idx + 1u64, eff)
             },
             false -> {}
         };
@@ -3570,6 +3920,7 @@ machine verify_x86_home_agreement(
     register_abi: u8,
     machine_slot: u64,
     psi_index: @|psi|::PsiVerificationIndex,
+    function_ranges: @[FunctionRangeRow],
     homes: @[|witness|::HomeEntry],
     op_spans: @[|witness|::OpSpan],
     decoded_insns: @[DecodedX86Record],
@@ -3586,7 +3937,7 @@ machine verify_x86_home_agreement(
             let machine_id: u64 = func.machine_id;
             let is_reg_home: bool8 = home.home_kind == |witness|::HOME_KIND_GPR || home.home_kind == |witness|::HOME_KIND_VECTOR;
             match !is_reg_home {
-                true -> verify_x86_home_agreement(func, abi, register_abi, machine_slot, psi_index, homes, op_spans, decoded_insns, idx + 1u64),
+                true -> verify_x86_home_agreement(func, abi, register_abi, machine_slot, psi_index, function_ranges, homes, op_spans, decoded_insns, idx + 1u64),
                 false -> {
                     let req_gpr: u16 = match home.home_kind == |witness|::HOME_KIND_GPR && home.reg_or_slot < 16u16 {
                         true -> |x86|::gpr_bit(home.reg_or_slot as u8),
@@ -3611,8 +3962,10 @@ machine verify_x86_home_agreement(
                                     let eff: SpanRegEffects = compute_x86_span_reg_effects(
                                         abi,
                                         register_abi,
+                                        func.section_offset,
                                         machine_slot,
                                         psi_index,
+                                        function_ranges,
                                         op_spans,
                                         decoded_insns,
                                         span_idx
@@ -3644,8 +3997,10 @@ machine verify_x86_home_agreement(
                                     let eff: SpanRegEffects = compute_x86_span_reg_effects(
                                         abi,
                                         register_abi,
+                                        func.section_offset,
                                         machine_slot,
                                         psi_index,
+                                        function_ranges,
                                         op_spans,
                                         decoded_insns,
                                         span_idx
@@ -3684,8 +4039,10 @@ machine verify_x86_home_agreement(
                                             let eff: SpanRegEffects = compute_x86_span_reg_effects(
                                                 abi,
                                                 register_abi,
+                                                func.section_offset,
                                                 machine_slot,
                                                 psi_index,
+                                                function_ranges,
                                                 op_spans,
                                                 decoded_insns,
                                                 end_span_idx
@@ -3709,7 +4066,18 @@ machine verify_x86_home_agreement(
                             };
                             match end_err {
                                 NativePccError::None ->
-                                    verify_x86_home_agreement(func, abi, register_abi, machine_slot, psi_index, homes, op_spans, decoded_insns, idx + 1u64),
+                                    verify_x86_home_agreement(
+                                        func,
+                                        abi,
+                                        register_abi,
+                                        machine_slot,
+                                        psi_index,
+                                        function_ranges,
+                                        homes,
+                                        op_spans,
+                                        decoded_insns,
+                                        idx + 1u64
+                                    ),
                                 _ -> end_err
                             }
                         },
@@ -4013,6 +4381,7 @@ machine verify_aarch64_function(
     code_bytes: @[u8],
     machine_slot: u64,
     psi_index: @|psi|::PsiVerificationIndex,
+    scratch: @mutable VerifyScratch,
     report: @mutable VerificationReport
 ) -> NativePccError
     reaches |virtual_memory|::OsPageMemory
@@ -4030,7 +4399,7 @@ machine verify_aarch64_function(
                 offset: 0u32,
                 code: RED_ZONE_ERR_AARCH64_FORBIDDEN
             },
-        _ -> verify_aarch64_allocated(view, witness_bytes, func, abi, code_bytes, machine_slot, psi_index, report)
+        _ -> verify_aarch64_allocated(view, witness_bytes, func, abi, code_bytes, machine_slot, psi_index, scratch, report)
     };
     outcome
 }
@@ -4043,131 +4412,46 @@ machine verify_aarch64_allocated(
     code_bytes: @[u8],
     machine_slot: u64,
     psi_index: @|psi|::PsiVerificationIndex,
+    scratch: @mutable VerifyScratch,
     report: @mutable VerificationReport
 ) -> NativePccError
     reaches |virtual_memory|::OsPageMemory
 {
-    let home_cap: u64 = match func.home_count > 0u32 {
-        true -> func.home_count as u64,
-        false -> 4u64
-    };
-    let span_cap: u64 = match func.op_span_count > 0u32 {
-        true -> func.op_span_count as u64,
-        false -> 4u64
-    };
+    |dynamic_buffer|::clear::<|witness|::HomeEntry>(@mutable scratch.homes);
+    |dynamic_buffer|::clear::<|witness|::OpSpan>(@mutable scratch.op_spans);
+    |dynamic_buffer|::clear::<DecodedAarch64Record>(@mutable scratch.decoded_a64);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.emitted_psi_ops);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.verified_probe_spans);
+    |dynamic_buffer|::clear::<UnreachableRange>(@mutable scratch.unreachable_ranges);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.backed_local);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.backed_traps);
+
     let est_a64: u64 = (func.code_byte_count as u64) / 4u64;
-    let insn_cap: u64 = match est_a64 > 8u64 {
-        true -> est_a64,
-        false -> 8u64
-    };
-
-    let outcome: NativePccError = match |dynamic_buffer|::allocate::<|witness|::HomeEntry>(home_cap) {
-        |dynamic_buffer|::CreateOutcome::Failed -> NativePccError::AllocationFailed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as homes_raw } -> {
-            mutable homes: |dynamic_buffer|::DynamicBuffer<|witness|::HomeEntry> = move homes_raw;
-            match |dynamic_buffer|::allocate::<|witness|::OpSpan>(span_cap) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<|witness|::HomeEntry>(move homes);
-                    NativePccError::AllocationFailed
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as spans_raw } -> {
-                    mutable op_spans: |dynamic_buffer|::DynamicBuffer<|witness|::OpSpan> = move spans_raw;
-                    match |dynamic_buffer|::allocate::<DecodedAarch64Record>(insn_cap) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<|witness|::OpSpan>(move op_spans);
-                            |dynamic_buffer|::release::<|witness|::HomeEntry>(move homes);
-                            NativePccError::AllocationFailed
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as insns_raw } -> {
-                            mutable decoded_insns: |dynamic_buffer|::DynamicBuffer<DecodedAarch64Record> = move insns_raw;
-                            let err: NativePccError = verify_aarch64_allocated_err(
-                                view,
-                                witness_bytes,
-                                func,
-                                abi,
-                                code_bytes,
-                                machine_slot,
-                                psi_index,
-                                @mutable homes,
-                                @mutable op_spans,
-                                @mutable decoded_insns,
-                                span_cap,
-                                report
-                            );
-                            |dynamic_buffer|::release::<DecodedAarch64Record>(move decoded_insns);
-                            |dynamic_buffer|::release::<|witness|::OpSpan>(move op_spans);
-                            |dynamic_buffer|::release::<|witness|::HomeEntry>(move homes);
-                            err
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-// Note: helper returning actual error so buffers are always released cleanly.
-machine verify_aarch64_allocated_err(
-    view: @|witness|::WitnessView,
-    witness_bytes: @[u8],
-    func: @|witness|::FunctionWitnessHeader,
-    abi: u8,
-    code_bytes: @[u8],
-    machine_slot: u64,
-    psi_index: @|psi|::PsiVerificationIndex,
-    homes: @mutable |dynamic_buffer|::DynamicBuffer<|witness|::HomeEntry>,
-    op_spans: @mutable |dynamic_buffer|::DynamicBuffer<|witness|::OpSpan>,
-    decoded_insns: @mutable |dynamic_buffer|::DynamicBuffer<DecodedAarch64Record>,
-    span_cap: u64,
-    report: @mutable VerificationReport
-) -> NativePccError
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: NativePccError = match |dynamic_buffer|::allocate::<u32>(span_cap) {
-        |dynamic_buffer|::CreateOutcome::Failed -> NativePccError::AllocationFailed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as emitted_raw } -> {
-            mutable emitted_psi_ops: |dynamic_buffer|::DynamicBuffer<u32> = move emitted_raw;
-            match |dynamic_buffer|::allocate::<u64>(4u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<u32>(move emitted_psi_ops);
-                    NativePccError::AllocationFailed
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as probe_spans_raw } -> {
-                    mutable verified_probe_spans: |dynamic_buffer|::DynamicBuffer<u64> = move probe_spans_raw;
-                    match |dynamic_buffer|::allocate::<UnreachableRange>(4u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u64>(move verified_probe_spans);
-                            |dynamic_buffer|::release::<u32>(move emitted_psi_ops);
-                            NativePccError::AllocationFailed
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as ranges_raw } -> {
-                            mutable unreachable_ranges: |dynamic_buffer|::DynamicBuffer<UnreachableRange> = move ranges_raw;
-                            let err: NativePccError = verify_aarch64_core(
-                                view,
-                                witness_bytes,
-                                func,
-                                abi,
-                                code_bytes,
-                                machine_slot,
-                                psi_index,
-                                homes,
-                                op_spans,
-                                decoded_insns,
-                                @mutable emitted_psi_ops,
-                                @mutable verified_probe_spans,
-                                @mutable unreachable_ranges,
-                                report
-                            );
-                            |dynamic_buffer|::release::<UnreachableRange>(move unreachable_ranges);
-                            |dynamic_buffer|::release::<u64>(move verified_probe_spans);
-                            |dynamic_buffer|::release::<u32>(move emitted_psi_ops);
-                            err
-                        }
-                    }
-                }
-            }
-        }
+    let cap_ok: bool8 = |dynamic_buffer|::ensure_capacity_in_place::<|witness|::HomeEntry>(@mutable scratch.homes, func.home_count as u64) && |dynamic_buffer|::ensure_capacity_in_place::<|witness|::OpSpan>(
+        @mutable scratch.op_spans,
+        func.op_span_count as u64
+    ) && |dynamic_buffer|::ensure_capacity_in_place::<DecodedAarch64Record>(@mutable scratch.decoded_a64, est_a64);
+    let outcome: NativePccError = match cap_ok {
+        false -> NativePccError::AllocationFailed,
+        true ->
+            verify_aarch64_core(
+                view,
+                witness_bytes,
+                func,
+                abi,
+                code_bytes,
+                machine_slot,
+                psi_index,
+                @mutable scratch.homes,
+                @mutable scratch.op_spans,
+                @mutable scratch.decoded_a64,
+                @mutable scratch.emitted_psi_ops,
+                @mutable scratch.verified_probe_spans,
+                @mutable scratch.unreachable_ranges,
+                @mutable scratch.backed_local,
+                @mutable scratch.backed_traps,
+                report
+            )
     };
     outcome
 }
@@ -4362,6 +4646,8 @@ machine verify_aarch64_core(
     emitted_psi_ops: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     verified_probe_spans: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
     unreachable_ranges: @mutable |dynamic_buffer|::DynamicBuffer<UnreachableRange>,
+    backed_local: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    backed_traps: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     report: @mutable VerificationReport
 ) -> NativePccError
     reaches |virtual_memory|::OsPageMemory
@@ -4450,6 +4736,8 @@ machine verify_aarch64_core(
                                 |dynamic_buffer|::as_slice::<u64>(verified_probe_spans),
                                 |dynamic_buffer|::as_slice::<UnreachableRange>(unreachable_ranges),
                                 emitted_psi_ops,
+                                backed_local,
+                                backed_traps,
                                 is_checked_assembly,
                                 report
                             )
@@ -4498,6 +4786,8 @@ machine verify_aarch64_semantics(
     verified_probe_spans: @[u64],
     unreachable_ranges: @[UnreachableRange],
     emitted_psi_ops: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    backed_local: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    backed_traps: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     is_checked_assembly: bool8,
     report: @mutable VerificationReport
 ) -> NativePccError
@@ -4587,6 +4877,8 @@ machine verify_aarch64_semantics(
                         |dynamic_buffer|::as_slice::<u32>(emitted_psi_ops),
                         unique_ops,
                         decoded_insns,
+                        backed_local,
+                        backed_traps,
                         report
                     ),
                 _ -> final_err
@@ -4916,6 +5208,8 @@ machine verify_x86_obligations_prefix(
     emitted_all: @[u32],
     unique_ops: u64,
     decoded_insns: @[DecodedX86Record],
+    backed_local: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    backed_traps: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     report: @mutable VerificationReport
 ) -> NativePccError
     reaches |virtual_memory|::OsPageMemory
@@ -4924,7 +5218,7 @@ machine verify_x86_obligations_prefix(
         true -> unique_ops,
         false -> emitted_all.length
     };
-    verify_x86_obligations(view, witness_bytes, func, machine_slot, psi_index, @emitted_all[..clamped], decoded_insns, report)
+    verify_x86_obligations(view, witness_bytes, func, machine_slot, psi_index, @emitted_all[..clamped], decoded_insns, backed_local, backed_traps, report)
 }
 
 machine verify_a64_obligations_prefix(
@@ -4936,6 +5230,8 @@ machine verify_a64_obligations_prefix(
     emitted_all: @[u32],
     unique_ops: u64,
     decoded_insns: @[DecodedAarch64Record],
+    backed_local: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    backed_traps: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     report: @mutable VerificationReport
 ) -> NativePccError
     reaches |virtual_memory|::OsPageMemory
@@ -4944,7 +5240,7 @@ machine verify_a64_obligations_prefix(
         true -> unique_ops,
         false -> emitted_all.length
     };
-    verify_a64_obligations(view, witness_bytes, func, machine_slot, psi_index, @emitted_all[..clamped], decoded_insns, report)
+    verify_a64_obligations(view, witness_bytes, func, machine_slot, psi_index, @emitted_all[..clamped], decoded_insns, backed_local, backed_traps, report)
 }
 
 machine x86_has_cond_branch(
@@ -4985,12 +5281,27 @@ machine verify_x86_obligations(
     psi_index: @|psi|::PsiVerificationIndex,
     emitted_psi_ops: @[u32],
     decoded_insns: @[DecodedX86Record],
+    backed_local: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    backed_traps: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     report: @mutable VerificationReport
 ) -> NativePccError
     reaches |virtual_memory|::OsPageMemory
 {
     let empty_a64: [DecodedAarch64Record; 0] = [];
-    verify_obligations_impl(view, witness_bytes, func, machine_slot, psi_index, emitted_psi_ops, true, decoded_insns, @empty_a64[..], report)
+    verify_obligations_impl(
+        view,
+        witness_bytes,
+        func,
+        machine_slot,
+        psi_index,
+        emitted_psi_ops,
+        true,
+        decoded_insns,
+        @empty_a64[..],
+        backed_local,
+        backed_traps,
+        report
+    )
 }
 
 machine verify_a64_obligations(
@@ -5001,12 +5312,27 @@ machine verify_a64_obligations(
     psi_index: @|psi|::PsiVerificationIndex,
     emitted_psi_ops: @[u32],
     decoded_insns: @[DecodedAarch64Record],
+    backed_local: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    backed_traps: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     report: @mutable VerificationReport
 ) -> NativePccError
     reaches |virtual_memory|::OsPageMemory
 {
     let empty_x86: [DecodedX86Record; 0] = [];
-    verify_obligations_impl(view, witness_bytes, func, machine_slot, psi_index, emitted_psi_ops, false, @empty_x86[..], decoded_insns, report)
+    verify_obligations_impl(
+        view,
+        witness_bytes,
+        func,
+        machine_slot,
+        psi_index,
+        emitted_psi_ops,
+        false,
+        @empty_x86[..],
+        decoded_insns,
+        backed_local,
+        backed_traps,
+        report
+    )
 }
 
 machine verify_obligations_impl(
@@ -5019,66 +5345,48 @@ machine verify_obligations_impl(
     is_x86: bool8,
     x86_records: @[DecodedX86Record],
     a64_records: @[DecodedAarch64Record],
+    backed_local: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    backed_traps: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     report: @mutable VerificationReport
 ) -> NativePccError
     reaches |virtual_memory|::OsPageMemory
 {
-    let cap: u64 = match func.obligation_count > 0u32 {
-        true -> func.obligation_count as u64,
-        false -> 4u64
-    };
-    let outcome: NativePccError = match |dynamic_buffer|::allocate::<u32>(cap) {
-        |dynamic_buffer|::CreateOutcome::Failed -> NativePccError::AllocationFailed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as backed_raw } -> {
-            mutable backed_local: |dynamic_buffer|::DynamicBuffer<u32> = move backed_raw;
-            match |dynamic_buffer|::allocate::<u32>(cap) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<u32>(move backed_local);
-                    NativePccError::AllocationFailed
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as traps_raw } -> {
-                    mutable backed_traps: |dynamic_buffer|::DynamicBuffer<u32> = move traps_raw;
-                    let entries_err: NativePccError = check_entries_loop(
-                        view,
-                        witness_bytes,
-                        func,
-                        machine_slot,
-                        psi_index,
-                        is_x86,
-                        x86_records,
-                        a64_records,
-                        @mutable backed_local,
-                        @mutable backed_traps,
-                        report,
-                        0u64,
-                        func.obligation_count as u64
-                    );
-                    let final_err: NativePccError = match entries_err {
-                        NativePccError::None -> {
-                            sort_u32_slice(|dynamic_buffer|::as_mut_slice::<u32>(@mutable backed_local));
-                            let unique_local: u64 = dedup_sorted_u32(|dynamic_buffer|::as_mut_slice::<u32>(@mutable backed_local));
-                            sort_u32_slice(|dynamic_buffer|::as_mut_slice::<u32>(@mutable backed_traps));
-                            let unique_traps: u64 = dedup_sorted_u32(|dynamic_buffer|::as_mut_slice::<u32>(@mutable backed_traps));
-                            check_emitted_completeness_prefix(
-                                func.machine_id,
-                                machine_slot,
-                                psi_index,
-                                emitted_psi_ops,
-                                |dynamic_buffer|::as_slice::<u32>(@backed_local),
-                                unique_local,
-                                |dynamic_buffer|::as_slice::<u32>(@backed_traps),
-                                unique_traps,
-                                report
-                            )
-                        },
-                        _ -> entries_err
-                    };
-                    |dynamic_buffer|::release::<u32>(move backed_traps);
-                    |dynamic_buffer|::release::<u32>(move backed_local);
-                    final_err
-                }
-            }
-        }
+    |dynamic_buffer|::clear::<u32>(backed_local);
+    |dynamic_buffer|::clear::<u32>(backed_traps);
+    let entries_err: NativePccError = check_entries_loop(
+        view,
+        witness_bytes,
+        func,
+        machine_slot,
+        psi_index,
+        is_x86,
+        x86_records,
+        a64_records,
+        backed_local,
+        backed_traps,
+        report,
+        0u64,
+        func.obligation_count as u64
+    );
+    let outcome: NativePccError = match entries_err {
+        NativePccError::None -> {
+            sort_u32_slice(|dynamic_buffer|::as_mut_slice::<u32>(backed_local));
+            let unique_local: u64 = dedup_sorted_u32(|dynamic_buffer|::as_mut_slice::<u32>(backed_local));
+            sort_u32_slice(|dynamic_buffer|::as_mut_slice::<u32>(backed_traps));
+            let unique_traps: u64 = dedup_sorted_u32(|dynamic_buffer|::as_mut_slice::<u32>(backed_traps));
+            check_emitted_completeness_prefix(
+                func.machine_id,
+                machine_slot,
+                psi_index,
+                emitted_psi_ops,
+                |dynamic_buffer|::as_slice::<u32>(backed_local),
+                unique_local,
+                |dynamic_buffer|::as_slice::<u32>(backed_traps),
+                unique_traps,
+                report
+            )
+        },
+        _ -> entries_err
     };
     outcome
 

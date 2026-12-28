@@ -73,6 +73,7 @@ public data VregAllocationState {
     callee_saved_mask: u32;
     callee_saved_count: u64;
     callee_save_bytes: u16;
+    outgoing_storage_bytes: u16;
     result_storage_bytes: u16;
     indirect_result: bool8;
     hidden_result_register: u8;
@@ -176,6 +177,38 @@ machine place_inputs(
         };
         outcome
     }
+}
+
+machine call_outgoing_storage_bytes(
+    arch: u8,
+    abi: u8,
+    layout: |bound_ir|::ScalarCallLayout,
+    indirect: bool8,
+    widths: @[u16]
+) -> u16 {
+    let bank: |bound_ir|::ScalarCallLayout = |bound_ir|::argument_bank(layout, arch, indirect);
+    let count: u64 = widths.length;
+    let outcome: u16 = match {
+        count <= bank.register_count || count > |bound_ir|::MAX_PARAMETERS -> 0u16,
+        arch == |selected_ir|::SEL_ARCH_X86_64 -> {
+            let stack_words: u64 = count - bank.register_count;
+            let bytes: u64 = stack_words * 8u64;
+            match bytes <= 65535u64 {
+                true -> bytes as u16,
+                false -> 0u16
+            }
+        },
+        arch == |selected_ir|::SEL_ARCH_AARCH64 -> {
+            mutable rows: [|bound_ir|::ScalarInput; |bound_ir|::MAX_PARAMETERS];
+            mutable out_info: |frame_proto|::ScalarInputs;
+            match place_inputs(abi, bank, true, widths, @mutable rows[..], @mutable out_info) {
+                true -> out_info.stack_bytes,
+                false -> 0u16
+            }
+        },
+        _ -> 0u16
+    };
+    outcome
 }
 
 machine parameter_inputs(
@@ -478,6 +511,7 @@ machine init_vreg_state(
     clear_pool(state, 0u64);
     state.callee_saved_mask = 0u32;
     state.callee_saved_count = 0u64;
+    state.outgoing_storage_bytes = 0;
     state.result_storage_bytes = 0;
     state.spill_slot_count = 0u64;
     state.allocated_vregs = 0u64;
@@ -5842,6 +5876,7 @@ machine linear_publish_single_block(
                 blocks_len: 1u64,
                 frame_size_bytes: aligned_result.value,
                 spill_slot_count: 0u64,
+                outgoing_storage_bytes: 0u16,
                 callee_saved_mask: callee_saved_mask,
                 callee_saved_count: callee_saved_count,
                 has_calls: false,
@@ -6263,6 +6298,7 @@ machine linear_publish_multiblock(
                 blocks_len: block_count,
                 frame_size_bytes: aligned_result.value,
                 spill_slot_count: 0u64,
+                outgoing_storage_bytes: 0u16,
                 callee_saved_mask: callee_saved_mask,
                 callee_saved_count: callee_saved_count,
                 has_calls: false,
@@ -8030,6 +8066,7 @@ machine allocate_with_session(
         boffset: u64,
         blen: u64,
         max_call_arguments: u64,
+        call_layout: @|bound_ir|::ScalarCallLayout,
         state: @mutable VregAllocationState,
         b_domain_of: @mutable [u64],
         b_vregs: @mutable [u64],
@@ -8131,6 +8168,7 @@ machine allocate_with_session(
                             0u64,
                             ilen,
                             max_call_arguments,
+                            call_layout,
                             0u64,
                             0u64,
                             state,
@@ -8212,6 +8250,7 @@ machine allocate_with_session(
                             boffset + 1u64,
                             blen,
                             max_call_arguments,
+                            call_layout,
                             state,
                             b_domain_of,
                             b_vregs,
@@ -8256,6 +8295,7 @@ machine allocate_with_session(
             ioffset: u64,
             ilen: u64,
             max_arguments: u64,
+            call_layout: @|bound_ir|::ScalarCallLayout,
             uses_acc: u64,
             kills_acc: u64,
             vstate: @mutable VregAllocationState,
@@ -8483,15 +8523,31 @@ machine allocate_with_session(
                                 false -> {}
                             };
                             let arguments: |selected_ir|::CallArgumentSpan = instruction.arguments;
+                            let arg_start: u64 = arguments.start as u64;
+                            let arg_count: u64 = arguments.count as u64;
                             match arguments.count > max_arguments || !|selected_ir|::contains_arguments(
                                     @source_prog.arguments,
                                     si_argument_virtual_registers,
                                     arguments
-                                ) {
+                                ) || arg_start > si_argument_parameter_bits.length || arg_count > si_argument_parameter_bits.length - arg_start {
                                 true -> {
                                     vstate.problem.domain_count = MAX_TRACKED_VREGS;
                                 },
-                                false -> {}
+                                false -> {
+                                    let call_out: u16 = call_outgoing_storage_bytes(
+                                        source_prog.target_arch,
+                                        vstate.pool_abi,
+                                        $call_layout,
+                                        res_bytes != 0u16,
+                                        @si_argument_parameter_bits[arg_start..arg_start + arg_count]
+                                    );
+                                    match call_out > vstate.outgoing_storage_bytes {
+                                        true -> {
+                                            vstate.outgoing_storage_bytes = call_out;
+                                        },
+                                        false -> {}
+                                    };
+                                }
                             };
                         },
                         false ->
@@ -8526,6 +8582,7 @@ machine allocate_with_session(
                         ioffset + 1u64,
                         ilen,
                         max_arguments,
+                        call_layout,
                         next_uses,
                         next_kills,
                         vstate,
@@ -9987,6 +10044,7 @@ machine allocate_with_session(
                                             0u64,
                                             function_blocks_length,
                                             capacity,
+                                            @output_prog.scalar_calls,
                                             state,
                                             b_domain_of,
                                             b_vregs,
@@ -10102,11 +10160,11 @@ machine allocate_with_session(
                                                     b_parameters,
                                                     0u64
                                                 );
-                                                // The shadow area starts at SP. Keep both the result buffer and
-                                                // any live spills above it, even on calls without stack arguments.
+                                                // Layout from SP upward: [shadow] [pre-allocated outgoing stack args] [indirect result] [spills/locals].
+                                                // Keeping outgoing stack arguments in the fixed frame ensures RSP/SP never shift across CALL/BL.
                                                 match state.has_calls {
                                                     true -> {
-                                                        state.spill_slot_count = ((state.result_storage_bytes as u64) + (output_prog.scalar_calls.shadow_bytes as u64) + 7) >> 3;
+                                                        state.spill_slot_count = ((state.outgoing_storage_bytes as u64) + (state.result_storage_bytes as u64) + (output_prog.scalar_calls.shadow_bytes as u64) + 7u64) >> 3u64;
                                                     },
                                                     false -> {}
                                                 };
@@ -10329,6 +10387,7 @@ machine allocate_with_session(
                                                                     blocks_len: function.blocks_len,
                                                                     frame_size_bytes: aligned_result.value,
                                                                     spill_slot_count: state.spill_slot_count,
+                                                                    outgoing_storage_bytes: state.outgoing_storage_bytes,
                                                                     callee_saved_mask: state.callee_saved_mask,
                                                                     callee_saved_count: state.callee_saved_count,
                                                                     has_calls: state.has_calls,

@@ -2,12 +2,13 @@
 // plus fail-closed tamper tests directly over real compiler-emitted `.text` and `PSINWIT\0`.
 
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
-use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
 use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
@@ -26,218 +27,316 @@ use canonical_native_pipeline.omg as driver;
 use psiart_to_canonical_native.omg as bridge;
 use tests/canonical_native_pipeline_test.omg as fixtures;
 
+data PublishScratchBufs {
+    publish_input: |canonical_publish|::CanonicalPublishInput;
+    publish_scratch: |canonical_publish|::CanonicalPublishScratch;
+}
+
+public data NativePccTestBufs {
+    psiart_bytes: [u8; 16384];
+    ids: [|semantic_prefix|::IdentitySlot; 8192];
+    inspection: |scalar_inspection|::InspectionWorkspace;
+    bridge_workspace: |bridge|::PsiartCanonicalNativeWorkspace;
+    image_output: [u8; 131072];
+}
+
 public trait NativePccEndToEndTests {
-    machine run(
-        bufs: @mutable |fixtures|::CanonicalNativeTestBufs
-    )
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
+machine copy_psiart_bytes(
+    dest: @mutable [u8],
+    src: @[u8],
+    count: u64,
+    index: u64
+) -> bool8
+    requires index <= count && count <= dest.length && count <= src.length
+    terminates by count - index
+    reaches none
+{
+    let done: bool8 = match index == count {
+        true -> true,
+        false -> {
+            dest[index] = src[index];
+            copy_psiart_bytes(dest, src, count, index + 1u64)
+        }
+    };
+    done
+}
+
 machine publish_multifunc_program(
-    buffers: @mutable |fixtures|::CanonicalNativeTestBufs
+    psiart_out: @mutable [u8]
 ) -> u64
+    requires psiart_out.length == 16384
     ensures result > 0 && result <= 16384
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
-    buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
-    let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::main");
-    let helper_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::helper");
-    let word_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+    let written: u64 = match |vm_pages|::allocate_zeroed::<PublishScratchBufs>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_pub } -> {
+            mutable pub_page: |vm_pages|::PageBuffer<PublishScratchBufs> = move raw_pub;
+            let pub_slice: @mutable [PublishScratchBufs] = |vm_pages|::as_mut_slice::<PublishScratchBufs>(@mutable pub_page);
+            match pub_slice.length >= 1u64 {
+                false -> {
+                    |vm_pages|::release_plain::<PublishScratchBufs>(move pub_page);
+                    crash Trap;
+                },
+                true -> {
+                    let written_inner: u64 = fill_and_publish(@mutable pub_slice[0u64], psiart_out);
+                    |vm_pages|::release_plain::<PublishScratchBufs>(move pub_page);
+                    written_inner
+                }
+            }
+        }
+    };
+    written
 
-    // Machine 1 (`root::main`): calls Machine 2 with (20, 22) and adds 3 -> returns 45.
-    buffers.publish_input.ops[0u64] = |scalar|::ScalarOperation {
-        id: 1u64,
-        result: |scalar|::ScalarValue { id: 1u64, scalar_type: word_ty },
-        kind: |scalar|::INTEGER_CONSTANT,
-        constant: 20u64,
-        ..
-    };
-    buffers.publish_input.ops[1u64] = |scalar|::ScalarOperation {
-        id: 2u64,
-        result: |scalar|::ScalarValue { id: 2u64, scalar_type: word_ty },
-        kind: |scalar|::INTEGER_CONSTANT,
-        constant: 22u64,
-        ..
-    };
-    buffers.publish_input.args[0u64] = 1u64;
-    buffers.publish_input.args[1u64] = 2u64;
-    buffers.publish_input.ops[2u64] = |scalar|::ScalarOperation {
-        id: 3u64,
-        result: |scalar|::ScalarValue { id: 3u64, scalar_type: word_ty },
-        kind: |scalar|::SCALAR_CALL,
-        callee: 2u64,
-        argument_start: 0u64,
-        argument_count: 2u64,
-        ..
-    };
-    buffers.publish_input.ops[3u64] = |scalar|::ScalarOperation {
-        id: 4u64,
-        result: |scalar|::ScalarValue { id: 4u64, scalar_type: word_ty },
-        kind: |scalar|::INTEGER_CONSTANT,
-        constant: 3u64,
-        ..
-    };
-    buffers.publish_input.ops[4u64] = |scalar|::ScalarOperation {
-        id: 5u64,
-        result: |scalar|::ScalarValue { id: 5u64, scalar_type: word_ty },
-        kind: |scalar|::WRAPPING_INTEGER_ADD,
-        left: 3u64,
-        right: 4u64,
-        ..
-    };
+    machine fill_and_publish(
+        pub_bufs: @mutable PublishScratchBufs,
+        psiart_out: @mutable [u8]
+    ) -> u64
+        requires psiart_out.length == 16384
+        ensures result > 0 && result <= 16384
+        crashes? Trap
+    {
+        |canonical_publish|::reset_publish_input(@mutable pub_bufs.publish_input);
+        pub_bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+        let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::main");
+        let helper_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::helper");
+        let word_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
 
-    // Machine 2 (`root::helper`): (a, b) -> wrapping_add(a, b)
-    buffers.publish_input.params[0u64] = |canonical_publish|::PublishedParameter {
-        value: |scalar|::ScalarValue { id: 1u64, scalar_type: word_ty },
-        is_mutable: false
-    };
-    buffers.publish_input.params[1u64] = |canonical_publish|::PublishedParameter {
-        value: |scalar|::ScalarValue { id: 2u64, scalar_type: word_ty },
-        is_mutable: false
-    };
-    buffers.publish_input.ops[5u64] = |scalar|::ScalarOperation {
-        id: 1u64,
-        result: |scalar|::ScalarValue { id: 3u64, scalar_type: word_ty },
-        kind: |scalar|::WRAPPING_INTEGER_ADD,
-        left: 1u64,
-        right: 2u64,
-        ..
-    };
+        // Machine 1 (`root::main`): calls Machine 2 with (20, 22) and adds 3 -> returns 45.
+        pub_bufs.publish_input.ops[0u64] = |scalar|::ScalarOperation {
+            id: 1u64,
+            result: |scalar|::ScalarValue { id: 1u64, scalar_type: word_ty },
+            kind: |scalar|::INTEGER_CONSTANT,
+            constant: 20u64,
+            ..
+        };
+        pub_bufs.publish_input.ops[1u64] = |scalar|::ScalarOperation {
+            id: 2u64,
+            result: |scalar|::ScalarValue { id: 2u64, scalar_type: word_ty },
+            kind: |scalar|::INTEGER_CONSTANT,
+            constant: 22u64,
+            ..
+        };
+        pub_bufs.publish_input.args[0u64] = 1u64;
+        pub_bufs.publish_input.args[1u64] = 2u64;
+        pub_bufs.publish_input.ops[2u64] = |scalar|::ScalarOperation {
+            id: 3u64,
+            result: |scalar|::ScalarValue { id: 3u64, scalar_type: word_ty },
+            kind: |scalar|::SCALAR_CALL,
+            callee: 2u64,
+            argument_start: 0u64,
+            argument_count: 2u64,
+            ..
+        };
+        pub_bufs.publish_input.ops[3u64] = |scalar|::ScalarOperation {
+            id: 4u64,
+            result: |scalar|::ScalarValue { id: 4u64, scalar_type: word_ty },
+            kind: |scalar|::INTEGER_CONSTANT,
+            constant: 3u64,
+            ..
+        };
+        pub_bufs.publish_input.ops[4u64] = |scalar|::ScalarOperation {
+            id: 5u64,
+            result: |scalar|::ScalarValue { id: 5u64, scalar_type: word_ty },
+            kind: |scalar|::WRAPPING_INTEGER_ADD,
+            left: 3u64,
+            right: 4u64,
+            ..
+        };
 
-    buffers.publish_input.blocks.rows[0u64] = |scalar|::ScalarBlock {
-        id: 1u64,
-        first_op: 0u64,
-        op_count: 5u64,
-        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 5u64 },
-        ..
-    };
-    buffers.publish_input.blocks.rows[1u64] = |scalar|::ScalarBlock {
-        id: 1u64,
-        first_op: 5u64,
-        op_count: 1u64,
-        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 3u64 },
-        ..
-    };
-    buffers.publish_input.blocks.count = 2u64;
+        // Machine 2 (`root::helper`): (a, b) -> wrapping_add(a, b)
+        pub_bufs.publish_input.params[0u64] = |canonical_publish|::PublishedParameter {
+            value: |scalar|::ScalarValue { id: 1u64, scalar_type: word_ty },
+            is_mutable: false
+        };
+        pub_bufs.publish_input.params[1u64] = |canonical_publish|::PublishedParameter {
+            value: |scalar|::ScalarValue { id: 2u64, scalar_type: word_ty },
+            is_mutable: false
+        };
+        pub_bufs.publish_input.ops[5u64] = |scalar|::ScalarOperation {
+            id: 1u64,
+            result: |scalar|::ScalarValue { id: 3u64, scalar_type: word_ty },
+            kind: |scalar|::WRAPPING_INTEGER_ADD,
+            left: 1u64,
+            right: 2u64,
+            ..
+        };
 
-    mutable pkg_key: [u8; 32];
-    pkg_key[0u64] = 3u8;
-    buffers.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
-        package_key: pkg_key,
-        promises: |canonical_publish|::ScalarPromises { termination: true, .. },
-        id: 1u64,
-        name_start: main_name,
-        name_len: 10u64,
-        first_block: 0u64,
-        block_count: 1u64,
-        entry_block: 1u64,
-        result: |scalar|::ScalarValue { id: 5u64, scalar_type: word_ty },
-        ..
-    };
-    buffers.publish_input.machines[1u64] = |canonical_publish|::PublishedMachineSpec {
-        package_key: pkg_key,
-        promises: |canonical_publish|::ScalarPromises { termination: true, .. },
-        id: 2u64,
-        name_start: helper_name,
-        name_len: 12u64,
-        first_param: 0u64,
-        param_count: 2u64,
-        first_block: 1u64,
-        block_count: 1u64,
-        entry_block: 1u64,
-        result: |scalar|::ScalarValue { id: 3u64, scalar_type: word_ty },
-        ..
-    };
-    buffers.publish_input.machine_count = 2u64;
-    buffers.publish_input.param_count = 2u64;
-    buffers.publish_input.op_count = 6u64;
-    buffers.publish_input.arg_count = 2u64;
+        pub_bufs.publish_input.blocks.rows[0u64] = |scalar|::ScalarBlock {
+            id: 1u64,
+            first_op: 0u64,
+            op_count: 5u64,
+            exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 5u64 },
+            ..
+        };
+        pub_bufs.publish_input.blocks.rows[1u64] = |scalar|::ScalarBlock {
+            id: 1u64,
+            first_op: 5u64,
+            op_count: 1u64,
+            exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 3u64 },
+            ..
+        };
+        pub_bufs.publish_input.blocks.count = 2u64;
 
-    let artifact: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-        @buffers.publish_input,
-        @mutable buffers.publish_scratch,
-        @mutable buffers.psiart_bytes[..]
-    );
-    |fixtures|::require_ok(artifact.ok && artifact.written > 0u64 && artifact.written <= 16384u64);
-    artifact.written
+        mutable pkg_key: [u8; 32];
+        pkg_key[0u64] = 3u8;
+        pub_bufs.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
+            package_key: pkg_key,
+            promises: |canonical_publish|::ScalarPromises { termination: true, .. },
+            id: 1u64,
+            name_start: main_name,
+            name_len: 10u64,
+            first_block: 0u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            result: |scalar|::ScalarValue { id: 5u64, scalar_type: word_ty },
+            ..
+        };
+        pub_bufs.publish_input.machines[1u64] = |canonical_publish|::PublishedMachineSpec {
+            package_key: pkg_key,
+            promises: |canonical_publish|::ScalarPromises { termination: true, .. },
+            id: 2u64,
+            name_start: helper_name,
+            name_len: 12u64,
+            first_param: 0u64,
+            param_count: 2u64,
+            first_block: 1u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            result: |scalar|::ScalarValue { id: 3u64, scalar_type: word_ty },
+            ..
+        };
+        pub_bufs.publish_input.machine_count = 2u64;
+        pub_bufs.publish_input.param_count = 2u64;
+        pub_bufs.publish_input.op_count = 6u64;
+        pub_bufs.publish_input.arg_count = 2u64;
+
+        let artifact: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+            @pub_bufs.publish_input,
+            @mutable pub_bufs.publish_scratch,
+            psiart_out
+        );
+        |fixtures|::require_ok(artifact.ok && artifact.written > 0u64 && artifact.written <= 16384u64);
+        artifact.written
+    }
 }
 
 machine publish_trapping_add_program(
-    buffers: @mutable |fixtures|::CanonicalNativeTestBufs
+    psiart_out: @mutable [u8]
 ) -> u64
+    requires psiart_out.length == 16384
     ensures result > 0 && result <= 16384
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
-    buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
-    let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::main");
-    let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+    let written: u64 = match |vm_pages|::allocate_zeroed::<PublishScratchBufs>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_pub } -> {
+            mutable pub_page: |vm_pages|::PageBuffer<PublishScratchBufs> = move raw_pub;
+            let pub_slice: @mutable [PublishScratchBufs] = |vm_pages|::as_mut_slice::<PublishScratchBufs>(@mutable pub_page);
+            match pub_slice.length >= 1u64 {
+                false -> {
+                    |vm_pages|::release_plain::<PublishScratchBufs>(move pub_page);
+                    crash Trap;
+                },
+                true -> {
+                    let written_inner: u64 = fill_and_publish(@mutable pub_slice[0u64], psiart_out);
+                    |vm_pages|::release_plain::<PublishScratchBufs>(move pub_page);
+                    written_inner
+                }
+            }
+        }
+    };
+    written
 
-    buffers.publish_input.ops[0u64] = |scalar|::ScalarOperation {
-        id: 1u64,
-        result: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
-        kind: |scalar|::INTEGER_CONSTANT,
-        constant: 40u64,
-        ..
-    };
-    buffers.publish_input.ops[1u64] = |scalar|::ScalarOperation {
-        id: 2u64,
-        result: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
-        kind: |scalar|::INTEGER_CONSTANT,
-        constant: 2u64,
-        ..
-    };
-    buffers.publish_input.struct_ops[0u64] = |canonical_publish|::PublishedStructOp {
-        op_tag: |structural|::OP_TRAPPING_INTEGER,
-        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
-        sub_tag: |structural|::TRAPPING_ADD,
-        id_a: 1u64,
-        id_b: 2u64,
-        ..
-    };
-    buffers.publish_input.struct_op_count = 1u64;
-    buffers.publish_input.ops[2u64] = |scalar|::ScalarOperation {
-        id: 3u64,
-        result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
-        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
-        constant: 0u64,
-        ..
-    };
-    buffers.publish_input.op_count = 3u64;
-    buffers.publish_input.blocks.rows[0u64] = |scalar|::ScalarBlock {
-        id: 1u64,
-        op_count: 3u64,
-        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 3u64 },
-        ..
-    };
-    buffers.publish_input.blocks.count = 1u64;
-    mutable pkg_key: [u8; 32];
-    pkg_key[0u64] = 3u8;
-    buffers.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
-        package_key: pkg_key,
-        promises: |canonical_publish|::ScalarPromises { termination: true, crash_mask: 1u8, .. },
-        id: 1u64,
-        name_start: main_name,
-        name_len: 10u64,
-        block_count: 1u64,
-        entry_block: 1u64,
-        result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
-        ..
-    };
-    buffers.publish_input.machine_count = 1u64;
+    machine fill_and_publish(
+        pub_bufs: @mutable PublishScratchBufs,
+        psiart_out: @mutable [u8]
+    ) -> u64
+        requires psiart_out.length == 16384
+        ensures result > 0 && result <= 16384
+        crashes? Trap
+    {
+        |canonical_publish|::reset_publish_input(@mutable pub_bufs.publish_input);
+        pub_bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+        let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::main");
+        let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
 
-    let artifact: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-        @buffers.publish_input,
-        @mutable buffers.publish_scratch,
-        @mutable buffers.psiart_bytes[..]
-    );
-    |fixtures|::require_ok(artifact.ok && artifact.written > 0u64 && artifact.written <= 16384u64);
-    artifact.written
+        pub_bufs.publish_input.ops[0u64] = |scalar|::ScalarOperation {
+            id: 1u64,
+            result: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+            kind: |scalar|::INTEGER_CONSTANT,
+            constant: 40u64,
+            ..
+        };
+        pub_bufs.publish_input.ops[1u64] = |scalar|::ScalarOperation {
+            id: 2u64,
+            result: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+            kind: |scalar|::INTEGER_CONSTANT,
+            constant: 2u64,
+            ..
+        };
+        pub_bufs.publish_input.struct_ops[0u64] = |canonical_publish|::PublishedStructOp {
+            op_tag: |structural|::OP_TRAPPING_INTEGER,
+            result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+            sub_tag: |structural|::TRAPPING_ADD,
+            id_a: 1u64,
+            id_b: 2u64,
+            ..
+        };
+        pub_bufs.publish_input.struct_op_count = 1u64;
+        pub_bufs.publish_input.ops[2u64] = |scalar|::ScalarOperation {
+            id: 3u64,
+            result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
+            kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+            constant: 0u64,
+            ..
+        };
+        pub_bufs.publish_input.op_count = 3u64;
+        pub_bufs.publish_input.blocks.rows[0u64] = |scalar|::ScalarBlock {
+            id: 1u64,
+            op_count: 3u64,
+            exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 3u64 },
+            ..
+        };
+        pub_bufs.publish_input.blocks.count = 1u64;
+        mutable pkg_key: [u8; 32];
+        pkg_key[0u64] = 3u8;
+        pub_bufs.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
+            package_key: pkg_key,
+            promises: |canonical_publish|::ScalarPromises { termination: true, crash_mask: 1u8, .. },
+            id: 1u64,
+            name_start: main_name,
+            name_len: 10u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
+            ..
+        };
+        pub_bufs.publish_input.machine_count = 1u64;
+
+        let artifact: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+            @pub_bufs.publish_input,
+            @mutable pub_bufs.publish_scratch,
+            psiart_out
+        );
+        |fixtures|::require_ok(artifact.ok && artifact.written > 0u64 && artifact.written <= 16384u64);
+        artifact.written
+    }
 }
 
 machine verify_profile_all_green(
-    buffers: @mutable |fixtures|::CanonicalNativeTestBufs,
+    buffers: @mutable NativePccTestBufs,
     psi_len: u64,
     target: u8,
     min_functions: u64
@@ -347,7 +446,7 @@ machine find_a64_brk(
 }
 
 machine run_end_to_end_tamper_on_profile(
-    buffers: @mutable |fixtures|::CanonicalNativeTestBufs,
+    buffers: @mutable NativePccTestBufs,
     psi_len: u64,
     target: u8,
     is_x86: bool8
@@ -489,36 +588,104 @@ machine run_end_to_end_tamper_on_profile(
     };
 }
 
-public machine test_native_pcc_all_six_hosted_targets_zero_rejections(
-    bufs: @mutable |fixtures|::CanonicalNativeTestBufs
-)
+public machine test_native_pcc_all_six_hosted_targets_zero_rejections()
     satisfies NativePccEndToEndTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let multi_len: u64 = publish_multifunc_program(bufs);
-    verify_profile_all_green(bufs, multi_len, |profile|::PROFILE_LINUX_X64, 2u64);
-    verify_profile_all_green(bufs, multi_len, |profile|::PROFILE_MACOS_X64, 2u64);
-    verify_profile_all_green(bufs, multi_len, |profile|::PROFILE_WINDOWS_X64, 2u64);
-    verify_profile_all_green(bufs, multi_len, |profile|::PROFILE_LINUX_ARM64, 2u64);
-    verify_profile_all_green(bufs, multi_len, |profile|::PROFILE_MACOS_ARM64, 2u64);
-    verify_profile_all_green(bufs, multi_len, |profile|::PROFILE_WINDOWS_ARM64, 2u64);
+    mutable multi_psi: [u8; 16384];
+    let multi_len: u64 = publish_multifunc_program(@mutable multi_psi[..]);
+    mutable trap_psi: [u8; 16384];
+    let trap_len: u64 = publish_trapping_add_program(@mutable trap_psi[..]);
 
-    let trap_len: u64 = publish_trapping_add_program(bufs);
-    verify_profile_all_green(bufs, trap_len, |profile|::PROFILE_LINUX_X64, 1u64);
-    verify_profile_all_green(bufs, trap_len, |profile|::PROFILE_WINDOWS_X64, 1u64);
-    verify_profile_all_green(bufs, trap_len, |profile|::PROFILE_LINUX_ARM64, 1u64);
-    verify_profile_all_green(bufs, trap_len, |profile|::PROFILE_MACOS_ARM64, 1u64);
+    match |vm_pages|::allocate_zeroed::<NativePccTestBufs>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
+            mutable buffers_page: |vm_pages|::PageBuffer<NativePccTestBufs> = move raw_bufs;
+            let buffers_slice: @mutable [NativePccTestBufs] = |vm_pages|::as_mut_slice::<NativePccTestBufs>(@mutable buffers_page);
+            match buffers_slice.length >= 1u64 {
+                true -> {
+                    run_all_six(@mutable buffers_slice[0u64], @multi_psi[..], multi_len, @trap_psi[..], trap_len);
+                    |vm_pages|::release_plain::<NativePccTestBufs>(move buffers_page);
+                },
+                false -> {
+                    |vm_pages|::release_plain::<NativePccTestBufs>(move buffers_page);
+                    crash Trap;
+                }
+            }
+        }
+    };
+
+    machine run_all_six(
+        bufs: @mutable NativePccTestBufs,
+        multi_psi: @[u8],
+        multi_len: u64,
+        trap_psi: @[u8],
+        trap_len: u64
+    )
+        requires multi_len > 0 && multi_len <= 16384 && multi_len <= multi_psi.length && trap_len > 0 && trap_len <= 16384 && trap_len <= trap_psi.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        _ = copy_psiart_bytes(@mutable bufs.psiart_bytes[..], multi_psi, multi_len, 0u64);
+        verify_profile_all_green(bufs, multi_len, |profile|::PROFILE_LINUX_X64, 2u64);
+        verify_profile_all_green(bufs, multi_len, |profile|::PROFILE_MACOS_X64, 2u64);
+        verify_profile_all_green(bufs, multi_len, |profile|::PROFILE_WINDOWS_X64, 2u64);
+        verify_profile_all_green(bufs, multi_len, |profile|::PROFILE_LINUX_ARM64, 2u64);
+        verify_profile_all_green(bufs, multi_len, |profile|::PROFILE_MACOS_ARM64, 2u64);
+        verify_profile_all_green(bufs, multi_len, |profile|::PROFILE_WINDOWS_ARM64, 2u64);
+
+        _ = copy_psiart_bytes(@mutable bufs.psiart_bytes[..], trap_psi, trap_len, 0u64);
+        verify_profile_all_green(bufs, trap_len, |profile|::PROFILE_LINUX_X64, 1u64);
+        verify_profile_all_green(bufs, trap_len, |profile|::PROFILE_WINDOWS_X64, 1u64);
+        verify_profile_all_green(bufs, trap_len, |profile|::PROFILE_LINUX_ARM64, 1u64);
+        verify_profile_all_green(bufs, trap_len, |profile|::PROFILE_MACOS_ARM64, 1u64);
+    }
 }
 
-public machine test_native_pcc_end_to_end_tamper_fail_closed(
-    bufs: @mutable |fixtures|::CanonicalNativeTestBufs
-)
+public machine test_native_pcc_end_to_end_tamper_fail_closed()
     satisfies NativePccEndToEndTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let trap_len: u64 = publish_trapping_add_program(bufs);
-    run_end_to_end_tamper_on_profile(bufs, trap_len, |profile|::PROFILE_LINUX_X64, true);
-    run_end_to_end_tamper_on_profile(bufs, trap_len, |profile|::PROFILE_LINUX_ARM64, false);
+    mutable trap_psi: [u8; 16384];
+    let trap_len: u64 = publish_trapping_add_program(@mutable trap_psi[..]);
+
+    match |vm_pages|::allocate_zeroed::<NativePccTestBufs>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
+            mutable buffers_page: |vm_pages|::PageBuffer<NativePccTestBufs> = move raw_bufs;
+            let buffers_slice: @mutable [NativePccTestBufs] = |vm_pages|::as_mut_slice::<NativePccTestBufs>(@mutable buffers_page);
+            match buffers_slice.length >= 1u64 {
+                true -> {
+                    run_tamper(@mutable buffers_slice[0u64], @trap_psi[..], trap_len);
+                    |vm_pages|::release_plain::<NativePccTestBufs>(move buffers_page);
+                },
+                false -> {
+                    |vm_pages|::release_plain::<NativePccTestBufs>(move buffers_page);
+                    crash Trap;
+                }
+            }
+        }
+    };
+
+    machine run_tamper(
+        bufs: @mutable NativePccTestBufs,
+        trap_psi: @[u8],
+        trap_len: u64
+    )
+        requires trap_len > 0 && trap_len <= 16384 && trap_len <= trap_psi.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        _ = copy_psiart_bytes(@mutable bufs.psiart_bytes[..], trap_psi, trap_len, 0u64);
+        run_end_to_end_tamper_on_profile(bufs, trap_len, |profile|::PROFILE_LINUX_X64, true);
+        run_end_to_end_tamper_on_profile(bufs, trap_len, |profile|::PROFILE_LINUX_ARM64, false);
+    }
 }
 
 // Publishes a 4-machine program exercising BOTH:
@@ -529,357 +696,390 @@ public machine test_native_pcc_end_to_end_tamper_fail_closed(
 //   2. A direct acyclic helper (`root::checked_add`) with `OP_EXACT_INTEGER_ADD`
 //      obligation 11 inlined into `root::main` by `emit_inlined_direct_call`.
 machine publish_tail_folded_and_inlined_program(
-    buffers: @mutable |fixtures|::CanonicalNativeTestBufs
+    psiart_out: @mutable [u8]
 ) -> u64
+    requires psiart_out.length == 16384
     ensures result > 0 && result <= 16384
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
-    buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
-    let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::main");
-    let entry_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::loop_entry");
-    let step_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::loop_step");
-    let add_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::checked_add");
-    let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
-    let bool_ty: |scalar|::ScalarType = |scalar|::boolean_type();
-
-    // Machine 1 (`root::main`):
-    //   v1 = 20, v2 = 22, v3 = call checked_add(v1, v2), v4 = 3, v5 = call loop_entry(v4, v3), return v5
-    buffers.publish_input.ops[0u64] = |scalar|::ScalarOperation {
-        id: 1u64,
-        result: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
-        kind: |scalar|::INTEGER_CONSTANT,
-        constant: 20u64,
-        ..
-    };
-    buffers.publish_input.ops[1u64] = |scalar|::ScalarOperation {
-        id: 2u64,
-        result: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
-        kind: |scalar|::INTEGER_CONSTANT,
-        constant: 22u64,
-        ..
-    };
-    buffers.publish_input.args[0u64] = 1u64;
-    buffers.publish_input.args[1u64] = 2u64;
-    buffers.publish_input.ops[2u64] = |scalar|::ScalarOperation {
-        id: 3u64,
-        result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
-        kind: |scalar|::SCALAR_CALL,
-        callee: 4u64,
-        argument_start: 0u64,
-        argument_count: 2u64,
-        ..
-    };
-    buffers.publish_input.ops[3u64] = |scalar|::ScalarOperation {
-        id: 4u64,
-        result: |scalar|::ScalarValue { id: 4u64, scalar_type: u64_ty },
-        kind: |scalar|::INTEGER_CONSTANT,
-        constant: 3u64,
-        ..
-    };
-    buffers.publish_input.args[2u64] = 4u64;
-    buffers.publish_input.args[3u64] = 3u64;
-    buffers.publish_input.ops[4u64] = |scalar|::ScalarOperation {
-        id: 5u64,
-        result: |scalar|::ScalarValue { id: 5u64, scalar_type: u64_ty },
-        kind: |scalar|::SCALAR_CALL,
-        callee: 2u64,
-        argument_start: 2u64,
-        argument_count: 2u64,
-        ..
-    };
-
-    // Machine 2 (`root::loop_entry(v1=n, v2=acc)`):
-    //   b1: v3 = 0, v4 = (v1 == v3); cond(v4, b2, b3)
-    //   b2: return v2
-    //   b3: v5 = call loop_step(v1, v2); return v5
-    buffers.publish_input.params[0u64] = |canonical_publish|::PublishedParameter {
-        value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
-        is_mutable: false
-    };
-    buffers.publish_input.params[1u64] = |canonical_publish|::PublishedParameter {
-        value: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
-        is_mutable: false
-    };
-    buffers.publish_input.ops[5u64] = |scalar|::ScalarOperation {
-        id: 10u64,
-        result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
-        kind: |scalar|::INTEGER_CONSTANT,
-        constant: 0u64,
-        ..
-    };
-    buffers.publish_input.ops[6u64] = |scalar|::ScalarOperation {
-        id: 11u64,
-        result: |scalar|::ScalarValue { id: 4u64, scalar_type: bool_ty },
-        kind: |scalar|::INTEGER_EQUAL,
-        left: 1u64,
-        right: 3u64,
-        ..
-    };
-    buffers.publish_input.args[4u64] = 1u64;
-    buffers.publish_input.args[5u64] = 2u64;
-    buffers.publish_input.ops[7u64] = |scalar|::ScalarOperation {
-        id: 12u64,
-        result: |scalar|::ScalarValue { id: 5u64, scalar_type: u64_ty },
-        kind: |scalar|::SCALAR_CALL,
-        callee: 3u64,
-        argument_start: 4u64,
-        argument_count: 2u64,
-        ..
-    };
-
-    // Machine 3 (`root::loop_step(v1=n, v2=acc)`):
-    //   v3 = 1, v4 = wrapping_sub(v1, v3), v5 = exact_add(v2, v3) [obligation 7],
-    //   v6 = call loop_entry(v4, v5); return v6
-    buffers.publish_input.params[2u64] = |canonical_publish|::PublishedParameter {
-        value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
-        is_mutable: false
-    };
-    buffers.publish_input.params[3u64] = |canonical_publish|::PublishedParameter {
-        value: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
-        is_mutable: false
-    };
-    buffers.publish_input.ops[8u64] = |scalar|::ScalarOperation {
-        id: 20u64,
-        result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
-        kind: |scalar|::INTEGER_CONSTANT,
-        constant: 1u64,
-        ..
-    };
-    buffers.publish_input.ops[9u64] = |scalar|::ScalarOperation {
-        id: 21u64,
-        result: |scalar|::ScalarValue { id: 4u64, scalar_type: u64_ty },
-        kind: |scalar|::WRAPPING_INTEGER_SUBTRACT,
-        left: 1u64,
-        right: 3u64,
-        ..
-    };
-    buffers.publish_input.ops[10u64] = |scalar|::ScalarOperation {
-        id: 22u64,
-        result: |scalar|::ScalarValue { id: 5u64, scalar_type: u64_ty },
-        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
-        constant: 0u64,
-        ..
-    };
-    buffers.publish_input.struct_ops[0u64] = |canonical_publish|::PublishedStructOp {
-        op_tag: |structural|::OP_EXACT_INTEGER_ADD,
-        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
-        id_a: 2u64,
-        id_b: 3u64,
-        id_c: 7u64,
-        ..
-    };
-    buffers.publish_input.args[6u64] = 4u64;
-    buffers.publish_input.args[7u64] = 5u64;
-    buffers.publish_input.ops[11u64] = |scalar|::ScalarOperation {
-        id: 23u64,
-        result: |scalar|::ScalarValue { id: 6u64, scalar_type: u64_ty },
-        kind: |scalar|::SCALAR_CALL,
-        callee: 2u64,
-        argument_start: 6u64,
-        argument_count: 2u64,
-        ..
-    };
-
-    // Machine 4 (`root::checked_add(v1=x, v2=y)`):
-    //   v3 = exact_add(v1, v2) [obligation 11]; return v3
-    buffers.publish_input.params[4u64] = |canonical_publish|::PublishedParameter {
-        value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
-        is_mutable: false
-    };
-    buffers.publish_input.params[5u64] = |canonical_publish|::PublishedParameter {
-        value: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
-        is_mutable: false
-    };
-    buffers.publish_input.ops[12u64] = |scalar|::ScalarOperation {
-        id: 30u64,
-        result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
-        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
-        constant: 1u64,
-        ..
-    };
-    buffers.publish_input.struct_ops[1u64] = |canonical_publish|::PublishedStructOp {
-        op_tag: |structural|::OP_EXACT_INTEGER_ADD,
-        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
-        id_a: 1u64,
-        id_b: 2u64,
-        id_c: 11u64,
-        ..
-    };
-
-    // Blocks:
-    //   [0]: machine 1 block 1
-    //   [1..4]: machine 2 blocks 1, 2, 3
-    //   [4]: machine 3 block 1
-    //   [5]: machine 4 block 1
-    buffers.publish_input.blocks.rows[0u64] = |scalar|::ScalarBlock {
-        id: 1u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_op: 0u64,
-        op_count: 5u64,
-        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 5u64 },
-        ..
-    };
-    buffers.publish_input.blocks.rows[1u64] = |scalar|::ScalarBlock {
-        id: 1u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_op: 5u64,
-        op_count: 2u64,
-        exit: |scalar|::ScalarExit::Conditional {
-            condition: 4u64,
-            when_true: |scalar|::ScalarSuccessor {
-                edge: 1u64,
-                target: 2u64,
-                argument_start: 0u64,
-                argument_count: 0u64
-            },
-            when_false: |scalar|::ScalarSuccessor {
-                edge: 2u64,
-                target: 3u64,
-                argument_start: 0u64,
-                argument_count: 0u64
-            }
+    let written: u64 = match |vm_pages|::allocate_zeroed::<PublishScratchBufs>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
         },
-        ..
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_pub } -> {
+            mutable pub_page: |vm_pages|::PageBuffer<PublishScratchBufs> = move raw_pub;
+            let pub_slice: @mutable [PublishScratchBufs] = |vm_pages|::as_mut_slice::<PublishScratchBufs>(@mutable pub_page);
+            match pub_slice.length >= 1u64 {
+                false -> {
+                    |vm_pages|::release_plain::<PublishScratchBufs>(move pub_page);
+                    crash Trap;
+                },
+                true -> {
+                    let written_inner: u64 = fill_and_publish(@mutable pub_slice[0u64], psiart_out);
+                    |vm_pages|::release_plain::<PublishScratchBufs>(move pub_page);
+                    written_inner
+                }
+            }
+        }
     };
-    buffers.publish_input.blocks.rows[2u64] = |scalar|::ScalarBlock {
-        id: 2u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_op: 7u64,
-        op_count: 0u64,
-        exit: |scalar|::ScalarExit::Return { edge: 3u64, value: 2u64 },
-        ..
-    };
-    buffers.publish_input.blocks.rows[3u64] = |scalar|::ScalarBlock {
-        id: 3u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_op: 7u64,
-        op_count: 1u64,
-        exit: |scalar|::ScalarExit::Return { edge: 4u64, value: 5u64 },
-        ..
-    };
-    buffers.publish_input.blocks.rows[4u64] = |scalar|::ScalarBlock {
-        id: 1u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_op: 8u64,
-        op_count: 4u64,
-        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 6u64 },
-        ..
-    };
-    buffers.publish_input.blocks.rows[5u64] = |scalar|::ScalarBlock {
-        id: 1u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_op: 12u64,
-        op_count: 1u64,
-        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 3u64 },
-        ..
-    };
-    buffers.publish_input.blocks.count = 6u64;
+    written
 
-    mutable pkg_key: [u8; 32];
-    pkg_key[0u64] = 5u8;
-    buffers.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
-        package_key: pkg_key,
-        promises: |canonical_publish|::ScalarPromises { termination: false, .. },
-        id: 1u64,
-        name_start: main_name,
-        name_len: 10u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_block: 0u64,
-        block_count: 1u64,
-        entry_block: 1u64,
-        result: |scalar|::ScalarValue { id: 5u64, scalar_type: u64_ty },
-        ..
-    };
-    buffers.publish_input.machines[1u64] = |canonical_publish|::PublishedMachineSpec {
-        package_key: pkg_key,
-        promises: |canonical_publish|::ScalarPromises { termination: false, .. },
-        id: 2u64,
-        name_start: entry_name,
-        name_len: 16u64,
-        first_param: 0u64,
-        param_count: 2u64,
-        first_block: 1u64,
-        block_count: 3u64,
-        entry_block: 1u64,
-        result: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
-        ..
-    };
-    buffers.publish_input.machines[2u64] = |canonical_publish|::PublishedMachineSpec {
-        package_key: pkg_key,
-        promises: |canonical_publish|::ScalarPromises { termination: false, .. },
-        id: 3u64,
-        name_start: step_name,
-        name_len: 15u64,
-        first_param: 2u64,
-        param_count: 2u64,
-        first_block: 4u64,
-        block_count: 1u64,
-        entry_block: 1u64,
-        result: |scalar|::ScalarValue { id: 6u64, scalar_type: u64_ty },
-        ..
-    };
-    buffers.publish_input.machines[3u64] = |canonical_publish|::PublishedMachineSpec {
-        package_key: pkg_key,
-        promises: |canonical_publish|::ScalarPromises { termination: true, .. },
-        id: 4u64,
-        name_start: add_name,
-        name_len: 17u64,
-        first_param: 4u64,
-        param_count: 2u64,
-        first_block: 5u64,
-        block_count: 1u64,
-        entry_block: 1u64,
-        result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
-        ..
-    };
-    buffers.publish_input.machine_count = 4u64;
-    buffers.publish_input.param_count = 6u64;
-    buffers.publish_input.op_count = 13u64;
-    buffers.publish_input.arg_count = 8u64;
-    buffers.publish_input.struct_op_count = 2u64;
+    machine fill_and_publish(
+        pub_bufs: @mutable PublishScratchBufs,
+        psiart_out: @mutable [u8]
+    ) -> u64
+        requires psiart_out.length == 16384
+        ensures result > 0 && result <= 16384
+        crashes? Trap
+    {
+        |canonical_publish|::reset_publish_input(@mutable pub_bufs.publish_input);
+        pub_bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+        let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::main");
+        let entry_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::loop_entry");
+        let step_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::loop_step");
+        let add_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::checked_add");
+        let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+        let bool_ty: |scalar|::ScalarType = |scalar|::boolean_type();
 
-    let bounded_acc: |facts|::OperandFact = |facts|::OperandFact { has_bounds: true, lo_mag: 0u64, hi_mag: 100u64, .. };
-    let const_one: |facts|::OperandFact = |facts|::OperandFact { is_const: true, lo_mag: 1u64, hi_mag: 1u64, .. };
-    |fixtures|::require_ok(|canonical_publish|::canonical_push_safety_int_seal_with_facts(
-        @mutable buffers.publish_input,
-        3u64,
-        7u64,
-        |structural|::OP_EXACT_INTEGER_ADD,
-        2u64,
-        3u64,
-        u64_ty,
-        u64_ty,
-        bounded_acc,
-        const_one
-    ));
-    |fixtures|::require_ok(|canonical_publish|::canonical_push_safety_int_seal_with_facts(
-        @mutable buffers.publish_input,
-        4u64,
-        11u64,
-        |structural|::OP_EXACT_INTEGER_ADD,
-        1u64,
-        2u64,
-        u64_ty,
-        u64_ty,
-        bounded_acc,
-        bounded_acc
-    ));
+        // Machine 1 (`root::main`):
+        //   v1 = 20, v2 = 22, v3 = call checked_add(v1, v2), v4 = 3, v5 = call loop_entry(v4, v3), return v5
+        pub_bufs.publish_input.ops[0u64] = |scalar|::ScalarOperation {
+            id: 1u64,
+            result: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+            kind: |scalar|::INTEGER_CONSTANT,
+            constant: 20u64,
+            ..
+        };
+        pub_bufs.publish_input.ops[1u64] = |scalar|::ScalarOperation {
+            id: 2u64,
+            result: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+            kind: |scalar|::INTEGER_CONSTANT,
+            constant: 22u64,
+            ..
+        };
+        pub_bufs.publish_input.args[0u64] = 1u64;
+        pub_bufs.publish_input.args[1u64] = 2u64;
+        pub_bufs.publish_input.ops[2u64] = |scalar|::ScalarOperation {
+            id: 3u64,
+            result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
+            kind: |scalar|::SCALAR_CALL,
+            callee: 4u64,
+            argument_start: 0u64,
+            argument_count: 2u64,
+            ..
+        };
+        pub_bufs.publish_input.ops[3u64] = |scalar|::ScalarOperation {
+            id: 4u64,
+            result: |scalar|::ScalarValue { id: 4u64, scalar_type: u64_ty },
+            kind: |scalar|::INTEGER_CONSTANT,
+            constant: 3u64,
+            ..
+        };
+        pub_bufs.publish_input.args[2u64] = 4u64;
+        pub_bufs.publish_input.args[3u64] = 3u64;
+        pub_bufs.publish_input.ops[4u64] = |scalar|::ScalarOperation {
+            id: 5u64,
+            result: |scalar|::ScalarValue { id: 5u64, scalar_type: u64_ty },
+            kind: |scalar|::SCALAR_CALL,
+            callee: 2u64,
+            argument_start: 2u64,
+            argument_count: 2u64,
+            ..
+        };
 
-    let artifact: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-        @buffers.publish_input,
-        @mutable buffers.publish_scratch,
-        @mutable buffers.psiart_bytes[..]
-    );
-    |fixtures|::require_ok(artifact.ok && artifact.written > 0u64 && artifact.written <= 16384u64);
-    artifact.written
+        // Machine 2 (`root::loop_entry(v1=n, v2=acc)`):
+        //   b1: v3 = 0, v4 = (v1 == v3); cond(v4, b2, b3)
+        //   b2: return v2
+        //   b3: v5 = call loop_step(v1, v2); return v5
+        pub_bufs.publish_input.params[0u64] = |canonical_publish|::PublishedParameter {
+            value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+            is_mutable: false
+        };
+        pub_bufs.publish_input.params[1u64] = |canonical_publish|::PublishedParameter {
+            value: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+            is_mutable: false
+        };
+        pub_bufs.publish_input.ops[5u64] = |scalar|::ScalarOperation {
+            id: 10u64,
+            result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
+            kind: |scalar|::INTEGER_CONSTANT,
+            constant: 0u64,
+            ..
+        };
+        pub_bufs.publish_input.ops[6u64] = |scalar|::ScalarOperation {
+            id: 11u64,
+            result: |scalar|::ScalarValue { id: 4u64, scalar_type: bool_ty },
+            kind: |scalar|::INTEGER_EQUAL,
+            left: 1u64,
+            right: 3u64,
+            ..
+        };
+        pub_bufs.publish_input.args[4u64] = 1u64;
+        pub_bufs.publish_input.args[5u64] = 2u64;
+        pub_bufs.publish_input.ops[7u64] = |scalar|::ScalarOperation {
+            id: 12u64,
+            result: |scalar|::ScalarValue { id: 5u64, scalar_type: u64_ty },
+            kind: |scalar|::SCALAR_CALL,
+            callee: 3u64,
+            argument_start: 4u64,
+            argument_count: 2u64,
+            ..
+        };
+
+        // Machine 3 (`root::loop_step(v1=n, v2=acc)`):
+        //   v3 = 1, v4 = wrapping_sub(v1, v3), v5 = exact_add(v2, v3) [obligation 7],
+        //   v6 = call loop_entry(v4, v5); return v6
+        pub_bufs.publish_input.params[2u64] = |canonical_publish|::PublishedParameter {
+            value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+            is_mutable: false
+        };
+        pub_bufs.publish_input.params[3u64] = |canonical_publish|::PublishedParameter {
+            value: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+            is_mutable: false
+        };
+        pub_bufs.publish_input.ops[8u64] = |scalar|::ScalarOperation {
+            id: 20u64,
+            result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
+            kind: |scalar|::INTEGER_CONSTANT,
+            constant: 1u64,
+            ..
+        };
+        pub_bufs.publish_input.ops[9u64] = |scalar|::ScalarOperation {
+            id: 21u64,
+            result: |scalar|::ScalarValue { id: 4u64, scalar_type: u64_ty },
+            kind: |scalar|::WRAPPING_INTEGER_SUBTRACT,
+            left: 1u64,
+            right: 3u64,
+            ..
+        };
+        pub_bufs.publish_input.ops[10u64] = |scalar|::ScalarOperation {
+            id: 22u64,
+            result: |scalar|::ScalarValue { id: 5u64, scalar_type: u64_ty },
+            kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+            constant: 0u64,
+            ..
+        };
+        pub_bufs.publish_input.struct_ops[0u64] = |canonical_publish|::PublishedStructOp {
+            op_tag: |structural|::OP_EXACT_INTEGER_ADD,
+            result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+            id_a: 2u64,
+            id_b: 3u64,
+            id_c: 7u64,
+            ..
+        };
+        pub_bufs.publish_input.args[6u64] = 4u64;
+        pub_bufs.publish_input.args[7u64] = 5u64;
+        pub_bufs.publish_input.ops[11u64] = |scalar|::ScalarOperation {
+            id: 23u64,
+            result: |scalar|::ScalarValue { id: 6u64, scalar_type: u64_ty },
+            kind: |scalar|::SCALAR_CALL,
+            callee: 2u64,
+            argument_start: 6u64,
+            argument_count: 2u64,
+            ..
+        };
+
+        // Machine 4 (`root::checked_add(v1=x, v2=y)`):
+        //   v3 = exact_add(v1, v2) [obligation 11]; return v3
+        pub_bufs.publish_input.params[4u64] = |canonical_publish|::PublishedParameter {
+            value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+            is_mutable: false
+        };
+        pub_bufs.publish_input.params[5u64] = |canonical_publish|::PublishedParameter {
+            value: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+            is_mutable: false
+        };
+        pub_bufs.publish_input.ops[12u64] = |scalar|::ScalarOperation {
+            id: 30u64,
+            result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
+            kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+            constant: 1u64,
+            ..
+        };
+        pub_bufs.publish_input.struct_ops[1u64] = |canonical_publish|::PublishedStructOp {
+            op_tag: |structural|::OP_EXACT_INTEGER_ADD,
+            result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+            id_a: 1u64,
+            id_b: 2u64,
+            id_c: 11u64,
+            ..
+        };
+
+        // Blocks:
+        //   [0]: machine 1 block 1
+        //   [1..4]: machine 2 blocks 1, 2, 3
+        //   [4]: machine 3 block 1
+        //   [5]: machine 4 block 1
+        pub_bufs.publish_input.blocks.rows[0u64] = |scalar|::ScalarBlock {
+            id: 1u64,
+            first_param: 0u64,
+            param_count: 0u64,
+            first_op: 0u64,
+            op_count: 5u64,
+            exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 5u64 },
+            ..
+        };
+        pub_bufs.publish_input.blocks.rows[1u64] = |scalar|::ScalarBlock {
+            id: 1u64,
+            first_param: 0u64,
+            param_count: 0u64,
+            first_op: 5u64,
+            op_count: 2u64,
+            exit: |scalar|::ScalarExit::Conditional {
+                condition: 4u64,
+                when_true: |scalar|::ScalarSuccessor {
+                    edge: 1u64,
+                    target: 2u64,
+                    argument_start: 0u64,
+                    argument_count: 0u64
+                },
+                when_false: |scalar|::ScalarSuccessor {
+                    edge: 2u64,
+                    target: 3u64,
+                    argument_start: 0u64,
+                    argument_count: 0u64
+                }
+            },
+            ..
+        };
+        pub_bufs.publish_input.blocks.rows[2u64] = |scalar|::ScalarBlock {
+            id: 2u64,
+            first_param: 0u64,
+            param_count: 0u64,
+            first_op: 7u64,
+            op_count: 0u64,
+            exit: |scalar|::ScalarExit::Return { edge: 3u64, value: 2u64 },
+            ..
+        };
+        pub_bufs.publish_input.blocks.rows[3u64] = |scalar|::ScalarBlock {
+            id: 3u64,
+            first_param: 0u64,
+            param_count: 0u64,
+            first_op: 7u64,
+            op_count: 1u64,
+            exit: |scalar|::ScalarExit::Return { edge: 4u64, value: 5u64 },
+            ..
+        };
+        pub_bufs.publish_input.blocks.rows[4u64] = |scalar|::ScalarBlock {
+            id: 1u64,
+            first_param: 0u64,
+            param_count: 0u64,
+            first_op: 8u64,
+            op_count: 4u64,
+            exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 6u64 },
+            ..
+        };
+        pub_bufs.publish_input.blocks.rows[5u64] = |scalar|::ScalarBlock {
+            id: 1u64,
+            first_param: 0u64,
+            param_count: 0u64,
+            first_op: 12u64,
+            op_count: 1u64,
+            exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 3u64 },
+            ..
+        };
+        pub_bufs.publish_input.blocks.count = 6u64;
+
+        mutable pkg_key: [u8; 32];
+        pkg_key[0u64] = 5u8;
+        pub_bufs.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
+            package_key: pkg_key,
+            promises: |canonical_publish|::ScalarPromises { termination: false, .. },
+            id: 1u64,
+            name_start: main_name,
+            name_len: 10u64,
+            first_param: 0u64,
+            param_count: 0u64,
+            first_block: 0u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            result: |scalar|::ScalarValue { id: 5u64, scalar_type: u64_ty },
+            ..
+        };
+        pub_bufs.publish_input.machines[1u64] = |canonical_publish|::PublishedMachineSpec {
+            package_key: pkg_key,
+            promises: |canonical_publish|::ScalarPromises { termination: false, .. },
+            id: 2u64,
+            name_start: entry_name,
+            name_len: 16u64,
+            first_param: 0u64,
+            param_count: 2u64,
+            first_block: 1u64,
+            block_count: 3u64,
+            entry_block: 1u64,
+            result: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+            ..
+        };
+        pub_bufs.publish_input.machines[2u64] = |canonical_publish|::PublishedMachineSpec {
+            package_key: pkg_key,
+            promises: |canonical_publish|::ScalarPromises { termination: false, .. },
+            id: 3u64,
+            name_start: step_name,
+            name_len: 15u64,
+            first_param: 2u64,
+            param_count: 2u64,
+            first_block: 4u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            result: |scalar|::ScalarValue { id: 6u64, scalar_type: u64_ty },
+            ..
+        };
+        pub_bufs.publish_input.machines[3u64] = |canonical_publish|::PublishedMachineSpec {
+            package_key: pkg_key,
+            promises: |canonical_publish|::ScalarPromises { termination: true, .. },
+            id: 4u64,
+            name_start: add_name,
+            name_len: 17u64,
+            first_param: 4u64,
+            param_count: 2u64,
+            first_block: 5u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
+            ..
+        };
+        pub_bufs.publish_input.machine_count = 4u64;
+        pub_bufs.publish_input.param_count = 6u64;
+        pub_bufs.publish_input.op_count = 13u64;
+        pub_bufs.publish_input.arg_count = 8u64;
+        pub_bufs.publish_input.struct_op_count = 2u64;
+
+        let bounded_acc: |facts|::OperandFact = |facts|::OperandFact { has_bounds: true, lo_mag: 0u64, hi_mag: 100u64, .. };
+        let const_one: |facts|::OperandFact = |facts|::OperandFact { is_const: true, lo_mag: 1u64, hi_mag: 1u64, .. };
+        |fixtures|::require_ok(|canonical_publish|::canonical_push_safety_int_seal_with_facts(
+            @mutable pub_bufs.publish_input,
+            3u64,
+            7u64,
+            |structural|::OP_EXACT_INTEGER_ADD,
+            2u64,
+            3u64,
+            u64_ty,
+            u64_ty,
+            bounded_acc,
+            const_one
+        ));
+        |fixtures|::require_ok(|canonical_publish|::canonical_push_safety_int_seal_with_facts(
+            @mutable pub_bufs.publish_input,
+            4u64,
+            11u64,
+            |structural|::OP_EXACT_INTEGER_ADD,
+            1u64,
+            2u64,
+            u64_ty,
+            u64_ty,
+            bounded_acc,
+            bounded_acc
+        ));
+
+        let artifact: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+            @pub_bufs.publish_input,
+            @mutable pub_bufs.publish_scratch,
+            psiart_out
+        );
+        |fixtures|::require_ok(artifact.ok && artifact.written > 0u64 && artifact.written <= 16384u64);
+        artifact.written
+    }
 }
 
 // Finds the byte offset of the `owner_machine_id` field (bytes 8..12) of the
@@ -936,7 +1136,7 @@ machine find_inlined_obligation_owner_offset(
 }
 
 machine verify_inspected_compile_program_green(
-    bufs: @mutable |fixtures|::CanonicalNativeTestBufs,
+    bufs: @mutable NativePccTestBufs,
     psi_len: u64,
     selected_profile: u8
 )
@@ -1027,7 +1227,7 @@ machine verify_inspected_compile_program_green(
 }
 
 machine verify_folded_and_inlined_tamper_on_profile(
-    bufs: @mutable |fixtures|::CanonicalNativeTestBufs,
+    bufs: @mutable NativePccTestBufs,
     psi_len: u64,
     selected_profile: u8
 )
@@ -1164,15 +1364,47 @@ machine verify_folded_and_inlined_tamper_on_profile(
     };
 }
 
-public machine test_native_pcc_tail_folded_and_inlined_obligations(
-    bufs: @mutable |fixtures|::CanonicalNativeTestBufs
-)
+public machine test_native_pcc_tail_folded_and_inlined_obligations()
     satisfies NativePccEndToEndTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let psi_len: u64 = publish_tail_folded_and_inlined_program(bufs);
-    verify_inspected_compile_program_green(bufs, psi_len, |profile|::PROFILE_MACOS_ARM64);
-    verify_inspected_compile_program_green(bufs, psi_len, |profile|::PROFILE_LINUX_X64);
-    verify_folded_and_inlined_tamper_on_profile(bufs, psi_len, |profile|::PROFILE_MACOS_ARM64);
-    verify_folded_and_inlined_tamper_on_profile(bufs, psi_len, |profile|::PROFILE_LINUX_X64);
+    mutable tail_psi: [u8; 16384];
+    let psi_len: u64 = publish_tail_folded_and_inlined_program(@mutable tail_psi[..]);
+
+    match |vm_pages|::allocate_zeroed::<NativePccTestBufs>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
+            mutable buffers_page: |vm_pages|::PageBuffer<NativePccTestBufs> = move raw_bufs;
+            let buffers_slice: @mutable [NativePccTestBufs] = |vm_pages|::as_mut_slice::<NativePccTestBufs>(@mutable buffers_page);
+            match buffers_slice.length >= 1u64 {
+                true -> {
+                    run_tail(@mutable buffers_slice[0u64], @tail_psi[..], psi_len);
+                    |vm_pages|::release_plain::<NativePccTestBufs>(move buffers_page);
+                },
+                false -> {
+                    |vm_pages|::release_plain::<NativePccTestBufs>(move buffers_page);
+                    crash Trap;
+                }
+            }
+        }
+    };
+
+    machine run_tail(
+        bufs: @mutable NativePccTestBufs,
+        tail_psi: @[u8],
+        psi_len: u64
+    )
+        requires psi_len > 0 && psi_len <= 16384 && psi_len <= tail_psi.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        _ = copy_psiart_bytes(@mutable bufs.psiart_bytes[..], tail_psi, psi_len, 0u64);
+        verify_inspected_compile_program_green(bufs, psi_len, |profile|::PROFILE_MACOS_ARM64);
+        verify_inspected_compile_program_green(bufs, psi_len, |profile|::PROFILE_LINUX_X64);
+        verify_folded_and_inlined_tamper_on_profile(bufs, psi_len, |profile|::PROFILE_MACOS_ARM64);
+        verify_folded_and_inlined_tamper_on_profile(bufs, psi_len, |profile|::PROFILE_LINUX_X64);
+    }
 }

@@ -170,6 +170,7 @@ public data BoundFunctionEntry [copy] {
     blocks_len: u64;
     frame_size_bytes: u64;
     spill_slot_count: u64;
+    outgoing_storage_bytes: u16;
     callee_saved_mask: u32;
     callee_saved_count: u64;
     has_calls: bool8;
