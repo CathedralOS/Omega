@@ -14,6 +14,7 @@ use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 const APPLICATION_LIMIT: u64 = 134217728u64;
+const STOCK_INPUT_LIMIT: u64 = 268435455u64;
 const EIGHT_MIB: u64 = 8388608u64;
 
 public machine build_padded_probe(
@@ -664,7 +665,7 @@ public machine run_compile_controls(
                                 deployed_exe,
                                 "exact stock limit",
                                 invalid,
-                                APPLICATION_LIMIT,
+                                STOCK_INPUT_LIMIT,
                                 0u32,
                                 rejected_out,
                                 253u32,
@@ -679,7 +680,7 @@ public machine run_compile_controls(
                                         deployed_exe,
                                         "over stock limit",
                                         invalid,
-                                        APPLICATION_LIMIT + 1u64,
+                                        STOCK_INPUT_LIMIT + 1u64,
                                         253u32,
                                         "",
                                         253u32,

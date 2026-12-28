@@ -51,87 +51,158 @@ machine members(
     seen: @mutable Fields,
     remaining: u64
 ) -> u64
-    terminates by remaining {
+    terminates by remaining
+{
     let key: u64 = space(text, offset);
     transition {
         remaining == 0 || key >= text.length || depth >= stack.length -> 0,
-        text[key] == stack[depth] ->
-            members_advance(text, stack, depth, position, source_hex, input_hex, observation_hex, seen, remaining, key),
-        position in Position::AfterValue ->
-            members_advance_3(text, stack, depth, source_hex, input_hex, observation_hex, seen, remaining, key),
+        text[key] == stack[depth] -> members_advance(text, stack, depth, position, source_hex, input_hex, observation_hex, seen, remaining, key),
+        position in Position::AfterValue -> members_advance_3(text, stack, depth, source_hex, input_hex, observation_hex, seen, remaining, key),
         _ -> members_advance_4(text, stack, depth, source_hex, input_hex, observation_hex, seen, remaining, key)
     }
 
-    machine members_advance(text: @[u8], stack: @mutable [u8; 16], depth: u64, position: Position, source_hex: @[u8], input_hex: @[u8], observation_hex: @[u8], seen: @mutable Fields, remaining: u64, key: u64) -> u64
-    terminates by remaining
-        requires text[key] == stack[depth] { transition {
-                position in Position::Required -> 0,
-                depth == 0 -> key + 1,
-                _ -> members(text, key + 1, stack, depth - 1, Position::AfterValue, source_hex, input_hex, observation_hex, seen, remaining - 1)
-            } }
+    machine members_advance(
+        text: @[u8],
+        stack: @mutable [u8; 16],
+        depth: u64,
+        position: Position,
+        source_hex: @[u8],
+        input_hex: @[u8],
+        observation_hex: @[u8],
+        seen: @mutable Fields,
+        remaining: u64,
+        key: u64
+    ) -> u64
+        requires remaining > 0
+        requires key < text.length
+        requires depth < stack.length
+        requires text[key] == stack[depth]
+        terminates by remaining
+    {
+        transition {
+            position in Position::Required -> 0,
+            depth == 0 -> key + 1,
+            _ -> members(text, key + 1, stack, depth - 1, Position::AfterValue, source_hex, input_hex, observation_hex, seen, remaining - 1)
+        }
+    }
 
-    machine members_advance_3(text: @[u8], stack: @mutable [u8; 16], depth: u64, source_hex: @[u8], input_hex: @[u8], observation_hex: @[u8], seen: @mutable Fields, remaining: u64, key: u64) -> u64
-    terminates by remaining { transition text[key] == 44 {
-                false -> 0,
-                true -> members(text, key + 1, stack, depth, Position::Required, source_hex, input_hex, observation_hex, seen, remaining - 1)
-            } }
+    machine members_advance_3(
+        text: @[u8],
+        stack: @mutable [u8; 16],
+        depth: u64,
+        source_hex: @[u8],
+        input_hex: @[u8],
+        observation_hex: @[u8],
+        seen: @mutable Fields,
+        remaining: u64,
+        key: u64
+    ) -> u64
+        requires remaining > 0
+        requires key < text.length
+        requires depth < stack.length
+        terminates by remaining
+    {
+        transition text[key] == 44 {
+            false -> 0,
+            true -> members(text, key + 1, stack, depth, Position::Required, source_hex, input_hex, observation_hex, seen, remaining - 1)
+        }
+    }
 
-    machine members_advance_4(text: @[u8], stack: @mutable [u8; 16], depth: u64, source_hex: @[u8], input_hex: @[u8], observation_hex: @[u8], seen: @mutable Fields, remaining: u64, key: u64) -> u64
-    terminates by remaining
-        requires text[key] != stack[depth] {
-            let object: bool8 = stack[depth] == 125;
-            let after_key: u64 = match object {
-                true -> string_end(text, key, depth == 0),
-                false -> key
+    machine members_advance_4(
+        text: @[u8],
+        stack: @mutable [u8; 16],
+        depth: u64,
+        source_hex: @[u8],
+        input_hex: @[u8],
+        observation_hex: @[u8],
+        seen: @mutable Fields,
+        remaining: u64,
+        key: u64
+    ) -> u64
+        requires remaining > 0
+        requires key < text.length
+        requires depth < stack.length
+        requires text[key] != stack[depth]
+        terminates by remaining
+    {
+        let object: bool8 = stack[depth] == 125;
+        let after_key: u64 = match object {
+            true -> string_end(text, key, depth == 0),
+            false -> key
+        };
+        let colon: u64 = space(text, after_key);
+        let start: u64 = match object {
+            true -> space(text, colon +| 1),
+            false -> key
+        };
+        transition {
+            object && (after_key == 0 || colon >= text.length || text[colon] != 58) -> 0,
+            start >= text.length -> 0,
+            _ -> members_step_2(text, stack, depth, source_hex, input_hex, observation_hex, seen, remaining, key, start, after_key)
+        }
+
+        machine members_step_2(
+            text: @[u8],
+            stack: @mutable [u8; 16],
+            depth: u64,
+            source_hex: @[u8],
+            input_hex: @[u8],
+            observation_hex: @[u8],
+            seen: @mutable Fields,
+            remaining: u64,
+            key: u64,
+            start: u64,
+            after_key: u64
+        ) -> u64
+            requires remaining > 0
+            requires key < text.length
+            requires depth < stack.length
+            requires start < text.length
+            terminates by remaining
+        {
+            let nested: bool8 = text[start] == 123 || text[start] == 91;
+            let end: u64 = match {
+                nested -> start + 1,
+                text[start] == 34 -> string_end(text, start, false),
+                _ -> scalar_end(text, start)
             };
-            let colon: u64 = space(text, after_key);
-            let start: u64 = match object {
-                true -> space(text, colon +| 1),
-                false -> key
+            let field_ok: bool8 = match end > start && depth == 0 {
+                true -> record_field(text, key, after_key, start, end, source_hex, input_hex, observation_hex, seen),
+                false -> true
             };
             transition {
-                object && (after_key == 0 || colon >= text.length || text[colon] != 58) -> 0,
-                start >= text.length -> 0,
-                _ -> members_step_2(text, stack, depth, source_hex, input_hex, observation_hex, seen, remaining, key, start, after_key)
+                end <= start || !field_ok -> 0,
+                !nested -> members(text, end, stack, depth, Position::AfterValue, source_hex, input_hex, observation_hex, seen, remaining - 1),
+                depth + 1 >= stack.length -> 0,
+                _ -> members_step_3(text, stack, depth, source_hex, input_hex, observation_hex, seen, remaining, start, end)
             }
 
-            machine members_step_2(text: @[u8], stack: @mutable [u8; 16], depth: u64, source_hex: @[u8], input_hex: @[u8], observation_hex: @[u8], seen: @mutable Fields, remaining: u64, key: u64, start: u64, after_key: u64) -> u64
-    terminates by remaining
-        requires text[key] != stack[depth]
-                requires start < text.length {
-                    let nested: bool8 = text[start] == 123 || text[start] == 91;
-                    let end: u64 = match {
-                        nested -> start + 1,
-                        text[start] == 34 -> string_end(text, start, false),
-                        _ -> scalar_end(text, start)
-                    };
-                    let chosen_arm: u32 = match {
-                        end <= start -> 0u32,
-                        depth == 0 && !record_field(text, key, after_key, start, end, source_hex, input_hex, observation_hex, seen) -> 1u32,
-                        !nested -> 2u32,
-                        depth + 1 >= stack.length -> 3u32,
-                        _ -> 4u32,
-                    };
-                    transition chosen_arm {
-                        0u32 -> 0,
-                        1u32 -> 0,
-                        2u32 -> members(text, end, stack, depth, Position::AfterValue, source_hex, input_hex, observation_hex, seen, remaining - 1),
-                        3u32 -> 0,
-                        _ -> members_step_3(text, stack, depth, source_hex, input_hex, observation_hex, seen, remaining, key, start, end)
-                    }
-
-                    machine members_step_3(text: @[u8], stack: @mutable [u8; 16], depth: u64, source_hex: @[u8], input_hex: @[u8], observation_hex: @[u8], seen: @mutable Fields, remaining: u64, key: u64, start: u64, end: u64) -> u64
-    terminates by remaining
-        requires text[key] != stack[depth]
-                requires start < text.length {
-                            stack[depth + 1] = match text[start] == 123 {
-                                true -> 125,
-                                false -> 93
-                            };
-                            members(text, end, stack, depth + 1, Position::First, source_hex, input_hex, observation_hex, seen, remaining - 1)
-                        }
-                }
+            machine members_step_3(
+                text: @[u8],
+                stack: @mutable [u8; 16],
+                depth: u64,
+                source_hex: @[u8],
+                input_hex: @[u8],
+                observation_hex: @[u8],
+                seen: @mutable Fields,
+                remaining: u64,
+                start: u64,
+                end: u64
+            ) -> u64
+                requires remaining > 0
+                requires depth < stack.length
+                requires depth + 1 < stack.length
+                requires start < text.length
+                terminates by remaining
+            {
+                stack[depth + 1] = match text[start] == 123 {
+                    true -> 125,
+                    false -> 93
+                };
+                members(text, end, stack, depth + 1, Position::First, source_hex, input_hex, observation_hex, seen, remaining - 1)
+            }
         }
+    }
 }
 
 machine record_field(
@@ -198,7 +269,8 @@ machine equal(
         index: u64
     ) -> bool8
         requires index <= left.length
-        terminates by left.length - index {
+        terminates by left.length - index
+    {
         transition {
             index == left.length -> true,
             index >= right.length || left[index] != right[index] -> false,
@@ -211,7 +283,8 @@ machine space(
     text: @[u8],
     offset: u64
 ) -> u64
-    terminates by text.length -| offset {
+    terminates by text.length -| offset
+{
     transition {
         offset >= text.length -> offset,
         text[offset] == 32 || text[offset] == 9 || text[offset] == 10 || text[offset] == 13 -> space(text, offset + 1),
@@ -238,49 +311,72 @@ machine string_end(
         escape: u8
     ) -> u64
         requires offset <= text.length
-        terminates by text.length - offset {
+        terminates by text.length - offset
+    {
         transition offset < text.length {
             false -> 0,
             true -> scan_advance(text, offset, key, escape)
         }
 
-        machine scan_advance(text: @[u8], offset: u64, key: bool8, escape: u8) -> u64
-        requires offset <= text.length
-        terminates by text.length - offset
-            requires offset < text.length {
-                let byte: u8 = text[offset];
-                transition {
-                    byte < 32 || byte > 126 -> 0,
-                    escape == 5 && byte == 117 -> scan(text, offset + 1, key, 4),
-                    escape == 5 ->
-                        scan_step_2(text, offset, key, escape, byte),
-                    escape > 0 ->
-                        scan_step_3(text, offset, key, escape, byte),
-                    byte == 34 -> offset + 1,
-                    byte == 92 && key -> 0,
-                    byte == 92 -> scan(text, offset + 1, key, 5),
-                    _ -> scan(text, offset + 1, key, 0)
-                }
-
-                machine scan_step_2(text: @[u8], offset: u64, key: bool8, escape: u8, byte: u8) -> u64
-        requires offset <= text.length
-        terminates by text.length - offset
+        machine scan_advance(
+            text: @[u8],
+            offset: u64,
+            key: bool8,
+            escape: u8
+        ) -> u64
+            requires offset <= text.length
+            terminates by text.length - offset
             requires offset < text.length
-                    requires escape == 5 { transition byte == 34 || byte == 47 || byte == 92 || byte == 98 || byte == 102 || byte == 110 || byte == 114 || byte == 116 {
-                            true -> scan(text, offset + 1, key, 0),
-                            false -> 0
-                        } }
-
-                machine scan_step_3(text: @[u8], offset: u64, key: bool8, escape: u8, byte: u8) -> u64
-        requires offset <= text.length
-        terminates by text.length - offset
-            requires offset < text.length
-                    requires escape > 0 { let selected_branch: bool8 = digit(byte) || (byte >= 65 && byte <= 70) || (byte >= 97 && byte <= 102);
-                    transition selected_branch {
-                            true -> scan(text, offset + 1, key, escape - 1),
-                            false -> 0
-                        } }
+        {
+            let byte: u8 = text[offset];
+            transition {
+                byte < 32 || byte > 126 -> 0,
+                escape == 5 && byte == 117 -> scan(text, offset + 1, key, 4),
+                escape == 5 -> scan_step_2(text, offset, key, escape, byte),
+                escape > 0 -> scan_step_3(text, offset, key, escape, byte),
+                byte == 34 -> offset + 1,
+                byte == 92 && key -> 0,
+                byte == 92 -> scan(text, offset + 1, key, 5),
+                _ -> scan(text, offset + 1, key, 0)
             }
+
+            machine scan_step_2(
+                text: @[u8],
+                offset: u64,
+                key: bool8,
+                escape: u8,
+                byte: u8
+            ) -> u64
+                requires offset <= text.length
+                terminates by text.length - offset
+                requires offset < text.length
+                requires escape == 5
+            {
+                transition byte == 34 || byte == 47 || byte == 92 || byte == 98 || byte == 102 || byte == 110 || byte == 114 || byte == 116 {
+                    true -> scan(text, offset + 1, key, 0),
+                    false -> 0
+                }
+            }
+
+            machine scan_step_3(
+                text: @[u8],
+                offset: u64,
+                key: bool8,
+                escape: u8,
+                byte: u8
+            ) -> u64
+                requires offset <= text.length
+                terminates by text.length - offset
+                requires offset < text.length
+                requires escape > 0
+            {
+                let selected_branch: bool8 = digit(byte) || (byte >= 65 && byte <= 70) || (byte >= 97 && byte <= 102);
+                transition selected_branch {
+                    true -> scan(text, offset + 1, key, escape - 1),
+                    false -> 0
+                }
+            }
+        }
     }
 }
 
@@ -347,7 +443,8 @@ machine scalar_end(
         offset: u64
     ) -> u64
         requires offset <= text.length
-        terminates by text.length - offset {
+        terminates by text.length - offset
+    {
         let selected_branch: bool8 = offset < text.length && digit(text[offset]);
         transition selected_branch {
             true -> digits(text, offset + 1),

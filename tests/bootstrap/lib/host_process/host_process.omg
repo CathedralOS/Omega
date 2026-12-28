@@ -3395,7 +3395,7 @@ public machine find_repo_root(
                 },
             |buffer_ops|::BufferGrowOutcome::Ok { buffer as candidate_buffer } -> {
                 let candidate_length: u64 = candidate_buffer.length;
-                match |buffer_ops|::buffer_push_slice(move candidate_buffer, "/TASKS_BOOTSTRAP.md") {
+                match |buffer_ops|::buffer_push_slice(move candidate_buffer, "/bootstrap/MINIMIZATION.md") {
                     |buffer_ops|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                         RepoProbeLoopStep {
                             ascend_loop: false,
