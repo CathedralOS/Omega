@@ -122,6 +122,12 @@ pub struct FunctionWriteWalk {
     pub(crate) witness_count: u64,
 }
 
+impl FunctionWriteWalk {
+    pub fn requirements(&self) -> &FunctionAllocatedCalleeSavedRequirements {
+        &self.requirements
+    }
+}
+
 pub struct DirectTraversal<'model> {
     // Target model and callee-saved membership filter.
     pub(crate) physical: &'model ValidatedPhysicalRegisterModel,

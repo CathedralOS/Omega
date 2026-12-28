@@ -58,11 +58,11 @@ pub(crate) fn normalized_foreign_terminal_mechanism(
 pub(crate) fn conservative_syscall_terminal_mechanism(
     target: target::TargetProfile,
     number: i64,
-    plan: &abstract_operations::AbstractOperationPlan,
+    calls: &crate::bindings::boundary_calls::BoundaryCalls<'_>,
     boundary: semantic_vocabulary::BoundaryMachineId,
     closed: &terminal_codec::ClosedTerminalModule,
 ) -> Result<TerminalMechanismIdentity, String> {
-    if plan.psi != closed.identity() {
+    if calls.plan().psi != closed.identity() {
         return Err("syscall plan differs from its retained closed module".to_owned());
     }
     if target.platform_family() != target::TargetPlatformFamily::Linux {
@@ -73,19 +73,11 @@ pub(crate) fn conservative_syscall_terminal_mechanism(
     }
     let number = u32::try_from(number)
         .map_err(|_| "direct syscall number does not fit the checked u32 domain".to_owned())?;
-    let mut declaration = None;
-    let mut declaration_count = 0usize;
-    for candidate in &plan.boundary_machines {
-        if candidate.id == boundary {
-            declaration.get_or_insert(candidate);
-            declaration_count += 1;
-        }
-    }
-    let Some(declaration) = declaration.filter(|_| declaration_count == 1) else {
-        return Err(format!(
+    let declaration = calls.declaration(boundary).map_err(|declaration_count| {
+        format!(
             "direct syscall boundary {boundary:?} resolves to {declaration_count} checked declarations",
-        ));
-    };
+        )
+    })?;
     if declaration.identity == terminal_psi::TerminalIdentityIndex::ABSENT {
         return Err("direct syscall boundary has an empty checked identity".to_owned());
     }
@@ -99,27 +91,9 @@ pub(crate) fn conservative_syscall_terminal_mechanism(
     }
 
     let mut has_call = false;
-    for operation in plan.operations() {
-        let (abstract_operations::AbstractOperation::BoundaryCall {
-            boundary: called,
-            arguments,
-            structural_arguments,
-            ..
-        }
-        | abstract_operations::AbstractOperation::ExternalCompletion {
-            boundary: called,
-            arguments,
-            structural_arguments,
-            ..
-        }) = operation
-        else {
-            continue;
-        };
-        if *called != boundary {
-            continue;
-        }
+    for (scalar_count, structural_arguments) in calls.arguments(boundary) {
         has_call = true;
-        if arguments.len() != declaration.scalar_parameters.len()
+        if scalar_count != declaration.scalar_parameters.len()
             || structural_arguments.len() != declaration.structural_parameters.len()
             || structural_arguments
                 .iter()
@@ -174,20 +148,12 @@ pub(crate) fn conservative_syscall_terminal_mechanism(
                 "direct syscall structural parameter positions are not canonical".to_owned(),
             );
         }
-        let mut carrier = None;
-        let mut carrier_count = 0usize;
-        for candidate in &plan.structural_types {
-            if candidate.id == parameter.structural_type {
-                carrier.get_or_insert(candidate);
-                carrier_count += 1;
-            }
-        }
-        let Some(carrier) = carrier.filter(|_| carrier_count == 1) else {
-            return Err(format!(
+        let carrier = calls.carrier(parameter.structural_type).map_err(|carrier_count| {
+            format!(
                 "direct syscall structural carrier {:?} resolves to {carrier_count} checked declarations",
                 parameter.structural_type,
-            ));
-        };
+            )
+        })?;
         if carrier.identity == terminal_psi::TerminalIdentityIndex::ABSENT {
             return Err("direct syscall structural carrier has an empty identity".to_owned());
         }

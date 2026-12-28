@@ -65,7 +65,7 @@ pub(crate) fn with_builder(
         activation_owner: None,
         pending_result_origins: vec![],
         instructions: vec![],
-        implementation_blocks: vec![],
+        pending_blocks: &mut Vec::new(),
         open_block: None,
         next_block: 0,
         block_body_end: None,
@@ -362,12 +362,14 @@ pub(crate) fn execute_operation(
     while current != continuation.id {
         visits += 1;
         assert!(visits < 100_000, "operation did not terminate");
-        let block = builder
-            .implementation_blocks
+        let pending = builder
+            .pending_blocks
             .iter()
-            .find(|block| block.id == current)
+            .find(|pending| pending.block.id == current)
             .unwrap();
-        let compared = execute_with_frame(&block.instructions, &mut registers, bytes, frame);
+        let block = &pending.block;
+        let body = &builder.instructions[pending.body.clone()];
+        let compared = execute_with_frame(body, &mut registers, bytes, frame);
         current = match &block.terminator {
             SelectedTerminator::Jump { successor, .. } => successor.block,
             SelectedTerminator::ConditionalBranch {
@@ -464,12 +466,14 @@ fn failed_operation_assertion_traps_without_a_source_edge_or_continuation() {
                         );
                         break;
                     }
-                    let block = builder
-                        .implementation_blocks
+                    let pending = builder
+                        .pending_blocks
                         .iter()
-                        .find(|block| block.id == current)
+                        .find(|pending| pending.block.id == current)
                         .unwrap();
-                    let compared = execute(&block.instructions, &mut registers, &mut bytes);
+                    let block = &pending.block;
+                    let body = &builder.instructions[pending.body.clone()];
+                    let compared = execute(body, &mut registers, &mut bytes);
                     match &block.terminator {
                         SelectedTerminator::ConditionalBranch {
                             when_nonzero,
@@ -634,7 +638,7 @@ fn operation_owned_nested_loops_execute_without_semantic_edges() {
                 let one = fragmented_scalar::constant(builder, row, place, 1).unwrap();
                 codec(24).write(builder, row, home, one).unwrap();
                 let continuation = builder.open_block.unwrap();
-                assert_eq!(builder.implementation_blocks.len(), 6);
+                assert_eq!(builder.pending_blocks.len(), 6);
                 let mut registers = vec![0; builder.registers.len()];
                 let mut bytes = vec![0; 40];
                 bytes[..8].copy_from_slice(&count.to_le_bytes());
@@ -645,14 +649,15 @@ fn operation_owned_nested_loops_execute_without_semantic_edges() {
                 while current != continuation.id {
                     visits += 1;
                     assert!(visits <= 400, "operation loop did not terminate");
-                    let block = builder
-                        .implementation_blocks
+                    let pending = builder
+                        .pending_blocks
                         .iter()
-                        .find(|block| block.id == current)
+                        .find(|pending| pending.block.id == current)
                         .unwrap();
-                    let compared = execute(&block.instructions, &mut registers, &mut bytes);
-                    charged += block
-                        .instructions
+                    let block = &pending.block;
+                    let body = &builder.instructions[pending.body.clone()];
+                    let compared = execute(body, &mut registers, &mut bytes);
+                    charged += body
                         .iter()
                         .flat_map(|instruction| &instruction.provenance.work)
                         .map(|settlement| settlement.units)

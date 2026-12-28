@@ -12,6 +12,8 @@ Tests check rewrite repeatability and postconditions. Explicit validation
 with [FactTransportAccounting](../../../verification/stage_validators.rs)
 retains intermediate plans to check how proofs cross the stage.
 
+A [worker](src/selected_rewrites/machine_contexts.rs) shares the target register bank and deployment policy across functions. Each function supplies its own ABI and caller guarantees. Every change of function or control flow requires fresh block proofs. A local CPU feature probe can establish a feature on a guarded path even when the caller provides no guarantee.
+
 The [packed operation table](src/selected_rewrites/vector_promotion/vector_promotion.rs) supplies operand widths and the promotion form. Slot planning and block rewriting resolve the same target keys. Block rewriting also checks addresses before passing the selected form to [instruction lowering](src/selected_rewrites/vector_promotion/vectors/packed_inst_promotion.rs).
 
 When automatic vectorization and packed promotion are enabled, the

@@ -497,6 +497,7 @@ pub(super) struct LicmScratch {
     block_index_by_id: StampMap<usize>,
     pressure_scratch: PressureScratch,
     def_counts: StampMap<usize>,
+    origins: selected_instructions::compaction::OriginInstructionIndex,
     term_used_vregs: StampSet,
     reg_class_map: StampMap<RegisterClassId>,
     vec_vregs: StampMap<usize>,
@@ -874,38 +875,26 @@ fn hoist_invariants_outcome(
             term_used_vregs.insert(register.0);
         }
     }
-    for block in &function.blocks {
-        for inst in &block.instructions {
-            for op in &inst.operands {
-                if matches!(
-                    op.access,
-                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                ) {
-                    *def_counts.get_or_insert_with(op.virtual_register.0, || 0) += 1;
-                }
+    use selected_instructions::compaction::RegisterReference;
+    let origin_index = &mut scratch.origins;
+    origin_index.rebuild_with(function, |register, reference| {
+        let defines = match reference {
+            RegisterReference::Instruction(access) => access.writes(),
+            RegisterReference::Terminator(access) => {
+                term_used_vregs.insert(register.0);
+                access.writes()
             }
-        }
-        for op in &terminator_instruction(&block.terminator).operands {
-            term_used_vregs.insert(op.virtual_register.0);
-            if matches!(
-                op.access,
-                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-            ) {
-                *def_counts.get_or_insert_with(op.virtual_register.0, || 0) += 1;
+            RegisterReference::Edge(EdgeRegister::Parameter | EdgeRegister::CaseParameter) => true,
+            RegisterReference::Edge(EdgeRegister::Structural) => {
+                term_used_vregs.insert(register.0);
+                false
             }
+            RegisterReference::Edge(EdgeRegister::Argument | EdgeRegister::Case) => false,
+        };
+        if defines {
+            *def_counts.get_or_insert_with(register.0, || 0) += 1;
         }
-        for succ in terminator_successors(&block.terminator) {
-            successor_registers(succ, |role, register| {
-                if matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter) {
-                    *def_counts.get_or_insert_with(register.0, || 0) += 1;
-                } else if matches!(role, EdgeRegister::Structural) {
-                    term_used_vregs.insert(register.0);
-                }
-            });
-        }
-    }
-    let origin_index =
-        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
+    });
     let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
     let reg_class_map = &mut scratch.reg_class_map;
     reg_class_map.clear();

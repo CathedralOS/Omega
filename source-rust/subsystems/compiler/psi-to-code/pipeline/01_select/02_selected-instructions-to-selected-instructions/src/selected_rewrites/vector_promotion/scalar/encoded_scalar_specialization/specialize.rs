@@ -35,12 +35,13 @@ pub(crate) fn observe_encoded_scalar_function(
     scratch: &mut EncodedScalarAnalyzeScratch,
 ) -> EncodedScalarObservation {
     let function_count = ordered_machines.len();
-    let machine_to_idx: FlatMap<MachineId, usize> = ordered_machines
-        .iter()
-        .enumerate()
-        .map(|(index, &machine)| (machine, index))
-        .collect();
-    let analysis = analyze_function_with_scratch(function, &machine_to_idx, &mut scratch.inner);
+    // Streaming selection already orders functions by machine. Resolve just
+    // this caller's targets without copying the roster for every function.
+    let analysis = analyze_function_with_scratch(
+        function,
+        |machine| ordered_machines.binary_search(&machine).ok(),
+        &mut scratch.inner,
+    );
     let mut taken_indices = Vec::new();
     let mut take_all = false;
     for block in &function.blocks {
@@ -429,7 +430,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn specialize_encoded_scalar_
     // Each summary reads the unchanged program. Keep the input order for
     // the caller lattice and its bounded worklist.
     let analyze = |scratch: &mut AnalyzeScratch, function: &SelectedFunction| {
-        let analysis = analyze_function_with_scratch(function, &machine_to_index, scratch);
+        let analysis = analyze_function_with_scratch(
+            function,
+            |machine| machine_to_index.get(&machine).copied(),
+            scratch,
+        );
         let mut taken_indices = Vec::new();
         let mut take_all = false;
         for block in &function.blocks {

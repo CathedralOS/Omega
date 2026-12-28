@@ -2545,8 +2545,7 @@ impl WorkerBatchState {
     ) -> Result<SelectedFormEncodingCounts, Error> {
         self.rows.clear();
         self.counts = SelectedFormEncodingCounts::default();
-        self.encoded
-            .replace_bytes_and_addresses(Vec::new(), Vec::new());
+        self.encoded.clear_bytes_and_addresses();
         self.encode_function(
             target,
             use_x86_64_simd_batch,
@@ -2572,13 +2571,8 @@ impl WorkerBatchState {
     pub(crate) fn snapshot_function_encoding(
         &self,
     ) -> (Vec<SelectedFormEncodingRow>, SelectedFormEncodedRowStore) {
-        let mut store = SelectedFormEncodedRowStore::with_row_capacity(self.rows.len());
         let mut rows = self.rows.clone();
-        let bytes = self.encoded.bytes_slice().to_vec();
-        let addresses = self.encoded.addresses_slice().to_vec();
-        let handle_map = store.merge_footprints_only(&self.encoded);
-        store.replace_bytes_and_addresses(bytes, addresses);
-        SelectedFormEncodedRowStore::remap_rows(&mut rows, 0, 0, &handle_map);
+        let store = self.encoded.snapshot_function(&mut rows);
         (rows, store)
     }
 }

@@ -51,15 +51,21 @@ impl<'a> NativeGeometry<'a> {
         })
     }
 
+    /// Native layout construction rejects duplicate IDs. Projection walks can
+    /// therefore resolve each path segment through the same dense table.
+    pub(crate) const fn indexed(&self) -> NativeDeclarations<'_> {
+        NativeDeclarations(self)
+    }
+
     fn storage_geometry(
         &self,
     ) -> terminal_semantics::ReferenceStorageGeometry<
-        std::slice::Iter<'_, StructuralTypeDeclaration>,
+        NativeDeclarations<'_>,
         fn(ScalarApplicationId) -> Result<u64, StorageGeometryError>,
         &Self,
     > {
         terminal_semantics::ReferenceStorageGeometry::new(
-            self.iter(),
+            self.indexed(),
             unresolved_extent as fn(_) -> _,
         )
         .with_target_carriers(Some(self.carriers))
@@ -359,7 +365,7 @@ impl<'a, T> NativeInput<'a, T> {
     }
 
     pub const fn declarations(&self) -> NativeDeclarations<'a> {
-        NativeDeclarations(self.geometry)
+        self.geometry.indexed()
     }
 }
 

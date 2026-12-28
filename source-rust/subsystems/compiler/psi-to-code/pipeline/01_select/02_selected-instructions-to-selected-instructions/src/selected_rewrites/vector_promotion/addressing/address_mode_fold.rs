@@ -127,30 +127,16 @@ impl<K: Ord, V> SortedFlatMap<K, V> {
         }
     }
 
-    fn insert(&mut self, key: K, value: V) {
-        if let Some((last_key, last_value)) = self.entries.last_mut() {
-            match (*last_key).cmp(&key) {
-                std::cmp::Ordering::Less => {
-                    self.entries.push((key, value));
-                    return;
-                }
-                std::cmp::Ordering::Equal => {
-                    *last_value = value;
-                    return;
-                }
-                std::cmp::Ordering::Greater => {}
-            }
-        } else {
-            self.entries.push((key, value));
-            return;
-        }
-        let idx = self.entries.partition_point(|(k, _)| k < &key);
-        if let Some((existing_key, existing_value)) = self.entries.get_mut(idx)
-            && *existing_key == key
+    fn finish_slots(&mut self) {
+        if !self
+            .entries
+            .is_sorted_by(|(left, _), (right, _)| left < right)
         {
-            *existing_value = value;
-        } else {
-            self.entries.insert(idx, (key, value));
+            // Stable sorting in reverse insertion order keeps the latest value.
+            self.entries.reverse();
+            self.entries
+                .sort_by(|(left, _), (right, _)| left.cmp(right));
+            self.entries.dedup_by(|(left, _), (right, _)| left == right);
         }
     }
 }
@@ -178,6 +164,7 @@ pub(super) struct AddressFoldScratch {
     common_base: common_base::CommonBaseScratch,
     settled_blocks: StampSet,
     use_counts: StampMap<usize>,
+    origins: selected_instructions::compaction::OriginInstructionIndex,
     foreign_operations: ScratchArena<semantic_vocabulary::OperationId>,
     removed: ScratchArena<bool>,
     protected_foreign_places: ScratchArena<semantic_vocabulary::PlaceId>,
@@ -273,19 +260,21 @@ fn fold_addressing_modes(
     let local_slot_info = &mut scratch.local_slot_info;
     local_slot_info.clear();
     for storage_slot in &function.local_storage_slots {
-        local_slot_info.insert(
+        local_slot_info.push_raw(
             storage_slot.id,
             (storage_slot.byte_size, storage_slot.alignment),
         );
     }
+    local_slot_info.finish_slots();
     let outgoing_slot_info = &mut scratch.outgoing_slot_info;
     outgoing_slot_info.clear();
     for storage_slot in &function.outgoing_arguments {
-        outgoing_slot_info.insert(
+        outgoing_slot_info.push_raw(
             storage_slot.id,
             (storage_slot.byte_size, storage_slot.alignment),
         );
     }
+    outgoing_slot_info.finish_slots();
     let protected_foreign_sites = &mut scratch.protected_foreign_sites;
     protected_foreign_sites.clear();
     let protected_foreign_ops = scratch.foreign_operations.reset();
@@ -342,7 +331,9 @@ fn fold_addressing_modes(
     protected_structural_obs_insts.clear();
     protected_abi_transport_vregs.clear();
     let has_protected_foreign_places = !protected_foreign_places.is_empty();
+    let mut highest_register = 0u32;
     for virtual_register in &function.virtual_registers {
+        highest_register = highest_register.max(virtual_register.id.0);
         match virtual_register.origin {
             VirtualRegisterOrigin::StructuralObservation { instruction, .. } => {
                 protected_structural_obs_insts.insert(instruction.0);
@@ -395,13 +386,7 @@ fn fold_addressing_modes(
             })
     };
 
-    let mut next_vreg_id = function
-        .virtual_registers
-        .iter()
-        .map(|register_view| register_view.id.0)
-        .max()
-        .unwrap_or(0)
-        .saturating_add(1);
+    let mut next_vreg_id = highest_register.saturating_add(1);
     let new_vregs = scratch.new_vregs.reset();
     let u64_type =
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 type"));
@@ -830,9 +815,13 @@ fn fold_addressing_modes(
             // list only for unit IDs >= 128) so rewriting into a frame form that clobbers
             // flags never interferes with a compare-to-branch window.
             live_implicit_after_bits.clear();
-            let has_foldable_inst = block.instructions.iter().any(can_fold);
+            // Suffix instructions contribute to liveness, but their local
+            // definitions cannot feed any remaining fold in this block.
+            let Some(last_fold) = block.instructions.iter().rposition(can_fold) else {
+                continue;
+            };
             let live_implicit_overflow = scratch.live_implicit_overflow.reset();
-            if has_foldable_inst {
+            {
                 let mut live_bits = 0u128;
                 let scratch_overflow = scratch.live_overflow_scratch.reset();
                 let add_unit =
@@ -895,7 +884,7 @@ fn fold_addressing_modes(
                     }
                 }
             }
-            let has_implicit_overflow = has_foldable_inst && !live_implicit_overflow.is_empty();
+            let has_implicit_overflow = !live_implicit_overflow.is_empty();
 
             // Local per-block maps also cover multi-def vregs safely within one block.
             local_frame_addr.clear();
@@ -907,7 +896,7 @@ fn fold_addressing_modes(
             local_add_pair.clear();
             local_shifted_add.clear();
 
-            for (inst_idx, inst) in block.instructions.iter_mut().enumerate() {
+            for (inst_idx, inst) in block.instructions[..=last_fold].iter_mut().enumerate() {
                 let live_after_bits = live_implicit_after_bits
                     .get(inst_idx as u32)
                     .copied()

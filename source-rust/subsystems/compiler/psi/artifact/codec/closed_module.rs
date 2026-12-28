@@ -244,6 +244,14 @@ enum ModuleAdmission {
     Contained,
 }
 
+/// Controls the lifetime of a locally checked module after portable publication.
+/// Both consumers receive the same canonical bytes and identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublicationUse {
+    Export,
+    Deployment,
+}
+
 #[derive(Debug, Clone)]
 pub struct ClosedTerminalModule {
     pub(crate) image: SemanticImage,
@@ -346,12 +354,14 @@ impl ClosedTerminalModule {
     }
 
     /// Completes portable publication from pre-encoded Format 330 wire bytes
-    /// without re-encoding or retaining the unpacked `TerminalModule`.
+    /// without re-encoding. An immediate deployment needs the checked rows for
+    /// native bindings. Keep those rows until the image archive compacts them.
     pub fn for_pre_encoded_publication(
         module: TerminalModule,
         bytes: Vec<u8>,
         types: ClosedTypeCatalog,
         identity: TerminalPsiIdentity,
+        consumer: PublicationUse,
     ) -> Self {
         let synchronization = crate::synchronization::ClosedSynchronization::inspect(&module);
         let facts = Arc::new(CompactPublicationFacts::from_module(&module));
@@ -367,15 +377,22 @@ impl ClosedTerminalModule {
         if !declarations.is_sorted_by_key(|(id, _)| *id) {
             declarations.sort_unstable_by_key(|(id, _)| *id);
         }
-        drop(module);
-        Self::from_streamed_wire(
+        let closed = Self::from_streamed_wire(
             bytes,
             types,
             synchronization,
             identity,
             Arc::from(declarations),
             facts,
-        )
+        );
+        if consumer == PublicationUse::Deployment {
+            closed
+                .image
+                .module
+                .set(Arc::new(module))
+                .expect("new streamed image");
+        }
+        closed
     }
 
     pub fn is_portable(&self) -> bool {
@@ -966,6 +983,32 @@ mod tests {
             tampered_decoded.first_unreviewed_publication_row(tampered_decoded.module().entry),
             expected_native
         );
+    }
+
+    #[test]
+    fn immediate_deployment_preserves_checked_rows_until_archive_compaction() {
+        let publish = |consumer| {
+            let program = module(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+            let (bytes, types) =
+                terminal_wire::sealing::encode_closed_execution_module(&program).unwrap();
+            let identity = terminal_psi::TerminalPsiIdentity {
+                vocabulary_marker: program.vocabulary_marker,
+                program_fingerprint: terminal_wire::sealing::encoded_fingerprint(&program, &bytes),
+            };
+            ClosedTerminalModule::for_pre_encoded_publication(
+                program, bytes, types, identity, consumer,
+            )
+        };
+        let export = publish(super::PublicationUse::Export);
+        let deployment = publish(super::PublicationUse::Deployment);
+        assert!(export.image.module.get().is_none());
+        assert!(deployment.image.module.get().is_some());
+        let archive = deployment.compact_to_wire().unwrap();
+        assert!(archive.image.module.get().is_none());
+        assert_eq!(export.identity(), deployment.identity());
+        assert_eq!(archive.semantic_bytes(), export.semantic_bytes());
+        assert_eq!(deployment.module(), export.module());
+        assert_eq!(archive.module(), deployment.module());
     }
 
     #[test]

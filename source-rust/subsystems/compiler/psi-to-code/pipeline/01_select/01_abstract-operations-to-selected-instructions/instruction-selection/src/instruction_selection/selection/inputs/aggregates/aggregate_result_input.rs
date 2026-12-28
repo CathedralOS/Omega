@@ -1441,7 +1441,7 @@ pub(crate) fn block_parameter_transport(
         )?;
         if selected != parameter.structural_type
             && terminal_semantics::borrowed_referent_presentation(
-                declarations.iter(),
+                source.declarations(),
                 selected,
                 parameter.structural_type,
             ) != Some(terminal_semantics::BorrowedReferentPresentation::Unchanged)
@@ -1480,7 +1480,7 @@ pub(crate) fn block_parameter_transport(
         )?;
         if supplied.structural_type != root
             || !terminal_semantics::descriptor_source_projection_accessible(
-                declarations.iter(),
+                source.declarations(),
                 root,
                 supplied.multiplicity,
                 supplied.access,
@@ -1508,7 +1508,7 @@ pub(crate) fn block_parameter_transport(
             return None;
         }
         presentation = terminal_semantics::borrowed_referent_presentation(
-            declarations.iter(),
+            source.declarations(),
             geometry.selected,
             parameter.structural_type,
         )?;

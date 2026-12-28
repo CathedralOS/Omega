@@ -4,28 +4,31 @@
 //
 // Tests in callable_values/tests.rs exercise the production projection.
 
+use crate::descriptor_results::CallableReferenceFlows;
 use abstract_operations::{AbstractCallTarget, AbstractOperation as O};
+use optimization_unit::function_ranges::{FunctionRanges, SingleRange};
 use optimization_unit::{PsiOptimizationFunction, PsiOptimizationUnit};
-use semantic_vocabulary::{ScalarType, ValueId};
+use semantic_vocabulary::{MachineId, ScalarType, ValueId};
 use terminal_semantics::callable_values::{
     CallableDefinition, CallableInvocationSite, CallableInvocationTarget, CallableValueBody,
     CallableValueProgram, CallableValueResult, PackageReferenceInitializer,
     opened_stored_callable_definition, project_callable_invocation_indexed,
     project_owned_cleanup_invocation_indexed, stored_callable_definition,
 };
+use terminal_semantics::descriptor_results::DescriptorMachine;
 
 pub fn optimized_callable_values(
     unit: &PsiOptimizationUnit,
 ) -> CallableValueResult<CallableValueProgram<'_>> {
-    optimized_callable_values_reusing(unit, None, &[])
+    optimized_callable_values_reusing::<SingleRange>(unit, None, &[])
 }
 
-pub fn optimized_callable_values_reusing<'unit>(
+pub fn optimized_callable_values_reusing<'unit, Workers: FunctionRanges>(
     unit: &'unit PsiOptimizationUnit,
     reusable: Option<crate::descriptor_results::ReusableReferenceGraph>,
     invalidated_machines: &[semantic_vocabulary::MachineId],
 ) -> CallableValueResult<CallableValueProgram<'unit>> {
-    project(
+    project::<Workers>(
         &unit.callables,
         unit.structural_types.as_slice(),
         &unit.boundary_machines,
@@ -35,27 +38,93 @@ pub fn optimized_callable_values_reusing<'unit>(
     )
 }
 
-fn project<'a>(
+fn project<'a, Workers: FunctionRanges>(
     catalog: &'a terminal_psi::TerminalCallableCatalog,
     structural_types: &'a [terminal_psi::StructuralTypeDeclaration],
     boundaries: &[terminal_psi::BoundaryMachineDeclaration],
     functions: &[PsiOptimizationFunction],
-    reusable: Option<crate::descriptor_results::ReusableReferenceGraph>,
+    mut reusable: Option<crate::descriptor_results::ReusableReferenceGraph>,
     invalidated_machines: &[semantic_vocabulary::MachineId],
 ) -> CallableValueResult<CallableValueProgram<'a>> {
-    const INVALID_FLOW: &str =
-        "callable provenance cannot reconstruct current Abstract storage flow";
-    let flows = crate::descriptor_results::callable_reference_flows(
+    let prepared = CallableReferenceFlows::prepare::<Workers>(
         functions,
         boundaries,
         structural_types,
         catalog,
-        reusable,
-        invalidated_machines,
     )
     .ok_or(INVALID_FLOW)?;
-    let type_index =
-        terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(structural_types);
+    let ranges = prepared.ranges(reusable.as_mut(), invalidated_machines);
+    let parts = Workers::map(ranges, |range| {
+        let indices = range.indices.clone();
+        let result = project_range(
+            catalog,
+            structural_types,
+            &functions[indices.clone()],
+            prepared.type_index(),
+            prepared.rows(range),
+        );
+        (indices, result)
+    });
+    drop(reusable);
+    let mut graph = Vec::with_capacity(functions.len());
+    let mut bodies = Vec::with_capacity(functions.len());
+    let mut package_initializers = Vec::new();
+    for (indices, result) in parts {
+        assert_eq!(
+            indices.start,
+            graph.len(),
+            "callable projection changed range order"
+        );
+        let (local_graph, local_bodies, local_initializers) = result?;
+        assert_eq!(
+            local_graph.len(),
+            indices.len(),
+            "callable projection omitted a flow"
+        );
+        graph.extend(local_graph);
+        bodies.extend(local_bodies);
+        package_initializers.extend(local_initializers);
+    }
+    assert_eq!(
+        graph.len(),
+        functions.len(),
+        "callable projection omitted a range"
+    );
+    if !bodies.is_sorted_by_key(|row| row.0) {
+        bodies.sort_unstable_by_key(|row| row.0);
+    }
+    if bodies.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err("callable provenance has duplicate Abstract machine identities");
+    }
+    if graph.len() > 1 && !graph.is_sorted_by_key(|row| row.id) {
+        graph.sort_unstable_by_key(|row| row.id);
+    }
+    let mut program = CallableValueProgram {
+        catalog,
+        structural_types,
+        graph,
+        bodies,
+    };
+    package_initializers.sort_unstable_by_key(|row| row.0);
+    program.refine_local_package_arguments(&package_initializers);
+    Ok(program)
+}
+
+const INVALID_FLOW: &str = "callable provenance cannot reconstruct current Abstract storage flow";
+
+type ProjectionRows<'function> = (
+    Vec<DescriptorMachine>,
+    Vec<(MachineId, CallableValueBody)>,
+    Vec<(MachineId, Vec<PackageReferenceInitializer<'function>>)>,
+);
+
+fn project_range<'function>(
+    catalog: &terminal_psi::TerminalCallableCatalog,
+    structural_types: &[terminal_psi::StructuralTypeDeclaration],
+    functions: &'function [PsiOptimizationFunction],
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    flows: impl ExactSizeIterator<Item = Option<(DescriptorMachine, bool)>>,
+) -> CallableValueResult<ProjectionRows<'function>> {
     let mut graph = Vec::with_capacity(functions.len());
     let mut bodies = Vec::with_capacity(functions.len());
     let mut package_initializers = Vec::new();
@@ -205,7 +274,7 @@ fn project<'a>(
                     let site = CallableInvocationSite::Invocation(call_info.site);
                     let projected = project_callable_invocation_indexed(
                         structural_types,
-                        &type_index,
+                        type_index,
                         &flow,
                         site,
                         call_info.boundary,
@@ -323,7 +392,7 @@ fn project<'a>(
             };
             let call = project_owned_cleanup_invocation_indexed(
                 structural_types,
-                &type_index,
+                type_index,
                 &flow,
                 position,
                 edge,
@@ -349,25 +418,10 @@ fn project<'a>(
         graph.push(flow);
         bodies.push((function.machine, body));
     }
-    bodies.sort_unstable_by_key(|(id, _)| *id);
-    if bodies.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err("callable provenance has duplicate Abstract machine identities");
-    }
-    if graph.len() > 1 && !graph.is_sorted_by_key(|row| row.id) {
-        graph.sort_unstable_by_key(|row| row.id);
-    }
-    let mut program = CallableValueProgram {
-        catalog,
-        structural_types,
-        graph,
-        bodies,
-    };
-    package_initializers.sort_unstable_by_key(|row| row.0);
-    program.refine_local_package_arguments(&package_initializers);
-    Ok(program)
+    Ok((graph, bodies, package_initializers))
 }
 
-// Shared scratch for a single function. Only invocation operands and callable
+// Each worker reuses these tables. Only invocation operands and callable
 // values are queried by the solver, but even discarded definitions and empty
 // cleanup rosters must still have unique identities.
 #[derive(Default)]

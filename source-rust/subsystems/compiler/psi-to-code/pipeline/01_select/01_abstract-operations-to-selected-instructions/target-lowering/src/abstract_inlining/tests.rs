@@ -2095,6 +2095,110 @@ fn fold_impossible_cpu_feature_probes_handles_claims_and_short_circuit_and() {
 }
 
 #[test]
+fn inlining_graph_counts_surviving_sites_and_orders_unique_callees_across_ranges() {
+    use test_support::{block_id, edge, entry, function_with_body, op, val};
+    struct TwoRanges;
+    impl optimization_core::function_ranges::FunctionRanges for TwoRanges {
+        fn workers() -> usize {
+            2
+        }
+        fn map<T: Send, R: Send>(jobs: Vec<T>, run: impl Fn(T) -> R + Sync + Send) -> Vec<R> {
+            let mut ranges = jobs.into_iter();
+            let first = ranges.next().unwrap();
+            let second = ranges.next().unwrap();
+            assert!(ranges.next().is_none());
+            std::thread::scope(|scope| {
+                let first = scope.spawn(|| run(first));
+                let second = run(second);
+                vec![first.join().unwrap(), second]
+            })
+        }
+    }
+
+    let machines = [1, 3, 5].map(|id| MachineId::new(id).unwrap());
+    let index = machines
+        .into_iter()
+        .enumerate()
+        .map(|(slot, machine)| (machine, slot))
+        .collect();
+    let successor = |id| AbstractSuccessor {
+        psi_edge: edge(id),
+        target: block_id(id),
+        bindings: Vec::new(),
+        structural_bindings: Vec::new(),
+        cleanup_actions: Vec::new(),
+    };
+    let call = |id, callee| AbstractOperation::Call {
+        psi_operation: op(id),
+        suspension_crossing: None,
+        result: val(id),
+        scalar_type: ScalarType::Boolean,
+        callee,
+        arguments: Vec::new(),
+        requirement_obligations: Vec::new(),
+        crash_continuations: Vec::new(),
+    };
+    let finish = |id| AbstractOperation::Return {
+        psi_edge: edge(id),
+        result: val(6),
+        value: val(id),
+        scalar_type: ScalarType::Boolean,
+        cleanup_actions: Vec::new(),
+    };
+    let mut functions = machines.map(|machine| {
+        let mut function = function_with_body(
+            Vec::new(),
+            vec![
+                entry(
+                    1,
+                    vec![
+                        AbstractOperation::BooleanConstant {
+                            psi_operation: op(1),
+                            result: val(1),
+                            result_type: ScalarType::Boolean,
+                            value: false,
+                        },
+                        AbstractOperation::Conditional {
+                            condition: val(1),
+                            when_true: successor(2),
+                            when_false: successor(3),
+                        },
+                    ],
+                ),
+                entry(2, vec![call(4, machines[0]), finish(4)]),
+                entry(
+                    3,
+                    vec![
+                        call(2, machines[2]),
+                        call(3, machines[1]),
+                        call(5, machines[2]),
+                        finish(5),
+                    ],
+                ),
+            ],
+        );
+        function.machine = machine;
+        function.result = AbstractFunctionResult::Scalar(AbstractResult {
+            value: val(6),
+            scalar_type: ScalarType::Boolean,
+        });
+        function
+    });
+    let (changed, counts, edges) = prepare_inlining_graph::<TwoRanges>(
+        &mut functions,
+        &index,
+        test_support::HOST(),
+        &[],
+        |machine| machine != machines[1],
+    );
+    assert_eq!(changed, [machines[0], machines[2]]);
+    assert_eq!(counts, [1, 3, 6]);
+    assert_eq!(edges.row(0), &[1, 2]);
+    assert_eq!(edges.row(1), &[0, 1, 2]);
+    assert_eq!(edges.row(2), &[1, 2]);
+}
+
+#[test]
 fn reachability_includes_direct_selected_and_cleanup_calls_and_extra_roots() {
     let entry_id = MachineId::new(1).unwrap();
     let live_id = MachineId::new(2).unwrap();

@@ -41,7 +41,7 @@ impl PreparedCallableInvocations {
         reusable: Option<optimization_unit_semantics::descriptor_results::ReusableReferenceGraph>,
         invalidated_machines: &[semantic_vocabulary::MachineId],
     ) -> Result<Self, &'static str> {
-        let rows = callable_program_with_providers_reusing(
+        let rows = callable_program_with_providers_reusing::<Workers>(
             unit,
             bindings,
             reusable,
@@ -143,16 +143,24 @@ pub(super) fn callable_program_with_providers<'unit>(
     unit: &'unit optimization_unit::PsiOptimizationUnit,
     bindings: &NativeCallableBindings,
 ) -> Result<CallableValueProgram<'unit>, &'static str> {
-    callable_program_with_providers_reusing(unit, bindings, None, &[])
+    callable_program_with_providers_reusing::<legalized_operations::function_ranges::SingleRange>(
+        unit,
+        bindings,
+        None,
+        &[],
+    )
 }
 
-pub(super) fn callable_program_with_providers_reusing<'unit>(
+fn callable_program_with_providers_reusing<
+    'unit,
+    Workers: legalized_operations::function_ranges::FunctionRanges,
+>(
     unit: &'unit optimization_unit::PsiOptimizationUnit,
     bindings: &NativeCallableBindings,
     reusable: Option<optimization_unit_semantics::descriptor_results::ReusableReferenceGraph>,
     invalidated_machines: &[semantic_vocabulary::MachineId],
 ) -> Result<CallableValueProgram<'unit>, &'static str> {
-    optimization_unit_semantics::callable_values::optimized_callable_values_reusing(
+    optimization_unit_semantics::callable_values::optimized_callable_values_reusing::<Workers>(
         unit,
         reusable,
         invalidated_machines,

@@ -955,6 +955,7 @@ impl PreparedTerminalPublication {
         closure: CheckedProgram,
         kind: terminal_codec::TerminalPublication,
         compact_remainder: bool,
+        consumer: terminal_codec::PublicationUse,
     ) -> Result<(Self, CheckedProgram), Vec<Diagnostic>> {
         let (build_requests, companions, transfers, provenance, calling_locations) = {
             let elaboration = closure.elaboration();
@@ -976,7 +977,7 @@ impl PreparedTerminalPublication {
         };
         let (module, remainder) = if transfers.is_empty() {
             let (prepared, remainder) = closure
-                .prepare_publication_owned(kind, compact_remainder)
+                .prepare_publication_owned(kind, compact_remainder, consumer)
                 .map_err(publication_failure)?;
             (prepared, remainder)
         } else {

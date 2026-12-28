@@ -105,7 +105,7 @@ pub fn projected_collection<'types>(
                 let size = match path.last() {
                     Some(StructuralPathSegment::Field(_)) => {
                         let field = terminal_semantics::runtime_structural_field(
-                            declarations.iter(),
+                            declarations.indexed(),
                             root,
                             path,
                         )?;
@@ -209,7 +209,7 @@ pub fn collection_view_region_geometry_with_claims(
                     && find_structural_type(declarations, source.structural_type).is_some_and(
                         |declaration| match home_claims {
                             Some(claims) => linear_collection_backing_disjoint(
-                                declarations.iter(),
+                                declarations.indexed(),
                                 declaration,
                                 claims,
                                 field_path,
@@ -252,7 +252,7 @@ pub fn collection_view_region_geometry_with_claims(
         | StructuralTypeShape::TypeParameter => return None,
     };
     if !terminal_semantics::descriptor_source_projection_accessible(
-        declarations.iter(),
+        declarations.indexed(),
         source.structural_type,
         source.multiplicity,
         source.access,
@@ -280,7 +280,7 @@ pub fn collection_view_region_geometry_with_claims(
             .then_some(declaration.id)
             .filter(|element| {
                 terminal_semantics::element_view_shape_region_geometry(
-                    declarations.iter(),
+                    declarations.indexed(),
                     &collection_shape,
                     *element,
                     region,
@@ -291,7 +291,7 @@ pub fn collection_view_region_geometry_with_claims(
         })
     })?;
     let geometry = terminal_semantics::element_view_shape_region_geometry(
-        declarations.iter(),
+        declarations.indexed(),
         &collection_shape,
         element,
         region,

@@ -240,8 +240,13 @@ fn admit_native_providers_inner<'request>(
         request.terminal_authority_policy,
     )?;
     let compiler_builtins = compiler_builtins::reached_builtins(input, artifact, request)?;
-    let (native_settlements, native_mechanisms) =
-        crate::native_binding_settlements::settle(input, request, &compiler_builtins)?;
+    let boundary_calls = crate::bindings::boundary_calls::BoundaryCalls::new(input.plan());
+    let (native_settlements, native_mechanisms) = crate::native_binding_settlements::settle(
+        input,
+        &boundary_calls,
+        request,
+        &compiler_builtins,
+    )?;
     let (fixed_settlements, fixed_mechanisms) = match request.engine {
         crate::ExecutionEngine::Native => crate::fixed_activations::settle(
             input,
@@ -272,7 +277,12 @@ fn admit_native_providers_inner<'request>(
             request.terminal_authority_policy,
         )?;
     let (settlements, executions, mut mechanisms, mut cohort_rows) =
-        settlements::settle_provider_executions(input, request, artifact.view().identity())?;
+        settlements::settle_provider_executions(
+            input,
+            &boundary_calls,
+            request,
+            artifact.view().identity(),
+        )?;
     let mut settlements = settlements;
     settlements.extend(interrupt_settlements);
     mechanisms.extend_from_slice(&interrupt_mechanisms);

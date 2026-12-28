@@ -450,7 +450,7 @@ pub(crate) fn establishment(
     };
     (if let Some(correspondence) = placed {
         let owner = terminal_semantics::runtime_structural_path_tip(
-            declarations.iter(),
+            function.declarations(),
             root,
             original_path,
         )
@@ -494,7 +494,7 @@ pub(crate) fn establishment(
             Some(storage) => {
                 actual.is_some_and(|actual| {
                     terminal_semantics::reference_storage_source_compatible(
-                        declarations.iter(),
+                        function.declarations(),
                         actual,
                         result.structural_type,
                         storage.stored_scalar,
@@ -507,7 +507,7 @@ pub(crate) fn establishment(
                 )
             }
             None => terminal_semantics::reference_source_projection_compatible(
-                declarations.iter(),
+                function.declarations(),
                 root,
                 &source.path,
                 result.structural_type,
@@ -606,7 +606,7 @@ pub(crate) fn referent_projection<'path>(
     }
     let declarations = function.geometry();
     if !terminal_semantics::reference_source_projection_accessible(
-        declarations.iter(),
+        function.declarations(),
         structural_type,
         multiplicity,
         source.access,

@@ -158,6 +158,20 @@ impl FunctionMachineContext {
         }
     }
 
+    /// Move to another function in the same program and register environment.
+    /// The ABI and caller evidence belong to the new function. Deployment and
+    /// bank capacities remain valid across the whole worker queue.
+    pub fn refresh_for_function(
+        &mut self,
+        function: &SelectedFunction,
+        calling_policy: CallingPolicy,
+        entry: X86FeatureSet,
+    ) {
+        self.calling_policy = calling_policy;
+        self.entry = entry;
+        self.refresh(function);
+    }
+
     /// Refresh block proofs after a CFG rewrite without recounting physical units.
     pub fn refresh(&mut self, function: &SelectedFunction) {
         refresh_feature_availability_into(
@@ -292,6 +306,37 @@ mod tests {
             assert_eq!(machine.calling_policy(), policy);
             assert_eq!(machine.is_external_win64(), external);
         }
+    }
+
+    #[test]
+    fn changing_callers_resets_the_abi_and_entry_proofs_but_keeps_the_bank() {
+        let feature = X86TargetFeature::Avx512vl;
+        let function = guarded_function(feature);
+        let mut machine = context(
+            TargetProfile::WindowsX64,
+            CallingPolicy::SystemVAMD64,
+            X86FeatureSet::EMPTY,
+        );
+        let capacity = machine.gpr_capacity();
+        machine.refresh_for_function(
+            &function,
+            CallingPolicy::MicrosoftX64,
+            X86FeatureSet::from_feature(feature),
+        );
+        assert!(machine.is_external_win64());
+        assert!(
+            machine
+                .x86_features_at_block(function.entry_block)
+                .contains(feature)
+        );
+        machine.refresh_for_function(&function, CallingPolicy::SystemVAMD64, X86FeatureSet::EMPTY);
+        assert!(!machine.is_external_win64());
+        assert!(
+            !machine
+                .x86_features_at_block(function.entry_block)
+                .contains(feature)
+        );
+        assert_eq!(machine.gpr_capacity(), capacity);
     }
 
     #[test]

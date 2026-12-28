@@ -8,67 +8,118 @@ use crate::{
     terminator_successors, terminator_successors_mut,
 };
 
-/// Sorted index of `(origin_instruction, virtual_register)` pairs for every
-/// referenced virtual register in a function.
-///
-/// Passes that delete or fold instructions use this index to avoid leaving a
-/// surviving `VirtualRegister`'s `origin_instruction()` dangling (which fails
-/// `verify_selected_function_invariants` with `DanglingVirtualRegisterOrigin`).
+/// The place where a virtual register was referenced in selected code.
+#[derive(Clone, Copy)]
+pub enum RegisterReference {
+    Instruction(register_model::RegisterOperandAccess),
+    Terminator(register_model::RegisterOperandAccess),
+    Edge(EdgeRegister),
+}
+
+/// Visit every register reference, including definitions, in code order.
+pub fn register_references(
+    function: &SelectedFunction,
+    mut visit: impl FnMut(VirtualRegisterId, RegisterReference),
+) {
+    for block in &function.blocks {
+        for instruction in &block.instructions {
+            for operand in &instruction.operands {
+                visit(
+                    operand.virtual_register,
+                    RegisterReference::Instruction(operand.access),
+                );
+            }
+        }
+        for operand in &terminator_instruction(&block.terminator).operands {
+            visit(
+                operand.virtual_register,
+                RegisterReference::Terminator(operand.access),
+            );
+        }
+        for successor in terminator_successors(&block.terminator) {
+            successor_registers(successor, |role, register| {
+                visit(register, RegisterReference::Edge(role));
+            });
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct OriginEntry {
+    register: VirtualRegisterId,
+    next: Option<std::num::NonZeroU32>,
+}
+
+/// Rewrites must preserve every instruction anchoring a referenced register.
+/// Keep the first register directly at the instruction ID. Only instructions
+/// anchoring multiple registers need additional rows.
 #[derive(Debug, Clone, Default)]
 pub struct OriginInstructionIndex {
-    pairs: Vec<(SelectedInstructionId, VirtualRegisterId)>,
+    heads: crate::scratch::StampMap<OriginEntry>,
+    additional: Vec<OriginEntry>,
+    referenced: DenseIdSet,
 }
 
 impl OriginInstructionIndex {
     pub fn from_function(function: &SelectedFunction) -> Self {
-        let (max_vreg_id, has_spill_address) = scan_vreg_limits(&function.virtual_registers);
-        let mut referenced_vregs = DenseIdSet::with_capacity(max_vreg_id);
-        for block in &function.blocks {
-            for inst in block_instructions(block) {
-                for operand in &inst.operands {
-                    referenced_vregs.insert(operand.virtual_register.0);
-                }
-            }
-            for successor in terminator_successors(&block.terminator) {
-                successor_registers(successor, |_, register| {
-                    referenced_vregs.insert(register.0);
-                });
-            }
-        }
+        let mut index = Self::default();
+        index.rebuild_with(function, |_, _| {});
+        index
+    }
+
+    /// Reuse worker storage and collect the caller's register facts during
+    /// the same visit as origin liveness. Spill targets are added afterwards
+    /// because they are metadata references, not instruction operands.
+    pub fn rebuild_with(
+        &mut self,
+        function: &SelectedFunction,
+        mut visit: impl FnMut(VirtualRegisterId, RegisterReference),
+    ) {
+        self.heads.clear();
+        self.additional.clear();
+        let (limit, has_spill_address) = scan_vreg_limits(&function.virtual_registers);
+        self.referenced.reset(limit);
+        register_references(function, |register, reference| {
+            self.referenced.insert(register.0);
+            visit(register, reference);
+        });
         if has_spill_address {
-            let mut extra_vregs = Vec::new();
             include_spill_address_targets(
                 &function.virtual_registers,
-                &mut referenced_vregs,
-                &mut extra_vregs,
+                &mut self.referenced,
+                &mut Vec::new(),
             );
         }
 
-        let mut pairs = Vec::new();
-        for register in &function.virtual_registers {
-            if referenced_vregs.contains(register.id.0)
+        // Prepend in reverse declaration order so parallel callers see the
+        // same stable register order even for shared instruction origins.
+        for register in function.virtual_registers.iter().rev() {
+            if self.referenced.contains(register.id.0)
                 && let Some(instruction) = register.origin.origin_instruction()
             {
-                pairs.push((instruction, register.id));
+                let entry = OriginEntry {
+                    register: register.id,
+                    next: None,
+                };
+                if let Some(head) = self.heads.get_mut(instruction.0) {
+                    self.additional.push(*head);
+                    let link = u32::try_from(self.additional.len())
+                        .expect("additional origins fit the virtual-register domain");
+                    *head = OriginEntry {
+                        next: std::num::NonZeroU32::new(link),
+                        ..entry
+                    };
+                } else {
+                    self.heads.insert(instruction.0, entry);
+                }
             }
         }
-        if pairs.len() > 1 && !pairs.is_sorted() {
-            pairs.sort_unstable();
-        }
-        Self { pairs }
     }
 
-    /// Returns whether any referenced virtual register anchors its origin to
-    /// `instruction`.
     pub fn has_any(&self, instruction: SelectedInstructionId) -> bool {
-        let start = self.pairs.partition_point(|&(id, _)| id < instruction);
-        self.pairs
-            .get(start)
-            .is_some_and(|&(id, _)| id == instruction)
+        self.heads.contains_key(instruction.0)
     }
 
-    /// Returns whether any referenced virtual register other than `excluded`
-    /// anchors its origin to `instruction`.
     pub fn has_other(
         &self,
         instruction: SelectedInstructionId,
@@ -77,18 +128,21 @@ impl OriginInstructionIndex {
         self.has_matching(instruction, |register| register != excluded)
     }
 
-    /// Returns whether any referenced virtual register satisfying `predicate`
-    /// anchors its origin to `instruction`.
     pub fn has_matching(
         &self,
         instruction: SelectedInstructionId,
         mut predicate: impl FnMut(VirtualRegisterId) -> bool,
     ) -> bool {
-        let start = self.pairs.partition_point(|&(id, _)| id < instruction);
-        self.pairs[start..]
-            .iter()
-            .take_while(|&&(id, _)| id == instruction)
-            .any(|&(_, register)| predicate(register))
+        let mut current = self.heads.get(instruction.0);
+        while let Some(entry) = current {
+            if predicate(entry.register) {
+                return true;
+            }
+            current = entry
+                .next
+                .map(|link| &self.additional[link.get() as usize - 1]);
+        }
+        false
     }
 }
 
@@ -188,8 +242,8 @@ impl CompactionScratch {
         function: &mut SelectedFunction,
         mut ranges: Option<&mut SelectedValueRanges>,
     ) {
-        self.prune(function, ranges.as_deref_mut());
-        self.renumber(function, ranges);
+        let order = prune_dead_metadata_inner(function, None, ranges.as_deref_mut(), self);
+        renumber_function_inner(function, ranges, self, order);
     }
 
     pub fn prune(
@@ -205,7 +259,45 @@ impl CompactionScratch {
         function: &mut SelectedFunction,
         ranges: Option<&mut SelectedValueRanges>,
     ) {
-        renumber_function_inner(function, ranges, self);
+        let order = FunctionOrder::scan(function);
+        renumber_function_inner(function, ranges, self, order);
+    }
+}
+
+// Pruning never changes block or instruction IDs. Collect their bounds
+// and density in the liveness walk so compaction can renumber immediately.
+#[derive(Default)]
+struct IdOrder {
+    count: usize,
+    limit: usize,
+    displaced: bool,
+}
+
+impl IdOrder {
+    fn observe(&mut self, id: u32) {
+        let index = id as usize;
+        self.displaced |= index != self.count;
+        self.count += 1;
+        self.limit = self.limit.max(index + 1);
+    }
+}
+
+#[derive(Default)]
+struct FunctionOrder {
+    blocks: IdOrder,
+    instructions: IdOrder,
+}
+
+impl FunctionOrder {
+    fn scan(function: &SelectedFunction) -> Self {
+        let mut order = Self::default();
+        for block in &function.blocks {
+            order.blocks.observe(block.id.0);
+            for instruction in block_instructions(block) {
+                order.instructions.observe(instruction.id.0);
+            }
+        }
+        order
     }
 }
 
@@ -214,15 +306,10 @@ fn prune_dead_metadata_inner(
     register_flags: Option<&mut Vec<bool>>,
     ranges: Option<&mut SelectedValueRanges>,
     scratch: &mut CompactionScratch,
-) {
-    let max_block_limit = function
-        .blocks
-        .iter()
-        .map(|block| block.id.0)
-        .max()
-        .map_or(0, |max_id| max_id as usize + 1);
+) -> FunctionOrder {
+    let mut order = FunctionOrder::default();
     let live_blocks = &mut scratch.live_blocks;
-    live_blocks.reset(max_block_limit);
+    live_blocks.reset(function.blocks.len());
     let (max_vreg_id, has_spill_address) = scan_vreg_limits(&function.virtual_registers);
     let live_vregs = &mut scratch.live_vregs;
     live_vregs.reset(max_vreg_id);
@@ -265,7 +352,9 @@ fn prune_dead_metadata_inner(
 
     for block in &function.blocks {
         live_blocks.insert(block.id.0);
+        order.blocks.observe(block.id.0);
         for inst in block_instructions(block) {
+            order.instructions.observe(inst.id.0);
             for operand in &inst.operands {
                 live_vregs.insert(operand.virtual_register.0);
             }
@@ -416,37 +505,31 @@ fn prune_dead_metadata_inner(
     // rather than silently dropping a live declaration or panicking on remap.
     // Drop unreferenced `BlockParameter` entries whose owning block was removed
     // so `renumber_function` never panics on unreachable parameter tombstones.
-    function.virtual_registers.retain(|reg| match reg.origin {
-        VirtualRegisterOrigin::EntryParameter { .. }
-        | VirtualRegisterOrigin::StructuralParameter { .. } => true,
-        VirtualRegisterOrigin::BlockParameter { block, .. } => {
-            live_blocks.contains(block.0) || live_vregs.contains(reg.id.0)
-        }
-        VirtualRegisterOrigin::ActivationOwner
-        | VirtualRegisterOrigin::InstructionScratch { .. }
-        | VirtualRegisterOrigin::StructuralObservation { .. }
-        | VirtualRegisterOrigin::ScalarAbiAddress { .. }
-        | VirtualRegisterOrigin::SpillAddress { .. }
-        | VirtualRegisterOrigin::AbiTransport { .. }
-        | VirtualRegisterOrigin::InstructionResult { .. } => live_vregs.contains(reg.id.0),
-    });
-
-    let kept_len = function.virtual_registers.len();
-    let mut all_identity = true;
+    let mut registers = IdOrder::default();
     let mut can_compact_in_place = true;
-    let mut kept_vreg_id_limit = 0usize;
-    for (register_index, register) in function.virtual_registers.iter().enumerate() {
-        let raw_id = register.id.0 as usize;
-        if raw_id != register_index {
-            all_identity = false;
+    function.virtual_registers.retain(|reg| {
+        let keep = match reg.origin {
+            VirtualRegisterOrigin::EntryParameter { .. }
+            | VirtualRegisterOrigin::StructuralParameter { .. } => true,
+            VirtualRegisterOrigin::BlockParameter { block, .. } => {
+                live_blocks.contains(block.0) || live_vregs.contains(reg.id.0)
+            }
+            VirtualRegisterOrigin::ActivationOwner
+            | VirtualRegisterOrigin::InstructionScratch { .. }
+            | VirtualRegisterOrigin::StructuralObservation { .. }
+            | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+            | VirtualRegisterOrigin::SpillAddress { .. }
+            | VirtualRegisterOrigin::AbiTransport { .. }
+            | VirtualRegisterOrigin::InstructionResult { .. } => live_vregs.contains(reg.id.0),
+        };
+        if keep {
+            can_compact_in_place &= reg.id.0 as usize >= registers.count;
+            registers.observe(reg.id.0);
         }
-        if raw_id < register_index {
-            can_compact_in_place = false;
-        }
-        if raw_id + 1 > kept_vreg_id_limit {
-            kept_vreg_id_limit = raw_id + 1;
-        }
-    }
+        keep
+    });
+    let kept_len = registers.count;
+    let all_identity = !registers.displaced;
 
     if let Some(flags) = register_flags {
         // When every surviving register's old ID is at or after its new dense
@@ -479,10 +562,10 @@ fn prune_dead_metadata_inner(
         if let Some(ranges) = ranges {
             ranges.remap_registers(|old| ((old.0 as usize) < kept_len).then_some(old));
         }
-        return;
+        return order;
     }
     let vreg_numbers = &mut scratch.vreg_numbers;
-    vreg_numbers.reset(kept_vreg_id_limit);
+    vreg_numbers.reset(registers.limit);
     for (register_index, reg) in function.virtual_registers.iter_mut().enumerate() {
         let new_raw = register_index as u32;
         vreg_numbers.assign(reg.id.0, new_raw);
@@ -492,9 +575,11 @@ fn prune_dead_metadata_inner(
         ranges.remap_registers(|old| vreg_numbers.lookup(old.0).map(VirtualRegisterId));
     }
     let remap_vreg = |old: VirtualRegisterId| VirtualRegisterId(vreg_numbers.get(old.0));
-    for reg in &mut function.virtual_registers {
-        if let VirtualRegisterOrigin::SpillAddress { register, .. } = &mut reg.origin {
-            *register = remap_vreg(*register);
+    if has_spill_address {
+        for reg in &mut function.virtual_registers {
+            if let VirtualRegisterOrigin::SpillAddress { register, .. } = &mut reg.origin {
+                *register = remap_vreg(*register);
+            }
         }
     }
     for block in &mut function.blocks {
@@ -560,6 +645,7 @@ fn prune_dead_metadata_inner(
             }
         }
     }
+    order
 }
 
 /// A block's instructions followed by its terminator instruction.
@@ -649,23 +735,17 @@ pub fn renumber_function_with_scratch(
     function: &mut SelectedFunction,
     scratch: &mut CompactionScratch,
 ) {
-    renumber_function_inner(function, None, scratch);
+    scratch.renumber(function, None);
 }
 
 fn renumber_function_inner(
     function: &mut SelectedFunction,
     mut ranges: Option<&mut SelectedValueRanges>,
     scratch: &mut CompactionScratch,
+    order: FunctionOrder,
 ) {
-    let blocks_dense = function
-        .blocks
-        .iter()
-        .enumerate()
-        .all(|(block_index, block)| block.id.0 as usize == block_index);
-    let insts_dense = function
-        .instructions_and_terminators()
-        .enumerate()
-        .all(|(instruction_index, instruction)| instruction.id.0 as usize == instruction_index);
+    let blocks_dense = !order.blocks.displaced;
+    let insts_dense = !order.instructions.displaced;
     if blocks_dense
         && let Some(ranges) = ranges.as_deref_mut()
         && ranges
@@ -685,13 +765,7 @@ fn renumber_function_inner(
     }
 
     let block_numbers = if !blocks_dense {
-        let max_block_limit = function
-            .blocks
-            .iter()
-            .map(|block| block.id.0)
-            .max()
-            .map_or(0, |largest| largest as usize + 1);
-        scratch.block_numbers.reset(max_block_limit);
+        scratch.block_numbers.reset(order.blocks.limit);
         for (block_index, block) in function.blocks.iter().enumerate() {
             scratch.block_numbers.assign(block.id.0, block_index as u32);
         }
@@ -711,12 +785,7 @@ fn renumber_function_inner(
     }
 
     let instruction_numbers = if !insts_dense {
-        let max_inst_limit = function
-            .instructions_and_terminators()
-            .map(|instruction| instruction.id.0)
-            .max()
-            .map_or(0, |largest| largest as usize + 1);
-        scratch.instruction_numbers.reset(max_inst_limit);
+        scratch.instruction_numbers.reset(order.instructions.limit);
         Some(&mut scratch.instruction_numbers)
     } else {
         None
@@ -844,6 +913,7 @@ fn contains_small_or_sorted<T: Ord>(items: &[T], sorted: bool, needle: &T) -> bo
 /// Compact bitset for dense `u32` instruction, block, and virtual-register ids.
 /// Uses an inline `[u64; 4]` (256 bits) to avoid heap allocations for typical
 /// functions, promoting seamlessly to `Heap(Vec<u64>)` for larger id ranges.
+#[derive(Debug, Clone)]
 enum DenseIdSet {
     Inline([u64; 4]),
     Heap(Vec<u64>),
@@ -857,10 +927,10 @@ impl Default for DenseIdSet {
 
 impl DenseIdSet {
     const INLINE_WORDS: usize = 4;
-    const INLINE_BITS: usize = Self::INLINE_WORDS * 64;
 
+    #[cfg(test)]
     fn with_capacity(id_limit: usize) -> Self {
-        if id_limit <= Self::INLINE_BITS {
+        if id_limit <= Self::INLINE_WORDS * 64 {
             Self::Inline([0; Self::INLINE_WORDS])
         } else {
             Self::Heap(vec![0; id_limit.div_ceil(64)])
@@ -1466,11 +1536,17 @@ mod tests {
             .map(|(operand, vreg)| test_operand(operand as u16, VirtualRegisterId(vreg), class))
             .collect();
 
-        let index = OriginInstructionIndex::from_function(&function);
+        let mut index = OriginInstructionIndex::from_function(&function);
         assert!(index.has_any(inst10));
         assert!(index.has_other(inst10, VirtualRegisterId(0)));
         assert!(!index.has_any(inst20));
         assert!(index.has_matching(inst10, |reg| reg == VirtualRegisterId(4)));
+
+        // A new census must forget both the old head and the spill target.
+        function.blocks[0].instructions[0].operands.truncate(1);
+        index.rebuild_with(&function, |_, _| {});
+        assert!(index.has_any(inst10));
+        assert!(!index.has_other(inst10, VirtualRegisterId(0)));
 
         rebind_origin_instructions(
             &mut Arc::make_mut(&mut function.contracts).virtual_registers,

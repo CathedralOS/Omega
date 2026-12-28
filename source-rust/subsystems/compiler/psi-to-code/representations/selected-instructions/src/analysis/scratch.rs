@@ -214,6 +214,12 @@ impl<V> StampMap<V> {
         }
     }
 
+    /// Bytes retained by the dense and overflow buffers between functions.
+    pub fn retained_bytes(&self) -> usize {
+        (self.stamps.capacity() + self.overflow_keys.capacity()) * size_of::<u32>()
+            + (self.values.capacity() + self.overflow_values.capacity()) * size_of::<Option<V>>()
+    }
+
     /// Resets the map in O(1) for `Copy` / trivial-drop values without freeing
     /// backing capacity.
     #[inline]

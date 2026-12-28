@@ -280,8 +280,8 @@ pub(crate) fn build(
         instructions,
     )
     .map_err(|error| error.attributed(source.machine, current_operation));
-    // Closed blocks own their instruction rows. Rewind only the staging
-    // buffer and definition tables after all selection facts were projected.
+    // Published blocks own their instruction rows. Rewind the instruction and
+    // block buffers and definition tables once selection facts are projected.
     instructions.clear();
     let bytes = cleanup_scratch.blocks.reset()
         + cleanup_scratch.values.reset()
@@ -475,6 +475,7 @@ pub(crate) fn select_function(
     };
     let inlined_origins = input.plan().inlined_origins_for(source.machine);
     instructions.reserve(total_inst_and_term);
+    cleanup_scratch.values.pending_blocks.reserve(order.len());
     let mut builder = Builder {
         source_machine: source.machine,
         inlined_origins,
@@ -531,7 +532,7 @@ pub(crate) fn select_function(
         activation_owner: None,
         pending_result_origins: Vec::new(),
         instructions: std::mem::take(instructions),
-        implementation_blocks: Vec::new(),
+        pending_blocks: &mut cleanup_scratch.values.pending_blocks,
         open_block: None,
         next_block: source.blocks.len().try_into().map_err(|_| invalid())?,
         block_body_end: None,
@@ -899,7 +900,6 @@ pub(crate) fn select_function(
             catalog,
             &mut builder.registers,
         )?;
-    let mut blocks = Vec::with_capacity(order.len());
     for (block_index, source_index) in order.iter().copied().enumerate() {
         let block = &source.blocks[source_index];
         let block_id = SelectedBlockId(u32::try_from(block_index).map_err(|_| invalid())?);
@@ -1471,11 +1471,7 @@ pub(crate) fn select_function(
                 .checked_sub(1)
                 .ok_or_else(invalid)?,
         );
-        blocks.push(operation_control::close(
-            &mut builder,
-            terminator,
-            body_end,
-        )?);
+        operation_control::close(&mut builder, terminator, body_end)?;
         let effect = match &block.terminator {
             legalized_operations::LegalizedScalarTerminator::Jump { effect, .. }
             | legalized_operations::LegalizedScalarTerminator::Conditional { effect, .. }
@@ -1514,10 +1510,8 @@ pub(crate) fn select_function(
     }
     builder.current_operation_id = None;
     builder.current_inlined_machine = None;
-    if !builder.implementation_blocks.is_empty() {
-        blocks.append(&mut builder.implementation_blocks);
-        blocks.sort_unstable_by_key(|block| block.id);
-    }
+    let blocks =
+        operation_control::finish_blocks(builder.pending_blocks, &mut builder.instructions)?;
     crate::instruction_selection::selection::storage_origin_input::resolve_memory_origins(
         source,
         &mut builder.transport.memory,
@@ -1583,11 +1577,12 @@ pub(crate) fn select_function(
             virtual_registers: builder.registers,
         }),
         entry_block: SelectedBlockId(0),
-        blocks: blocks.into(),
+        blocks,
     };
     let mut fact_tracking =
         fact_transport::SelectionFactTracking::from_builder(&builder.definitions, &selected);
     *instructions = builder.instructions;
+    let vector_ssa = builder.transport.vector_ssa;
     cleanup_scratch.values.definitions = builder.definitions;
     cleanup_scratch.values.float64_definitions = builder.float64_definitions;
     cleanup_scratch.values.wide_definitions = builder.wide_definitions;
@@ -1736,7 +1731,7 @@ pub(crate) fn select_function(
     crate::instruction_selection::selection::residency_verifier::verify_stage01_register_residency(
         &selected,
         place_facts,
-        &builder.transport.vector_ssa,
+        &vector_ssa,
         environment,
     )?;
     let transport = fact_transport::project_function_selection_transport(
@@ -1980,14 +1975,17 @@ pub(crate) struct DefinitionScratch {
     float64_definitions: RegisterDefinitions,
     wide_pairs: ValueDefinitionTable<wide_integer::RegisterPair>, // Block-local 128-bit register pairs; only valid in their defining block.
     wide_definitions: WideDefinitions,
+    pending_blocks: Vec<operation_control::PendingBlock>,
 }
 
 impl DefinitionScratch {
     fn reset(&mut self) -> usize {
+        self.pending_blocks.clear();
         self.definitions.reset()
             + self.float64_definitions.reset()
             + self.wide_pairs.reset()
             + self.wide_definitions.reset()
+            + self.pending_blocks.capacity() * size_of::<operation_control::PendingBlock>()
     }
 }
 
@@ -2044,7 +2042,7 @@ pub(crate) struct Builder<'a> {
     pub(crate) activation_owner: Option<VirtualRegisterId>, // Lazily materialized fixed callee-saved execution-owner register for suspension-crossing calls.
     pub(crate) pending_result_origins: Vec<VirtualRegisterId>, // Result regs awaiting their defining `SelectedInstructionId`; must be empty at block close.
     pub(crate) instructions: Vec<SelectedInstruction>,
-    pub(crate) implementation_blocks: Vec<SelectedBlock>, // Operation-owned internal blocks (e.g. loops/traps) appended and sorted by ID after lowering.
+    pub(crate) pending_blocks: &'a mut Vec<operation_control::PendingBlock>, // Body ranges in the append-only instruction buffer.
     pub(crate) open_block: Option<operation_control::OpenBlock>,
     pub(crate) next_block: u32, // Next free `SelectedBlockId` for operation-owned blocks; starts at `source.blocks.len()`.
     pub(crate) block_body_end: Option<usize>, // Explicit body-end instruction index when a terminator emits extra instructions.

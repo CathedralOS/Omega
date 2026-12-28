@@ -188,19 +188,7 @@ impl PartialLegalityRecoveryFacts {
                         .compute_function(index, function, flow, abi)
                         .map_err(RecoveryReanalysisError::Ranges)?
                 } else {
-                    let mut flow = scratch.flow.take_flow();
-                    liveness::compute::compute_function_flow_compact_into(
-                        &mut flow,
-                        index,
-                        function,
-                        &mut scratch.flow,
-                    )
-                    .map_err(RecoveryReanalysisError::Liveness)?;
-                    let ranges_result = scratch
-                        .from_flow
-                        .compute_function(index, function, &flow, abi);
-                    liveness::compute::recycle_function_flow(&mut scratch.flow, flow);
-                    ranges_result.map_err(RecoveryReanalysisError::Ranges)?
+                    scratch.function_ranges(index, function, abi)?
                 };
                 let placeholder = selected_instructions::FunctionLiveness {
                     machine: function.machine,
@@ -335,7 +323,29 @@ impl PartialLegalityRecoveryFacts {
     }
 }
 
+impl ReanalysisScratch {
+    fn function_ranges(
+        &mut self,
+        index: usize,
+        function: &selected_instructions::SelectedFunction,
+        abi: Option<&target_vocabulary::LegalizedFunctionAbi>,
+    ) -> Result<selected_instructions::FunctionLiveRanges, RecoveryReanalysisError> {
+        let mut flow = self.flow.take_flow();
+        liveness::compute::compute_function_flow_compact_into(
+            &mut flow,
+            index,
+            function,
+            &mut self.flow,
+        )
+        .map_err(RecoveryReanalysisError::Liveness)?;
+        let ranges = self.from_flow.compute_function(index, function, &flow, abi);
+        liveness::compute::recycle_function_flow(&mut self.flow, flow);
+        ranges.map_err(RecoveryReanalysisError::Ranges)
+    }
+}
+
 pub fn reanalyze_single_function_legality(
+    scratch: &mut ReanalysisScratch,
     selected: &impl SelectedProgramView,
     availability: &ValidatedAllocatorAvailability,
     physical: &register_model::ValidatedPhysicalRegisterModel,
@@ -353,23 +363,24 @@ pub fn reanalyze_single_function_legality(
     }
     let function = &plan.functions[0];
     let abi = plan.contracts.function_abi(function.machine);
-    let flow = liveness::compute::compute_function_flow_compact(0, function)
-        .map_err(RecoveryReanalysisError::Liveness)?;
-    let ranges = live_ranges::compute::compute_function_from_flow(0, function, &flow, abi)
-        .map_err(RecoveryReanalysisError::Ranges)?;
-    let evex_eligible = allocation_legality::compute::EvexVl::new(plan).eligible(0);
-    match allocation_legality::compute::LegalityScratch::default().compute_function(
-        allocation_legality::compute::FunctionLegalityInputs {
+    let ranges = scratch.function_ranges(0, function, abi)?;
+    allocation_legality::compute::EvexVl::new(plan).eligible_into(
+        0,
+        &mut scratch.evex_eligible,
+        &mut scratch.evex_scratch,
+    );
+    match scratch
+        .legality
+        .compute_function(allocation_legality::compute::FunctionLegalityInputs {
             function_index: 0,
             function: &ranges,
             blocks: &function.blocks,
-            evex_eligible: &evex_eligible,
+            evex_eligible: &scratch.evex_eligible,
             availability,
             physical,
             reservations,
             previous: None,
-        },
-    ) {
+        }) {
         Ok(legality) => {
             allocation_legality::validate::count_function(&legality, 0)
                 .map_err(RecoveryReanalysisError::Legality)?;
@@ -501,19 +512,7 @@ impl ReanalysisScratch {
                     Arc::clone(&current.range_functions[index]),
                 )
             } else {
-                let mut flow = scratch.flow.take_flow();
-                liveness::compute::compute_function_flow_compact_into(
-                    &mut flow,
-                    index,
-                    function,
-                    &mut scratch.flow,
-                )
-                .map_err(RecoveryReanalysisError::Liveness)?;
-                let ranges_result = scratch
-                    .from_flow
-                    .compute_function(index, function, &flow, abi);
-                liveness::compute::recycle_function_flow(&mut scratch.flow, flow);
-                let ranges = ranges_result.map_err(RecoveryReanalysisError::Ranges)?;
+                let ranges = scratch.function_ranges(index, function, abi)?;
                 let placeholder = selected_instructions::FunctionLiveness {
                     machine: function.machine,
                     entry_definitions: Vec::new(),

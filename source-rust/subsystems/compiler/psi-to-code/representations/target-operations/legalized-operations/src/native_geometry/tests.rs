@@ -407,6 +407,7 @@ fn native_descriptor_projection_resolves_an_exact_inline_carrier() {
     let authored = StructuralTypeId::new(2).unwrap();
     let ownerless = StructuralTypeId::new(3).unwrap();
     let wrong = StructuralTypeId::new(4).unwrap();
+    let missing = StructuralTypeId::new(5).unwrap();
     let identity = TerminalIdentityIndex(5);
     let path = [StructuralPathSegment::Field(identity)];
     let borrowed = ByteSequenceCarrier::BorrowedView {
@@ -449,6 +450,7 @@ fn native_descriptor_projection_resolves_an_exact_inline_carrier() {
         (Some(authored), Some(authored)),
         (None, Some(ownerless)),
         (Some(wrong), None),
+        (Some(missing), None),
     ] {
         let StructuralTypeShape::Record { fields, .. } = &mut declarations[0].shape else {
             unreachable!()

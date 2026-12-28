@@ -71,18 +71,16 @@ impl<'input> InternalCallIndex<'input> {
 pub(in crate::function_fragments) fn stack_calls_indexed(
     source: &ObjectEmissionInput,
     rosters: &FunctionRosters<'_>,
-    machine: MachineId,
+    placed: &machine_code::PlacedFunctionFragment,
     callable_invocations: &terminal_semantics::callable_values::ReachableCallableInvocations,
     internal_calls: &InternalCallIndex<'_>,
 ) -> Result<Vec<CallStackEdge>, Error> {
+    let machine = placed.machine;
     let mut edges = internal_calls.edges_for(machine);
     let text = source.text_section();
     let selected = rosters
         .call_origins(machine)
         .ok_or(Error::Mismatch("stack caller has no selected function"))?;
-    let placed = text
-        .function(machine)
-        .ok_or(Error::Mismatch("stack caller has no placed function"))?;
     for call in &selected.calls {
         if let NativeCallTarget::Callable { callee, contract } = call.call.target {
             use terminal_semantics::callable_values::CallableInvocationTarget;

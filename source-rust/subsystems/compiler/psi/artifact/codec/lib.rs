@@ -31,7 +31,7 @@ mod codec;
 mod observation;
 mod synchronization;
 pub use closed_module::{
-    BuildTransfer, ClosedTerminalModule, CompactPublicationFacts, DeferredEvidence,
+    BuildTransfer, ClosedTerminalModule, CompactPublicationFacts, DeferredEvidence, PublicationUse,
 };
 pub use synchronization::{
     SynchronizationReport, SynchronizationRow, admit_psi_cohort, admit_psi_preparation,

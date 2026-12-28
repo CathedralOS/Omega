@@ -405,10 +405,7 @@ pub(crate) fn compile_product_via_side_tables_with_proof_session_mut(
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut crate::CompileTimings,
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
-    let entry = match proof_session {
-        Some(session) => ProductEntry::EmitPsi(session),
-        None => ProductEntry::BuildBindings,
-    };
+    let entry = ProductEntry::Deployment(proof_session);
     let mut syntax =
         Arc::get_mut(&mut source.parsed).map(|parsed| std::mem::take(&mut parsed.syntax));
     let result = compile_product_for_extent_target(
@@ -614,6 +611,7 @@ pub(crate) struct CompletedProductSource {
 #[derive(Clone, Copy)]
 pub(crate) enum ProductEntry<'a> {
     EmitPsi(&'a crate::ProofSession),
+    Deployment(Option<&'a crate::ProofSession>),
     BuildBindings,
     Inspection(&'a str),
 }

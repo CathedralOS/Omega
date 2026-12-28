@@ -76,6 +76,7 @@ pub struct LocalOverlayScratch {
     occupied_pool: Vec<(u32, u32)>,
     spans: Vec<Lifetime>,
     solve_scratch: LifetimeSolveScratch,
+    instruction_index: address_uses::InstructionIndex,
     groups: Vec<(u32, u32)>, // `(home_slot, tail_slot)` for each overlay group.
     homes: std::collections::BinaryHeap<std::cmp::Reverse<(u32, u32)>>,
 }
@@ -91,6 +92,7 @@ impl LocalOverlayScratch {
             + bytes(&self.blocks)
             + bytes(&self.pred_blocks)
             + bytes(&self.accesses)
+            + self.instruction_index.retained_bytes()
             + bytes(&self.occupied_pool)
             + bytes(&self.spans)
             + bytes(&self.solve_scratch.boundaries)
@@ -433,6 +435,9 @@ pub fn local_storage_overlays_with_scratch(
     }
     scratch.spans.resize(slots.len(), Lifetime::default());
     let mut confined_occupied: Vec<(u32, u32, u32)> = Vec::new();
+    let Some(mut facts) = scratch.instruction_index.bind(selected) else {
+        return Vec::new();
+    };
     let order = &scratch.order;
     let spans = &mut scratch.spans[..slots.len()];
     let blocks = &scratch.blocks;
@@ -523,30 +528,36 @@ pub fn local_storage_overlays_with_scratch(
                                 order.binary_search_by_key(&slot, |row| row.0)
                             {
                                 let local_slot_index = order[order_entry_index].1;
+                                let first = scratch.accesses.len();
+                                let slot_u32 = local_slot_index as u32;
                                 if !spans[local_slot_index].pinned
-                                    && let Some(accesses) = address_uses::confined_accesses(
+                                    && address_uses::confined_accesses(
                                         function,
-                                        selected,
+                                        &mut facts,
                                         block,
                                         point,
-                                        slot,
-                                        access.byte_offset,
-                                        slots[local_slot_index].byte_size,
+                                        address_uses::LocalAddress {
+                                            slot,
+                                            byte_offset: access.byte_offset,
+                                            size: slots[local_slot_index].byte_size,
+                                        },
+                                        |row| scratch.accesses.push((slot_u32, row)),
                                     )
+                                    .is_some()
                                 {
+                                    let accesses = &scratch.accesses[first..];
                                     let last_origin_use = accesses
                                         .iter()
-                                        .filter(|access| access.block == block as u32)
-                                        .map(|access| access.point)
+                                        .filter(|(_, access)| access.block == block as u32)
+                                        .map(|(_, access)| access.point)
                                         .max()
                                         .unwrap_or(point as u32);
-                                    let slot_u32 = local_slot_index as u32;
                                     confined_occupied.push((
                                         slot_u32,
                                         blocks[block].insn_offset + point as u32,
                                         blocks[block].insn_offset + last_origin_use,
                                     ));
-                                    for confined in &accesses {
+                                    for (_, confined) in accesses {
                                         if confined.block != block as u32 {
                                             let global_point = blocks[confined.block as usize]
                                                 .insn_offset
@@ -558,11 +569,11 @@ pub fn local_storage_overlays_with_scratch(
                                             ));
                                         }
                                     }
-                                    scratch
-                                        .accesses
-                                        .extend(accesses.into_iter().map(|acc| (slot_u32, acc)));
                                     continue;
                                 }
+                                // The address escaped. Discard every speculative
+                                // access and pin the home through the ordinary path.
+                                scratch.accesses.truncate(first);
                             }
                             (slot, 0, 0, false)
                         }

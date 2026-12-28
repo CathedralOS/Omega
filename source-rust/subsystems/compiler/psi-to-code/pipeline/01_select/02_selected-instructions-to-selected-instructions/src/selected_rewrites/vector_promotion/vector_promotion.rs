@@ -1,4 +1,5 @@
 use super::MachineContexts;
+use super::machine_contexts::has_feature_probe;
 use crate::selected_rewrites::rewrites::{RangeUpdate, publish_range_updates};
 use crate::selected_rewrites::successors::{
     terminator_successor_blocks, terminator_successors, terminator_successors_mut,
@@ -91,15 +92,27 @@ pub(super) struct PromotionFacts {
     ranges: Option<Arc<SelectedValueRanges>>,
 }
 
-fn has_feature_probe(function: &SelectedFunction) -> bool {
-    function.instructions().any(|instruction| {
-        matches!(
-            instruction.kind,
-            SelectedInstructionKind::RegisterAccess {
-                operation: selected_instructions::RegisterOperation::CpuFeatureProbe(_),
-            }
-        )
-    })
+fn has_late_x86_feature(features: target::X86FeatureSet) -> bool {
+    use target::X86TargetFeature;
+    features.contains(X86TargetFeature::Avx512f)
+        || features.contains(X86TargetFeature::Avx2)
+        || features.contains(X86TargetFeature::Bmi2)
+}
+
+/// Each rewrite refreshes proofs on the current CFG, using the same worker's
+/// machine storage and the entry facts established before the first rewrite.
+fn promote_late_x86<'ranges>(
+    functions: &mut [SelectedFunction],
+    entries: &[target::X86FeatureSet],
+    machines: &mut MachineContexts<'_>,
+    keys: &SelectedConstraintKeys,
+    ranges: impl ExactSizeIterator<Item = &'ranges mut Option<Arc<SelectedValueRanges>>>,
+    scratch: &mut zmm::PromotionScratch,
+) -> Result<(), StructuralRewriteError> {
+    zmm::promote_with_entries(functions, entries, machines, keys, ranges, scratch)?;
+    promote_avx_byte_loops_with_entries(functions, entries, machines, keys);
+    promote_bmi2_shifts_with_entries(functions, entries, machines, keys);
+    Ok(())
 }
 
 #[derive(Default, Clone, Copy)]
@@ -199,10 +212,7 @@ pub(crate) fn promote_and_simplify_functions(
                 facts.late_x86_rewrites = has_feature_probe(function);
                 return Ok(facts);
             }
-            let deployment = machine.deployment_x86_features();
-            facts.late_x86_rewrites = deployment.contains(X86TargetFeature::Avx512f)
-                || deployment.contains(X86TargetFeature::Avx2)
-                || deployment.contains(X86TargetFeature::Bmi2);
+            facts.late_x86_rewrites = has_late_x86_feature(machine.deployment_x86_features());
             if program.allows_auto_vectorization() {
                 isa = LoopIsa::for_target(program.profile(), machine.deployment_x86_features());
                 if slp::has_candidates(function) {
@@ -335,28 +345,14 @@ pub(crate) fn promote_and_simplify_functions(
                 X86TargetFeature::Bmi2,
             ],
         );
-        zmm::promote_with_entries(
+        promote_late_x86(
             functions,
             &late_entries,
-            contracts,
-            environment,
+            &mut MachineContexts::new(contracts, environment),
             &keys,
             facts.iter_mut().map(|fact| &mut fact.ranges),
+            &mut zmm::PromotionScratch::default(),
         )?;
-        promote_avx_byte_loops_with_entries(
-            functions,
-            &late_entries,
-            Some(contracts),
-            environment,
-            &keys,
-        );
-        promote_bmi2_shifts_with_entries(
-            functions,
-            &late_entries,
-            Some(contracts),
-            environment,
-            &keys,
-        );
     }
     insert_module_late_vzeroupper(functions, &facts, contracts, environment, &keys);
     Ok(functions
@@ -542,7 +538,7 @@ use cleanup::dce_and_copy_prop;
 use cleanup::{
     integer_value_to_u64, is_pure_provenance, make_operands, reconcile_memory_accesses_with,
 };
-pub(super) use flat_collections::ScratchArena;
+pub(crate) use flat_collections::ScratchArena;
 use flat_collections::{
     FlatMap, FlatSet, InstMap, InstSet, ScratchRows, SlotMap, VregMap, VregSet,
 };
@@ -770,6 +766,7 @@ pub(crate) struct BaselineAddressingScratch {
 #[derive(Default)]
 pub(crate) struct PackedPromotionWorkerScratch {
     promote: block_promotion::PromoteScratch,
+    zmm: zmm::PromotionScratch,
 }
 
 /// Runs `normalize_baseline_addressing` for a single streamed function.
@@ -1043,7 +1040,6 @@ pub(crate) fn promote_and_simplify_one_function(
     scratch: &mut PackedPromotionWorkerScratch,
 ) -> Result<StreamedPromotionOutcome, StructuralRewriteError> {
     use selected_instruction_analyses::auto_vectorize::LoopIsa;
-    use target::X86TargetFeature;
     let mut outcome = StreamedPromotionOutcome {
         external_win64: false,
         late_x86_rewrites: false,
@@ -1060,10 +1056,7 @@ pub(crate) fn promote_and_simplify_one_function(
             outcome.late_x86_rewrites = has_feature_probe(function);
             return Ok(outcome);
         }
-        let deployment = machine.deployment_x86_features();
-        outcome.late_x86_rewrites = deployment.contains(X86TargetFeature::Avx512f)
-            || deployment.contains(X86TargetFeature::Avx2)
-            || deployment.contains(X86TargetFeature::Bmi2);
+        outcome.late_x86_rewrites = has_late_x86_feature(machine.deployment_x86_features());
         if contracts.allows_auto_vectorization() {
             isa = LoopIsa::for_target(contracts.profile(), machine.deployment_x86_features());
             if slp::has_candidates(function) {
@@ -1143,28 +1136,20 @@ pub(crate) fn promote_and_simplify_one_function(
     }
     outcome.late_x86_rewrites |= has_feature_probe(function);
     if run_late_x86 && environment.target().architecture == target::Architecture::X86_64 {
-        zmm::promote_with_entries(
-            std::slice::from_mut(function),
-            std::slice::from_ref(&late_x86_entry_features),
-            contracts,
-            environment,
-            &config.keys,
-            std::iter::once(selected_value_ranges),
-        )?;
-        promote_avx_byte_loops_with_entries(
-            std::slice::from_mut(function),
-            std::slice::from_ref(&late_x86_entry_features),
-            Some(contracts),
-            environment,
-            &config.keys,
-        );
-        promote_bmi2_shifts_with_entries(
-            std::slice::from_mut(function),
-            std::slice::from_ref(&late_x86_entry_features),
-            Some(contracts),
-            environment,
-            &config.keys,
-        );
+        // The program-wide switch can come from a probe in an unrelated
+        // function. Only a local probe, deployment or a caller proof can
+        // establish a late feature here.
+        if outcome.late_x86_rewrites || has_late_x86_feature(late_x86_entry_features.with_implied())
+        {
+            promote_late_x86(
+                std::slice::from_mut(function),
+                std::slice::from_ref(&late_x86_entry_features),
+                machines,
+                &config.keys,
+                std::iter::once(selected_value_ranges),
+                &mut scratch.zmm,
+            )?;
+        }
         outcome.may_have_mutated = true;
     }
     Ok(outcome)

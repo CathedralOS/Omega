@@ -132,47 +132,104 @@ fn map_block_parameters(
         .collect()
 }
 
+// The plan, unit and row digests stay aligned. Assign matching, disjoint
+// ranges by the operation count of the graph that currently owns the blocks.
+fn map_inlining_ranges<Workers: crate::function_ranges::FunctionRanges, Output: Send>(
+    plan: &mut AbstractOperationPlan,
+    unit: &mut PsiOptimizationUnit,
+    visit: impl Fn(
+        usize,
+        &mut [AbstractFunction],
+        &mut [PsiOptimizationFunction],
+        &mut [[u8; 32]],
+    ) -> Output
+    + Send
+    + Sync,
+) -> Vec<Output> {
+    assert_eq!(
+        plan.functions.len(),
+        unit.functions.len(),
+        "inlining requires matching function rosters"
+    );
+    assert_eq!(
+        unit.functions.len(),
+        unit.functions.row_digests.len(),
+        "inlining requires one digest per function"
+    );
+    let ranges = crate::function_ranges::instruction_ranges(
+        plan.functions
+            .iter()
+            .zip(&unit.functions)
+            .map(|(function, row)| {
+                if function.blocks.is_empty() {
+                    row.blocks
+                        .iter()
+                        .map(|block| block.nodes.len())
+                        .sum::<usize>()
+                        .max(1)
+                } else {
+                    function
+                        .blocks
+                        .iter()
+                        .map(|block| block.operations.len())
+                        .sum::<usize>()
+                        .max(1)
+                }
+            }),
+        Workers::workers(),
+    );
+    let mut functions = plan.functions.as_mut_slice();
+    let mut rows = unit.functions.rows.as_mut_slice();
+    let mut digests = unit.functions.row_digests.as_mut();
+    let mut jobs = Vec::with_capacity(ranges.len());
+    for (range, _) in ranges {
+        let (batch, remaining_functions) = functions.split_at_mut(range.len());
+        let (matching, remaining_rows) = rows.split_at_mut(range.len());
+        let (slots, remaining_digests) = digests.split_at_mut(range.len());
+        jobs.push((range.start, batch, matching, slots));
+        digests = remaining_digests;
+        functions = remaining_functions;
+        rows = remaining_rows;
+    }
+    Workers::map(jobs, |(start, functions, rows, digests)| {
+        visit(start, functions, rows, digests)
+    })
+}
+
 /// Moves every `OptimizationNode::operation` out of `unit` into `plan` so
 /// target-neutral abstract inlining mutates operations without cloning the
 /// whole program. The caller MUST pair this with
 /// [`refresh_functions_after_abstract_inlining_taking`] to restore unmodified
 /// operations and move modified functions back into `unit`.
-pub fn take_plan_blocks_for_inlining(
+pub fn take_plan_blocks_for_inlining<Workers: crate::function_ranges::FunctionRanges>(
     plan: &mut AbstractOperationPlan,
     unit: &mut PsiOptimizationUnit,
 ) {
-    assert_eq!(
-        plan.functions.len(),
-        unit.functions.rows.len(),
-        "plan and unit function rosters must match when taking blocks for inlining"
-    );
-    for (target, source) in plan
-        .functions
-        .iter_mut()
-        .zip(unit.functions.rows.iter_mut())
-    {
-        assert_eq!(
-            target.machine, source.machine,
-            "plan and unit machine order must match when taking blocks for inlining"
-        );
-        if !target.blocks.is_empty() || source.blocks.is_empty() {
-            continue;
+    map_inlining_ranges::<Workers, _>(plan, unit, |_, functions, rows, _| {
+        for (target, source) in functions.iter_mut().zip(rows) {
+            assert_eq!(
+                target.machine, source.machine,
+                "plan and unit machine order must match when taking blocks for inlining"
+            );
+            if !target.blocks.is_empty() || source.blocks.is_empty() {
+                continue;
+            }
+            target.blocks = source
+                .blocks
+                .iter_mut()
+                .map(|block| abstract_operations::AbstractBlock {
+                    block: block.id,
+                    structural_parameters: std::mem::take(&mut block.structural_parameters),
+                    parameters: map_block_parameters(&block.parameters),
+                    operations: block
+                        .nodes
+                        .iter_mut()
+                        .map(|node| std::mem::replace(&mut node.operation, placeholder_operation()))
+                        .collect(),
+                })
+                .collect();
         }
-        target.blocks = source
-            .blocks
-            .iter_mut()
-            .map(|block| abstract_operations::AbstractBlock {
-                block: block.id,
-                structural_parameters: block.structural_parameters.clone(),
-                parameters: map_block_parameters(&block.parameters),
-                operations: block
-                    .nodes
-                    .iter_mut()
-                    .map(|node| std::mem::replace(&mut node.operation, placeholder_operation()))
-                    .collect(),
-            })
-            .collect();
-    }
+    });
 }
 
 pub fn restore_plan_blocks(plan: &mut AbstractOperationPlan, unit: &PsiOptimizationUnit) {
@@ -2113,116 +2170,116 @@ pub fn operation_ownership(operation: &AbstractOperation) -> InlineList<Ownershi
 /// pairs with [`take_plan_blocks_for_inlining`] by moving unmodified
 /// operations straight back into `unit` and moving modified functions' blocks
 /// into freshly rebuilt `PsiOptimizationFunction` rows.
-pub fn refresh_functions_after_abstract_inlining_taking(
+pub fn refresh_functions_after_abstract_inlining_taking<
+    Workers: crate::function_ranges::FunctionRanges,
+>(
     unit: &mut PsiOptimizationUnit,
     plan: &mut AbstractOperationPlan,
     modified_machines: &[MachineId],
 ) -> Result<(), OptimizationUnitBuildError> {
-    assert_eq!(
-        plan.functions.len(),
-        unit.functions.rows.len(),
-        "plan and unit function rosters must match when restoring blocks after inlining"
-    );
-    let mut is_modified = vec![false; unit.functions.rows.len()];
-    let mut modified_indices = Vec::with_capacity(modified_machines.len());
+    let mut modified = vec![false; unit.functions.len()];
     for &machine in modified_machines {
-        if let Some(unit_index) = unit.function_index(machine)
-            && !is_modified[unit_index]
-        {
-            is_modified[unit_index] = true;
-            modified_indices.push(unit_index);
+        if let Some(index) = unit.function_index(machine) {
+            modified[index] = true;
         }
     }
-    for (unit_index, (abstract_function, unit_function)) in plan
-        .functions
-        .iter_mut()
-        .zip(unit.functions.rows.iter_mut())
-        .enumerate()
-    {
-        if is_modified[unit_index] {
-            continue;
-        }
-        assert_eq!(
-            abstract_function.machine, unit_function.machine,
-            "plan and unit machine order must match when restoring unmodified blocks"
-        );
-        let taken_blocks = std::mem::take(&mut abstract_function.blocks);
-        for (source_block, dest_block) in taken_blocks
-            .into_iter()
-            .zip(unit_function.blocks.iter_mut())
-        {
-            for (operation, node) in source_block
-                .operations
-                .into_iter()
-                .zip(dest_block.nodes.iter_mut())
-            {
-                node.operation = operation;
+    let parts = map_inlining_ranges::<Workers, _>(plan, unit, |start, functions, rows, digests| {
+        let mut scratch_uses = Vec::new();
+        let mut existing_ids = Vec::new();
+        let mut merged = Vec::new();
+        for (offset, (function, row)) in functions.iter_mut().zip(rows).enumerate() {
+            assert_eq!(
+                function.machine, row.machine,
+                "inlining must preserve machine order"
+            );
+            let index = start + offset;
+            if modified[index] {
+                // The unit's old nodes contain only operation placeholders.
+                // Free them before constructing the replacement so we never
+                // queue a second graph of every modified function at the join.
+                row.blocks = Vec::new();
+                row.facts = Vec::new();
+                // Digest the intact, rewritten graph before moving its operations.
+                let digest = super::identity::unit_encoding::function_row_digest(function);
+                let replacement = reconstruct_psi_optimization_function_seed_taking_with_scratch(
+                    function,
+                    true,
+                    &mut scratch_uses,
+                )?;
+                install_inlined_function(row, replacement, &mut existing_ids, &mut merged);
+                digests[offset] = digest;
+            } else {
+                let blocks = std::mem::take(&mut function.blocks);
+                assert_eq!(blocks.len(), row.blocks.len(), "unmodified block roster");
+                for (block, original) in blocks.into_iter().zip(&mut row.blocks) {
+                    assert_eq!(
+                        block.operations.len(),
+                        original.nodes.len(),
+                        "unmodified operation roster"
+                    );
+                    original.structural_parameters = block.structural_parameters;
+                    for (operation, node) in block.operations.into_iter().zip(&mut original.nodes) {
+                        node.operation = operation;
+                    }
+                }
             }
         }
+        Ok::<_, OptimizationUnitBuildError>(())
+    });
+    // Ranges and their first failures are in machine order. Publish the
+    // combined identity only once all ranges have succeeded.
+    for part in parts {
+        part?;
     }
-    if modified_indices.is_empty() {
-        return Ok(());
+    if modified.contains(&true) {
+        refresh_inlined_identity(unit);
     }
-    let mut built = Vec::with_capacity(modified_indices.len());
-    for unit_index in modified_indices {
-        let abstract_function = &mut plan.functions[unit_index];
-        let digest = super::identity::unit_encoding::function_row_digest(abstract_function);
-        let rebuilt =
-            reconstruct_psi_optimization_function_seed_taking_inner(abstract_function, true)?;
-        built.push((unit_index, rebuilt, digest));
-    }
-    merge_refreshed_functions(unit, built);
     Ok(())
 }
 
-fn merge_refreshed_functions(
-    unit: &mut PsiOptimizationUnit,
-    built: Vec<(usize, PsiOptimizationFunction, [u8; 32])>,
+fn install_inlined_function(
+    previous: &mut PsiOptimizationFunction,
+    mut rebuilt: PsiOptimizationFunction,
+    existing_ids: &mut Vec<PlaceId>,
+    merged: &mut Vec<StructuralPlaceDeclaration>,
 ) {
-    for (unit_index, mut rebuilt, digest) in built {
-        let previous = &mut unit.functions.rows[unit_index];
-        if !previous.structural_places.is_empty() {
-            let mut merged: Option<Vec<_>> = None;
-            if rebuilt.structural_places.len() > 16 {
-                let mut existing_ids: Vec<semantic_vocabulary::PlaceId> = rebuilt
-                    .structural_places
-                    .iter()
-                    .map(|entry| entry.id)
-                    .collect();
-                if !existing_ids.is_sorted() {
-                    existing_ids.sort_unstable();
-                }
-                for prior_place in previous.structural_places.iter() {
-                    if existing_ids.binary_search(&prior_place.id).is_err() {
-                        merged
-                            .get_or_insert_with(|| rebuilt.structural_places.to_vec())
-                            .push(*prior_place);
-                    }
-                }
-            } else {
-                for prior_place in previous.structural_places.iter() {
-                    let exists = merged
-                        .as_deref()
-                        .unwrap_or(&rebuilt.structural_places)
-                        .iter()
-                        .any(|entry| entry.id == prior_place.id);
-                    if !exists {
-                        merged
-                            .get_or_insert_with(|| rebuilt.structural_places.to_vec())
-                            .push(*prior_place);
-                    }
-                }
-            }
-            if let Some(merged) = merged {
-                rebuilt.structural_places = merged.into();
+    if !previous.structural_places.is_empty() {
+        merged.clear();
+        let indexed = rebuilt.structural_places.len() > 16;
+        if indexed {
+            existing_ids.clear();
+            existing_ids.extend(rebuilt.structural_places.iter().map(|entry| entry.id));
+            if !existing_ids.is_sorted() {
+                existing_ids.sort_unstable();
             }
         }
-        rebuilt.contract_custody_digest = previous.contract_custody_digest.take();
-        *previous = rebuilt;
-        if let Some(slot) = unit.functions.row_digests.get_mut(unit_index) {
-            *slot = digest;
+        for prior_place in previous.structural_places.iter() {
+            let exists = if indexed {
+                existing_ids.binary_search(&prior_place.id).is_ok()
+            } else {
+                let current = if merged.is_empty() {
+                    rebuilt.structural_places.as_ref()
+                } else {
+                    merged.as_slice()
+                };
+                current.iter().any(|entry| entry.id == prior_place.id)
+            };
+            if !exists {
+                if merged.is_empty() {
+                    merged.extend_from_slice(&rebuilt.structural_places);
+                }
+                merged.push(*prior_place);
+            }
+        }
+        if !merged.is_empty() {
+            rebuilt.structural_places = Arc::from(merged.as_slice());
         }
     }
+    rebuilt.contract_custody_digest = previous.contract_custody_digest.take();
+    *previous = rebuilt;
+}
+
+fn refresh_inlined_identity(unit: &mut PsiOptimizationUnit) {
     unit.functions.digest =
         super::identity::unit_encoding::combine_function_digests(&unit.functions.row_digests);
     unit.identity = recompute_psi_optimization_unit_identity(unit);
@@ -2248,7 +2305,18 @@ pub fn refresh_functions_after_abstract_inlining(
         let digest = super::identity::unit_encoding::function_row_digest(abstract_function);
         built.push((unit_index, rebuilt, digest));
     }
-    merge_refreshed_functions(unit, built);
+    let mut existing_ids = Vec::new();
+    let mut merged = Vec::new();
+    for (index, rebuilt, digest) in built {
+        install_inlined_function(
+            &mut unit.functions.rows[index],
+            rebuilt,
+            &mut existing_ids,
+            &mut merged,
+        );
+        unit.functions.row_digests[index] = digest;
+    }
+    refresh_inlined_identity(unit);
     Ok(())
 }
 

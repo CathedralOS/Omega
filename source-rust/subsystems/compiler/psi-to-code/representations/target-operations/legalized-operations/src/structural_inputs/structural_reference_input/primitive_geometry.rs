@@ -16,7 +16,7 @@ pub fn atomic_cell_geometry(
     scalar: ScalarType,
     declarations: &NativeGeometry<'_>,
 ) -> Option<PrimitiveAccessGeometry> {
-    terminal_semantics::atomic_cell_type(declarations.iter(), root, path)
+    terminal_semantics::atomic_cell_type(declarations.indexed(), root, path)
         .filter(|cell| cell.scalar_type() == scalar)?;
     let regions = storage_projection_regions(root, path, declarations)?;
     if !regions.readable {
@@ -26,7 +26,7 @@ pub fn atomic_cell_geometry(
     let (byte_offset, byte_size, leaf_elements) =
         if let Some((StructuralPathSegment::Field(_), prefix)) = suffix.split_last() {
             let field = terminal_semantics::runtime_structural_field(
-                declarations.iter(),
+                declarations.indexed(),
                 regions.root,
                 suffix,
             )?;
@@ -119,7 +119,7 @@ fn contiguous_primitive_store_geometry(
     let (StructuralPathSegment::Field(_), carrier) = path.split_last()? else {
         return None;
     };
-    let field = terminal_semantics::runtime_structural_field(declarations.iter(), root, path)?;
+    let field = terminal_semantics::runtime_structural_field(declarations.indexed(), root, path)?;
     if matches!(
         field.storage.as_ref(),
         Some(semantic_vocabulary::AuthoredFieldStorage::Fragmented(_))
@@ -190,7 +190,7 @@ pub fn primitive_geometry(
         && let StructuralTypeShape::ByteSequence(carrier) =
             find_structural_type(declarations, selected)?.shape
     {
-        if terminal_semantics::primitive_projection_type(declarations.iter(), root, path)
+        if terminal_semantics::primitive_projection_type(declarations.indexed(), root, path)
             != Some(scalar)
         {
             return None;
@@ -273,7 +273,7 @@ pub fn primitive_read_geometry(
     scalar: ScalarType,
     declarations: &NativeGeometry<'_>,
 ) -> Option<PrimitiveAccessGeometry> {
-    if terminal_semantics::primitive_read_projection_type(declarations.iter(), root, path)
+    if terminal_semantics::primitive_read_projection_type(declarations.indexed(), root, path)
         != Some(scalar)
     {
         return None;
@@ -299,7 +299,7 @@ fn contiguous_primitive_read_geometry(
     let (StructuralPathSegment::Field(_), carrier) = path.split_last()? else {
         return None;
     };
-    let field = terminal_semantics::runtime_structural_field(declarations.iter(), root, path)?;
+    let field = terminal_semantics::runtime_structural_field(declarations.indexed(), root, path)?;
     if field.field_type.scalar_type() != Some(scalar) {
         return None;
     }

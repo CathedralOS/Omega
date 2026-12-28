@@ -58,6 +58,16 @@ pub(super) fn collect_vreg_use_counts_into(
     function: &SelectedFunction,
     counts: &mut StampMap<usize>,
 ) {
+    collect_vreg_uses(function, counts, None);
+}
+
+pub(super) fn collect_vreg_uses(
+    function: &SelectedFunction,
+    counts: &mut StampMap<usize>,
+    origins: Option<&mut selected_instructions::compaction::OriginInstructionIndex>,
+) {
+    use selected_instructions::compaction::RegisterReference;
+
     counts.clear();
     counts.prepare_len(function.virtual_registers.len());
     for reg in &function.virtual_registers {
@@ -75,28 +85,22 @@ pub(super) fn collect_vreg_use_counts_into(
             *counts.get_or_insert_with(register.0, || 0) += 1;
         }
     }
-    for block in &function.blocks {
-        for inst in &block.instructions {
-            for operand in &inst.operands {
-                if matches!(
-                    operand.access,
-                    RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-                ) {
-                    *counts.get_or_insert_with(operand.virtual_register.0, || 0) += 1;
-                }
+    let count_use = |register: VirtualRegisterId, reference| {
+        let counted = match reference {
+            RegisterReference::Instruction(access) => access.reads(),
+            RegisterReference::Terminator(_) => true,
+            RegisterReference::Edge(role) => {
+                !matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
             }
+        };
+        if counted {
+            *counts.get_or_insert_with(register.0, || 0) += 1;
         }
-        let term = terminator_instruction(&block.terminator);
-        for operand in &term.operands {
-            *counts.get_or_insert_with(operand.virtual_register.0, || 0) += 1;
-        }
-        for succ in terminator_successors(&block.terminator) {
-            successor_registers(succ, |role, register| {
-                if !matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter) {
-                    *counts.get_or_insert_with(register.0, || 0) += 1;
-                }
-            });
-        }
+    };
+    if let Some(index) = origins {
+        index.rebuild_with(function, count_use);
+    } else {
+        selected_instructions::compaction::register_references(function, count_use);
     }
 }
 

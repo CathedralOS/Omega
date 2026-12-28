@@ -17,7 +17,10 @@ pub(crate) fn storage<'a>(
         .as_ref()
         .ok_or("structural local has no structural catalog")?;
     let declarations = source.geometry();
-    terminal_semantics::validate_vacant_structural_local(declarations.iter(), result)?;
+    let declaration = declarations
+        .declaration(result.structural_type)
+        .map_err(|_| "structural local has no declared storage type")?;
+    terminal_semantics::validate_vacant_structural_local_declaration(declaration, result)?;
     if row.result.is_some() {
         return Err("structural local unexpectedly publishes a scalar result");
     }

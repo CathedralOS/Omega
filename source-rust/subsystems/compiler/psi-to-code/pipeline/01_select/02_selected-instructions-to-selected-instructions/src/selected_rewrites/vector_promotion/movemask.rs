@@ -68,10 +68,9 @@ pub(super) fn fuse_movemask_bitwise_ops(
     let mut mm_defs: selected_instructions::scratch::StampMap<(VirtualRegisterId, Vec<usize>)> =
         selected_instructions::scratch::StampMap::new();
     let mut deleted = selected_instructions::scratch::StampSet::new();
+    let mut origin_index = selected_instructions::compaction::OriginInstructionIndex::default();
     loop {
-        cleanup::collect_vreg_use_counts_into(function, &mut use_counts);
-        let origin_index =
-            selected_instructions::compaction::OriginInstructionIndex::from_function(function);
+        cleanup::collect_vreg_uses(function, &mut use_counts, Some(&mut origin_index));
         let mut iter_changed = false;
         let mut added_vregs: Vec<VirtualRegister> = Vec::new();
         for block in &mut function.blocks {

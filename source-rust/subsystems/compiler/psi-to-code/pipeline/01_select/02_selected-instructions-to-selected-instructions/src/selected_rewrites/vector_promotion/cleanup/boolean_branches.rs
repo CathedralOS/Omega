@@ -30,6 +30,7 @@ pub(in crate::selected_rewrites::vector_promotion) struct BooleanBranchScratch {
     settled_blocks: StampSet,
     remove_indices: Vec<usize>,
     use_counts: StampMap<usize>,
+    origins: selected_instructions::compaction::OriginInstructionIndex,
     fallthrough_pred_counts: StampMap<usize>,
     fallthrough_next: StampMap<SelectedBlockId>,
 }
@@ -119,9 +120,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
     // Pass 1: Remove dead `MaterializeBoolean*` and dead `CompareI64*` (moving their
     // provenance onto the block terminator so work/operation accounting is preserved).
     let use_counts = &mut scratch.use_counts;
-    collect_vreg_use_counts_into(function, use_counts);
-    let origin_index =
-        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
+    let origin_index = &mut scratch.origins;
+    collect_vreg_uses(function, use_counts, Some(origin_index));
     let remove_indices = &mut scratch.remove_indices;
     remove_indices.clear();
 

@@ -6,6 +6,8 @@ storage, layout and protocol records keep private constructors. Physical frame
 construction lives in `physical-planning`; byte production lives in the common
 encoder.
 
+The streaming allocator lends [frame planning](src/frame_layout.rs) one set of scratch buffers per worker. [Address tracking](src/frame_layout/local_lifetimes/address_uses.rs) groups every memory access by instruction, including separate reads and writes on the same instruction. If the pointer escapes, the planner discards the tentative accesses and keeps the home private.
+
 Storage replay reconstructs the register groups by keyed membership, separately
 from the producer's ordered traversal. Frame validation checks minimal offsets,
 alignment, non-overlap, outgoing arguments, continuation custody, red-zone

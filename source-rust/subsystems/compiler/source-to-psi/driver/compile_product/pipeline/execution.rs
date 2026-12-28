@@ -90,6 +90,7 @@ pub(in super::super) fn compile_product_for_extent_target(
         ProductEntry::Inspection(machine) => (Some(machine), None),
         ProductEntry::BuildBindings => (None, None),
         ProductEntry::EmitPsi(session) => (None, Some(session)),
+        ProductEntry::Deployment(session) => (None, session),
     };
     let started = Instant::now();
     // Single-target builds can never trigger multi-target provider cohort
@@ -2571,6 +2572,10 @@ pub(in super::super) fn compile_product_for_extent_target(
                         program,
                         terminal_codec::TerminalPublication::Portable,
                         compact_remainder,
+                        match entry {
+                            ProductEntry::Deployment(_) => terminal_codec::PublicationUse::Deployment,
+                            ProductEntry::BuildBindings | ProductEntry::EmitPsi(_) | ProductEntry::Inspection(_) => terminal_codec::PublicationUse::Export,
+                        },
                     )?;
                 let psi = finish_publish(prepared_pub, timings)?;
                 Ok::<_, Vec<Diagnostic>>((psi, remainder))

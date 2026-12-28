@@ -6,7 +6,8 @@ use super::super::{
 use crate::instruction_selection::SelectedInstructionError;
 use legalized_operations::LegalizedScalarInstruction;
 use selected_instructions::{
-    SelectedBlockOrigin, SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
+    SelectedBlockOrigin, SelectedBlocks, SelectedInstruction, SelectedSuccessor,
+    SelectedSuccessorRole, SelectedTerminator,
 };
 use semantic_vocabulary::{BlockId, OperationId};
 
@@ -23,23 +24,74 @@ fn failure() -> SelectedInstructionError {
     )
 }
 
+/// Selection still looks up earlier definitions by instruction ID after a
+/// block closes. Keep its body in the append-only buffer until emission ends.
+pub(crate) struct PendingBlock {
+    pub(crate) block: SelectedBlock,
+    pub(crate) body: std::ops::Range<usize>,
+}
+
 pub(crate) fn close(
     builder: &mut Builder<'_>,
     terminator: SelectedTerminator,
     body_end: usize,
-) -> Result<SelectedBlock, SelectedInstructionError> {
+) -> Result<(), SelectedInstructionError> {
     let open = builder.open_block.take().ok_or_else(failure)?;
-    let instructions = builder
-        .instructions
-        .get(open.start..body_end)
-        .ok_or_else(failure)?
-        .to_vec();
-    Ok(SelectedBlock {
-        id: open.id,
-        origin: open.origin,
-        instructions,
-        terminator,
-    })
+    record_block(builder, open, body_end, terminator)
+}
+
+pub(super) fn record_block(
+    builder: &mut Builder<'_>,
+    open: OpenBlock,
+    body_end: usize,
+    terminator: SelectedTerminator,
+) -> Result<(), SelectedInstructionError> {
+    if open.start > body_end || body_end > builder.instructions.len() {
+        return Err(failure());
+    }
+    builder.pending_blocks.push(PendingBlock {
+        block: SelectedBlock {
+            id: open.id,
+            origin: open.origin,
+            instructions: Vec::new(),
+            terminator,
+        },
+        body: open.start..body_end,
+    });
+    Ok(())
+}
+
+pub(crate) fn finish_blocks(
+    pending: &mut Vec<PendingBlock>,
+    instructions: &mut Vec<SelectedInstruction>,
+) -> Result<SelectedBlocks, SelectedInstructionError> {
+    // A case dispatch closes its auxiliary blocks before the source block.
+    let emission_order = |row: &PendingBlock| (row.body.start, row.body.end);
+    if !pending.is_sorted_by_key(emission_order) {
+        pending.sort_unstable_by_key(emission_order);
+    }
+    let mut cursor = 0;
+    let mut emitted = instructions.drain(..);
+    for row in pending.iter_mut() {
+        let gap = row.body.start.checked_sub(cursor).ok_or_else(failure)?;
+        // Terminators and edge work own their rows separately. Consume the
+        // gap even for an empty body, which will take no rows below.
+        if gap != 0 {
+            emitted.nth(gap - 1).ok_or_else(failure)?;
+        }
+        if row.body.len() > emitted.len() {
+            return Err(failure());
+        }
+        row.block.instructions = emitted.by_ref().take(row.body.len()).collect();
+        cursor = row.body.end;
+    }
+    drop(emitted);
+
+    // Operation-created continuations can be allocated before their bodies.
+    if !pending.is_sorted_by_key(|row| row.block.id) {
+        pending.sort_unstable_by_key(|row| row.block.id);
+    }
+    Ok(pending.drain(..).map(|row| row.block).collect())
 }
 
 fn allocate(builder: &mut Builder<'_>) -> Result<SelectedBlockId, SelectedInstructionError> {
@@ -113,9 +165,7 @@ fn finish(
         .len()
         .checked_sub(1)
         .ok_or_else(failure)?;
-    let block = close(builder, terminator, body_end)?;
-    builder.implementation_blocks.push(block);
-    Ok(())
+    close(builder, terminator, body_end)
 }
 
 fn jump(
@@ -357,4 +407,72 @@ pub(crate) fn finish_refusal_region(
         start: builder.instructions.len(),
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use selected_instructions::SelectedInstructionId;
+    use semantic_vocabulary::EdgeId;
+
+    fn instruction(index: u32) -> SelectedInstruction {
+        SelectedInstruction {
+            id: SelectedInstructionId(index),
+            kind: SelectedInstructionKind::ReturnUnit,
+            constraint: register_model::RegisterConstraintKey::instruction(1),
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
+            provenance: Default::default(),
+        }
+    }
+
+    fn pending(id: u32, body: std::ops::Range<usize>) -> PendingBlock {
+        PendingBlock {
+            block: SelectedBlock {
+                id: SelectedBlockId(id),
+                origin: SelectedBlockOrigin::Source(BlockId::new(u64::from(id) + 1).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Return {
+                    instruction: instruction(body.end as u32),
+                    psi_return_edge: EdgeId::new(u64::from(id) + 1).unwrap(),
+                },
+            },
+            body,
+        }
+    }
+
+    #[test]
+    fn block_bodies_skip_edge_work_and_empty_ranges_and_restore_id_order() {
+        let mut instructions: Vec<_> = (0..8).map(instruction).collect();
+        let capacity = instructions.capacity();
+        let mut rows = vec![pending(2, 2..2), pending(0, 0..1), pending(1, 5..7)];
+        let row_capacity = rows.capacity();
+        let blocks = finish_blocks(&mut rows, &mut instructions).unwrap();
+        assert_eq!(blocks[0].instructions, [instruction(0)]);
+        assert_eq!(blocks[1].instructions, [instruction(5), instruction(6)]);
+        assert!(blocks[2].instructions.is_empty());
+        assert!(instructions.is_empty());
+        assert_eq!(instructions.capacity(), capacity);
+        assert!(rows.is_empty());
+        assert_eq!(rows.capacity(), row_capacity);
+    }
+
+    #[test]
+    fn block_bodies_reject_overlapping_and_out_of_bounds_ranges() {
+        let mut scratch = super::super::super::DefinitionScratch::default();
+        let mut instructions: Vec<_> = (0..5).map(instruction).collect();
+        scratch
+            .pending_blocks
+            .extend([pending(0, 0..3), pending(1, 2..4)]);
+        assert!(finish_blocks(&mut scratch.pending_blocks, &mut instructions).is_err());
+
+        let capacity = scratch.pending_blocks.capacity();
+        assert_eq!(scratch.reset(), capacity * size_of::<PendingBlock>());
+        assert!(scratch.pending_blocks.is_empty());
+        instructions.extend((0..5).map(instruction));
+        scratch.pending_blocks.push(pending(0, 2..6));
+        assert!(finish_blocks(&mut scratch.pending_blocks, &mut instructions).is_err());
+    }
 }
