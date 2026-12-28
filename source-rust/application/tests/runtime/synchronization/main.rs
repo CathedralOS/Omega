@@ -11,6 +11,8 @@
 // rather than submodules here because they stage multi-file projects, custom
 // `build.omg` plans, or host-only native executions directly.
 
+#[path = "../../support/build_manifest.rs"]
+mod build_manifest;
 #[path = "../../support/program.rs"]
 mod program;
 

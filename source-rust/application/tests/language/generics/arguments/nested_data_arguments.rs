@@ -6,6 +6,9 @@ use super::program;
 const ENVELOPE: &str =
     include_str!("../../../fixtures/generics/run/nested_data_arguments/main.omg");
 
+const APPLIED_PATTERNS: &str =
+    include_str!("../../../fixtures/generics/run/applied_pattern_heads/main.omg");
+
 #[test]
 fn nested_data_preserves_distinct_owner_and_local_parameters() {
     program::assert_silent_return(ENVELOPE);
@@ -16,12 +19,9 @@ fn an_unused_owner_parameter_still_distinguishes_nested_records() {
     let constructor = "Envelope::<u32>::Marker";
     assert_eq!(ENVELOPE.matches(constructor).count(), 1);
     let different = ENVELOPE.replace(constructor, "Envelope::<bool8>::Marker");
-    let (output, report) = program::invoke(&different, &["--check"]);
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report
-            .contains("requires `Envelope::Marker` with `T = u32`, but this value carries `bool8`"),
-        "{report}"
+    program::assert_check_refused(
+        &different,
+        &["requires `Envelope::Marker` with `T = u32`, but this value carries `bool8`"],
     );
 }
 
@@ -39,9 +39,6 @@ fn transparent_aliases_forward_scoped_type_arguments() {
     ));
 }
 
-const APPLIED_PATTERNS: &str =
-    include_str!("../../../fixtures/generics/run/applied_pattern_heads/main.omg");
-
 #[test]
 fn applied_heads_select_both_payload_and_payload_free_cases() {
     program::assert_silent_return(APPLIED_PATTERNS);
@@ -54,11 +51,11 @@ fn case_heads_check_their_owner_even_when_payloads_have_the_same_type() {
         let head = format!("Envelope::<u32>::Body::{arm}");
         assert_eq!(phantom.matches(&head).count(), 1);
         let mismatched = phantom.replace(&head, &format!("Envelope::<bool8>::Body::{arm}"));
-        let (output, report) = program::invoke(&mismatched, &["--check"]);
-        assert!(!output.status.success(), "{report}");
-        assert!(
-            report.contains("the case pattern requires `Envelope::Body` with `T = bool8`, but this value carries `u32`"),
-            "{report}"
+        program::assert_check_refused(
+            &mismatched,
+            &[
+                "the case pattern requires `Envelope::Body` with `T = bool8`, but this value carries `u32`",
+            ],
         );
     }
 }
@@ -112,40 +109,31 @@ machine main() crashes? Trap {
     assert!(output.status.success(), "{report}");
     assert!(output.stdout.is_empty(), "{report}");
 
-    let direct_some = r#"
+    program::assert_check_refused(
+        r#"
 data Packet<'a, T, some S> {
     header: T;
     payload: Payload;
     data Payload { head: T; value: @'a S; }
 }
 machine main() {}
-"#;
-    let (output, report) = program::invoke(direct_some, &["--check"]);
-    assert!(!output.status.success(), "{report}");
-    assert!(report.contains("unknown type `S`"), "{report}");
-
-    let extra_owner_argument = source.replace(
-        "@Packet<'a, u32>::Payload<Item>",
-        "@Packet<'a, u32, Item>::Payload<Item>",
+"#,
+        &["unknown type `S`"],
     );
-    let (output, report) = program::invoke(&extra_owner_argument, &["--check"]);
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report.contains("nested data path requires 1 argument on `Packet`, received 2"),
-        "{report}"
+    program::assert_check_refused(
+        &source.replace(
+            "@Packet<'a, u32>::Payload<Item>",
+            "@Packet<'a, u32, Item>::Payload<Item>",
+        ),
+        &["nested data path requires 1 argument on `Packet`, received 2"],
     );
-
-    let undeclared_lifetime = r#"
+    program::assert_check_refused(
+        r#"
 data Holder<'x, U> { value: @'x U; }
 data Outer<'a, T> { inner: Holder<'b, T>; }
 machine main() {}
-"#;
-    let (output, report) = program::invoke(undeclared_lifetime, &["--check"]);
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report
-            .contains("this type names the lifetime `'b`, which its declaration does not declare"),
-        "{report}"
+"#,
+        &["this type names the lifetime `'b`, which its declaration does not declare"],
     );
 }
 
@@ -174,11 +162,9 @@ machine main() crashes? Trap {
         "Frame::<'a, Item>::Alias { value: item }",
         "Frame::<'b, Item>::Alias { value: item }",
     );
-    let (output, report) = program::invoke(&undeclared, &["--check"]);
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report.contains("lifetime argument `'b` must name a lifetime in its supplying declaration"),
-        "{report}"
+    program::assert_check_refused(
+        &undeclared,
+        &["lifetime argument `'b` must name a lifetime in its supplying declaration"],
     );
 }
 
@@ -208,16 +194,11 @@ machine main() crashes? Trap {
         "let |env|::Envelope<u32>::Marker { flag } = m;",
         "let |env|::Envelope<bool8>::Marker { flag } = m;",
     );
-    let (output, report) = program::invoke_files(
+    program::assert_files_check_refused(
         &[("env.omg", environment_source), ("main.omg", &mismatched)],
-        &["--check"],
-    );
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report.contains(
-            "the record pattern requires `Envelope::Marker` with `T = bool8`, but this value carries `u32`"
-        ),
-        "{report}"
+        &[
+            "the record pattern requires `Envelope::Marker` with `T = bool8`, but this value carries `u32`",
+        ],
     );
 }
 
@@ -240,26 +221,22 @@ machine main() crashes? Trap {
 "#;
     program::assert_silent_return(source);
 
-    let applied_on_owner = source.replace(
-        "Frame<u32>::Holder<10u32>",
-        "Frame<u32, 10u32>::Holder<10u32>",
+    program::assert_check_refused(
+        &source.replace(
+            "Frame<u32>::Holder<10u32>",
+            "Frame<u32, 10u32>::Holder<10u32>",
+        ),
+        &["nested data path requires 1 argument on `Frame`, received 2"],
     );
-    let (output, report) = program::invoke(&applied_on_owner, &["--check"]);
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report.contains("nested data path requires 1 argument on `Frame`, received 2"),
-        "{report}"
-    );
-
-    let direct_index = r#"
+    program::assert_check_refused(
+        r#"
 data Frame<Limit: u32> {
     data Bad requires self.value < Limit {
         value: u32;
     }
 }
 machine main() {}
-"#;
-    let (output, report) = program::invoke(direct_index, &["--check"]);
-    assert!(!output.status.success(), "{report}");
-    assert!(report.contains("no visible value declaration"), "{report}");
+"#,
+        &["no visible value declaration"],
+    );
 }

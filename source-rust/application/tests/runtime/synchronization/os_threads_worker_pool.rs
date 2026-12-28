@@ -1,49 +1,135 @@
 // End-to-end native and Psi tests for OS thread providers, `WaitWake`,
 // `WorkerPool`, `StripPool`, P/E CPU topology, and QoS hints in `source/library/system/`.
 
+#[path = "../../support/build_manifest.rs"]
+mod build_manifest;
+#[path = "../../support/project.rs"]
+mod project;
+
+use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::process::{Command, Output, Stdio};
 
-struct TempDir(
-    PathBuf, // Scratch directory removed on drop; unique per PID + atomic counter.
-);
-
-impl TempDir {
-    fn new(prefix: &str) -> Self {
-        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let directory = std::env::temp_dir().join(format!("{prefix}_{}_{id}", std::process::id()));
-        let _ = fs::remove_dir_all(&directory);
-        fs::create_dir_all(&directory).unwrap();
-        Self(directory)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
+fn run_isolated_omega(working_directory: &Path, arguments: &[&str]) -> Output {
+    project::omega_command(working_directory)
+        .env("OMEGA_LIBRARY_ROOT", project::library_root_directory())
+        .env_remove("OMEGA_HOST_PACKAGE_LOCK")
+        .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
+        .args(arguments)
+        .output()
+        .unwrap()
 }
 
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+fn hosted_system_manifest(
+    product_name: &str,
+    entry_alias: &str,
+    extra_uses: &str,
+    extra_setup: &str,
+    services: &[&str],
+    provider_selections: &[(&str, &str)],
+) -> String {
+    let mut manifest = format!(
+        "use main.omg as {entry_alias};\nuse {{omega}}/build/dependency.omg;\n{extra_uses}\n\nmachine build(plan: @mutable BuildPlan) {{\n    plan.product = BuildProduct::Application {{ name: \"{product_name}\" }};\n{extra_setup}"
+    );
+    manifest.push_str(
+        "    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: \"system\" });\n",
+    );
+    writeln!(
+        manifest,
+        "    let system_reach: [BoundaryServiceReference; {}] = [",
+        services.len()
+    )
+    .unwrap();
+    for (service_index, service) in services.iter().enumerate() {
+        let trailing_comma = if service_index + 1 < services.len() {
+            ","
+        } else {
+            ""
+        };
+        writeln!(
+            manifest,
+            "        Build::service::<{service}>(plan){trailing_comma}"
+        )
+        .unwrap();
     }
+    manifest.push_str("    ];\n    _ = |dependency|::add(plan, system, @system_reach[..]);\n");
+    for (trait_path, provider_path) in provider_selections {
+        for target_name in build_manifest::ALL_HOSTED_TARGETS {
+            writeln!(
+                manifest,
+                "    Build::select_provider::<{trait_path}, {provider_path}>(plan, {target_name});"
+            )
+            .unwrap();
+        }
+    }
+    for target_name in build_manifest::ALL_HOSTED_TARGETS {
+        writeln!(
+            manifest,
+            "    Build::bind(plan, {target_name}::ProgramEntry, |{entry_alias}|::main);"
+        )
+        .unwrap();
+    }
+    manifest.push_str("}\n");
+    manifest
 }
 
-fn workspace_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("source-rust directory")
-        .parent()
-        .expect("repository root")
-        .to_path_buf()
+/// Build an application across all 6 hosted targets, verify every published
+/// executable exists, and return the host target's published executable path.
+fn build_across_all_hosted_targets(
+    scratch_directory: &Path,
+    application_directory: &Path,
+    executable_stem: &str,
+    context: &str,
+) -> PathBuf {
+    let current_host = project::host_target_name();
+    let mut host_executable = None;
+    for target_name in build_manifest::ALL_HOSTED_TARGETS {
+        let output_directory = scratch_directory.join(format!("out_{target_name}"));
+        let output = run_isolated_omega(
+            application_directory,
+            &[
+                "build",
+                "--target",
+                target_name,
+                "--build-dir",
+                output_directory.to_str().unwrap(),
+                "build.omg",
+            ],
+        );
+        project::assert_output_succeeds(
+            &output,
+            &format!("{context} build failed for {target_name}"),
+        );
+        let executable_name = if target_name.starts_with("windows") {
+            format!("{executable_stem}.exe")
+        } else {
+            executable_stem.to_owned()
+        };
+        let executable_path = output_directory.join(executable_name);
+        assert!(
+            executable_path.is_file(),
+            "missing published native executable for {target_name}: {}",
+            executable_path.display()
+        );
+        if *target_name == current_host {
+            host_executable = Some(executable_path);
+        }
+    }
+    host_executable.expect("current host target is in ALL_HOSTED_TARGETS")
 }
 
-fn write_worker_pool_project(directory: &std::path::Path) {
-    fs::write(
-        directory.join("main.omg"),
-        r#"use {system}/worker_pool/worker_pool.omg as worker_pool;
+#[test]
+fn worker_pool_builds_across_hosted_targets_and_runs_natively_on_host() {
+    let build_source = hosted_system_manifest(
+        "worker_pool_test",
+        "app",
+        "use {omega}/language/core/concurrency/wait_wake.omg as core_wait;",
+        "",
+        &["|core_wait|::WaitWake"],
+        &[],
+    );
+    let main_source = r#"use {system}/worker_pool/worker_pool.omg as worker_pool;
 use {system}/worker_pool/worker_pool_state.omg as pool_state;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
@@ -85,119 +171,40 @@ crashes? Trap {
 
     machine ok() reaches none {}
 }
-"#,
-    )
-    .unwrap();
-
-    fs::write(
-        directory.join("build.omg"),
-        r#"use main.omg as app;
-use {omega}/build/dependency.omg;
-use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
-
-machine build(plan: @mutable BuildPlan) {
-    plan.product = BuildProduct::Application { name: "worker_pool_test" };
-    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let system_reach: [BoundaryServiceReference; 1] = [
-        Build::service::<|core_wait|::WaitWake>(plan)
-    ];
-    _ = |dependency|::add(plan, system, @system_reach[..]);
-    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
-    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
-    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
-    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
-}
-"#,
-    )
-    .unwrap();
-}
-
-#[test]
-fn worker_pool_builds_across_hosted_targets_and_runs_natively_on_host() {
-    let scratch = TempDir::new("omega_worker_pool_test");
-    let application_directory = scratch.path().join("app");
-    fs::create_dir(&application_directory).unwrap();
-    write_worker_pool_project(&application_directory);
-
-    let library_root = workspace_root().join("source").join("library");
-    let build_target = |target: &str| {
-        let output_directory = scratch.path().join(format!("out_{target}"));
-        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
-            .current_dir(&application_directory)
-            .env("OMEGA_LIBRARY_ROOT", &library_root)
-            .env_remove("OMEGA_HOST_PACKAGE_LOCK")
-            .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
-            .stdin(Stdio::null())
-            .args([
-                "build",
-                "--target",
-                target,
-                "--build-dir",
-                output_directory.to_str().unwrap(),
-                "build.omg",
-            ])
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "native build failed for {target}:\n{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+"#;
+    let scratch_directory = project::stage(
+        "omega_worker_pool_test",
+        &[
+            ("app/build.omg", &build_source),
+            ("app/main.omg", main_source),
+        ],
+    );
+    let host_executable = build_across_all_hosted_targets(
+        scratch_directory.path(),
+        &scratch_directory.path().join("app"),
+        "worker_pool_test",
+        "native WorkerPool",
+    );
+    for iteration in 1..=10 {
+        project::assert_executable_exit(
+            &host_executable,
+            0,
+            &format!("native WorkerPool execution (run {iteration})"),
         );
-        output_directory
-    };
-
-    for target in [
-        "windows_x86_64",
-        "windows_arm64",
-        "linux_x86_64",
-        "linux_arm64",
-        "macos_arm64",
-        "macos_x86_64",
-    ] {
-        let output_directory = build_target(target);
-        let executable_name = if target.starts_with("windows") {
-            "worker_pool_test.exe"
-        } else {
-            "worker_pool_test"
-        };
-        let executable_path = output_directory.join(executable_name);
-        assert!(
-            executable_path.is_file(),
-            "missing published native executable for {target}: {}",
-            executable_path.display()
-        );
-
-        let is_current_host = (cfg!(all(target_os = "windows", target_arch = "x86_64"))
-            && target == "windows_x86_64")
-            || (cfg!(all(target_os = "windows", target_arch = "aarch64"))
-                && target == "windows_arm64")
-            || (cfg!(all(target_os = "linux", target_arch = "x86_64")) && target == "linux_x86_64")
-            || (cfg!(all(target_os = "linux", target_arch = "aarch64")) && target == "linux_arm64")
-            || (cfg!(all(target_os = "macos", target_arch = "aarch64")) && target == "macos_arm64")
-            || (cfg!(all(target_os = "macos", target_arch = "x86_64")) && target == "macos_x86_64");
-
-        if is_current_host {
-            for iteration in 1..=10 {
-                let run = Command::new(&executable_path)
-                    .stdin(Stdio::null())
-                    .output()
-                    .unwrap();
-                assert!(
-                    run.status.success(),
-                    "native WorkerPool execution failed on {target} (run {iteration}): {run:?}"
-                );
-            }
-        }
     }
 }
 
-fn write_strip_pool_project(directory: &std::path::Path) {
-    fs::write(
-        directory.join("main.omg"),
-        r#"use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+#[test]
+fn strip_pool_builds_across_hosted_targets_and_runs_natively_on_host() {
+    let build_source = hosted_system_manifest(
+        "strip_pool_test",
+        "app",
+        "use {omega}/language/core/concurrency/wait_wake.omg as core_wait;\nuse {system}/strip_pool/strip_pool_state.omg as strip_state;\nuse {system}/virtual_memory/virtual_memory.omg as vm;",
+        "",
+        &["|vm|::OsPageMemory", "|core_wait|::WaitWake"],
+        &[("|strip_state|::StripWorkerTask", "|app|::TestStripTask")],
+    );
+    let main_source = r#"use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {system}/strip_pool/strip_pool.omg as strip_pool;
 use {system}/strip_pool/strip_pool_state.omg as strip_state;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
@@ -347,123 +354,44 @@ crashes? Trap {
         }
     }
 }
-"#,
-    )
-    .unwrap();
-
-    fs::write(
-        directory.join("build.omg"),
-        r#"use main.omg as app;
-use {omega}/build/dependency.omg;
-use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
-use {system}/strip_pool/strip_pool_state.omg as strip_state;
-use {system}/virtual_memory/virtual_memory.omg as vm;
-
-machine build(plan: @mutable BuildPlan) {
-    plan.product = BuildProduct::Application { name: "strip_pool_test" };
-    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let system_reach: [BoundaryServiceReference; 2] = [
-        Build::service::<|vm|::OsPageMemory>(plan),
-        Build::service::<|core_wait|::WaitWake>(plan)
-    ];
-    _ = |dependency|::add(plan, system, @system_reach[..]);
-    Build::select_provider::<|strip_state|::StripWorkerTask, |app|::TestStripTask>(plan, windows_x86_64);
-    Build::select_provider::<|strip_state|::StripWorkerTask, |app|::TestStripTask>(plan, windows_arm64);
-    Build::select_provider::<|strip_state|::StripWorkerTask, |app|::TestStripTask>(plan, linux_x86_64);
-    Build::select_provider::<|strip_state|::StripWorkerTask, |app|::TestStripTask>(plan, linux_arm64);
-    Build::select_provider::<|strip_state|::StripWorkerTask, |app|::TestStripTask>(plan, macos_arm64);
-    Build::select_provider::<|strip_state|::StripWorkerTask, |app|::TestStripTask>(plan, macos_x86_64);
-    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
-    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
-    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
-    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
-}
-"#,
-    )
-    .unwrap();
-}
-
-#[test]
-fn strip_pool_builds_across_hosted_targets_and_runs_natively_on_host() {
-    let scratch = TempDir::new("omega_strip_pool_test");
-    let application_directory = scratch.path().join("app");
-    fs::create_dir(&application_directory).unwrap();
-    write_strip_pool_project(&application_directory);
-
-    let library_root = workspace_root().join("source").join("library");
-    for target in [
-        "windows_x86_64",
-        "windows_arm64",
-        "linux_x86_64",
-        "linux_arm64",
-        "macos_arm64",
-        "macos_x86_64",
-    ] {
-        let output_directory = scratch.path().join(format!("out_{target}"));
-        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
-            .current_dir(&application_directory)
-            .env("OMEGA_LIBRARY_ROOT", &library_root)
-            .env_remove("OMEGA_HOST_PACKAGE_LOCK")
-            .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
-            .stdin(Stdio::null())
-            .args([
-                "build",
-                "--target",
-                target,
-                "--build-dir",
-                output_directory.to_str().unwrap(),
-                "build.omg",
-            ])
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "native StripPool build failed for {target}:\n{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+"#;
+    let scratch_directory = project::stage(
+        "omega_strip_pool_test",
+        &[
+            ("app/build.omg", &build_source),
+            ("app/main.omg", main_source),
+        ],
+    );
+    let host_executable = build_across_all_hosted_targets(
+        scratch_directory.path(),
+        &scratch_directory.path().join("app"),
+        "strip_pool_test",
+        "native StripPool",
+    );
+    for iteration in 1..=5 {
+        project::assert_executable_exit(
+            &host_executable,
+            0,
+            &format!("native StripPool execution (run {iteration})"),
         );
-        let executable_name = if target.starts_with("windows") {
-            "strip_pool_test.exe"
-        } else {
-            "strip_pool_test"
-        };
-        let executable_path = output_directory.join(executable_name);
-        assert!(
-            executable_path.is_file(),
-            "missing published native executable for {target}: {}",
-            executable_path.display()
-        );
-
-        let is_current_host = (cfg!(all(target_os = "windows", target_arch = "x86_64"))
-            && target == "windows_x86_64")
-            || (cfg!(all(target_os = "windows", target_arch = "aarch64"))
-                && target == "windows_arm64")
-            || (cfg!(all(target_os = "linux", target_arch = "x86_64")) && target == "linux_x86_64")
-            || (cfg!(all(target_os = "linux", target_arch = "aarch64")) && target == "linux_arm64")
-            || (cfg!(all(target_os = "macos", target_arch = "aarch64")) && target == "macos_arm64")
-            || (cfg!(all(target_os = "macos", target_arch = "x86_64")) && target == "macos_x86_64");
-
-        if is_current_host {
-            for iteration in 1..=5 {
-                let run = Command::new(&executable_path)
-                    .stdin(Stdio::null())
-                    .output()
-                    .unwrap();
-                assert!(
-                    run.status.success(),
-                    "native StripPool execution failed on {target} (run {iteration}): {run:?}"
-                );
-            }
-        }
     }
 }
 
-fn write_pe_topology_qos_project(directory: &std::path::Path) {
-    fs::write(
-        directory.join("main.omg"),
-        r#"use {system}/console/console.omg as console;
+#[test]
+fn cpu_topology_pe_cores_and_qos_hint_build_across_hosted_targets_and_run_on_host() {
+    let build_source = hosted_system_manifest(
+        "pe_topology_qos_test",
+        "app",
+        "use {omega}/language/core/authority/filesystem_authority.omg as filesystem;\nuse {omega}/language/core/authority/process_authority.omg as process;\nuse {omega}/language/core/concurrency/wait_wake.omg as core_wait;",
+        "",
+        &[
+            "|core_wait|::WaitWake",
+            "|filesystem|::FilesystemContentRead",
+            "|process|::StandardOutput",
+        ],
+        &[],
+    );
+    let main_source = r#"use {system}/console/console.omg as console;
 use {system}/cpu_topology/cpu_topology.omg as cpu_topology;
 use {system}/thread/thread.omg as thread;
 use {system}/worker_pool/worker_pool.omg as worker_pool;
@@ -550,191 +478,86 @@ crashes? Trap {
 
     machine ok() reaches none {}
 }
-"#,
-    )
-    .unwrap();
+"#;
+    let scratch_directory = project::stage(
+        "omega_pe_topology_qos_test",
+        &[
+            ("app/build.omg", &build_source),
+            ("app/main.omg", main_source),
+        ],
+    );
+    let application_directory = scratch_directory.path().join("app");
+    let host_target = project::host_target_name();
+    let host_executable = build_across_all_hosted_targets(
+        scratch_directory.path(),
+        &application_directory,
+        "pe_topology_qos_test",
+        "native P/E topology + QoS",
+    );
 
-    fs::write(
-        directory.join("build.omg"),
-        r#"use main.omg as app;
-use {omega}/build/dependency.omg;
-use {omega}/language/core/authority/filesystem_authority.omg as filesystem;
-use {omega}/language/core/authority/process_authority.omg as process;
-use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+    let native_execution =
+        project::assert_executable_exit(&host_executable, 0, "native P/E topology + QoS");
+    let native_stdout = String::from_utf8_lossy(&native_execution.stdout);
+    eprintln!("[{host_target}] native stdout: {}", native_stdout.trim());
+    assert!(
+        native_stdout.starts_with("perf="),
+        "unexpected native stdout on {host_target}: {native_stdout:?}"
+    );
 
-machine build(plan: @mutable BuildPlan) {
-    plan.product = BuildProduct::Application { name: "pe_topology_qos_test" };
-    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let system_reach: [BoundaryServiceReference; 3] = [
-        Build::service::<|core_wait|::WaitWake>(plan),
-        Build::service::<|filesystem|::FilesystemContentRead>(plan),
-        Build::service::<|process|::StandardOutput>(plan)
-    ];
-    _ = |dependency|::add(plan, system, @system_reach[..]);
-    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
-    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
-    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
-    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
-}
-"#,
-    )
-    .unwrap();
-}
-
-#[test]
-fn cpu_topology_pe_cores_and_qos_hint_build_across_hosted_targets_and_run_on_host() {
-    let scratch = TempDir::new("omega_pe_topology_qos_test");
-    let application_directory = scratch.path().join("app");
-    fs::create_dir(&application_directory).unwrap();
-    write_pe_topology_qos_project(&application_directory);
-
-    let library_root = workspace_root().join("source").join("library");
-    for target in [
-        "windows_x86_64",
-        "windows_arm64",
-        "linux_x86_64",
-        "linux_arm64",
-        "macos_arm64",
-        "macos_x86_64",
-    ] {
-        let output_directory = scratch.path().join(format!("out_{target}"));
-        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
-            .current_dir(&application_directory)
-            .env("OMEGA_LIBRARY_ROOT", &library_root)
-            .env_remove("OMEGA_HOST_PACKAGE_LOCK")
-            .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
-            .stdin(Stdio::null())
-            .args([
-                "build",
-                "--target",
-                target,
-                "--build-dir",
-                output_directory.to_str().unwrap(),
-                "build.omg",
-            ])
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "native P/E topology + QoS build failed for {target}:\n{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let executable_name = if target.starts_with("windows") {
-            "pe_topology_qos_test.exe"
-        } else {
-            "pe_topology_qos_test"
-        };
-        let executable_path = output_directory.join(executable_name);
-        assert!(
-            executable_path.is_file(),
-            "missing published native executable for {target}: {}",
-            executable_path.display()
-        );
-
-        let is_current_host = (cfg!(all(target_os = "windows", target_arch = "x86_64"))
-            && target == "windows_x86_64")
-            || (cfg!(all(target_os = "windows", target_arch = "aarch64"))
-                && target == "windows_arm64")
-            || (cfg!(all(target_os = "linux", target_arch = "x86_64")) && target == "linux_x86_64")
-            || (cfg!(all(target_os = "linux", target_arch = "aarch64")) && target == "linux_arm64")
-            || (cfg!(all(target_os = "macos", target_arch = "aarch64")) && target == "macos_arm64")
-            || (cfg!(all(target_os = "macos", target_arch = "x86_64")) && target == "macos_x86_64");
-
-        if is_current_host {
-            let run = Command::new(&executable_path)
-                .stdin(Stdio::null())
-                .output()
-                .unwrap();
-            assert!(
-                run.status.success(),
-                "native P/E topology + QoS execution failed on {target}: {run:?}"
-            );
-            let stdout = String::from_utf8_lossy(&run.stdout);
-            eprintln!("[{target}] native stdout: {}", stdout.trim());
-            assert!(
-                stdout.starts_with("perf="),
-                "unexpected native stdout on {target}: {stdout:?}"
-            );
-
-            // Verify Psi execution agrees with native on the current host.
-            let mut psi_args = vec!["run", "--target", target];
-            #[cfg(target_os = "linux")]
-            if target.starts_with("linux")
-                && std::path::Path::new("/sys/devices/system/cpu").is_dir()
-            {
-                psi_args.extend([
-                    "--run-directories-readonly",
-                    "/sys/devices/system/cpu::/sys/devices/system/cpu",
-                ]);
-            }
-            psi_args.push("build.omg");
-            let psi = Command::new(env!("CARGO_BIN_EXE_omega"))
-                .current_dir(&application_directory)
-                .env("OMEGA_LIBRARY_ROOT", &library_root)
-                .env_remove("OMEGA_HOST_PACKAGE_LOCK")
-                .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
-                .stdin(Stdio::null())
-                .args(&psi_args)
-                .output()
-                .unwrap();
-            assert!(
-                psi.status.success(),
-                "Psi P/E topology + QoS execution failed on {target}:\n{}\n{}",
-                String::from_utf8_lossy(&psi.stdout),
-                String::from_utf8_lossy(&psi.stderr)
-            );
-            assert_eq!(
-                String::from_utf8_lossy(&psi.stdout),
-                stdout,
-                "native/Psi stdout mismatch on {target}"
-            );
-        }
+    // Verify Psi execution agrees with native on the current host.
+    let mut psi_arguments = vec!["run", "--target", host_target];
+    #[cfg(target_os = "linux")]
+    if host_target.starts_with("linux") && Path::new("/sys/devices/system/cpu").is_dir() {
+        psi_arguments.extend([
+            "--run-directories-readonly",
+            "/sys/devices/system/cpu::/sys/devices/system/cpu",
+        ]);
     }
+    psi_arguments.push("build.omg");
+    let psi_output = run_isolated_omega(&application_directory, &psi_arguments);
+    project::assert_output_succeeds(
+        &psi_output,
+        &format!("Psi P/E topology + QoS execution failed on {host_target}"),
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&psi_output.stdout),
+        native_stdout,
+        "native/Psi stdout mismatch on {host_target}"
+    );
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn resident_slice_dispatch_agrees_with_the_psi_matrix_vector_fixture() {
-    let scratch = TempDir::new("omega_scoped_slice_dispatch");
-    let application = scratch.path().join("app");
-    let destination = scratch.path().join("out");
-    fs::create_dir(&application).unwrap();
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/synchronization/positive/scoped_slice_dispatch");
-    for name in ["build.omg", "main.omg"] {
-        fs::copy(fixture.join(name), application.join(name)).unwrap();
-    }
-    let comparison = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .current_dir(&application)
-        .env(
-            "OMEGA_LIBRARY_ROOT",
-            workspace_root().join("source/library"),
+    let scratch_directory = project::stage("omega_scoped_slice_dispatch", &[]);
+    let application_directory = scratch_directory.path().join("app");
+    let destination_directory = scratch_directory.path().join("out");
+    fs::create_dir(&application_directory).unwrap();
+    let fixture_directory =
+        project::fixture_directory("synchronization/positive/scoped_slice_dispatch");
+    for file_name in ["build.omg", "main.omg"] {
+        fs::copy(
+            fixture_directory.join(file_name),
+            application_directory.join(file_name),
         )
-        .env_remove("OMEGA_HOST_PACKAGE_LOCK")
-        .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
-        .stdin(Stdio::null())
-        .args([
+        .unwrap();
+    }
+    let comparison = run_isolated_omega(
+        &application_directory,
+        &[
             "build",
             "--compare-tests",
             "--target",
             "linux_x86_64",
             "--build-dir",
-        ])
-        .arg(&destination)
-        .arg("build.omg")
-        .output()
-        .unwrap();
-    let report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&comparison.stdout),
-        String::from_utf8_lossy(&comparison.stderr)
+            destination_directory.to_str().unwrap(),
+            "build.omg",
+        ],
     );
-    assert!(comparison.status.success(), "{report}");
-    for name in ["one_shard", "two_shards", "four_shards"] {
-        let label = format!("test `{name}` in group");
+    let report =
+        project::assert_output_succeeds(&comparison, "scoped_slice_dispatch compare-tests");
+    for test_name in ["one_shard", "two_shards", "four_shards"] {
+        let label = format!("test `{test_name}` in group");
         assert!(
             report
                 .lines()
@@ -744,7 +567,7 @@ fn resident_slice_dispatch_agrees_with_the_psi_matrix_vector_fixture() {
     }
     let execution = Command::new("timeout")
         .arg("15s")
-        .arg(destination.join("scoped_slice_dispatch"))
+        .arg(destination_directory.join("scoped_slice_dispatch"))
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -754,48 +577,25 @@ fn resident_slice_dispatch_agrees_with_the_psi_matrix_vector_fixture() {
     );
 }
 
-fn write_byte_slice_shards_project(directory: &std::path::Path) {
-    fs::write(
-        directory.join("build.omg"),
-        r#"use {omega}/build/dependency.omg;
-use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
-use {omega}/language/core/memory/unsafe.omg as native_borrow;
-use {omega}/language/core/process/process_exit.omg as exit_process;
-use {system}/worker_pool/worker_pool.omg;
-use main.omg as application;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "byte_slice_shards_test" };
-    Build::enable_unsafe::<|native_borrow|::RawMemoryRead>(builder);
-    Build::enable_unsafe::<|native_borrow|::RawMemoryWrite>(builder);
-    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let allowed: [BoundaryServiceReference; 4] = [
-        Build::service::<|core_wait|::WaitWake>(builder),
-        Build::service::<|native_borrow|::RawMemoryRead>(builder),
-        Build::service::<|native_borrow|::RawMemoryWrite>(builder),
-        Build::service::<|exit_process|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, system, @allowed[..]);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |application|::main);
-    Build::bind(builder, windows_arm64::ProgramEntry, |application|::main);
-    Build::bind(builder, linux_x86_64::ProgramEntry, |application|::main);
-    Build::bind(builder, linux_arm64::ProgramEntry, |application|::main);
-    Build::bind(builder, macos_arm64::ProgramEntry, |application|::main);
-    Build::bind(builder, macos_x86_64::ProgramEntry, |application|::main);
-    Build::select_provider::<|worker_pool|::ByteSliceShardTask, |application|::RowXorShard>(builder, windows_x86_64);
-    Build::select_provider::<|worker_pool|::ByteSliceShardTask, |application|::RowXorShard>(builder, windows_arm64);
-    Build::select_provider::<|worker_pool|::ByteSliceShardTask, |application|::RowXorShard>(builder, linux_x86_64);
-    Build::select_provider::<|worker_pool|::ByteSliceShardTask, |application|::RowXorShard>(builder, linux_arm64);
-    Build::select_provider::<|worker_pool|::ByteSliceShardTask, |application|::RowXorShard>(builder, macos_arm64);
-    Build::select_provider::<|worker_pool|::ByteSliceShardTask, |application|::RowXorShard>(builder, macos_x86_64);
-}
-"#,
-    )
-    .unwrap();
-
-    fs::write(
-        directory.join("main.omg"),
-        r#"use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+#[test]
+fn byte_slice_shards_builds_across_hosted_targets_and_runs_natively_on_host() {
+    let build_source = hosted_system_manifest(
+        "byte_slice_shards_test",
+        "application",
+        "use {omega}/language/core/concurrency/wait_wake.omg as core_wait;\nuse {omega}/language/core/memory/unsafe.omg as native_borrow;\nuse {omega}/language/core/process/process_exit.omg as exit_process;\nuse {system}/worker_pool/worker_pool.omg;",
+        "    Build::enable_unsafe::<|native_borrow|::RawMemoryRead>(plan);\n    Build::enable_unsafe::<|native_borrow|::RawMemoryWrite>(plan);\n",
+        &[
+            "|core_wait|::WaitWake",
+            "|native_borrow|::RawMemoryRead",
+            "|native_borrow|::RawMemoryWrite",
+            "|exit_process|::ProcessExit",
+        ],
+        &[(
+            "|worker_pool|::ByteSliceShardTask",
+            "|application|::RowXorShard",
+        )],
+    );
+    let main_source = r#"use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {omega}/language/core/memory/unsafe.omg as native_borrow;
 use {omega}/language/core/process/process_exit.omg as exit_process;
 use {system}/worker_pool/worker_pool.omg;
@@ -903,102 +703,44 @@ public machine main()
             }
     }
 }
-"#,
-    )
-    .unwrap();
-}
-
-#[test]
-fn byte_slice_shards_builds_across_hosted_targets_and_runs_natively_on_host() {
-    let scratch = TempDir::new("omega_byte_slice_shards_test");
-    let application_directory = scratch.path().join("app");
-    fs::create_dir(&application_directory).unwrap();
-    write_byte_slice_shards_project(&application_directory);
-
-    let library_root = workspace_root().join("source").join("library");
-    for target in [
-        "windows_x86_64",
-        "windows_arm64",
-        "linux_x86_64",
-        "linux_arm64",
-        "macos_arm64",
-        "macos_x86_64",
-    ] {
-        let output_directory = scratch.path().join(format!("out_{target}"));
-        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
-            .current_dir(&application_directory)
-            .env("OMEGA_LIBRARY_ROOT", &library_root)
-            .env_remove("OMEGA_HOST_PACKAGE_LOCK")
-            .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
-            .stdin(Stdio::null())
-            .args([
-                "build",
-                "--target",
-                target,
-                "--build-dir",
-                output_directory.to_str().unwrap(),
-                "build.omg",
-            ])
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "native build failed for {target}:\n{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+"#;
+    let scratch_directory = project::stage(
+        "omega_byte_slice_shards_test",
+        &[
+            ("app/build.omg", &build_source),
+            ("app/main.omg", main_source),
+        ],
+    );
+    let host_executable = build_across_all_hosted_targets(
+        scratch_directory.path(),
+        &scratch_directory.path().join("app"),
+        "byte_slice_shards_test",
+        "native ByteSliceShardTask",
+    );
+    for iteration in 1..=10 {
+        project::assert_executable_exit(
+            &host_executable,
+            0,
+            &format!("native ByteSliceShardTask execution (run {iteration})"),
         );
-        let executable_name = if target.starts_with("windows") {
-            "byte_slice_shards_test.exe"
-        } else {
-            "byte_slice_shards_test"
-        };
-        let executable_path = output_directory.join(executable_name);
-        assert!(executable_path.is_file(), "missing exe for {target}");
-
-        let is_current_host = (cfg!(all(target_os = "windows", target_arch = "x86_64"))
-            && target == "windows_x86_64")
-            || (cfg!(all(target_os = "windows", target_arch = "aarch64"))
-                && target == "windows_arm64")
-            || (cfg!(all(target_os = "linux", target_arch = "x86_64")) && target == "linux_x86_64")
-            || (cfg!(all(target_os = "linux", target_arch = "aarch64")) && target == "linux_arm64")
-            || (cfg!(all(target_os = "macos", target_arch = "aarch64")) && target == "macos_arm64")
-            || (cfg!(all(target_os = "macos", target_arch = "x86_64")) && target == "macos_x86_64");
-
-        if is_current_host {
-            for iteration in 1..=10 {
-                let run = Command::new(&executable_path)
-                    .stdin(Stdio::null())
-                    .output()
-                    .unwrap();
-                assert!(
-                    run.status.success(),
-                    "native ByteSliceShardTask execution failed on {target} (run {iteration}): {run:?}"
-                );
-            }
-        }
     }
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn linear_synchronization_primitives() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/synchronization/positive/linear_primitives");
-    let source = fs::read_to_string(fixture.join("main.omg")).unwrap();
+    let fixture_directory =
+        project::fixture_directory("synchronization/positive/linear_primitives");
+    let source = fs::read_to_string(fixture_directory.join("main.omg")).unwrap();
+    let build_manifest = fs::read_to_string(fixture_directory.join("build.omg")).unwrap();
     let compile = |program: &str, compare: bool| {
-        let scratch = TempDir::new("omega_linear_primitives");
-        fs::copy(fixture.join("build.omg"), scratch.path().join("build.omg")).unwrap();
-        fs::write(scratch.path().join("main.omg"), program).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
-            .current_dir(scratch.path())
-            .env(
-                "OMEGA_LIBRARY_ROOT",
-                workspace_root().join("source/library"),
-            )
-            .env_remove("OMEGA_HOST_PACKAGE_LOCK")
-            .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
-            .stdin(Stdio::null())
-            .args([
+        let scratch_directory = project::stage(
+            "omega_linear_primitives",
+            &[("build.omg", &build_manifest), ("main.omg", program)],
+        );
+        let output = run_isolated_omega(
+            scratch_directory.path(),
+            &[
                 "build",
                 if compare {
                     "--compare-tests"
@@ -1008,31 +750,26 @@ fn linear_synchronization_primitives() {
                 "--target",
                 "linux_x86_64",
                 "build.omg",
-            ])
-            .output()
-            .unwrap();
-        let report = format!(
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+            ],
         );
+        let report = project::combined_output(&output);
         assert_eq!(output.status.success(), compare, "{report}");
         if compare {
-            let status = Command::new(scratch.path().join("build/linear_primitives"))
-                .stdin(Stdio::null())
-                .status()
-                .unwrap();
-            assert!(status.success(), "hosted wait/wake entry failed: {status}");
+            project::assert_executable_exit(
+                &scratch_directory.path().join("build/linear_primitives"),
+                0,
+                "hosted wait/wake entry",
+            );
         }
         report
     };
     let report = compile(&source, true);
-    for name in ["round_trip", "communication"] {
+    for test_name in ["round_trip", "communication"] {
         assert!(
-            report
-                .lines()
-                .any(|line| line.contains(&format!("test `{name}` in group"))
-                    && line.contains("native/Psi comparison agrees")),
+            report.lines().any(
+                |line| line.contains(&format!("test `{test_name}` in group"))
+                    && line.contains("native/Psi comparison agrees")
+            ),
             "{report}"
         );
     }

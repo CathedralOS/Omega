@@ -11,71 +11,96 @@
 // Every case compiles under both `Optimizations::disable_all` + `--every-validator` and full
 // optimizations + `--every-validator`, and executes natively on Windows x86-64.
 
+#[path = "../support/build_manifest.rs"]
+mod build_manifest;
 #[path = "../support/project.rs"]
 mod project;
 
-use std::path::Path;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+const WIN64_OPTIMIZATIONS: &[&str] = &[
+    "ControlFlowCleanup",
+    "SparseConditionalConstantPropagation",
+    "CopyPropagation",
+    "DeadPureScalarElimination",
+    "ProofCheckElision",
+    "SelectedAcyclicCallInlining",
+    "SelectedPackedVectorPromotion",
+];
+
+fn win64_build_plan(
+    product_name: &str,
+    dll_imports: &[(&str, &str, &str)],
+    disable_optimizations: bool,
+) -> String {
+    let mut extra_statements = String::new();
+    if !dll_imports.is_empty() {
+        extra_statements
+            .push_str("    Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);\n");
+        for (method, library, export) in dll_imports {
+            let _ = writeln!(
+                extra_statements,
+                "    Build::bind_native::<|app|::{method}>(builder, windows_x86_64, |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::PeByName {{ library: \"{library}\", export: \"{export}\" }} }});"
+            );
+        }
+    }
+    if disable_optimizations {
+        extra_statements
+            .push_str("    Optimizations::disable_all(@mutable builder.optimizations);\n");
+    }
+    let manifest = build_manifest::system_services_application_manifest(
+        product_name,
+        "|app|::main",
+        &["windows_x86_64"],
+        &["hardware"],
+        if disable_optimizations {
+            &[]
+        } else {
+            WIN64_OPTIMIZATIONS
+        },
+        &[],
+        &extra_statements,
+    );
+    if dll_imports.is_empty() {
+        manifest
+    } else {
+        format!(
+            "use {{omega}}/language/core/memory/unsafe.omg as trust;\n\
+             use {{omega}}/language/core/process/external_binding.omg as native;\n\
+             {manifest}"
+        )
+    }
+}
 
 fn build_windows_x64(
     directory: &Path,
     output_directory: &str,
-    disable_optimizations: bool,
-    case: &str,
-) -> std::path::PathBuf {
-    let manifest = if disable_optimizations {
-        let build_source = std::fs::read_to_string(directory.join("build.omg")).unwrap();
-        let disabled_source = if build_source.contains("Optimizations::enable(") {
-            let mut stripped: Vec<&str> = build_source
-                .lines()
-                .filter(|line| !line.contains("Optimizations::enable("))
-                .collect();
-            let insert_at = stripped
-                .iter()
-                .position(|line| line.contains("Build::bind("))
-                .expect("build.omg must bind ProgramEntry");
-            let mut rebuilt = String::new();
-            for (index, line) in stripped.drain(..).enumerate() {
-                if index == insert_at {
-                    rebuilt.push_str(
-                        "    Optimizations::disable_all(@mutable builder.optimizations);\n",
-                    );
-                }
-                rebuilt.push_str(line);
-                rebuilt.push('\n');
-            }
-            rebuilt
-        } else {
-            build_source.replace(
-                "    Build::bind(",
-                "    Optimizations::disable_all(@mutable builder.optimizations);\n    Build::bind(",
-            )
-        };
-        std::fs::write(directory.join("build_disabled.omg"), disabled_source).unwrap();
-        "build_disabled.omg"
-    } else {
-        "build.omg"
-    };
+    manifest_name: &str,
+    case_label: &str,
+) -> PathBuf {
     let report_path = directory.join(format!("{output_directory}.report"));
-    let arguments = [
-        "build",
-        "--report-file",
-        report_path.to_str().unwrap(),
-        "--every-validator",
-        "--target",
-        "windows_x86_64",
-        "--build-dir",
-        output_directory,
-        manifest,
-    ];
-    let output = project::omega(directory, &arguments);
-    let (command_succeeded, report) = project::status(&output);
-    assert!(
-        command_succeeded,
-        "[{case}] windows_x86_64 build (disable_optimizations={disable_optimizations}) failed:\n{report}"
+    let output = project::omega(
+        directory,
+        &[
+            "build",
+            "--report-file",
+            report_path.to_str().unwrap(),
+            "--every-validator",
+            "--target",
+            "windows_x86_64",
+            "--build-dir",
+            output_directory,
+            manifest_name,
+        ],
+    );
+    project::assert_output_succeeds(
+        &output,
+        &format!("[{case_label}] windows_x86_64 build ({manifest_name}) failed"),
     );
     let publication = std::fs::read_to_string(report_path).unwrap();
-    std::path::PathBuf::from(
+    PathBuf::from(
         publication
             .lines()
             .find_map(|line| line.strip_prefix("published native output to "))
@@ -83,7 +108,7 @@ fn build_windows_x64(
     )
 }
 
-fn run_windows_x64_if_host(executable: &Path, case: &str) {
+fn run_windows_x64_if_host(executable: &Path, case_label: &str) {
     if !cfg!(all(target_os = "windows", target_arch = "x86_64")) {
         return;
     }
@@ -92,17 +117,16 @@ fn run_windows_x64_if_host(executable: &Path, case: &str) {
         .output()
         .unwrap_or_else(|error| {
             panic!(
-                "[{case}] failed to launch {}: {error}",
+                "[{case_label}] failed to launch {}: {error}",
                 executable.display()
             )
         });
     assert_eq!(
         output.status.code(),
         Some(0),
-        "[{case}] native Windows x86-64 execution failed (status={:?}, stdout={}, stderr={})",
+        "[{case_label}] native Windows x86-64 execution failed (status={:?}):\n{}",
         output.status.code(),
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
+        project::combined_output(&output),
     );
 }
 
@@ -113,43 +137,50 @@ fn pe_stack_commit(image: &[u8]) -> u64 {
     u64::from_le_bytes(image[field..field + 8].try_into().unwrap())
 }
 
-fn run_psi(directory: &Path, case: &str) {
-    let output = project::omega(
-        directory,
-        &["run", "--target", "windows_x86_64", "build.omg"],
+fn verify_win64_dual_opt(
+    scratch_prefix: &str,
+    product_name: &str,
+    main_source: &str,
+    dll_imports: &[(&str, &str, &str)],
+    run_psi_first: bool,
+    verify_stack_commit_4k: bool,
+    case_label: &str,
+) {
+    let build_opt = win64_build_plan(product_name, dll_imports, false);
+    let build_disabled = win64_build_plan(product_name, dll_imports, true);
+    let scratch = project::stage(
+        scratch_prefix,
+        &[
+            ("build.omg", &build_opt),
+            ("build_disabled.omg", &build_disabled),
+            ("main.omg", main_source),
+        ],
     );
-    let (command_succeeded, report) = project::status(&output);
-    assert!(command_succeeded, "[{case}] Psi run failed:\n{report}");
-}
-
-fn pure_omega_build_plan(name: &str) -> String {
-    format!(
-        r#"use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/process/process_exit.omg;
-use {{omega}}/language/core/authority/process_authority.omg;
-use main.omg as app;
-
-machine build(builder: @mutable BuildPlan) {{
-    builder.product = BuildProduct::Application {{ name: "{name}" }};
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled {{ name: "hardware" }}));
-    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled {{ name: "system" }});
-    let services: [BoundaryServiceReference; 3] = [
-        Build::service::<|process_authority|::StandardInput>(builder),
-        Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, sys, @services[..]);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-}}
-"#
-    )
+    if run_psi_first {
+        let psi_output = project::omega(
+            scratch.path(),
+            &["run", "--target", "windows_x86_64", "build.omg"],
+        );
+        project::assert_output_succeeds(&psi_output, &format!("[{case_label}] Psi run failed"));
+    }
+    for (mode, manifest) in [("no-opt", "build_disabled.omg"), ("opt", "build.omg")] {
+        let mode_label = format!("{case_label}-{mode}");
+        let executable = build_windows_x64(
+            scratch.path(),
+            &format!("out-{mode}"),
+            manifest,
+            &mode_label,
+        );
+        if verify_stack_commit_4k {
+            let image = std::fs::read(&executable).expect("read built PE image");
+            assert_eq!(
+                pe_stack_commit(&image),
+                4096,
+                "[{mode_label}] expected 4 KiB initial PE stack commit so >4 KiB frames genuinely hit uncommitted guard pages"
+            );
+        }
+        run_windows_x64_if_host(&executable, &mode_label);
+    }
 }
 
 #[test]
@@ -178,17 +209,15 @@ public machine main() reaches |process_exit|::ProcessExit {
     }
 }
 "#;
-    let build = pure_omega_build_plan("win64_private_slices");
-    let scratch = project::stage(
+    verify_win64_dual_opt(
         "win64-private-slices",
-        &[("build.omg", &build), ("main.omg", source)],
+        "win64_private_slices",
+        source,
+        &[],
+        true,
+        false,
+        "private-slices",
     );
-    run_psi(scratch.path(), "private-slices");
-    for (mode, without_optimization) in [("no-opt", true), ("opt", false)] {
-        let executable =
-            build_windows_x64(scratch.path(), mode, without_optimization, "private-slices");
-        run_windows_x64_if_host(&executable, "private-slices");
-    }
 }
 
 /// 1. Guard-page stack probing (`>4 KiB` frames):
@@ -258,27 +287,15 @@ public machine main() reaches |process_exit|::ProcessExit {{
 }}
 "#
         );
-        let build = pure_omega_build_plan(&format!("win64_probe_{label}"));
-        let scratch = project::stage(
+        verify_win64_dual_opt(
             &format!("win64-probe-{label}"),
-            &[("build.omg", &build), ("main.omg", &source)],
+            &format!("win64_probe_{label}"),
+            &source,
+            &[],
+            true,
+            true,
+            &format!("stack-probe-{label}"),
         );
-        run_psi(scratch.path(), &format!("stack-probe-{label}"));
-        for (mode, without_optimization) in [("no-opt", true), ("opt", false)] {
-            let executable_path = build_windows_x64(
-                scratch.path(),
-                &format!("out-{mode}"),
-                without_optimization,
-                &format!("stack-probe-{label}-{mode}"),
-            );
-            let image = std::fs::read(&executable_path).expect("read built PE image");
-            assert_eq!(
-                pe_stack_commit(&image),
-                4096,
-                "[stack-probe-{label}-{mode}] expected 4 KiB initial PE stack commit so >4 KiB frames genuinely hit uncommitted guard pages"
-            );
-            run_windows_x64_if_host(&executable_path, &format!("stack-probe-{label}-{mode}"));
-        }
     }
 
     // Nested chain in a single fresh process: 8 KiB -> 16 KiB -> 64 KiB -> 256 KiB (>344 KiB total).
@@ -325,21 +342,15 @@ public machine main() reaches |process_exit|::ProcessExit {
     }
 }
 "#;
-    let nested_build = pure_omega_build_plan("win64_probe_nested");
-    let scratch = project::stage(
+    verify_win64_dual_opt(
         "win64-probe-nested",
-        &[("build.omg", &nested_build), ("main.omg", nested_source)],
+        "win64_probe_nested",
+        nested_source,
+        &[],
+        true,
+        false,
+        "stack-probe-nested",
     );
-    run_psi(scratch.path(), "stack-probe-nested");
-    for (mode, without_optimization) in [("no-opt", true), ("opt", false)] {
-        let executable_path = build_windows_x64(
-            scratch.path(),
-            &format!("out-{mode}"),
-            without_optimization,
-            &format!("stack-probe-nested-{mode}"),
-        );
-        run_windows_x64_if_host(&executable_path, &format!("stack-probe-nested-{mode}"));
-    }
 }
 
 /// 2. Win64 callee-saved `XMM6–XMM15` preservation:
@@ -599,63 +610,20 @@ public machine main()
     }
 }
 "#;
-    let build = r#"use {omega}/build/dependency.omg;
-use {omega}/language/core/memory/unsafe.omg as trust;
-use {omega}/language/core/process/external_binding.omg as native;
-use {omega}/language/core/process/process_exit.omg;
-use {omega}/language/core/authority/process_authority.omg;
-use main.omg as app;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "win64_xmm6_to_xmm15" };
-    Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
-    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let services: [BoundaryServiceReference; 3] = [
-        Build::service::<|process_authority|::StandardInput>(builder),
-        Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, sys, @services[..]);
-    Build::bind_native::<|app|::WinForeignMath::pow>(builder, windows_x86_64,
-        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
-            library: "ucrtbase.dll", export: "pow"
-        } });
-    Build::bind_native::<|app|::WinForeignMath::sin>(builder, windows_x86_64,
-        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
-            library: "ucrtbase.dll", export: "sin"
-        } });
-    Build::bind_native::<|app|::WinForeignMath::fma>(builder, windows_x86_64,
-        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
-            library: "ucrtbase.dll", export: "fma"
-        } });
-    Build::bind_native::<|app|::WinForeignMath::mul_div>(builder, windows_x86_64,
-        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
-            library: "kernel32.dll", export: "MulDiv"
-        } });
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-}
-"#;
-    let scratch = project::stage(
+    verify_win64_dual_opt(
         "win64-xmm6-to-xmm15",
-        &[("build.omg", build), ("main.omg", source)],
+        "win64_xmm6_to_xmm15",
+        source,
+        &[
+            ("WinForeignMath::pow", "ucrtbase.dll", "pow"),
+            ("WinForeignMath::sin", "ucrtbase.dll", "sin"),
+            ("WinForeignMath::fma", "ucrtbase.dll", "fma"),
+            ("WinForeignMath::mul_div", "kernel32.dll", "MulDiv"),
+        ],
+        false,
+        false,
+        "xmm6-to-xmm15",
     );
-    for (mode, without_optimization) in [("no-opt", true), ("opt", false)] {
-        let executable_path = build_windows_x64(
-            scratch.path(),
-            &format!("out-{mode}"),
-            without_optimization,
-            &format!("xmm6-to-xmm15-{mode}"),
-        );
-        run_windows_x64_if_host(&executable_path, &format!("xmm6-to-xmm15-{mode}"));
-    }
 }
 
 /// 3. Win64 32-byte shadow space & 16-byte `RSP` alignment:
@@ -836,65 +804,31 @@ public machine main()
     }
 }
 "#;
-    let build = r#"use {omega}/build/dependency.omg;
-use {omega}/language/core/memory/unsafe.omg as trust;
-use {omega}/language/core/process/external_binding.omg as native;
-use {omega}/language/core/process/process_exit.omg;
-use {omega}/language/core/authority/process_authority.omg;
-use main.omg as app;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "win64_shadow_and_align" };
-    Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
-    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let services: [BoundaryServiceReference; 3] = [
-        Build::service::<|process_authority|::StandardInput>(builder),
-        Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, sys, @services[..]);
-    Build::bind_native::<|app|::Win32ShadowAndAlign::compare_ordinal>(builder, windows_x86_64,
-        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
-            library: "kernel32.dll", export: "CompareStringOrdinal"
-        } });
-    Build::bind_native::<|app|::Win32ShadowAndAlign::utf8_to_utf16>(builder, windows_x86_64,
-        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
-            library: "kernel32.dll", export: "MultiByteToWideChar"
-        } });
-    Build::bind_native::<|app|::Win32ShadowAndAlign::utf16_to_utf8>(builder, windows_x86_64,
-        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
-            library: "kernel32.dll", export: "WideCharToMultiByte"
-        } });
-    Build::bind_native::<|app|::Win32ShadowAndAlign::pow>(builder, windows_x86_64,
-        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
-            library: "ucrtbase.dll", export: "pow"
-        } });
-    Build::bind_native::<|app|::Win32ShadowAndAlign::fma>(builder, windows_x86_64,
-        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
-            library: "ucrtbase.dll", export: "fma"
-        } });
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-}
-"#;
-    let scratch = project::stage(
+    verify_win64_dual_opt(
         "win64-shadow-and-align",
-        &[("build.omg", build), ("main.omg", source)],
+        "win64_shadow_and_align",
+        source,
+        &[
+            (
+                "Win32ShadowAndAlign::compare_ordinal",
+                "kernel32.dll",
+                "CompareStringOrdinal",
+            ),
+            (
+                "Win32ShadowAndAlign::utf8_to_utf16",
+                "kernel32.dll",
+                "MultiByteToWideChar",
+            ),
+            (
+                "Win32ShadowAndAlign::utf16_to_utf8",
+                "kernel32.dll",
+                "WideCharToMultiByte",
+            ),
+            ("Win32ShadowAndAlign::pow", "ucrtbase.dll", "pow"),
+            ("Win32ShadowAndAlign::fma", "ucrtbase.dll", "fma"),
+        ],
+        false,
+        false,
+        "shadow-and-align",
     );
-    for (mode, without_optimization) in [("no-opt", true), ("opt", false)] {
-        let executable_path = build_windows_x64(
-            scratch.path(),
-            &format!("out-{mode}"),
-            without_optimization,
-            &format!("shadow-and-align-{mode}"),
-        );
-        run_windows_x64_if_host(&executable_path, &format!("shadow-and-align-{mode}"));
-    }
 }

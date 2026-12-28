@@ -33,88 +33,17 @@
 //      bit-exact `Psi == Native(disable_all) == Native(full-opt)` with
 //      `--every-validator` across all three composable optimization profiles.
 
-use compiler::stage_validators::StageValidatorRequest;
-use omega::build::{ProjectBuildRequest, build_project};
-use optimization_selections::{Optimization, OptimizationExecutionPhase};
+#[path = "../../support/optimization_harness.rs"]
+mod optimization_harness;
+#[path = "../../support/project.rs"]
+mod project;
+
+use optimization_harness::{OptimizationProfile, composable_optimization_rules};
+use optimization_selections::Optimization;
 use platform_custody::temporary_directory::TemporaryDirectory;
-use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use target::TargetProfile;
-
-#[derive(Clone, Copy)]
-enum OptimizationProfile {
-    FullPipeline,
-    SelectedIncomingSlice,
-    PreAllocationSlice,
-}
-
-fn is_structural_selected_lowering(optimization: Optimization) -> bool {
-    matches!(
-        optimization,
-        Optimization::SelectedAcyclicCallInlining
-            | Optimization::SelectedPackedVectorPromotion
-            | Optimization::SelectedReductionReassociation
-            | Optimization::SelectedLoopOptimization
-            | Optimization::SelectedPressureAwareScheduling
-            | Optimization::SelectedBoundedExactExtraction
-            | Optimization::SelectedPlacementRevisiting
-            | Optimization::SelectedExtendedSearchBudget
-            | Optimization::SelectedRegionLookback
-            | Optimization::SelectedScalarCleanup
-    )
-}
-
-fn composable_full_opt_rules(
-    target_profile: TargetProfile,
-    profile: OptimizationProfile,
-) -> Vec<Optimization> {
-    let is_x86_64 = matches!(
-        target_profile,
-        TargetProfile::LinuxX64 | TargetProfile::MacosX64 | TargetProfile::WindowsX64
-    );
-    Optimization::ALL
-        .into_iter()
-        .filter(|optimization| {
-            let phase = optimization.execution_phase();
-            let phase_allowed = match profile {
-                OptimizationProfile::FullPipeline => match phase {
-                    OptimizationExecutionPhase::SelectedLowering => {
-                        is_structural_selected_lowering(*optimization)
-                    }
-                    OptimizationExecutionPhase::PreAllocation => false,
-                    _ => true,
-                },
-                OptimizationProfile::SelectedIncomingSlice => matches!(
-                    phase,
-                    OptimizationExecutionPhase::Psi
-                        | OptimizationExecutionPhase::TargetOperations
-                        | OptimizationExecutionPhase::SelectedLowering
-                ),
-                OptimizationProfile::PreAllocationSlice => matches!(
-                    phase,
-                    OptimizationExecutionPhase::Psi
-                        | OptimizationExecutionPhase::TargetOperations
-                        | OptimizationExecutionPhase::PreAllocation
-                ),
-            };
-            if !phase_allowed {
-                return false;
-            }
-            match optimization {
-                Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranch
-                | Optimization::ActiveResidentImmediateU64MultiUseRematerialization
-                | Optimization::WasmPostLoweringOptimizations => false,
-                Optimization::X86RelaxConditionalBranchesToRel8
-                | Optimization::X86SelectXorZeroI64Materialization
-                | Optimization::X86ScaledIndexedLoad
-                | Optimization::X86ThreadDirectBranches
-                | Optimization::X86ElideFallthroughJumps => is_x86_64,
-                _ => true,
-            }
-        })
-        .collect()
-}
 
 fn render_unit_build_file(
     product_name: &str,
@@ -122,57 +51,34 @@ fn render_unit_build_file(
     optimizations: &[Optimization],
 ) -> String {
     let target_name = target_profile.target_name();
-    let mut text = format!(
+    let opt_lines = optimization_harness::enable_optimization_statements(optimizations);
+    format!(
         "use main.omg as app;\n\n\
          machine build(builder: @mutable BuildPlan) {{\n\
              builder.product = BuildProduct::Application {{ name: \"{product_name}\" }};\n\
-             Build::bind(builder, {target_name}::ProgramEntry, |app|::main);\n"
-    );
-    for optimization in optimizations {
-        let _ = writeln!(
-            text,
-            "    Optimizations::enable(@mutable builder.optimizations, Optimization::{});",
-            optimization.build_case_name()
-        );
-    }
-    text.push_str("}\n");
-    text
+             Build::bind(builder, {target_name}::ProgramEntry, |app|::main);\n\
+         {opt_lines}}}\n"
+    )
 }
 
-fn host_out_stream_parts(
-    host: TargetProfile,
-) -> (
-    &'static str,
-    &'static str,
-    &'static str,
-    &'static str,
-    &'static str,
-) {
+fn host_out_stream_parts(host: TargetProfile) -> (&'static str, &'static str, &'static str) {
     match host {
         TargetProfile::WindowsX64 | TargetProfile::WindowsArm64 => (
-            "",
-            "",
             "machine write(fd: i32, byte: @u8, count: u32) -> i32 reaches |process_authority|::StandardOutput;",
             "let written: i32 = OutStream::write(1i32, @ascii, 1u32);",
             r#"|native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "_write" } }"#,
         ),
         TargetProfile::LinuxX64 => (
-            "",
-            "",
             "machine write(fd: i32, byte: @u8, count: u64) -> i64 reaches |process_authority|::StandardOutput;",
             "let written: i64 = OutStream::write(1i32, @ascii, 1u64);",
             r#"|native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "write", version: "GLIBC_2.2.5" } }"#,
         ),
         TargetProfile::LinuxArm64 => (
-            "",
-            "",
             "machine write(fd: i32, byte: @u8, count: u64) -> i64 reaches |process_authority|::StandardOutput;",
             "let written: i64 = OutStream::write(1i32, @ascii, 1u64);",
             r#"|native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "write", version: "GLIBC_2.17" } }"#,
         ),
         TargetProfile::MacosX64 | TargetProfile::MacosArm64 => (
-            "",
-            "",
             "machine write(fd: i32, byte: @u8, count: u64) -> i64 reaches |process_authority|::StandardOutput;",
             "let written: i64 = OutStream::write(1i32, @ascii, 1u64);",
             r#"|native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" } }"#,
@@ -187,49 +93,43 @@ fn render_stdout_build_file(
     optimizations: &[Optimization],
 ) -> String {
     let target_name = host.target_name();
-    let (_, _, _, _, binding) = host_out_stream_parts(host);
-    let mut text = format!(
+    let (_, _, binding) = host_out_stream_parts(host);
+    let opt_lines = optimization_harness::enable_optimization_statements(optimizations);
+    format!(
         "use {{omega}}/language/core/process/external_binding.omg as native;\n\
          use main.omg as app;\n\n\
          machine build(builder: @mutable BuildPlan) {{\n\
              builder.product = BuildProduct::Application {{ name: \"{product_name}\" }};\n\
              Build::bind(builder, {target_name}::ProgramEntry, |app|::main);\n\
-             Build::bind_native::<|app|::OutStream::write>(builder, {target_name}, {binding});\n"
-    );
-    for optimization in optimizations {
-        let _ = writeln!(
-            text,
-            "    Optimizations::enable(@mutable builder.optimizations, Optimization::{});",
-            optimization.build_case_name()
-        );
-    }
-    text.push_str("}\n");
-    text
+             Build::bind_native::<|app|::OutStream::write>(builder, {target_name}, {binding});\n\
+         {opt_lines}}}\n"
+    )
 }
 
-fn build_with_every_validator(
-    build_file: &Path,
+fn compile_elf_user_code(
+    case_directory: &Path,
+    product_name: &str,
+    suffix: &str,
     target_profile: TargetProfile,
-    output_dir: &Path,
-) -> std::path::PathBuf {
-    let mut request = ProjectBuildRequest::new(build_file.to_path_buf())
-        .staged_build(true)
-        .target(target_profile)
-        .build_dir(output_dir);
-    request.stage_validators =
-        StageValidatorRequest::from_exact_names(std::iter::empty(), true).expect("every validator");
-    let built = build_project(&request).unwrap_or_else(|failure| {
-        panic!(
-            "build failed for {} ({}):\n{failure}",
-            build_file.display(),
-            target_profile.target_name()
-        )
-    });
-    built
-        .single_target()
-        .and_then(|target_result| target_result.executable_path.as_deref())
-        .expect("published native executable")
-        .to_path_buf()
+    optimizations: &[Optimization],
+) -> (PathBuf, usize, usize, Vec<u8>) {
+    let target_name = target_profile.target_name();
+    let build_file = case_directory.join(format!("build_{target_name}_{suffix}.omg"));
+    std::fs::write(
+        &build_file,
+        render_unit_build_file(product_name, target_profile, optimizations),
+    )
+    .unwrap();
+    let output_directory = case_directory.join(format!("out_{target_name}_{suffix}"));
+    let executable_path = optimization_harness::build_with_every_validator(
+        &build_file,
+        target_profile,
+        &output_directory,
+        None,
+        &format!("{product_name} ({suffix})"),
+    );
+    let (start_offset, stop_offset, user_bytes) = extract_elf_user_code_bytes(&executable_path);
+    (executable_path, start_offset, stop_offset, user_bytes)
 }
 
 /// Extracts the user-code byte range `[0x1000 .. (e_entry - 0x400000)]` from a
@@ -254,24 +154,28 @@ fn extract_elf_user_code_bytes(executable_path: &Path) -> (usize, usize, Vec<u8>
         "entry offset 0x{stop_offset:x} exceeds image length 0x{:x}",
         image.len()
     );
-    let user_bytes = image[start_offset..stop_offset].to_vec();
-    (start_offset, stop_offset, user_bytes)
+    (
+        start_offset,
+        stop_offset,
+        image[start_offset..stop_offset].to_vec(),
+    )
 }
 
-fn disassemble_x86_64_user_code(
+fn disassemble_elf_user_code(
     executable_path: &Path,
+    target_profile: TargetProfile,
     start_offset: usize,
     stop_offset: usize,
 ) -> Option<String> {
-    let output = Command::new("objdump")
+    let (tool, machine_args): (&str, &[&str]) = match target_profile {
+        TargetProfile::LinuxX64 => ("objdump", &["-m", "i386:x86-64", "-M", "intel"]),
+        TargetProfile::LinuxArm64 => ("aarch64-linux-gnu-objdump", &["-m", "aarch64"]),
+        _ => return None,
+    };
+    let output = Command::new(tool)
+        .args(["-D", "-b", "binary"])
+        .args(machine_args)
         .args([
-            "-D",
-            "-b",
-            "binary",
-            "-m",
-            "i386:x86-64",
-            "-M",
-            "intel",
             &format!("--start-address=0x{start_offset:x}"),
             &format!("--stop-address=0x{stop_offset:x}"),
         ])
@@ -279,35 +183,10 @@ fn disassemble_x86_64_user_code(
         .stdin(Stdio::null())
         .output()
         .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-fn disassemble_arm64_user_code(
-    executable_path: &Path,
-    start_offset: usize,
-    stop_offset: usize,
-) -> Option<String> {
-    let output = Command::new("aarch64-linux-gnu-objdump")
-        .args([
-            "-D",
-            "-b",
-            "binary",
-            "-m",
-            "aarch64",
-            &format!("--start-address=0x{start_offset:x}"),
-            &format!("--stop-address=0x{stop_offset:x}"),
-        ])
-        .arg(executable_path)
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 #[derive(Default, Debug)]
@@ -483,7 +362,7 @@ public machine main() {
         // own function AND WITH full pipeline (including inlining).
         for keep_separate_functions in [true, false] {
             let mut optimizations =
-                composable_full_opt_rules(target_profile, OptimizationProfile::FullPipeline);
+                composable_optimization_rules(target_profile, OptimizationProfile::FullPipeline);
             if keep_separate_functions {
                 optimizations.retain(|opt| *opt != Optimization::SelectedAcyclicCallInlining);
             }
@@ -492,19 +371,13 @@ public machine main() {
             } else {
                 "inlined"
             };
-            let build_file = straight_dir.join(format!(
-                "build_{}_{suffix}.omg",
-                target_profile.target_name()
-            ));
-            std::fs::write(
-                &build_file,
-                render_unit_build_file("ct_straight_line", target_profile, &optimizations),
-            )
-            .unwrap();
-            let out_dir =
-                straight_dir.join(format!("out_{}_{suffix}", target_profile.target_name()));
-            let exe_path = build_with_every_validator(&build_file, target_profile, &out_dir);
-            let (start_offset, stop_offset, user_bytes) = extract_elf_user_code_bytes(&exe_path);
+            let (exe_path, start_offset, stop_offset, user_bytes) = compile_elf_user_code(
+                &straight_dir,
+                "ct_straight_line",
+                suffix,
+                target_profile,
+                &optimizations,
+            );
 
             match target_profile {
                 TargetProfile::LinuxArm64 => {
@@ -523,9 +396,12 @@ public machine main() {
                             "expected `if_convert` to emit `csel` for ct_match_if_converted_mask on ARM64: {summary:?}"
                         );
                     }
-                    if let Some(disasm) =
-                        disassemble_arm64_user_code(&exe_path, start_offset, stop_offset)
-                    {
+                    if let Some(disasm) = disassemble_elf_user_code(
+                        &exe_path,
+                        target_profile,
+                        start_offset,
+                        stop_offset,
+                    ) {
                         assert!(
                             !disasm.contains("\tcbz\t")
                                 && !disasm.contains("\tcbnz\t")
@@ -536,9 +412,12 @@ public machine main() {
                     }
                 }
                 TargetProfile::LinuxX64 => {
-                    if let Some(disasm) =
-                        disassemble_x86_64_user_code(&exe_path, start_offset, stop_offset)
-                    {
+                    if let Some(disasm) = disassemble_elf_user_code(
+                        &exe_path,
+                        target_profile,
+                        start_offset,
+                        stop_offset,
+                    ) {
                         let mnemonics = collect_x86_64_mnemonics(&disasm);
                         let branches: Vec<&str> = mnemonics
                             .iter()
@@ -635,16 +514,14 @@ public machine main() {
 
     for target_profile in [TargetProfile::LinuxX64, TargetProfile::LinuxArm64] {
         let optimizations =
-            composable_full_opt_rules(target_profile, OptimizationProfile::FullPipeline);
-        let build_file = loop_dir.join(format!("build_{}.omg", target_profile.target_name()));
-        std::fs::write(
-            &build_file,
-            render_unit_build_file("ct_loops", target_profile, &optimizations),
-        )
-        .unwrap();
-        let out_dir = loop_dir.join(format!("out_{}", target_profile.target_name()));
-        let exe_path = build_with_every_validator(&build_file, target_profile, &out_dir);
-        let (start_offset, stop_offset, user_bytes) = extract_elf_user_code_bytes(&exe_path);
+            composable_optimization_rules(target_profile, OptimizationProfile::FullPipeline);
+        let (exe_path, start_offset, stop_offset, user_bytes) = compile_elf_user_code(
+            &loop_dir,
+            "ct_loops",
+            "full",
+            target_profile,
+            &optimizations,
+        );
 
         match target_profile {
             TargetProfile::LinuxArm64 => {
@@ -657,7 +534,7 @@ public machine main() {
             }
             TargetProfile::LinuxX64 => {
                 if let Some(disasm) =
-                    disassemble_x86_64_user_code(&exe_path, start_offset, stop_offset)
+                    disassemble_elf_user_code(&exe_path, target_profile, start_offset, stop_offset)
                 {
                     let mnemonics = collect_x86_64_mnemonics(&disasm);
                     let eq_branches: Vec<&str> = mnemonics
@@ -684,9 +561,6 @@ fn crypto_secret_zeroization_non_dse_x86_64_and_arm64() {
 
     // Case 1: 64-byte secret key stored in `[AtomicU64; 8]`, cleared before
     // function exit via an inlined helper using `AtomicU64::store(0u64, Publish)`.
-    // Full optimizations (including `SelectedAcyclicCallInlining` and
-    // `SelectedScalarCleanup` / `eliminate_dead_local_stores_cfg`) MUST preserve
-    // all 8 clearing stores.
     let atomic_zeroize_source = r#"machine zeroize_atomic_key64(key: @mutable [AtomicU64; 8]) {
     key[0].store(0u64, Publish);
     key[1].store(0u64, Publish);
@@ -725,16 +599,14 @@ public machine main() {
 
     for target_profile in [TargetProfile::LinuxX64, TargetProfile::LinuxArm64] {
         let optimizations =
-            composable_full_opt_rules(target_profile, OptimizationProfile::FullPipeline);
-        let build_file = atomic_dir.join(format!("build_{}.omg", target_profile.target_name()));
-        std::fs::write(
-            &build_file,
-            render_unit_build_file("zeroize_atomic", target_profile, &optimizations),
-        )
-        .unwrap();
-        let out_dir = atomic_dir.join(format!("out_{}", target_profile.target_name()));
-        let exe_path = build_with_every_validator(&build_file, target_profile, &out_dir);
-        let (start_offset, stop_offset, user_bytes) = extract_elf_user_code_bytes(&exe_path);
+            composable_optimization_rules(target_profile, OptimizationProfile::FullPipeline);
+        let (exe_path, start_offset, stop_offset, user_bytes) = compile_elf_user_code(
+            &atomic_dir,
+            "zeroize_atomic",
+            "full",
+            target_profile,
+            &optimizations,
+        );
 
         // 4 initial secret stores + 8 zeroize stores + 1 sink store = 13 atomic stores.
         match target_profile {
@@ -748,7 +620,7 @@ public machine main() {
             }
             TargetProfile::LinuxX64 => {
                 if let Some(disasm) =
-                    disassemble_x86_64_user_code(&exe_path, start_offset, stop_offset)
+                    disassemble_elf_user_code(&exe_path, target_profile, start_offset, stop_offset)
                 {
                     let mnemonics = collect_x86_64_mnemonics(&disasm);
                     let mfence_count = mnemonics
@@ -795,16 +667,14 @@ public machine main() {
 
     for target_profile in [TargetProfile::LinuxX64, TargetProfile::LinuxArm64] {
         let optimizations =
-            composable_full_opt_rules(target_profile, OptimizationProfile::FullPipeline);
-        let build_file = stream_dir.join(format!("build_{}.omg", target_profile.target_name()));
-        std::fs::write(
-            &build_file,
-            render_unit_build_file("zeroize_stream", target_profile, &optimizations),
-        )
-        .unwrap();
-        let out_dir = stream_dir.join(format!("out_{}", target_profile.target_name()));
-        let exe_path = build_with_every_validator(&build_file, target_profile, &out_dir);
-        let (start_offset, stop_offset, user_bytes) = extract_elf_user_code_bytes(&exe_path);
+            composable_optimization_rules(target_profile, OptimizationProfile::FullPipeline);
+        let (exe_path, start_offset, stop_offset, user_bytes) = compile_elf_user_code(
+            &stream_dir,
+            "zeroize_stream",
+            "full",
+            target_profile,
+            &optimizations,
+        );
 
         match target_profile {
             TargetProfile::LinuxArm64 => {
@@ -817,7 +687,7 @@ public machine main() {
             }
             TargetProfile::LinuxX64 => {
                 if let Some(disasm) =
-                    disassemble_x86_64_user_code(&exe_path, start_offset, stop_offset)
+                    disassemble_elf_user_code(&exe_path, target_profile, start_offset, stop_offset)
                 {
                     let mnemonics = collect_x86_64_mnemonics(&disasm);
                     let movntdq_count = mnemonics
@@ -845,13 +715,13 @@ fn crypto_bit_exact_chacha20_blake3_ct_roundtrip() {
     // RFC 8439 Section 2.3.2 ChaCha20 block + stream encrypt/decrypt round-trip
     // + bundled BLAKE3 digest + constant-time tag verify + constant-time buffer
     // select + atomic 64-byte key zeroization.
-    let (abi_imports, trait_super, write_sig, write_call, _) = host_out_stream_parts(host);
+    let (write_sig, write_call, _) = host_out_stream_parts(host);
     let main_source = format!(
-        r#"{abi_imports}use {{omega}}/language/core/authority/process_authority.omg;
+        r#"use {{omega}}/language/core/authority/process_authority.omg;
 use {{omega}}/language/core/cryptography/blake3.omg as blake3;
 use {{omega}}/language/core/numeric/numeric_policy.omg;
 
-boundary trait OutStream {trait_super} {{
+boundary trait OutStream {{
     {write_sig}
 }}
 "#
@@ -1203,27 +1073,18 @@ public machine main() reaches |process_authority|::StandardOutput {
 }
 "#;
 
-    let written_stmt = write_call;
-    let main_source = main_source.replace("__WRITE_CALL__", written_stmt);
+    let main_source = main_source.replace("__WRITE_CALL__", write_call);
     std::fs::write(root.join("main.omg"), &main_source).unwrap();
     let build_noopt = render_stdout_build_file("crypto_rt_noopt", host, &[]);
     std::fs::write(root.join("build_noopt.omg"), &build_noopt).unwrap();
 
-    let library_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
-
     // Leg 1: Unoptimized Psi execution via `omega run`.
-    let psi_output = Command::new(env!("CARGO_BIN_EXE_omega"))
+    let psi_output = project::omega_command(root)
         .args(["run", "build_noopt.omg"])
-        .current_dir(root)
-        .env("OMEGA_LIBRARY_ROOT", &library_root)
-        .stdin(Stdio::null())
+        .env("OMEGA_LIBRARY_ROOT", project::library_root_directory())
         .output()
         .expect("run omega Psi");
-    assert!(
-        psi_output.status.success(),
-        "Psi execution failed: stderr={}",
-        String::from_utf8_lossy(&psi_output.stderr)
-    );
+    project::assert_output_succeeds(&psi_output, "Psi execution failed");
     let psi_stdout = String::from_utf8(psi_output.stdout).expect("Psi stdout utf8");
 
     // Verify RFC 8439 Section 2.3.2 first 16 keystream bytes:
@@ -1238,54 +1099,52 @@ public machine main() reaches |process_authority|::StandardOutput {
         "expected trailing ct_compare(eq=00, neq=01) + zeroize(00), got `{psi_stdout}`"
     );
 
-    // Leg 2: Native(disable_all) + --every-validator.
-    let noopt_exe =
-        build_with_every_validator(&root.join("build_noopt.omg"), host, &root.join("out_noopt"));
-    let noopt_run = Command::new(&noopt_exe)
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .output()
-        .expect("run no-opt native binary");
-    assert!(noopt_run.status.success(), "no-opt native binary failed");
-    let noopt_stdout = String::from_utf8(noopt_run.stdout).expect("no-opt stdout utf8");
-    assert_eq!(
-        psi_stdout, noopt_stdout,
-        "Psi != Native(disable_all) on ChaCha20+BLAKE3+CT round-trip"
-    );
-
-    // Leg 3: Native(full-opt) + --every-validator across all 3 composable profiles.
-    for (profile_name, profile) in [
-        ("full_pipeline", OptimizationProfile::FullPipeline),
+    // Leg 2 & Leg 3: Native(disable_all) and Native(full-opt) across all 3 composable profiles.
+    for (profile_name, optimizations) in [
+        ("disable_all", Vec::new()),
+        (
+            "full_pipeline",
+            composable_optimization_rules(host, OptimizationProfile::FullPipeline),
+        ),
         (
             "selected_incoming",
-            OptimizationProfile::SelectedIncomingSlice,
+            composable_optimization_rules(host, OptimizationProfile::SelectedIncomingSlice),
         ),
-        ("pre_allocation", OptimizationProfile::PreAllocationSlice),
+        (
+            "pre_allocation",
+            composable_optimization_rules(host, OptimizationProfile::PreAllocationSlice),
+        ),
     ] {
-        let full_opts = composable_full_opt_rules(host, profile);
-        let build_file = root.join(format!("build_{profile_name}.omg"));
-        std::fs::write(
-            &build_file,
-            render_stdout_build_file(&format!("crypto_rt_{profile_name}"), host, &full_opts),
-        )
-        .unwrap();
-        let fullopt_exe = build_with_every_validator(
+        let build_file = if optimizations.is_empty() {
+            root.join("build_noopt.omg")
+        } else {
+            let path = root.join(format!("build_{profile_name}.omg"));
+            std::fs::write(
+                &path,
+                render_stdout_build_file(
+                    &format!("crypto_rt_{profile_name}"),
+                    host,
+                    &optimizations,
+                ),
+            )
+            .unwrap();
+            path
+        };
+        let executable_path = optimization_harness::build_with_every_validator(
             &build_file,
             host,
             &root.join(format!("out_{profile_name}")),
+            None,
+            &format!("crypto_rt_{profile_name}"),
         );
-        let fullopt_run = Command::new(&fullopt_exe)
-            .current_dir(root)
-            .stdin(Stdio::null())
-            .output()
-            .expect("run full-opt native binary");
-        assert!(
-            fullopt_run.status.success(),
-            "full-opt ({profile_name}) native binary failed"
+        let native_stdout = optimization_harness::run_executable_capture_stdout(
+            &executable_path,
+            root,
+            &format!("crypto_rt_{profile_name}"),
+            false,
         );
-        let fullopt_stdout = String::from_utf8(fullopt_run.stdout).expect("full-opt stdout utf8");
         assert_eq!(
-            psi_stdout, fullopt_stdout,
+            psi_stdout, native_stdout,
             "Psi != Native({profile_name}) on ChaCha20+BLAKE3+CT round-trip"
         );
     }

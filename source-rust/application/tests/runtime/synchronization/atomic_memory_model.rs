@@ -2,41 +2,44 @@
 // fences across cooperative fixed activations, cross-target builds, and
 // negative memory-ordering checks against `wiki/spec/language/concurrency.md`.
 
+#[path = "../../support/build_manifest.rs"]
+mod build_manifest;
 #[path = "../../support/program.rs"]
 mod program;
 
-use std::path::Path;
-use std::process::{Command, Stdio};
+use program::project;
 
-fn omega_command(directory: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
-    command
-        .current_dir(directory)
-        .env(
-            "OMEGA_LIBRARY_ROOT",
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../..")
-                .join("source/library"),
-        )
-        .stdin(Stdio::null());
-    command
+fn assert_check_and_psi_run_succeed(source: &str) {
+    let (check_output, check_report) = program::invoke(source, &["--check"]);
+    assert!(check_output.status.success(), "{check_report}");
+    let (run_output, run_report) = program::invoke(source, &["run", "--psi-work-budget", "5000"]);
+    assert!(run_output.status.success(), "{run_report}");
+}
+
+fn assert_check_refused_exit_one(source: &str, expected_fragments: &[&str]) -> String {
+    let (output, report) = program::invoke(source, &["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    for expected_fragment in expected_fragments {
+        assert!(
+            report.contains(expected_fragment),
+            "missing `{expected_fragment}` in:\n{report}"
+        );
+    }
+    report
 }
 
 #[test]
 fn all_builtin_atomic_types_and_fences_agree_in_psi_and_native() {
-    let application_build = r#"
-use main.omg as app;
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "atomic_matrix" };
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
-}
-"#;
-    let application_main = r#"
+    let build_source = build_manifest::hosted_application_manifest(
+        "atomic_matrix",
+        "|app|::main",
+        build_manifest::ALL_HOSTED_TARGETS,
+        &[],
+        &[],
+        &[],
+        "",
+    );
+    let main_source = r#"
 use {omega}/language/core/concurrency/atomic.omg;
 use {omega}/language/core/concurrency/fence_ordering.omg;
 use {omega}/language/core/memory/layout.omg;
@@ -185,96 +188,84 @@ public machine main() blocks? crashes? Abort crashes? Trap terminates? {
 }
 "#;
 
-    let directory = program::project::stage(
+    let project_directory = project::stage(
         "atomic-memory-model",
-        &[
-            ("build.omg", application_build),
-            ("main.omg", application_main),
-        ],
+        &[("build.omg", &build_source), ("main.omg", main_source)],
     );
 
     // 1. Psi execution (exit 0)
-    let psi_run = omega_command(directory.path())
+    let psi_output = project::isolated_omega_command(project_directory.path())
         .args(["run", "build.omg"])
         .output()
         .unwrap();
-    assert!(
-        psi_run.status.success(),
-        "Psi run failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&psi_run.stdout),
-        String::from_utf8_lossy(&psi_run.stderr),
-    );
-
-    let warnings = String::from_utf8_lossy(&psi_run.stderr);
-    for target in ["fence_producer", "fence_consumer"] {
+    project::assert_output_succeeds(&psi_output, "Psi run");
+    let warnings = String::from_utf8_lossy(&psi_output.stderr);
+    for machine_name in ["fence_producer", "fence_consumer"] {
         assert!(
-            !warnings.contains(&format!("unused machine `{target}`")),
+            !warnings.contains(&format!("unused machine `{machine_name}`")),
             "{warnings}"
         );
     }
 
     // 2. Native execution on host (exit 0)
-    let native = program::project::build_and_run_command(
-        omega_command(directory.path()).args(["build", "build.omg"]),
+    let native_program = project::build_and_run_command(
+        project::isolated_omega_command(project_directory.path()).args(["build", "build.omg"]),
     );
-    assert!(native.compiler.status.success(), "{:?}", native.compiler);
-    let guest = native.execution.unwrap();
-    assert!(guest.status.success(), "native guest failed: {guest:?}");
+    assert!(
+        native_program.compiler.status.success(),
+        "{:?}",
+        native_program.compiler
+    );
+    let native_execution = native_program.execution.unwrap();
+    assert!(
+        native_execution.status.success(),
+        "native guest failed: {native_execution:?}"
+    );
 
     // 3. Cross-target native builds across all five hosted targets
-    for target in [
+    for target_name in [
         "linux_x86_64",
         "linux_arm64",
         "macos_arm64",
         "windows_x86_64",
         "windows_arm64",
     ] {
-        let cross = omega_command(directory.path())
-            .args(["build", "--target", target, "build.omg"])
+        let cross_output = project::isolated_omega_command(project_directory.path())
+            .args(["build", "--target", target_name, "build.omg"])
             .output()
             .unwrap();
-        assert!(
-            cross.status.success(),
-            "cross-target atomic build failed for {target}:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&cross.stdout),
-            String::from_utf8_lossy(&cross.stderr),
+        project::assert_output_succeeds(
+            &cross_output,
+            &format!("cross-target atomic build ({target_name})"),
         );
     }
 
     // 4. Negative checks: illegal orderings and AtomicBool arithmetic RMW reject
-    let bad_bool_rmw = r#"
-public machine main() {
-    mutable b: AtomicBool;
-    b.store(false, Publish);
-    let _: bool8 = b.fetch_add(true, ReceivePublish);
-}
-"#;
-    let bad_load_order = r#"
-public machine main() {
-    mutable x: AtomicU8;
-    x.store(1u8, Publish);
-    let _: u8 = x.load(Publish);
-}
-"#;
-    let bad_store_order = r#"
-public machine main() {
-    mutable x: AtomicI16;
-    x.store(1i16, Receive);
-}
-"#;
-    for (label, source) in [
-        ("AtomicBool fetch_add", bad_bool_rmw),
-        ("AtomicU8 load(Publish)", bad_load_order),
-        ("AtomicI16 store(Receive)", bad_store_order),
+    for (case_label, body) in [
+        (
+            "AtomicBool fetch_add",
+            "mutable b: AtomicBool; b.store(false, Publish); let _: bool8 = b.fetch_add(true, ReceivePublish);",
+        ),
+        (
+            "AtomicU8 load(Publish)",
+            "mutable x: AtomicU8; x.store(1u8, Publish); let _: u8 = x.load(Publish);",
+        ),
+        (
+            "AtomicI16 store(Receive)",
+            "mutable x: AtomicI16; x.store(1i16, Receive);",
+        ),
     ] {
-        std::fs::write(directory.path().join("main.omg"), source).unwrap();
-        let check = omega_command(directory.path())
+        project::write(
+            project_directory.path(),
+            &[("main.omg", &format!("public machine main() {{ {body} }}\n"))],
+        );
+        let check_output = project::isolated_omega_command(project_directory.path())
             .args(["build", "--check", "build.omg"])
             .output()
             .unwrap();
         assert!(
-            !check.status.success(),
-            "{label} must be rejected by atomic memory-model checking"
+            !check_output.status.success(),
+            "{case_label} must be rejected by atomic memory-model checking"
         );
     }
 }
@@ -353,7 +344,7 @@ fn acquire_pattern_requires_ordered_accesses_to_the_same_payload() {
 
 #[test]
 fn aarch64_linux_and_macos_emit_ordered_atomic_instructions_without_reordering() {
-    let application_build = r#"
+    let build_source = r#"
 use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/process/process_exit.omg;
@@ -369,8 +360,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
 }
 "#;
-
-    let application_main = r#"
+    let main_source = r#"
 use {omega}/language/core/process/process_exit.omg;
 
 data SharedState {
@@ -451,21 +441,79 @@ machine entry_start() terminates? reaches |process_exit|::ProcessExit {
 }
 "#;
 
-    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let scratch_directory = project::stage(
         "omega-arm64-mem-fences",
-        false,
-    )
-    .unwrap();
-    std::fs::write(directory.path().join("build.omg"), application_build).unwrap();
-    std::fs::write(directory.path().join("main.omg"), application_main).unwrap();
+        &[("build.omg", build_source), ("main.omg", main_source)],
+    );
+    let required_instructions: &[(u32, u32, usize, &str)] = &[
+        // Ordered atomic loads (LDARB, LDARH, LDAR X) — never plain LDR.
+        (
+            0xffff_fc00,
+            0x08df_fc00,
+            1,
+            "expected LDARB for AtomicU8 load(Receive)",
+        ),
+        (
+            0xffff_fc00,
+            0x48df_fc00,
+            1,
+            "expected LDARH for AtomicU16 load(GlobalOrder)",
+        ),
+        // 2 in acquire_load_barrier + 4 in duplicate_atomics (unused + a + b + seq_cst_read).
+        (
+            0xffff_fc00,
+            0xc8df_fc00,
+            6,
+            "expected all 6 64-bit LDAR instructions preserved without CSE/DCE",
+        ),
+        // Ordered atomic stores (STLRB, STLRH, STLR W, STLR X) — never plain STR.
+        (
+            0xffff_fc00,
+            0x089f_fc00,
+            1,
+            "expected STLRB for AtomicU8 store(Publish)",
+        ),
+        (
+            0xffff_fc00,
+            0x489f_fc00,
+            1,
+            "expected STLRH for AtomicU16 store(Publish)",
+        ),
+        (
+            0xffff_fc00,
+            0x889f_fc00,
+            1,
+            "expected STLR W for AtomicU32 store(NoOrdering)",
+        ),
+        // 2 in release_store_barrier + 2 in duplicate_atomics.
+        (
+            0xffff_fc00,
+            0xc89f_fc00,
+            4,
+            "expected all 4 64-bit STLR instructions preserved without DSE/merging",
+        ),
+        // RMW/CAS exclusive pairs + full DMB barriers (5 RMW/CAS ops => >= 10 DMB SY).
+        (
+            0xffff_ffff,
+            0xd503_3fbf,
+            10,
+            "expected >= 10 DMB SY barriers around RMW/CAS sequences",
+        ),
+        (
+            0xffff_ffff,
+            0xd503_3f5f,
+            1,
+            "expected CLREX in compare_exchange failure path",
+        ),
+    ];
 
-    for target in ["linux_arm64", "macos_arm64"] {
-        let build_directory = directory.path().join(target);
-        let output = omega_command(directory.path())
+    for target_name in ["linux_arm64", "macos_arm64"] {
+        let build_directory = scratch_directory.path().join(target_name);
+        let build_output = project::isolated_omega_command(scratch_directory.path())
             .args([
                 "build",
                 "--target",
-                target,
+                target_name,
                 "--every-validator",
                 "--build-dir",
                 build_directory.to_str().unwrap(),
@@ -473,13 +521,9 @@ machine entry_start() terminates? reaches |process_exit|::ProcessExit {
             ])
             .output()
             .unwrap();
-        assert!(
-            output.status.success(),
-            "build for {target} with --every-validator failed:
-stdout: {}
-stderr: {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+        project::assert_output_succeeds(
+            &build_output,
+            &format!("build for {target_name} with --every-validator"),
         );
 
         let image_bytes = std::fs::read(build_directory.join("arm64_mem_fences")).unwrap();
@@ -491,88 +535,40 @@ stderr: {}",
             .map(u32::from_le_bytes)
             .collect();
 
-        let count_instructions = |matches_opcode: fn(u32) -> bool| {
-            instruction_words
+        for &(mask, expected_opcode, minimum_count, failure_message) in required_instructions {
+            let observed_count = instruction_words
                 .iter()
                 .copied()
-                .filter(|&instruction_word| matches_opcode(instruction_word))
-                .count()
-        };
-
-        // Ordered atomic loads (LDARB, LDARH, LDAR X) — never plain LDR.
-        assert!(
-            count_instructions(|instruction_word| (instruction_word & 0xffff_fc00) == 0x08df_fc00)
-                >= 1,
-            "{target}: expected LDARB for AtomicU8 load(Receive)"
-        );
-        assert!(
-            count_instructions(|instruction_word| (instruction_word & 0xffff_fc00) == 0x48df_fc00)
-                >= 1,
-            "{target}: expected LDARH for AtomicU16 load(GlobalOrder)"
-        );
-        // 2 in acquire_load_barrier + 4 in duplicate_atomics (unused + a + b + seq_cst_read).
-        assert!(
-            count_instructions(|instruction_word| (instruction_word & 0xffff_fc00) == 0xc8df_fc00)
-                >= 6,
-            "{target}: expected all 6 64-bit LDAR instructions preserved without CSE/DCE"
-        );
-
-        // Ordered atomic stores (STLRB, STLRH, STLR W, STLR X) — never plain STR.
-        assert!(
-            count_instructions(|instruction_word| (instruction_word & 0xffff_fc00) == 0x089f_fc00)
-                >= 1,
-            "{target}: expected STLRB for AtomicU8 store(Publish)"
-        );
-        assert!(
-            count_instructions(|instruction_word| (instruction_word & 0xffff_fc00) == 0x489f_fc00)
-                >= 1,
-            "{target}: expected STLRH for AtomicU16 store(Publish)"
-        );
-        assert!(
-            count_instructions(|instruction_word| (instruction_word & 0xffff_fc00) == 0x889f_fc00)
-                >= 1,
-            "{target}: expected STLR W for AtomicU32 store(NoOrdering)"
-        );
-        // 2 in release_store_barrier + 2 in duplicate_atomics.
-        assert!(
-            count_instructions(|instruction_word| (instruction_word & 0xffff_fc00) == 0xc89f_fc00)
-                >= 4,
-            "{target}: expected all 4 64-bit STLR instructions preserved without DSE/merging"
-        );
-
-        // RMW/CAS exclusive pairs + full DMB barriers (5 RMW/CAS ops => >= 10 DMB SY).
-        assert!(
-            count_instructions(|instruction_word| instruction_word == 0xd503_3fbf) >= 10,
-            "{target}: expected >= 10 DMB SY barriers around RMW/CAS sequences"
-        );
-        assert!(
-            count_instructions(|instruction_word| instruction_word == 0xd503_3f5f) >= 1,
-            "{target}: expected CLREX in compare_exchange failure path"
-        );
+                .filter(|&instruction_word| (instruction_word & mask) == expected_opcode)
+                .count();
+            assert!(
+                observed_count >= minimum_count,
+                "{target_name}: {failure_message}"
+            );
+        }
 
         assert!(
             has_ordered_acquire_payload_access(&instruction_words),
-            "{target}: acquire_load_barrier must keep non-atomic LDR [base, #8] strictly after LDAR"
+            "{target_name}: acquire_load_barrier must keep non-atomic LDR [base, #8] strictly after LDAR"
         );
 
         // Verify release_store_barrier ordering: non-atomic STR [x2] -> ... -> STLR -> non-atomic STR [x2, #8]
         // (no sinking, stp pairing, or DSE across STLR).
         let release_pattern_found = instruction_words.windows(6).any(|window| {
-            let stores_first_payload = (window[0] & 0xffff_fc00) == 0xf900_0000;
-            let stores_release_flag = (window[3] & 0xffff_fc00) == 0xc89f_fc00;
-            let stores_second_payload = (window[4] & 0xffff_fc00) == 0xf900_0400;
-            stores_first_payload && stores_release_flag && stores_second_payload
+            (window[0] & 0xffff_fc00) == 0xf900_0000
+                && (window[3] & 0xffff_fc00) == 0xc89f_fc00
+                && (window[4] & 0xffff_fc00) == 0xf900_0400
         });
         assert!(
             release_pattern_found,
-            "{target}: release_store_barrier must keep non-atomic STR [base] strictly before STLR"
+            "{target_name}: release_store_barrier must keep non-atomic STR [base] strictly before STLR"
         );
     }
 }
 
 #[test]
 fn atomic_u128_stdlib_and_direct_cas_enforce_contract() {
-    let valid = r#"
+    let valid_source = r#"
 use {omega}/language/core/concurrency/atomic_u128.omg as a128;
 use {omega}/language/core/memory/layout.omg;
 
@@ -601,46 +597,21 @@ machine main() crashes? Trap {
     machine fail() crashes Trap { crash Trap; }
 }
 "#;
-    let (check, check_diagnostics) = program::invoke(valid, &["--check"]);
-    assert!(check.status.success(), "{check_diagnostics}");
-    let (run, run_diagnostics) = program::invoke(valid, &["run", "--psi-work-budget", "5000"]);
-    assert!(run.status.success(), "{run_diagnostics}");
+    assert_check_and_psi_run_succeed(valid_source);
 
-    let illegal_load = r#"
-data Box128 { cell: AtomicU128; }
-machine main() {
-    mutable b: Box128;
-    let _: u128 = b.cell.load(GlobalOrder);
-}
-"#;
-    let (load_output, load_diagnostics) = program::invoke(illegal_load, &["--check"]);
-    assert_eq!(load_output.status.code(), Some(1), "{load_diagnostics}");
-    assert!(
-        load_diagnostics.contains("AtomicU128 admits only decisive `compare_exchange`"),
-        "{load_diagnostics}"
+    assert_check_refused_exit_one(
+        "data Box128 { cell: AtomicU128; }\nmachine main() { mutable b: Box128; let _: u128 = b.cell.load(GlobalOrder); }\n",
+        &["AtomicU128 admits only decisive `compare_exchange`"],
     );
-
-    let qualified_u128 = r#"
-domain u128::Zero requires self == 0u128;
-data Box128 { cell: Atomic<u128 in u128::Zero>; }
-machine main() { mutable b: Box128; }
-"#;
-    let (qualification_output, qualification_diagnostics) =
-        program::invoke(qualified_u128, &["--check"]);
-    assert_eq!(
-        qualification_output.status.code(),
-        Some(1),
-        "{qualification_diagnostics}"
-    );
-    assert!(
-        qualification_diagnostics.contains("Atomic<u128> cannot carry domain qualifications"),
-        "{qualification_diagnostics}"
+    assert_check_refused_exit_one(
+        "domain u128::Zero requires self == 0u128;\ndata Box128 { cell: Atomic<u128 in u128::Zero>; }\nmachine main() { mutable b: Box128; }\n",
+        &["Atomic<u128> cannot carry domain qualifications"],
     );
 }
 
 #[test]
 fn atomic_shorthand_equivalence_and_domain_diagnostics() {
-    let valid = r#"
+    let valid_source = r#"
 data Cell { generic: Atomic<u32>; shorthand: AtomicU32; }
 machine take_shorthand(cell: @AtomicU32) -> u32 { cell.load(Receive) }
 machine take_generic(cell: @Atomic<u32>) -> u32 { cell.load(Receive) }
@@ -658,41 +629,19 @@ machine main() crashes? Trap {
     machine fail() crashes Trap { crash Trap; }
 }
 "#;
-    let (check, check_diagnostics) = program::invoke(valid, &["--check"]);
-    assert!(check.status.success(), "{check_diagnostics}");
-    let (run, run_diagnostics) = program::invoke(valid, &["run", "--psi-work-budget", "5000"]);
-    assert!(run.status.success(), "{run_diagnostics}");
+    assert_check_and_psi_run_succeed(valid_source);
 
-    let strip_domain = r#"
-domain u32::Small requires self <= 100u32;
-data Bounded { cell: Atomic<u32 in u32::Small>; }
-machine smash(cell: @AtomicU32) { cell.store(999u32, Publish); }
-machine main() {
-    mutable b: Bounded;
-    smash(@b.cell);
-}
-"#;
-    let (strip_output, strip_diagnostics) = program::invoke(strip_domain, &["--check"]);
-    assert_eq!(strip_output.status.code(), Some(1), "{strip_diagnostics}");
-    assert!(
-        strip_diagnostics.contains("atomic borrow resident domain does not match"),
-        "{strip_diagnostics}"
+    assert_check_refused_exit_one(
+        "domain u32::Small requires self <= 100u32;\ndata Bounded { cell: Atomic<u32 in u32::Small>; }\nmachine smash(cell: @AtomicU32) { cell.store(999u32, Publish); }\nmachine main() { mutable b: Bounded; smash(@b.cell); }\n",
+        &["atomic borrow resident domain does not match"],
     );
-
-    let invalid_zero_initializer = r#"
-domain u32::Pos requires self > 0u32;
-data Bounded { cell: Atomic<u32 in u32::Pos>; }
-machine main() {
-    mutable b: Bounded;
-    let _: u32 in u32::Pos = b.cell.load(Receive);
-}
-"#;
-    let (zero_output, zero_diagnostic) = program::invoke(invalid_zero_initializer, &["--check"]);
-    assert_eq!(zero_output.status.code(), Some(1), "{zero_diagnostic}");
+    let zero_init_report = assert_check_refused_exit_one(
+        "domain u32::Pos requires self > 0u32;\ndata Bounded { cell: Atomic<u32 in u32::Pos>; }\nmachine main() { mutable b: Bounded; let _: u32 in u32::Pos = b.cell.load(Receive); }\n",
+        &["`Atomic<u32 in u32::Pos>`"],
+    );
     assert!(
-        zero_diagnostic.contains("`Atomic<u32 in u32::Pos>`")
-            && !zero_diagnostic.contains("IntegerType"),
-        "{zero_diagnostic}"
+        !zero_init_report.contains("IntegerType"),
+        "{zero_init_report}"
     );
 }
 
@@ -715,58 +664,24 @@ machine main() terminates? crashes? Trap {
     machine fail() crashes Trap { crash Trap; }
 }
 "#;
-    let (check, check_diagnostics) = program::invoke(valid_callable, &["--check"]);
-    assert!(check.status.success(), "{check_diagnostics}");
-    let (run, run_diagnostics) =
-        program::invoke(valid_callable, &["run", "--psi-work-budget", "5000"]);
-    assert!(run.status.success(), "{run_diagnostics}");
+    assert_check_and_psi_run_succeed(valid_callable);
 
-    let strict_callable = r#"
-data StrictCb = machine(value: u32) -> u32 reaches none;
-machine loop_forever(value: u32) -> u32 terminates? reaches none { loop_forever(value) }
-machine main() terminates? {
-    let _: StrictCb = loop_forever;
-}
-"#;
-    let (strict_output, strict_diagnostics) = program::invoke(strict_callable, &["--check"]);
-    assert_eq!(strict_output.status.code(), Some(1), "{strict_diagnostics}");
-    assert!(
-        strict_diagnostics.contains("no published callable termination guarantee"),
-        "{strict_diagnostics}"
-    );
-
-    let terminating_caller = r#"
-data Cb = machine(value: u32) -> u32 terminates? reaches none;
-machine increment(value: u32) -> u32 reaches none { value +% 1u32 }
-machine strict_caller(cb: Cb) -> u32 { invoke cb(1u32) }
-machine main() {
-    let f: Cb = increment;
-    let _: u32 = strict_caller(f);
-}
-"#;
-    let (caller_output, caller_diagnostics) = program::invoke(terminating_caller, &["--check"]);
-    assert_eq!(caller_output.status.code(), Some(1), "{caller_diagnostics}");
-    assert!(
-        caller_diagnostics.contains("guarantees termination but calls"),
-        "{caller_diagnostics}"
-    );
-
-    let unbounded_ranking = r#"
-machine infinite_countdown(remaining: i) terminates by remaining {
-    transition remaining == 100 {
-        true -> done(),
-        false -> infinite_countdown(remaining - 1)
+    for (rejected_source, expected_fragment) in [
+        (
+            "data StrictCb = machine(value: u32) -> u32 reaches none;\nmachine loop_forever(value: u32) -> u32 terminates? reaches none { loop_forever(value) }\nmachine main() terminates? { let _: StrictCb = loop_forever; }\n",
+            "no published callable termination guarantee",
+        ),
+        (
+            "data Cb = machine(value: u32) -> u32 terminates? reaches none;\nmachine increment(value: u32) -> u32 reaches none { value +% 1u32 }\nmachine strict_caller(cb: Cb) -> u32 { invoke cb(1u32) }\nmachine main() { let f: Cb = increment; let _: u32 = strict_caller(f); }\n",
+            "guarantees termination but calls",
+        ),
+        (
+            "machine infinite_countdown(remaining: i) terminates by remaining {\n    transition remaining == 100 { true -> done(), false -> infinite_countdown(remaining - 1) }\n    machine done() {}\n}\nmachine main() { infinite_countdown(0); }\n",
+            "termination ranking requires a finite-width integer carrier",
+        ),
+    ] {
+        assert_check_refused_exit_one(rejected_source, &[expected_fragment]);
     }
-    machine done() {}
-}
-machine main() { infinite_countdown(0); }
-"#;
-    let (rank_output, rank_diagnostics) = program::invoke(unbounded_ranking, &["--check"]);
-    assert_eq!(rank_output.status.code(), Some(1), "{rank_diagnostics}");
-    assert!(
-        rank_diagnostics.contains("termination ranking requires a finite-width integer carrier"),
-        "{rank_diagnostics}"
-    );
 }
 
 #[test]
@@ -779,13 +694,10 @@ machine main() {
     _ = box.cell.fetch_or(128u32, ReceivePublish);
 }
 "#;
-    let (output, report) = program::invoke(source, &["--check"]);
-    assert_eq!(output.status.code(), Some(1), "{report}");
-    assert!(
-        report.contains("atomic update") && !report.contains("Incomplete"),
-        "{report}"
-    );
-    let safe = source.replace("fetch_or(128u32", "fetch_and(0u32");
-    let (output, report) = program::invoke(&safe, &["--check"]);
-    assert!(output.status.success(), "{report}");
+    let refusal_report = assert_check_refused_exit_one(source, &["atomic update"]);
+    assert!(!refusal_report.contains("Incomplete"), "{refusal_report}");
+
+    let safe_source = source.replace("fetch_or(128u32", "fetch_and(0u32");
+    let (check_output, check_report) = program::invoke(&safe_source, &["--check"]);
+    assert!(check_output.status.success(), "{check_report}");
 }

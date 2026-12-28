@@ -10,10 +10,14 @@
 // `windows_x86_64`), and pure-Omega cases are verified for exact native vs
 // Psi stdout and exit-code agreement.
 
+#[path = "../../support/build_manifest.rs"]
+mod build_manifest;
+#[path = "../../support/optimization_harness.rs"]
+mod optimization_harness;
 #[path = "../../support/project.rs"]
 mod project;
 
-use compiler::stage_validators::StageValidatorRequest;
+use optimization_harness::{SplitMix64, every_validator_request};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -26,9 +30,6 @@ const CROSS_TARGETS: &[TargetProfile] = &[
     TargetProfile::WindowsX64,
 ];
 
-/// Shared target-independent optimizations that compose cleanly across all
-/// three backend optimization profiles (Psi + structural selected-lowering +
-/// target-operations + layout/post-alloc peepholes).
 const BASE_OPTIMIZATIONS: &[&str] = &[
     "ControlFlowCleanup",
     "SparseConditionalConstantPropagation",
@@ -58,9 +59,6 @@ const BASE_OPTIMIZATIONS: &[&str] = &[
     "TailCallTrampolineBypass",
 ];
 
-/// Profile 0: `PreAllocation` phase rules (`redundant_extension`,
-/// `address_offset_fold`, copy removal, constant boolean/branch fold, compare
-/// cleanup, copied-call-operand fold, stored-load forwarding).
 const PRE_ALLOCATION_OPTIMIZATIONS: &[&str] = &[
     "SelectedSameBlockCopyI64Removal",
     "SelectedRedundantExtensionRemoval",
@@ -74,7 +72,6 @@ const PRE_ALLOCATION_OPTIMIZATIONS: &[&str] = &[
     "SelectedStoredLoadForwarding",
 ];
 
-/// Profile 1: `SelectedLowering` literal-fold phase rules (`literal-fold-rewrites`).
 const LITERAL_FOLD_OPTIMIZATIONS: &[&str] = &[
     "SelectedIncomingU12ExactAddImmediate",
     "SelectedIncomingU12ExactSubtractImmediate",
@@ -85,9 +82,6 @@ const LITERAL_FOLD_OPTIMIZATIONS: &[&str] = &[
     "SelectedIncomingU12ByteViewAddressOffset",
 ];
 
-/// Profile 2: `AllocationRecovery` phase rules (spill recovery, rematerialization,
-/// simultaneous obstruction coverage, interprocedural regalloc, live-range
-/// splitting, post-coloring coalescing).
 const ALLOCATION_RECOVERY_OPTIMIZATIONS: &[&str] = &[
     "AdvancedSpillRecovery",
     "RematerializationAlternatives",
@@ -100,104 +94,50 @@ const ALLOCATION_RECOVERY_OPTIMIZATIONS: &[&str] = &[
 fn configure_library() {
     static CONFIGURED: OnceLock<()> = OnceLock::new();
     CONFIGURED.get_or_init(|| {
-        let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
-        package_compilation::toolchain_library::configure(&library).expect("configure library");
+        package_compilation::toolchain_library::configure(&project::library_root_directory())
+            .expect("configure library");
     });
 }
 
-fn every_validator_request() -> StageValidatorRequest {
-    StageValidatorRequest::from_exact_names(std::iter::empty::<&str>(), true)
-        .expect("construct every-validator request")
-}
-
-struct SplitMix64 {
-    state: u64,
-}
-
-impl SplitMix64 {
-    fn new(seed: u64) -> Self {
-        Self {
-            state: seed.wrapping_add(0x9E37_79B9_7F4A_7C15),
-        }
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut mixed = self.state;
-        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        mixed ^ (mixed >> 31)
-    }
-
-    fn range(&mut self, bound: usize) -> usize {
-        (self.next_u64() as usize) % bound
-    }
-}
-
 fn optimization_lines(profile_index: u64) -> String {
-    let mut lines = String::new();
-    for rule in BASE_OPTIMIZATIONS {
-        let _ = writeln!(
-            lines,
-            "    Optimizations::enable(@mutable builder.optimizations, Optimization::{rule});"
-        );
-    }
     let phase_rules = match profile_index % 3 {
         0 => PRE_ALLOCATION_OPTIMIZATIONS,
         1 => LITERAL_FOLD_OPTIMIZATIONS,
         _ => ALLOCATION_RECOVERY_OPTIMIZATIONS,
     };
-    for rule in phase_rules {
-        let _ = writeln!(
-            lines,
-            "    Optimizations::enable(@mutable builder.optimizations, Optimization::{rule});"
-        );
-    }
-    lines
+    format!(
+        "{}{}",
+        build_manifest::optimization_enable_statements("builder", BASE_OPTIMIZATIONS),
+        build_manifest::optimization_enable_statements("builder", phase_rules),
+    )
 }
 
-fn render_pure_build_plan(name: &str, profile_index: u64) -> String {
-    let optimization_settings = optimization_lines(profile_index);
-    format!(
-        r#"use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/process/process_exit.omg;
-use {{omega}}/language/core/authority/process_authority.omg;
-use main.omg as app;
-
-machine build(builder: @mutable BuildPlan) {{
-    builder.product = BuildProduct::Application {{ name: "{name}" }};
-    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled {{ name: "system" }});
-    let services: [BoundaryServiceReference; 3] = [
-        Build::service::<|process_authority|::StandardInput>(builder),
-        Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, sys, @services[..]);
-{optimization_settings}    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
-}}
-"#
+fn render_pure_build_plan(product_name: &str, profile_index: u64) -> String {
+    build_manifest::system_services_application_manifest(
+        product_name,
+        "|app|::main",
+        build_manifest::ALL_HOSTED_TARGETS,
+        &[],
+        &[],
+        &[],
+        &optimization_lines(profile_index),
     )
 }
 
 fn generate_pure_spill_program(seed: u64) -> String {
-    let mut generator = SplitMix64::new(seed ^ 0xA5A5_5A5A_1357_2468);
-    let u64_count = 8 + generator.range(3);
-    let u32_count = 4 + generator.range(2);
-    let u8_count = 3 + generator.range(2);
-    let i64_count = 3 + generator.range(2);
-    let f64_count = 5 + generator.range(3);
-    let f32_count = 5 + generator.range(3);
-    let loop_iters = 3 + generator.range(3);
-    let large_index_a = 400 + generator.range(90);
-    let large_index_b = 400 + generator.range(90);
-    let large_index_c = 400 + generator.range(90);
-    let branch_const = (generator.next_u64() & 0xFF) | 1;
-    let cmp_const = 10 + generator.range(200);
+    let mut rng = SplitMix64::from_seed(seed ^ 0xA5A5_5A5A_1357_2468);
+    let u64_count = 8 + rng.range_usize(3);
+    let u32_count = 4 + rng.range_usize(2);
+    let u8_count = 3 + rng.range_usize(2);
+    let i64_count = 3 + rng.range_usize(2);
+    let f64_count = 5 + rng.range_usize(3);
+    let f32_count = 5 + rng.range_usize(3);
+    let loop_iters = 3 + rng.range_usize(3);
+    let large_index_a = 400 + rng.range_usize(90);
+    let large_index_b = 400 + rng.range_usize(90);
+    let large_index_c = 400 + rng.range_usize(90);
+    let branch_const = (rng.next_u64() & 0xFF) | 1;
+    let cmp_const = 10 + rng.range_usize(200);
 
     let mut source = String::new();
     let _ = writeln!(
@@ -434,39 +374,39 @@ machine stress_kernel(arena: @mutable LargeArena, entry_byte: u8, entry_narrow: 
     );
 
     for index in 0..u64_count {
-        let offset = 380 + ((index * 17 + generator.range(31)) % 130);
-        let immediate = (generator.next_u64() & 0xFFFF) | 1;
+        let offset = 380 + ((index * 17 + rng.range_usize(31)) % 130);
+        let immediate = (rng.next_u64() & 0xFFFF) | 1;
         let _ = writeln!(
             source,
             "        let word_{index}: u64 = (arena.words[{offset}] ^ acc) +% {immediate}u64;"
         );
     }
     for index in 0..u32_count {
-        let offset = 380 + ((index * 13 + generator.range(31)) % 130);
-        let immediate = (generator.next_u64() & 0xFFF) as u32 | 1;
+        let offset = 380 + ((index * 13 + rng.range_usize(31)) % 130);
+        let immediate = (rng.next_u64() & 0xFFF) as u32 | 1;
         let _ = writeln!(
             source,
             "        let narrow_{index}: u32 = (((arena.words[{offset}] & 4294967295u64) as u32) ^ edge_narrow) +% {immediate}u32;"
         );
     }
     for index in 0..u8_count {
-        let offset = 400 + ((index * 19 + generator.range(37)) % 180);
-        let immediate = (generator.next_u64() & 0x7F) as u8 | 1;
+        let offset = 400 + ((index * 19 + rng.range_usize(37)) % 180);
+        let immediate = (rng.next_u64() & 0x7F) as u8 | 1;
         let _ = writeln!(
             source,
             "        let byte_{index}: u8 = (arena.bytes[{offset}] ^ edge_byte) +% {immediate}u8;"
         );
     }
     for index in 0..i64_count {
-        let offset = 380 + ((index * 23 + generator.range(29)) % 130);
-        let immediate = ((generator.next_u64() & 0x7FF) as i64) - 512;
+        let offset = 380 + ((index * 23 + rng.range_usize(29)) % 130);
+        let immediate = ((rng.next_u64() & 0x7FF) as i64) - 512;
         let _ = writeln!(
             source,
             "        let signed_{index}: i64 = ((arena.words[{offset}] & 2147483647u64) as i64) +% ({immediate}i64);"
         );
     }
     for index in 0..f64_count {
-        let offset = 380 + ((index * 11 + generator.range(31)) % 130);
+        let offset = 380 + ((index * 11 + rng.range_usize(31)) % 130);
         let previous_expression = if index == 0 {
             "0.125".to_string()
         } else {
@@ -478,7 +418,7 @@ machine stress_kernel(arena: @mutable LargeArena, entry_byte: u8, entry_narrow: 
         );
     }
     for index in 0..f32_count {
-        let offset = 380 + ((index * 7 + generator.range(31)) % 130);
+        let offset = 380 + ((index * 7 + rng.range_usize(31)) % 130);
         let previous_expression = if index == 0 {
             "0.125".to_string()
         } else {
@@ -789,14 +729,14 @@ fn deterministic_spill_and_branch_fuzzer_passes_every_validator_and_agrees_with_
 }
 
 fn generate_ffi_gdiplus_stress_program(seed: u64) -> (String, String) {
-    let mut generator = SplitMix64::new(seed ^ 0xDEAD_BEEF_CAFE_BABE);
-    let u64_count = 7 + generator.range(3);
-    let u32_count = 4 + generator.range(2);
+    let mut rng = SplitMix64::from_seed(seed ^ 0xDEAD_BEEF_CAFE_BABE);
+    let u64_count = 7 + rng.range_usize(3);
+    let u32_count = 4 + rng.range_usize(2);
     let u8_count = 3;
     let i64_count = 3;
-    let f64_count = 6 + generator.range(2);
-    let f32_count = 6 + generator.range(2);
-    let large_index = 410 + generator.range(80);
+    let f64_count = 6 + rng.range_usize(2);
+    let f32_count = 6 + rng.range_usize(2);
+    let large_index = 410 + rng.range_usize(80);
 
     let mut main_source = String::new();
     let _ = writeln!(
@@ -908,36 +848,36 @@ machine ffi_render_pass(
     );
 
     for index in 0..u64_count {
-        let offset = 380 + ((index * 13 + generator.range(23)) % 120);
-        let immediate = (generator.next_u64() & 0xFFFF) | 1;
+        let offset = 380 + ((index * 13 + rng.range_usize(23)) % 120);
+        let immediate = (rng.next_u64() & 0xFFFF) | 1;
         let _ = writeln!(
             main_source,
             "        let word_{index}: u64 = (canvas.words[{offset}] ^ acc) +% {immediate}u64;"
         );
     }
     for index in 0..u32_count {
-        let offset = 380 + ((index * 11 + generator.range(19)) % 120);
+        let offset = 380 + ((index * 11 + rng.range_usize(19)) % 120);
         let _ = writeln!(
             main_source,
             "        let narrow_{index}: u32 = (((canvas.words[{offset}] & 4294967295u64) as u32) ^ edge_flags) +% 7u32;"
         );
     }
     for index in 0..u8_count {
-        let offset = 400 + ((index * 17 + generator.range(29)) % 160);
+        let offset = 400 + ((index * 17 + rng.range_usize(29)) % 160);
         let _ = writeln!(
             main_source,
             "        let byte_{index}: u8 = (canvas.bytes[{offset}] ^ edge_byte) +% 3u8;"
         );
     }
     for index in 0..i64_count {
-        let offset = 380 + ((index * 19 + generator.range(23)) % 120);
+        let offset = 380 + ((index * 19 + rng.range_usize(23)) % 120);
         let _ = writeln!(
             main_source,
             "        let signed_{index}: i64 = ((canvas.words[{offset}] & 2147483647u64) as i64) +% 11i64;"
         );
     }
     for index in 0..f64_count {
-        let offset = 380 + ((index * 7 + generator.range(23)) % 120);
+        let offset = 380 + ((index * 7 + rng.range_usize(23)) % 120);
         let previous_expression = if index == 0 {
             "0.25".to_string()
         } else {
@@ -949,7 +889,7 @@ machine ffi_render_pass(
         );
     }
     for index in 0..f32_count {
-        let offset = 380 + ((index * 5 + generator.range(23)) % 120);
+        let offset = 380 + ((index * 5 + rng.range_usize(23)) % 120);
         let previous_expression = if index == 0 {
             "0.25".to_string()
         } else {
@@ -1111,83 +1051,72 @@ public machine main() reaches |trust|::ForeignCodeExecution + |process_exit|::Pr
 "#
     );
 
-    let optimization_settings = optimization_lines(seed);
+    let opts = optimization_lines(seed);
+    let mut native_bindings = String::new();
+    for (target_name, import_prefix, symbols) in [
+        (
+            "linux_x86_64",
+            "|native|::DllImport::ElfVersioned { object: \"libc.so.6\", version: \"GLIBC_2.2.5\", symbol: ",
+            [
+                ("create_font", "\"gdip_create_font\""),
+                ("draw_string", "\"gdip_draw_string\""),
+                ("measure_string", "\"gdip_measure_string\""),
+            ],
+        ),
+        (
+            "linux_arm64",
+            "|native|::DllImport::ElfVersioned { object: \"libc.so.6\", version: \"GLIBC_2.17\", symbol: ",
+            [
+                ("create_font", "\"gdip_create_font\""),
+                ("draw_string", "\"gdip_draw_string\""),
+                ("measure_string", "\"gdip_measure_string\""),
+            ],
+        ),
+        (
+            "macos_arm64",
+            "|native|::DllImport::MachODylibSymbol { install_name: \"/usr/lib/libSystem.B.dylib\", symbol: ",
+            [
+                ("create_font", "\"_gdip_create_font\""),
+                ("draw_string", "\"_gdip_draw_string\""),
+                ("measure_string", "\"_gdip_measure_string\""),
+            ],
+        ),
+        (
+            "windows_x86_64",
+            "|native|::DllImport::PeByName { library: \"gdiplus.dll\", export: ",
+            [
+                ("create_font", "\"GdipCreateFont\""),
+                ("draw_string", "\"GdipDrawString\""),
+                ("measure_string", "\"GdipMeasureString\""),
+            ],
+        ),
+    ] {
+        for (method, symbol) in symbols {
+            let _ = writeln!(
+                native_bindings,
+                "    Build::bind_native::<|app|::GraphicsHost::{method}>(builder, {target_name}, |native|::ForeignBinding::DllImport {{ import: {import_prefix}{symbol} }} }});"
+            );
+        }
+    }
+    let entry_bindings: String = build_manifest::ALL_HOSTED_TARGETS
+        .iter()
+        .map(|target_name| {
+            format!("    Build::bind(builder, {target_name}::ProgramEntry, |app|::main);\n")
+        })
+        .collect();
     let build_source = format!(
-        r#"use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/memory/unsafe.omg as trust;
-use {{omega}}/language/core/process/external_binding.omg as native;
-use {{omega}}/language/core/process/process_exit.omg;
-use main.omg as app;
-
-machine build(builder: @mutable BuildPlan) {{
-    builder.product = BuildProduct::Application {{ name: "ffi_gdiplus_stress_{seed}" }};
-    Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
-    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled {{ name: "system" }});
-    let services: [BoundaryServiceReference; 1] = [
-        Build::service::<|process_exit|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, sys, @services[..]);
-{optimization_settings}
-    Build::bind_native::<|app|::GraphicsHost::create_font>(builder, linux_x86_64,
-        |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::ElfVersioned {{
-            object: "libc.so.6", symbol: "gdip_create_font", version: "GLIBC_2.2.5"
-        }} }});
-    Build::bind_native::<|app|::GraphicsHost::draw_string>(builder, linux_x86_64,
-        |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::ElfVersioned {{
-            object: "libc.so.6", symbol: "gdip_draw_string", version: "GLIBC_2.2.5"
-        }} }});
-    Build::bind_native::<|app|::GraphicsHost::measure_string>(builder, linux_x86_64,
-        |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::ElfVersioned {{
-            object: "libc.so.6", symbol: "gdip_measure_string", version: "GLIBC_2.2.5"
-        }} }});
-
-    Build::bind_native::<|app|::GraphicsHost::create_font>(builder, linux_arm64,
-        |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::ElfVersioned {{
-            object: "libc.so.6", symbol: "gdip_create_font", version: "GLIBC_2.17"
-        }} }});
-    Build::bind_native::<|app|::GraphicsHost::draw_string>(builder, linux_arm64,
-        |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::ElfVersioned {{
-            object: "libc.so.6", symbol: "gdip_draw_string", version: "GLIBC_2.17"
-        }} }});
-    Build::bind_native::<|app|::GraphicsHost::measure_string>(builder, linux_arm64,
-        |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::ElfVersioned {{
-            object: "libc.so.6", symbol: "gdip_measure_string", version: "GLIBC_2.17"
-        }} }});
-
-    Build::bind_native::<|app|::GraphicsHost::create_font>(builder, macos_arm64,
-        |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::MachODylibSymbol {{
-            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_gdip_create_font"
-        }} }});
-    Build::bind_native::<|app|::GraphicsHost::draw_string>(builder, macos_arm64,
-        |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::MachODylibSymbol {{
-            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_gdip_draw_string"
-        }} }});
-    Build::bind_native::<|app|::GraphicsHost::measure_string>(builder, macos_arm64,
-        |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::MachODylibSymbol {{
-            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_gdip_measure_string"
-        }} }});
-
-    Build::bind_native::<|app|::GraphicsHost::create_font>(builder, windows_x86_64,
-        |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::PeByName {{
-            library: "gdiplus.dll", export: "GdipCreateFont"
-        }} }});
-    Build::bind_native::<|app|::GraphicsHost::draw_string>(builder, windows_x86_64,
-        |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::PeByName {{
-            library: "gdiplus.dll", export: "GdipDrawString"
-        }} }});
-    Build::bind_native::<|app|::GraphicsHost::measure_string>(builder, windows_x86_64,
-        |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::PeByName {{
-            library: "gdiplus.dll", export: "GdipMeasureString"
-        }} }});
-
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
-}}
-"#
+        "use {{omega}}/build/dependency.omg;\n\
+         use {{omega}}/language/core/memory/unsafe.omg as trust;\n\
+         use {{omega}}/language/core/process/external_binding.omg as native;\n\
+         use {{omega}}/language/core/process/process_exit.omg;\n\
+         use main.omg as app;\n\n\
+         machine build(builder: @mutable BuildPlan) {{\n\
+             builder.product = BuildProduct::Application {{ name: \"ffi_gdiplus_stress_{seed}\" }};\n\
+             Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);\n\
+             let sys: DependencyDescription = |dependency|::from_source(Source::Bundled {{ name: \"system\" }});\n\
+             let services: [BoundaryServiceReference; 1] = [Build::service::<|process_exit|::ProcessExit>(builder)];\n\
+             _ = |dependency|::add(builder, sys, @services[..]);\n\
+         {opts}{native_bindings}{entry_bindings}}}\n"
     );
 
     (build_source, main_source)

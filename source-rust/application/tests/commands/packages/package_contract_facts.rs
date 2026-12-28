@@ -105,93 +105,77 @@ fn review_keeps_mathematical_and_runtime_arithmetic_distinct() {
     );
 }
 
-fn review_signature(api: &str, accepted: bool) {
-    let build = r#"machine build(plan: @mutable BuildPlan) {
-        plan.product = BuildProduct::Package { name: "signatures" };
-    }"#;
-    let root = project::stage(
+const LINUX_PROJECT_UPDATE: &[&str] = &[
+    "packages",
+    "update",
+    "--offline",
+    "--target",
+    "linux_x86_64",
+    "--project",
+    ".",
+];
+
+fn review_signature(api_source: &str, accepted: bool) {
+    let build_manifest = super::package_manifest("signatures");
+    let scratch_directory = project::stage(
         "review-signature",
-        &[("build.omg", build), ("api.omg", api)],
+        &[("build.omg", &build_manifest), ("api.omg", api_source)],
     );
-    let output = project::omega(
-        root.path(),
-        &[
-            "packages",
-            "update",
-            "--offline",
-            "--target",
-            "linux_x86_64",
-            "--project",
-            ".",
-        ],
-    );
+    let output = project::omega(scratch_directory.path(), LINUX_PROJECT_UPDATE);
     let diagnostic = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.success(), accepted, "{api}: {diagnostic}");
-    assert_eq!(root.path().join("omega.lock").is_file(), accepted);
+    assert_eq!(
+        output.status.success(),
+        accepted,
+        "{api_source}: {diagnostic}"
+    );
+    assert_eq!(
+        scratch_directory.path().join("omega.lock").is_file(),
+        accepted
+    );
 }
 
 #[test]
 fn review_checks_both_comparisons_and_the_crash_ceiling() {
-    let build = r#"machine build(plan: @mutable BuildPlan) {
-        plan.product = BuildProduct::Package { name: "ranges" };
-    }"#;
+    let build_manifest = super::package_manifest("ranges");
     for (upper, accepted) in [("45", true), ("false", false), ("128", false)] {
-        let api = format!(
+        let api_source = format!(
             "public machine bounded(value: i8) -> i8
              requires value >= 20 && value <= {upper}
              crashes? Trap
              {{ value }}"
         );
-        let root = project::stage(
+        let scratch_directory = project::stage(
             "review-checked-range",
-            &[("build.omg", build), ("api.omg", &api)],
+            &[("build.omg", &build_manifest), ("api.omg", &api_source)],
         );
-        let output = project::omega(
-            root.path(),
-            &[
-                "packages",
-                "update",
-                "--offline",
-                "--target",
-                "linux_x86_64",
-                "--project",
-                ".",
-            ],
-        );
+        let output = project::omega(scratch_directory.path(), LINUX_PROJECT_UPDATE);
         let diagnostic = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.success(), accepted, "{upper}: {diagnostic}");
-        assert_eq!(root.path().join("omega.lock").is_file(), accepted);
+        assert_eq!(
+            scratch_directory.path().join("omega.lock").is_file(),
+            accepted
+        );
     }
 }
 
 #[test]
 fn review_keeps_the_result_and_borrowed_length_in_compound_contracts() {
-    let build = r#"machine build(plan: @mutable BuildPlan) {
-        plan.product = BuildProduct::Package { name: "lengths" };
-    }"#;
-    let api = "public machine select(bytes: @[u8], index: u64) -> u64
+    let build_manifest = super::package_manifest("lengths");
+    let api_source = "public machine select(bytes: @[u8], index: u64) -> u64
         requires index < bytes.length && (index == 1 || index == 2)
         ensures result == index
         { index }";
     let (accepted, diagnostic) = project::check(
         "review-selected-index",
-        &[("build.omg", build), ("api.omg", api)],
-        &[
-            "packages",
-            "update",
-            "--offline",
-            "--target",
-            "linux_x86_64",
-            "--project",
-            ".",
-        ],
+        &[("build.omg", &build_manifest), ("api.omg", api_source)],
+        LINUX_PROJECT_UPDATE,
     );
     assert!(accepted, "{diagnostic}");
 }
 
 #[test]
 fn review_keeps_case_membership_and_rejects_a_payload_outside_its_invariant() {
-    let build = include_str!(
+    let build_manifest = include_str!(
         "../../../../../samples/spec/language/unsigned_byte_to_signed_case_domain/local/build.omg"
     );
     let source = include_str!(
@@ -201,7 +185,7 @@ fn review_keeps_case_membership_and_rejects_a_payload_outside_its_invariant() {
     for (program, expected) in [(source, true), (invalid.as_str(), false)] {
         let (accepted, diagnostic) = project::check(
             "review-case-payload",
-            &[("build.omg", build), ("main.omg", program)],
+            &[("build.omg", build_manifest), ("main.omg", program)],
             &[
                 "packages",
                 "update",
@@ -218,7 +202,7 @@ fn review_keeps_case_membership_and_rejects_a_payload_outside_its_invariant() {
 
 #[test]
 fn review_checks_the_effects_of_private_indexed_instances() {
-    let build =
+    let build_manifest =
         include_str!("../../../../../samples/spec/language/source_indexed_family/build.omg");
     let source =
         include_str!("../../../../../samples/spec/language/source_indexed_family/main.omg");
@@ -239,7 +223,7 @@ fn review_checks_the_effects_of_private_indexed_instances() {
     ] {
         let (accepted, diagnostic) = project::check(
             "review-indexed-effects",
-            &[("build.omg", build), ("main.omg", program)],
+            &[("build.omg", build_manifest), ("main.omg", program)],
             &[
                 "packages",
                 "update",
@@ -440,33 +424,15 @@ fn review_retains_boundary_traits_services_and_checked_adapter_providers() {
     let (accepted, diagnostic) = project::check(
         "review-checked-adapter-provider",
         &[("build.omg", build), ("api.omg", api)],
-        &[
-            "packages",
-            "update",
-            "--offline",
-            "--target",
-            "linux_x86_64",
-            "--project",
-            ".",
-        ],
+        LINUX_PROJECT_UPDATE,
     );
     assert!(accepted, "{diagnostic}");
     // Negative twin: calling a boundary without a selected provider stays fail-closed.
-    let unprovided_build = r#"machine build(plan: @mutable BuildPlan) {
-            plan.product = BuildProduct::Package { name: "boundary_unprovided" };
-        }"#;
+    let unprovided_build = super::package_manifest("boundary_unprovided");
     let (accepted, _diagnostic) = project::check(
         "review-unprovided-boundary",
-        &[("build.omg", unprovided_build), ("api.omg", api)],
-        &[
-            "packages",
-            "update",
-            "--offline",
-            "--target",
-            "linux_x86_64",
-            "--project",
-            ".",
-        ],
+        &[("build.omg", &unprovided_build), ("api.omg", api)],
+        LINUX_PROJECT_UPDATE,
     );
     assert!(!accepted);
 }
@@ -714,19 +680,20 @@ fn review_retains_target_native_binding_and_opaque_representation() {
                     },
                 });
         }"#;
+    let accept_all_update = [
+        "packages",
+        "update",
+        "--offline",
+        "--target",
+        "linux_x86_64",
+        "--project",
+        ".",
+        "--dangerously-accept-all",
+    ];
     let (accepted, diagnostic) = project::check(
         "review-native-binding-and-opaque",
         &[("build.omg", build), ("api.omg", api)],
-        &[
-            "packages",
-            "update",
-            "--offline",
-            "--target",
-            "linux_x86_64",
-            "--project",
-            ".",
-            "--dangerously-accept-all",
-        ],
+        &accept_all_update,
     );
     assert!(accepted, "{diagnostic}");
 
@@ -754,16 +721,7 @@ fn review_retains_target_native_binding_and_opaque_representation() {
     let (accepted, _diagnostic) = project::check(
         "review-native-binding-wrong-target",
         &[("build.omg", wrong_target_build), ("api.omg", api)],
-        &[
-            "packages",
-            "update",
-            "--offline",
-            "--target",
-            "linux_x86_64",
-            "--project",
-            ".",
-            "--dangerously-accept-all",
-        ],
+        &accept_all_update,
     );
     assert!(!accepted);
 }
@@ -790,15 +748,7 @@ fn review_retains_generic_const_provider_package_without_build_leak() {
     let (accepted, diagnostic) = project::check(
         "review-generic-const-provider-package",
         &[("build.omg", build), ("provider.omg", provider)],
-        &[
-            "packages",
-            "update",
-            "--offline",
-            "--target",
-            "linux_x86_64",
-            "--project",
-            ".",
-        ],
+        LINUX_PROJECT_UPDATE,
     );
     assert!(accepted, "{diagnostic}");
 
@@ -818,15 +768,7 @@ fn review_retains_generic_const_provider_package_without_build_leak() {
     let (accepted, _diagnostic) = project::check(
         "review-generic-const-provider-bad",
         &[("build.omg", bad_build), ("provider.omg", bad_provider)],
-        &[
-            "packages",
-            "update",
-            "--offline",
-            "--target",
-            "linux_x86_64",
-            "--project",
-            ".",
-        ],
+        LINUX_PROJECT_UPDATE,
     );
     assert!(!accepted);
 }
@@ -866,15 +808,7 @@ fn review_retains_build_service_declarations_with_dependency_build_ops() {
             ("dep/build.omg", dependency_build),
             ("dep/api.omg", dependency_api),
         ],
-        &[
-            "packages",
-            "update",
-            "--offline",
-            "--target",
-            "linux_x86_64",
-            "--project",
-            ".",
-        ],
+        LINUX_PROJECT_UPDATE,
     );
     assert!(accepted, "{diagnostic}");
 
@@ -896,15 +830,7 @@ fn review_retains_build_service_declarations_with_dependency_build_ops() {
             ("dep/build.omg", dependency_build),
             ("dep/api.omg", dependency_api),
         ],
-        &[
-            "packages",
-            "update",
-            "--offline",
-            "--target",
-            "linux_x86_64",
-            "--project",
-            ".",
-        ],
+        LINUX_PROJECT_UPDATE,
     );
     assert!(!accepted);
 }

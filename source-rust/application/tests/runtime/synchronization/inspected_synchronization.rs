@@ -2,15 +2,74 @@
 // deferral, raw-entry progress checks, publication refusal on unranked retries,
 // adapter review gates, and checked-assembly target boundaries.
 
-use super::{assert_unranked_retry, program};
+use super::{assert_unranked_retry, build_manifest, program};
+use program::project;
+use std::fmt::Write;
+
+fn inspect_supplied(source: &str) -> (std::process::Output, String) {
+    program::invoke(source, &["psi", "inspect", "--machine", "supplied"])
+}
 
 fn reject_unranked_supplier(source: &str) {
     let terminating = source.replace(" terminates?", "");
     assert_ne!(terminating, source);
-    let (inspect, report) =
-        program::invoke(&terminating, &["psi", "inspect", "--machine", "supplied"]);
-    assert!(!inspect.status.success(), "{report}");
-    assert!(report.contains("termination proof"), "{report}");
+    let (inspect_output, report) = inspect_supplied(&terminating);
+    assert!(
+        !inspect_output.status.success() && report.contains("termination proof"),
+        "{report}"
+    );
+}
+
+fn assert_publication_refused_without_replacing_image(source: &str, expected_fragments: &[&str]) {
+    let scratch_directory = project::stage("omega-publication-refusal", &[]);
+    let output_path = scratch_directory.path().join("program.psi");
+    let output_text = output_path.to_str().unwrap();
+    for arguments in [
+        &["--emit-psi", output_text][..],
+        &[
+            "psi",
+            "inspect",
+            "--machine",
+            "main",
+            "--output",
+            output_text,
+        ][..],
+    ] {
+        let prior_bytes = std::fs::read(&output_path).ok();
+        let (invocation_output, report) = program::invoke(source, arguments);
+        assert!(!invocation_output.status.success(), "{report}");
+        for expected_fragment in expected_fragments {
+            assert!(
+                report.contains(expected_fragment),
+                "missing `{expected_fragment}` in:\n{report}"
+            );
+        }
+        assert_eq!(std::fs::read(&output_path).ok(), prior_bytes);
+        if prior_bytes.is_none() {
+            let (valid_output, valid_report) =
+                program::invoke("public machine main() {}", arguments);
+            assert!(valid_output.status.success(), "{valid_report}");
+            assert!(output_path.is_file());
+        }
+    }
+}
+
+fn single_service_manifest(
+    product_name: &str,
+    service_use: &str,
+    service_type: &str,
+    target_name: &str,
+) -> String {
+    format!(
+        "use main.omg as app;\nuse {{omega}}/build/dependency.omg;\n{service_use}\n\
+         machine build(builder: @mutable BuildPlan) {{\n    \
+             builder.product = BuildProduct::Application {{ name: \"{product_name}\" }};\n    \
+             let system: DependencyDescription = |dependency|::from_source(Source::Bundled {{ name: \"system\" }});\n    \
+             let allowed: [BoundaryServiceReference; 1] = [Build::service::<{service_type}>(builder)];\n    \
+             _ = |dependency|::add(builder, system, @allowed[..]);\n    \
+             Build::bind(builder, {target_name}::ProgramEntry, |app|::entry);\n\
+         }}\n"
+    )
 }
 
 const SOURCE: &str = r#"
@@ -34,8 +93,8 @@ machine main() terminates? {
 
 #[test]
 fn an_independent_supplier_leaves_the_incoming_cell_to_its_consumer() {
-    let (inspect, report) = program::invoke(SOURCE, &["psi", "inspect", "--machine", "supplied"]);
-    assert!(inspect.status.success(), "{report}");
+    let (inspect_output, report) = inspect_supplied(SOURCE);
+    assert!(inspect_output.status.success(), "{report}");
     program::assert_silent_return(SOURCE);
 
     let held = SOURCE.replace(
@@ -70,11 +129,9 @@ fn an_open_supplier_must_still_discharge_its_private_alternative() {
          }",
         )
         .replace("supplied(@flag);", "supplied(@flag, false);");
-    let inspect = |source| program::invoke(source, &["psi", "inspect", "--machine", "supplied"]);
-    let (released, report) = inspect(&source);
+    let (released, report) = inspect_supplied(&source);
     assert!(released.status.success(), "{report}");
-    let held = source.replace("local.word.store(0", "local.word.store(1");
-    reject_unranked_supplier(&held);
+    reject_unranked_supplier(&source.replace("local.word.store(0", "local.word.store(1"));
 }
 
 #[test]
@@ -88,11 +145,9 @@ fn an_exclusive_input_can_defer_only_bytes_its_supplier_has_preserved() {
             }",
         )
         .replace("supplied(@flag);", "supplied(@mutable flag, 1);");
-    let inspect = |source| program::invoke(source, &["psi", "inspect", "--machine", "supplied"]);
-    let (accepted, report) = inspect(&untouched);
+    let (accepted, report) = inspect_supplied(&untouched);
     assert!(accepted.status.success(), "{report}");
-    let replaced = untouched.replace("flag.sibling.store", "flag.word.store");
-    reject_unranked_supplier(&replaced);
+    reject_unranked_supplier(&untouched.replace("flag.sibling.store", "flag.word.store"));
 }
 
 #[test]
@@ -112,9 +167,8 @@ fn inspecting_a_compound_wait_defers_only_the_supplied_part() {
         }
         machine main() {}
     "#;
-    for value in ["0", "1", "input"] {
-        let supplier = source.replace("store(0", &format!("store({value}"));
-        reject_unranked_supplier(&supplier);
+    for stored_value in ["0", "1", "input"] {
+        reject_unranked_supplier(&source.replace("store(0", &format!("store({stored_value}")));
     }
 }
 
@@ -126,13 +180,9 @@ fn a_token_free_poll_can_run_on_zero_initialized_supplied_storage() {
         TerminalStructuralValue,
     };
 
-    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "omega-raw-wait-entry",
-        false,
-    )
-    .unwrap();
-    let output = scratch.path().join("supplier.psi");
-    let (inspect, report) = program::invoke(
+    let scratch_directory = project::stage("omega-raw-wait-entry", &[]);
+    let output_path = scratch_directory.path().join("supplier.psi");
+    let (inspect_output, report) = program::invoke(
         SOURCE,
         &[
             "psi",
@@ -140,19 +190,19 @@ fn a_token_free_poll_can_run_on_zero_initialized_supplied_storage() {
             "--machine",
             "supplied",
             "--output",
-            output.to_str().unwrap(),
+            output_path.to_str().unwrap(),
         ],
     );
-    assert!(inspect.status.success(), "{report}");
+    assert!(inspect_output.status.success(), "{report}");
     let artifact =
-        terminal_codec::CanonicalTerminalArtifact::from_bytes(&std::fs::read(output).unwrap())
+        terminal_codec::CanonicalTerminalArtifact::from_bytes(&std::fs::read(output_path).unwrap())
             .unwrap();
     let Some(terminal_psi::TargetMachineCallable::Machine(entry)) =
         artifact.semantic_module().entry
     else {
         panic!("expected supplied as the artifact entry")
     };
-    let signal = artifact
+    let signal_type = artifact
         .semantic_module()
         .machine(entry)
         .unwrap()
@@ -165,25 +215,25 @@ fn a_token_free_poll_can_run_on_zero_initialized_supplied_storage() {
         )),
     )
     .unwrap();
-    let signal = TerminalStructuralValue::minted(1, signal, Vec::new());
+    let signal = TerminalStructuralValue::minted(1, signal_type, Vec::new());
     let inputs = TerminalStructuralInputs {
         arguments: std::slice::from_ref(&signal),
         zero_initialized_arguments: &[0],
         ..Default::default()
     };
-    let program = terminal_interpreter::TerminalProgram::admit(&authorized);
-    let mut instance = program
+    let terminal_program = terminal_interpreter::TerminalProgram::admit(&authorized);
+    let mut instance = terminal_program
         .instantiate(terminal_interpreter::TerminalInstantiation {
             structural_inputs: inputs,
             ..Default::default()
         })
         .unwrap();
-    let result = instance
+    let invocation_result = instance
         .invoke(&mut terminal_work::WorkMeter::with_budget(100))
         .unwrap();
     assert!(
-        matches!(result, TerminalExecutionStatus::Complete(_)),
-        "{result:?}"
+        matches!(invocation_result, TerminalExecutionStatus::Complete(_)),
+        "{invocation_result:?}"
     );
 
     struct NoEffects;
@@ -200,15 +250,15 @@ fn a_token_free_poll_can_run_on_zero_initialized_supplied_storage() {
         }
     }
     let mut execution = TerminalExecution::start_artifact(&authorized, &[], inputs).unwrap();
-    let result = execution
+    let resume_result = execution
         .resume(
             &mut terminal_work::WorkMeter::with_budget(100),
             &mut NoEffects,
         )
         .unwrap();
     assert!(
-        matches!(result, TerminalExecutionStatus::Complete(_)),
-        "{result:?}"
+        matches!(resume_result, TerminalExecutionStatus::Complete(_)),
+        "{resume_result:?}"
     );
 }
 
@@ -221,33 +271,11 @@ fn unsupported_synchronization_cannot_publish_or_replace_a_psi_image() {
             |atomic|::fence(|fence_ordering|::FenceOrdering::Receive);
         }
     "#;
-    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "omega-publication-refusal",
-        false,
-    )
-    .unwrap();
-    let output = scratch.path().join("program.psi");
-    let path = output.to_str().unwrap();
-    for arguments in [
-        &["--emit-psi", path][..],
-        &["psi", "inspect", "--machine", "main", "--output", path][..],
-    ] {
-        let before = std::fs::read(&output).ok();
-        let (result, report) = program::invoke(source, arguments);
-        assert!(!result.status.success(), "{report}");
-        // @Volatile: wire tag 76 is the Psi fence opcode; update if `encoding.md` renumbers it.
-        assert!(
-            report.contains("Psi synchronization admission refused machine")
-                && report.contains("tag 76"),
-            "{report}"
-        );
-        assert_eq!(std::fs::read(&output).ok(), before);
-        if before.is_none() {
-            let (result, report) = program::invoke("public machine main() {}", arguments);
-            assert!(result.status.success(), "{report}");
-            assert!(output.is_file());
-        }
-    }
+    // @Volatile: wire tag 76 is the Psi fence opcode; update if `encoding.md` renumbers it.
+    assert_publication_refused_without_replacing_image(
+        source,
+        &["Psi synchronization admission refused machine", "tag 76"],
+    );
 }
 
 #[test]
@@ -255,46 +283,17 @@ fn unranked_poll_cannot_publish_or_replace_a_psi_image() {
     let source = SOURCE
         .replace(" terminates?", "")
         .replace("machine main()", "public machine main()");
-    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "omega-publication-refusal",
-        false,
-    )
-    .unwrap();
-    let output = scratch.path().join("program.psi");
-    let path = output.to_str().unwrap();
-    for arguments in [
-        &["--emit-psi", path][..],
-        &["psi", "inspect", "--machine", "main", "--output", path][..],
-    ] {
-        let before = std::fs::read(&output).ok();
-        let (result, report) = program::invoke(&source, arguments);
-        assert!(!result.status.success(), "{report}");
-        assert!(report.contains("termination proof"), "{report}");
-        assert_eq!(std::fs::read(&output).ok(), before);
-        if before.is_none() {
-            let (result, report) = program::invoke("public machine main() {}", arguments);
-            assert!(result.status.success(), "{report}");
-            assert!(output.is_file());
-        }
-    }
+    assert_publication_refused_without_replacing_image(&source, &["termination proof"]);
 }
 
 #[test]
 fn reviewed_adapters_run_with_their_declared_authority() {
-    let positive_build = r#"
-        use main.omg as app;
-        use {omega}/build/dependency.omg;
-        use {omega}/language/core/authority/process_authority.omg as proc_auth;
-        machine build(builder: @mutable BuildPlan) {
-            builder.product = BuildProduct::Application { name: "sync_ok" };
-            let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-            let allowed: [BoundaryServiceReference; 1] = [
-                Build::service::<|proc_auth|::StandardOutput>(builder)
-            ];
-            _ = |dependency|::add(builder, system, @allowed[..]);
-            Build::bind(builder, wasm32_wasi::ProgramEntry, |app|::entry);
-        }
-    "#;
+    let positive_build = single_service_manifest(
+        "sync_ok",
+        "use {omega}/language/core/authority/process_authority.omg as proc_auth;",
+        "|proc_auth|::StandardOutput",
+        "wasm32_wasi",
+    );
     let positive_main = r#"
         use {omega}/language/core/authority/process_authority.omg as proc_auth;
         use {system}/console/console.omg as con;
@@ -302,38 +301,22 @@ fn reviewed_adapters_run_with_their_declared_authority() {
             |con|::Console::write("sync-ok");
         }
     "#;
-    let positive_directory = program::project::stage(
+    let (_, positive_output, _) = project::stage_and_run(
         "omega-sync-adapter-pos",
-        &[("build.omg", positive_build), ("main.omg", positive_main)],
-    );
-    let positive = program::project::omega(
-        positive_directory.path(),
+        &[("build.omg", &positive_build), ("main.omg", positive_main)],
         &["run", "--target", "wasm32_wasi", "build.omg"],
     );
-    assert!(
-        positive.status.success(),
-        "reviewed WASI synchronous adapter failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&positive.stdout),
-        String::from_utf8_lossy(&positive.stderr),
-    );
-    assert_eq!(String::from_utf8_lossy(&positive.stdout), "sync-ok");
+    project::assert_output_succeeds(&positive_output, "reviewed WASI synchronous adapter");
+    assert_eq!(String::from_utf8_lossy(&positive_output.stdout), "sync-ok");
 
     // Live clock reads require the executing host, even before serial admission.
-    let host = target::TargetProfile::host().target_name();
-    let clock_build = r#"
-        use main.omg as app;
-        use {omega}/build/dependency.omg;
-        use {system}/time/time_host.omg as sys_clock;
-        machine build(builder: @mutable BuildPlan) {
-            builder.product = BuildProduct::Application { name: "clock_read" };
-            let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-            let allowed: [BoundaryServiceReference; 1] = [
-                Build::service::<|sys_clock|::TimeHost>(builder)
-            ];
-            _ = |dependency|::add(builder, system, @allowed[..]);
-            Build::bind(builder, HOST::ProgramEntry, |app|::entry);
-        }
-    "#.replace("HOST", host);
+    let host_target = target::TargetProfile::host().target_name();
+    let clock_build = single_service_manifest(
+        "clock_read",
+        "use {system}/time/time_host.omg as sys_clock;",
+        "|sys_clock|::TimeHost",
+        host_target,
+    );
     let clock_main = r#"
         use {system}/time/time_host.omg as clock;
         public machine entry() reaches |clock|::TimeHost crashes? Trap {
@@ -342,24 +325,16 @@ fn reviewed_adapters_run_with_their_declared_authority() {
             transition first <= next { true -> {}, false -> { crash Trap; } }
         }
     "#;
-    let clock_directory = program::project::stage(
+    project::stage_and_assert_omega_succeeds(
         "omega-sync-adapter-clock",
         &[("build.omg", &clock_build), ("main.omg", clock_main)],
+        &["run", "--target", host_target, "build.omg"],
     );
-    let clock = program::project::omega(
-        clock_directory.path(),
-        &["run", "--target", host, "build.omg"],
-    );
-    assert!(
-        clock.status.success(),
-        "{}",
-        String::from_utf8_lossy(&clock.stderr)
-    );
-    let denied = clock_build.replace("@allowed[..]", "@allowed[0..0]");
-    let (accepted, diagnostic) = program::project::check(
+    let denied_build = clock_build.replace("@allowed[..]", "@allowed[0..0]");
+    let (accepted, diagnostic) = project::check(
         "omega-sync-adapter-denied",
-        &[("build.omg", &denied), ("main.omg", clock_main)],
-        &["run", "--target", host, "build.omg"],
+        &[("build.omg", &denied_build), ("main.omg", clock_main)],
+        &["run", "--target", host_target, "build.omg"],
     );
     assert!(
         !accepted
@@ -371,63 +346,45 @@ fn reviewed_adapters_run_with_their_declared_authority() {
 
 #[test]
 fn checked_assembly_builds_for_native_target_and_refuses_wasm_at_stage_01() {
-    let assembly_main = r#"
-        public asm machine entry() { mfence; ret; }
-    "#;
-    let native_build = r#"
-        use main.omg as app;
-        machine build(builder: @mutable BuildPlan) {
-            builder.product = BuildProduct::Application { name: "native_asm_ok" };
-            Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry);
-        }
-    "#;
-    let native_directory = program::project::stage(
-        "omega-native-asm-pos",
-        &[("build.omg", native_build), ("main.omg", assembly_main)],
+    let assembly_main = "public asm machine entry() { mfence; ret; }\n";
+    let native_build = build_manifest::hosted_application_manifest(
+        "native_asm_ok",
+        "|app|::entry",
+        &["linux_x86_64"],
+        &[],
+        &[],
+        &[],
+        "",
     );
-    let native = program::project::omega(
-        native_directory.path(),
+    let (native_directory, _) = project::stage_and_assert_omega_succeeds(
+        "omega-native-asm-pos",
+        &[("build.omg", &native_build), ("main.omg", assembly_main)],
         &["build", "--target", "linux_x86_64", "build.omg"],
     );
-    assert!(
-        native.status.success(),
-        "native target supporting checked asm must publish cleanly:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&native.stdout),
-        String::from_utf8_lossy(&native.stderr),
-    );
-    let psi_run = program::project::omega(
+    let psi_run = project::omega(
         native_directory.path(),
         &["run", "--target", "linux_x86_64", "build.omg"],
     );
-    let psi_stderr = String::from_utf8_lossy(&psi_run.stderr);
     assert!(
         psi_run.status.success() && psi_run.stdout.is_empty(),
-        "Psi must execute a target-matched serial fence silently:\n{psi_stderr}"
+        "Psi must execute a target-matched serial fence silently:\n{}",
+        String::from_utf8_lossy(&psi_run.stderr)
     );
 
-    let wasm_build = r#"
-        use main.omg as app;
-        machine build(builder: @mutable BuildPlan) {
-            builder.product = BuildProduct::Application { name: "wasm_asm_refused" };
-            Build::bind(builder, wasm32_wasi::ProgramEntry, |app|::entry);
-        }
-    "#;
-    let wasm_directory = program::project::stage(
+    let wasm_build = build_manifest::hosted_application_manifest(
+        "wasm_asm_refused",
+        "|app|::entry",
+        &["wasm32_wasi"],
+        &[],
+        &[],
+        &[],
+        "",
+    );
+    project::stage_and_assert_omega_refused(
         "omega-wasm-asm-neg",
-        &[("build.omg", wasm_build), ("main.omg", assembly_main)],
-    );
-    let wasm = program::project::omega(
-        wasm_directory.path(),
+        &[("build.omg", &wasm_build), ("main.omg", assembly_main)],
         &["build", "--target", "wasm32_wasi", "build.omg"],
-    );
-    let wasm_stderr = String::from_utf8_lossy(&wasm.stderr);
-    assert!(
-        !wasm.status.success(),
-        "wasm32_wasi must refuse x86_64 checked assembly:\n{wasm_stderr}"
-    );
-    assert!(
-        wasm_stderr.contains("contains checked assembly") && wasm_stderr.contains("wasm32_wasi"),
-        "expected Stage 01 checked-assembly refusal naming wasm32_wasi, got:\n{wasm_stderr}"
+        &["contains checked assembly", "wasm32_wasi"],
     );
 }
 
@@ -440,81 +397,64 @@ fn activation_local_claims_return_to_the_caller_on_both_engines() {
 
 #[test]
 fn multi_target_local_synchronous_providers_execute_on_both_engines() {
-    let build = r#"
-        use main.omg as app;
-        machine build(builder: @mutable BuildPlan) {
-            builder.product = BuildProduct::Application { name: "multi_target_sync_local" };
-            Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry);
-            Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry);
-            Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry);
-            Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry);
-            Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry);
-            Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry);
-            Build::select_provider::<|app|::LeafCheck, |app|::X86Leaf>(builder, linux_x86_64);
-            Build::select_provider::<|app|::LeafCheck, |app|::X86Leaf>(builder, macos_x86_64);
-            Build::select_provider::<|app|::LeafCheck, |app|::X86Leaf>(builder, windows_x86_64);
-            Build::select_provider::<|app|::LeafCheck, |app|::ArmLeaf>(builder, linux_arm64);
-            Build::select_provider::<|app|::LeafCheck, |app|::ArmLeaf>(builder, macos_arm64);
-            Build::select_provider::<|app|::LeafCheck, |app|::ArmLeaf>(builder, windows_arm64);
-            Build::select_provider::<|app|::OuterSync, |app|::X86Outer>(builder, linux_x86_64);
-            Build::select_provider::<|app|::OuterSync, |app|::X86Outer>(builder, macos_x86_64);
-            Build::select_provider::<|app|::OuterSync, |app|::X86Outer>(builder, windows_x86_64);
-            Build::select_provider::<|app|::OuterSync, |app|::ArmOuter>(builder, linux_arm64);
-            Build::select_provider::<|app|::OuterSync, |app|::ArmOuter>(builder, macos_arm64);
-            Build::select_provider::<|app|::OuterSync, |app|::ArmOuter>(builder, windows_arm64);
+    let mut provider_selections = String::new();
+    for (service_name, x86_provider, arm_provider) in [
+        ("LeafCheck", "X86Leaf", "ArmLeaf"),
+        ("OuterSync", "X86Outer", "ArmOuter"),
+    ] {
+        for x86_target in build_manifest::X86_64_HOSTED_TARGETS {
+            writeln!(
+                provider_selections,
+                "    Build::select_provider::<|app|::{service_name}, |app|::{x86_provider}>(builder, {x86_target});"
+            )
+            .unwrap();
         }
-    "#;
+        for arm_target in ["linux_arm64", "macos_arm64", "windows_arm64"] {
+            writeln!(
+                provider_selections,
+                "    Build::select_provider::<|app|::{service_name}, |app|::{arm_provider}>(builder, {arm_target});"
+            )
+            .unwrap();
+        }
+    }
+    let build_source = build_manifest::hosted_application_manifest(
+        "multi_target_sync_local",
+        "|app|::entry",
+        build_manifest::ALL_HOSTED_TARGETS,
+        &[],
+        &[],
+        &[],
+        &provider_selections,
+    );
     let main_source = r#"
-        boundary trait LeafCheck {
-            machine tag() -> u64 reaches none;
-        }
-        X86Leaf satisfies LeafCheck {
-            machine tag() -> u64 { 17u64 }
-        }
-        ArmLeaf satisfies LeafCheck {
-            machine tag() -> u64 { 29u64 }
-        }
-        boundary trait OuterSync {
-            machine run() -> u64 reaches LeafCheck invokes LeafCheck;
-        }
+        boundary trait LeafCheck { machine tag() -> u64 reaches none; }
+        X86Leaf satisfies LeafCheck { machine tag() -> u64 { 17u64 } }
+        ArmLeaf satisfies LeafCheck { machine tag() -> u64 { 29u64 } }
+        boundary trait OuterSync { machine run() -> u64 reaches LeafCheck invokes LeafCheck; }
         X86Outer satisfies OuterSync {
-            machine run() -> u64 reaches LeafCheck invokes LeafCheck {
-                LeafCheck::tag()
-            }
+            machine run() -> u64 reaches LeafCheck invokes LeafCheck { LeafCheck::tag() }
         }
         ArmOuter satisfies OuterSync {
-            machine run() -> u64 reaches LeafCheck invokes LeafCheck {
-                LeafCheck::tag()
-            }
+            machine run() -> u64 reaches LeafCheck invokes LeafCheck { LeafCheck::tag() }
         }
         public machine entry() crashes? Trap {
             let value: u64 = OuterSync::run();
-            transition value == 17u64 || value == 29u64 {
-                true -> ok(),
-                false -> bad()
-            }
+            transition value == 17u64 || value == 29u64 { true -> ok(), false -> bad() }
             machine ok() {}
             machine bad() crashes Trap { crash Trap; }
         }
     "#;
-    let host = target::TargetProfile::host().target_name();
-    let directory = program::project::stage(
+    let host_target = target::TargetProfile::host().target_name();
+    let project_directory = project::stage(
         "omega-multi-target-sync-local",
-        &[("build.omg", build), ("main.omg", main_source)],
+        &[("build.omg", &build_source), ("main.omg", main_source)],
     );
-    let native =
-        program::project::omega(directory.path(), &["build", "--target", host, "build.omg"]);
-    assert!(
-        native.status.success(),
-        "multi-target local synchronous providers must build natively:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&native.stdout),
-        String::from_utf8_lossy(&native.stderr),
+    project::assert_omega_succeeds(
+        project_directory.path(),
+        &["build", "--target", host_target, "build.omg"],
     );
-    let psi = program::project::omega(directory.path(), &["run", "--target", host, "build.omg"]);
-    assert!(
-        psi.status.success(),
-        "multi-target local synchronous providers must run in Psi:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&psi.stdout),
-        String::from_utf8_lossy(&psi.stderr),
+    project::assert_omega_succeeds(
+        project_directory.path(),
+        &["run", "--target", host_target, "build.omg"],
     );
 }

@@ -3,8 +3,95 @@
 // fallback past 8 args, passing `--every-validator` on `macos_arm64` and
 // `linux_x86_64` with native/Psi agreement.
 
+#[path = "../../support/build_manifest.rs"]
+mod build_manifest;
+#[path = "../../support/native_binary.rs"]
+mod native_binary;
 #[path = "../../support/project.rs"]
 mod project;
+
+const BASE_VECTOR_OPTIMIZATIONS: &[&str] = &[
+    "ControlFlowCleanup",
+    "SparseConditionalConstantPropagation",
+    "CopyPropagation",
+    "DeadPureScalarElimination",
+    "ProofCheckElision",
+    "SelectedPackedVectorPromotion",
+];
+
+fn run_vector128_case(
+    product_name: &str,
+    source: &str,
+    extra_enabled_optimizations: &[&str],
+    disable_inlining: bool,
+    validation_targets: &[&str],
+    check_macos_arm64_disassembly: Option<&dyn Fn(&str)>,
+) {
+    let mut enabled_optimizations = BASE_VECTOR_OPTIMIZATIONS.to_vec();
+    if !disable_inlining {
+        enabled_optimizations.push("SelectedAcyclicCallInlining");
+    }
+    enabled_optimizations.extend_from_slice(extra_enabled_optimizations);
+    let disabled_optimizations: &[&str] = if disable_inlining {
+        &["SelectedAcyclicCallInlining"]
+    } else {
+        &[]
+    };
+    let manifest = build_manifest::system_services_application_manifest(
+        product_name,
+        "|app|::main",
+        build_manifest::ALL_HOSTED_TARGETS,
+        &["hardware"],
+        &enabled_optimizations,
+        disabled_optimizations,
+        "",
+    );
+    let scratch_directory = project::stage(
+        &product_name.replace('_', "-"),
+        &[("build.omg", manifest.as_str()), ("main.omg", source)],
+    );
+
+    let psi_output = project::omega(scratch_directory.path(), &["run", "build.omg"]);
+    let (psi_succeeded, psi_report) = project::status(&psi_output);
+    assert!(psi_succeeded, "Psi run failed:\n{psi_report}");
+
+    for target_name in validation_targets {
+        let output_directory = format!("out-{}", target_name.replace('_', "-"));
+        let build_output = project::omega(
+            scratch_directory.path(),
+            &[
+                "build",
+                "--every-validator",
+                "--target",
+                target_name,
+                "--build-dir",
+                &output_directory,
+                "build.omg",
+            ],
+        );
+        let (build_succeeded, build_report) = project::status(&build_output);
+        assert!(
+            build_succeeded,
+            "build for {target_name} failed:\n{build_report}"
+        );
+    }
+
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        let executable_path = scratch_directory
+            .path()
+            .join(format!("out-macos-arm64/{product_name}"));
+        project::assert_executable_exit(&executable_path, 0, "macos_arm64 run");
+        if let Some(check_disassembly) = check_macos_arm64_disassembly {
+            let disassembly = native_binary::disassemble_macos_macho_text(&executable_path);
+            check_disassembly(&disassembly);
+        }
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let executable_path = scratch_directory
+            .path()
+            .join(format!("out-linux-x86_64/{product_name}"));
+        project::assert_executable_exit(&executable_path, 0, "linux_x86_64 run");
+    }
+}
 
 #[test]
 fn internal_vector128_args_and_returns_pass_in_vector_registers() {
@@ -109,117 +196,36 @@ terminates? reaches |process_exit|::ProcessExit {
     }
 }
 "#;
-    let build = r#"use {omega}/build/dependency.omg;
-use {omega}/language/core/process/process_exit.omg;
-use {omega}/language/core/authority/process_authority.omg;
-use main.omg as app;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "internal_vector128_abi" };
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
-    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let services: [BoundaryServiceReference; 3] = [
-        Build::service::<|process_authority|::StandardInput>(builder),
-        Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, sys, @services[..]);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
-    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
-}
-"#;
-    let scratch = project::stage(
-        "internal-vector128-abi",
-        &[("build.omg", build), ("main.omg", source)],
-    );
-
-    // Psi execution via `omega run build.omg`
-    let psi = project::omega(scratch.path(), &["run", "build.omg"]);
-    let (psi_ok, psi_report) = project::status(&psi);
-    assert!(psi_ok, "Psi run failed:\n{psi_report}");
-
-    // Validate native builds on both `macos_arm64` and `linux_x86_64` with `--every-validator`.
-    for (target, output_directory) in [
-        ("macos_arm64", "out-macos-arm64"),
-        ("linux_x86_64", "out-linux-x86_64"),
-    ] {
-        let output = project::omega(
-            scratch.path(),
-            &[
-                "build",
-                "--every-validator",
-                "--target",
-                target,
-                "--build-dir",
-                output_directory,
-                "build.omg",
-            ],
-        );
-        let (command_succeeded, report) = project::status(&output);
-        assert!(command_succeeded, "build for {target} failed:\n{report}");
-    }
-
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let binary_path = scratch
-            .path()
-            .join("out-macos-arm64/internal_vector128_abi");
-        let run = std::process::Command::new(&binary_path).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "macos_arm64 run failed: {run:?}"
-        );
-
-        let disasm = std::process::Command::new("otool")
-            .args(["-tV"])
-            .arg(&binary_path)
-            .output()
-            .unwrap();
-        assert!(disasm.status.success());
-        let text = String::from_utf8_lossy(&disasm.stdout);
-        // Locate `sum5_i16x8` by its 4 `add.8h` instructions operating directly on `v0..v4`
-        // without any `fmov`, `mov.d`, stack frame (`sub sp`), or dead `FrameAddress` (`sp`).
-        let mut found_clean_sum5 = false;
-        for section in text.split("_omega_terminal_machine_").skip(1) {
-            let add8h_count = section.matches("add.8h").count();
-            if add8h_count == 4
-                && section.contains("v0")
-                && section.contains("v4")
-                && !section.contains("fmov")
-                && !section.contains("mov.d")
-                && !section.contains("sub\tsp, sp")
-                && !section.contains(", sp")
-            {
-                found_clean_sum5 = true;
-                break;
+    run_vector128_case(
+        "internal_vector128_abi",
+        source,
+        &[],
+        true,
+        &["macos_arm64", "linux_x86_64"],
+        Some(&|text| {
+            // Locate `sum5_i16x8` by its 4 `add.8h` instructions operating directly on `v0..v4`
+            // without any `fmov`, `mov.d`, stack frame (`sub sp`), or dead `FrameAddress` (`sp`).
+            let mut found_clean_sum5 = false;
+            for section in text.split("_omega_terminal_machine_").skip(1) {
+                let add8h_count = section.matches("add.8h").count();
+                if add8h_count == 4
+                    && section.contains("v0")
+                    && section.contains("v4")
+                    && !section.contains("fmov")
+                    && !section.contains("mov.d")
+                    && !section.contains("sub\tsp, sp")
+                    && !section.contains(", sp")
+                {
+                    found_clean_sum5 = true;
+                    break;
+                }
             }
-        }
-        assert!(
-            found_clean_sum5,
-            "expected a non-inlined sum5_i16x8 passing v0..v4 directly with 0-byte stack frame and 0 dead FrameAddress:\n{text}"
-        );
-    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let binary_path = scratch
-            .path()
-            .join("out-linux-x86_64/internal_vector128_abi");
-        let run = std::process::Command::new(&binary_path).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "linux_x86_64 run failed: {run:?}"
-        );
-    }
+            assert!(
+                found_clean_sum5,
+                "expected a non-inlined sum5_i16x8 passing v0..v4 directly with 0-byte stack frame and 0 dead FrameAddress:\n{text}"
+            );
+        }),
+    );
 }
 
 #[test]
@@ -261,112 +267,32 @@ terminates? reaches |process_exit|::ProcessExit {
     }
 }
 "#;
-    let build = r#"use {omega}/build/dependency.omg;
-use {omega}/language/core/process/process_exit.omg;
-use {omega}/language/core/authority/process_authority.omg;
-use main.omg as app;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "splat_store_struct_field" };
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
-    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let services: [BoundaryServiceReference; 3] = [
-        Build::service::<|process_authority|::StandardInput>(builder),
-        Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, sys, @services[..]);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
-    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
-}
-"#;
-    let scratch = project::stage(
-        "splat-store-struct-field",
-        &[("build.omg", build), ("main.omg", source)],
-    );
-
-    let psi = project::omega(scratch.path(), &["run", "build.omg"]);
-    let (psi_ok, psi_report) = project::status(&psi);
-    assert!(psi_ok, "Psi run failed:\n{psi_report}");
-
-    for (target, output_directory) in [
-        ("macos_arm64", "out-macos-arm64"),
-        ("linux_x86_64", "out-linux-x86_64"),
-    ] {
-        let output = project::omega(
-            scratch.path(),
-            &[
-                "build",
-                "--every-validator",
-                "--target",
-                target,
-                "--build-dir",
-                output_directory,
-                "build.omg",
-            ],
-        );
-        let (command_succeeded, report) = project::status(&output);
-        assert!(command_succeeded, "build for {target} failed:\n{report}");
-    }
-
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let binary_path = scratch
-            .path()
-            .join("out-macos-arm64/splat_store_struct_field");
-        let run = std::process::Command::new(&binary_path).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "macos_arm64 run failed: {run:?}"
-        );
-
-        let disasm = std::process::Command::new("otool")
-            .args(["-tV"])
-            .arg(&binary_path)
-            .output()
-            .unwrap();
-        assert!(disasm.status.success());
-        let text = String::from_utf8_lossy(&disasm.stdout);
-        let mut found_clean_fill = false;
-        for section in text.split("_omega_terminal_machine_").skip(1) {
-            let packed_store_pair =
-                section.matches("str\tq").count() == 2 || section.matches("stp\tq").count() == 1;
-            if section.matches("dup.8h").count() == 2
-                && packed_store_pair
-                && !section.contains("strh")
-                && !section.contains("sub\tsp, sp")
-            {
-                found_clean_fill = true;
-                break;
+    run_vector128_case(
+        "splat_store_struct_field",
+        source,
+        &["TargetScalarCleanup"],
+        true,
+        &["macos_arm64", "linux_x86_64"],
+        Some(&|text| {
+            let mut found_clean_fill = false;
+            for section in text.split("_omega_terminal_machine_").skip(1) {
+                let packed_store_pair = section.matches("str\tq").count() == 2
+                    || section.matches("stp\tq").count() == 1;
+                if section.matches("dup.8h").count() == 2
+                    && packed_store_pair
+                    && !section.contains("strh")
+                    && !section.contains("sub\tsp, sp")
+                {
+                    found_clean_fill = true;
+                    break;
+                }
             }
-        }
-        assert!(
-            found_clean_fill,
-            "expected fill_vec_thresh to emit 2x dup.8h + (2x str q or 1x stp q) with 0 strh and 0-byte stack frame:\n{text}"
-        );
-    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let binary_path = scratch
-            .path()
-            .join("out-linux-x86_64/splat_store_struct_field");
-        let run = std::process::Command::new(&binary_path).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "linux_x86_64 run failed: {run:?}"
-        );
-    }
+            assert!(
+                found_clean_fill,
+                "expected fill_vec_thresh to emit 2x dup.8h + (2x str q or 1x stp q) with 0 strh and 0-byte stack frame:\n{text}"
+            );
+        }),
+    );
 }
 
 #[test]
@@ -429,128 +355,47 @@ terminates? reaches |process_exit|::ProcessExit {
     }
 }
 "#;
-    let build = r#"use {omega}/build/dependency.omg;
-use {omega}/language/core/process/process_exit.omg;
-use {omega}/language/core/authority/process_authority.omg;
-use main.omg as app;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "vec16_match_tail_edge_copy" };
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
-    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let services: [BoundaryServiceReference; 3] = [
-        Build::service::<|process_authority|::StandardInput>(builder),
-        Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, sys, @services[..]);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::GlobalValueNumbering);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
-    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
-}
-"#;
-    let scratch = project::stage(
-        "vec16-match-tail-edge-copy",
-        &[("build.omg", build), ("main.omg", source)],
-    );
-
-    let psi = project::omega(scratch.path(), &["run", "build.omg"]);
-    let (psi_ok, psi_report) = project::status(&psi);
-    assert!(psi_ok, "Psi run failed:\n{psi_report}");
-
-    for (target, output_directory) in [
-        ("macos_arm64", "out-macos-arm64"),
-        ("linux_x86_64", "out-linux-x86_64"),
-    ] {
-        let output = project::omega(
-            scratch.path(),
-            &[
-                "build",
-                "--every-validator",
-                "--target",
-                target,
-                "--build-dir",
-                output_directory,
-                "build.omg",
-            ],
-        );
-        let (command_succeeded, report) = project::status(&output);
-        assert!(command_succeeded, "build for {target} failed:\n{report}");
-    }
-
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let binary_path = scratch
-            .path()
-            .join("out-macos-arm64/vec16_match_tail_edge_copy");
-        let run = std::process::Command::new(&binary_path).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "macos_arm64 run failed: {run:?}"
-        );
-
-        let disasm = std::process::Command::new("otool")
-            .args(["-tV"])
-            .arg(&binary_path)
-            .output()
-            .unwrap();
-        assert!(disasm.status.success());
-        let text = String::from_utf8_lossy(&disasm.stdout);
-        let mut found_step = false;
-        for section in text.split("\n_omega_terminal_machine_").skip(1) {
-            if section.contains("add.8h") && section.contains("sub.8h") {
-                found_step = true;
-                assert!(
-                    !section.contains("sub\tsp, sp"),
-                    "expected 0-byte stack frame for step_match_tail:\n{section}"
-                );
-                assert!(
-                    section.contains("str\tq"),
-                    "expected direct 16-byte str q output store in step_match_tail:\n{section}"
-                );
-                let lines: Vec<&str> = section.lines().collect();
-                let scalar_half_copies = lines
-                    .windows(4)
-                    .filter(|instruction_lines| {
-                        instruction_lines[0].contains("\tldr\tx")
-                            && instruction_lines[1].contains("\tstr\tx")
-                            && instruction_lines[2].contains("\tldr\tx")
-                            && instruction_lines[3].contains("\tstr\tx")
-                    })
-                    .count();
-                assert_eq!(
-                    scalar_half_copies, 0,
-                    "expected zero 2x(ldr x; str x) scalar half-copies in step_match_tail:\n{section}"
-                );
+    run_vector128_case(
+        "vec16_match_tail_edge_copy",
+        source,
+        &["GlobalValueNumbering", "TargetScalarCleanup"],
+        true,
+        &["macos_arm64", "linux_x86_64"],
+        Some(&|text| {
+            let mut found_step = false;
+            for section in text.split("\n_omega_terminal_machine_").skip(1) {
+                if section.contains("add.8h") && section.contains("sub.8h") {
+                    found_step = true;
+                    assert!(
+                        !section.contains("sub\tsp, sp"),
+                        "expected 0-byte stack frame for step_match_tail:\n{section}"
+                    );
+                    assert!(
+                        section.contains("str\tq"),
+                        "expected direct 16-byte str q output store in step_match_tail:\n{section}"
+                    );
+                    let lines: Vec<&str> = section.lines().collect();
+                    let scalar_half_copies = lines
+                        .windows(4)
+                        .filter(|instruction_lines| {
+                            instruction_lines[0].contains("\tldr\tx")
+                                && instruction_lines[1].contains("\tstr\tx")
+                                && instruction_lines[2].contains("\tldr\tx")
+                                && instruction_lines[3].contains("\tstr\tx")
+                        })
+                        .count();
+                    assert_eq!(
+                        scalar_half_copies, 0,
+                        "expected zero 2x(ldr x; str x) scalar half-copies in step_match_tail:\n{section}"
+                    );
+                }
             }
-        }
-        assert!(
-            found_step,
-            "expected step_match_tail with add.8h and sub.8h in disassembly:\n{text}"
-        );
-    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let binary_path = scratch
-            .path()
-            .join("out-linux-x86_64/vec16_match_tail_edge_copy");
-        let run = std::process::Command::new(&binary_path).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "linux_x86_64 run failed: {run:?}"
-        );
-    }
+            assert!(
+                found_step,
+                "expected step_match_tail with add.8h and sub.8h in disassembly:\n{text}"
+            );
+        }),
+    );
 }
 
 #[test]
@@ -605,86 +450,14 @@ terminates? reaches |process_exit|::ProcessExit {
     }
 }
 "#;
-    let build = r#"use {omega}/build/dependency.omg;
-use {omega}/language/core/process/process_exit.omg;
-use {omega}/language/core/authority/process_authority.omg;
-use main.omg as app;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "vector128_wrapped_aggregate" };
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
-    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let services: [BoundaryServiceReference; 3] = [
-        Build::service::<|process_authority|::StandardInput>(builder),
-        Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, sys, @services[..]);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
-}
-"#;
-    let scratch = project::stage(
-        "vector128-wrapped-aggregate",
-        &[("build.omg", build), ("main.omg", source)],
+    run_vector128_case(
+        "vector128_wrapped_aggregate",
+        source,
+        &[],
+        false,
+        &["macos_arm64", "linux_x86_64"],
+        None,
     );
-
-    let psi = project::omega(scratch.path(), &["run", "build.omg"]);
-    let (psi_ok, psi_report) = project::status(&psi);
-    assert!(psi_ok, "Psi run failed:\n{psi_report}");
-
-    for (target, output_directory) in [
-        ("macos_arm64", "out-macos-arm64"),
-        ("linux_x86_64", "out-linux-x86_64"),
-    ] {
-        let output = project::omega(
-            scratch.path(),
-            &[
-                "build",
-                "--every-validator",
-                "--target",
-                target,
-                "--build-dir",
-                output_directory,
-                "build.omg",
-            ],
-        );
-        let (command_succeeded, report) = project::status(&output);
-        assert!(command_succeeded, "build for {target} failed:\n{report}");
-    }
-
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let binary_path = scratch
-            .path()
-            .join("out-macos-arm64/vector128_wrapped_aggregate");
-        let run = std::process::Command::new(&binary_path).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "macos_arm64 run failed: {run:?}"
-        );
-    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let binary_path = scratch
-            .path()
-            .join("out-linux-x86_64/vector128_wrapped_aggregate");
-        let run = std::process::Command::new(&binary_path).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "linux_x86_64 run failed: {run:?}"
-        );
-    }
 }
 
 #[test]
@@ -844,110 +617,31 @@ public machine main()
     }
 }
 "#;
-    let build = r#"use {omega}/build/dependency.omg;
-use {omega}/language/core/process/process_exit.omg;
-use {omega}/language/core/authority/process_authority.omg;
-use main.omg as app;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "runtime_scalar_splats" };
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
-    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let services: [BoundaryServiceReference; 3] = [
-        Build::service::<|process_authority|::StandardInput>(builder),
-        Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, sys, @services[..]);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
-    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
-}
-"#;
-    let scratch = project::stage(
-        "runtime-scalar-splats",
-        &[("build.omg", build), ("main.omg", source)],
-    );
-
-    let psi = project::omega(scratch.path(), &["run", "build.omg"]);
-    let (psi_ok, psi_report) = project::status(&psi);
-    assert!(psi_ok, "Psi run failed:\n{psi_report}");
-
-    for (target, output_directory) in [
-        ("macos_arm64", "out-macos-arm64"),
-        ("linux_x86_64", "out-linux-x86_64"),
-        ("windows_x86_64", "out-windows-x86_64"),
-    ] {
-        let output = project::omega(
-            scratch.path(),
-            &[
-                "build",
-                "--every-validator",
-                "--target",
-                target,
-                "--build-dir",
-                output_directory,
-                "build.omg",
-            ],
-        );
-        let (command_succeeded, report) = project::status(&output);
-        assert!(command_succeeded, "build for {target} failed:\n{report}");
-    }
-
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let binary_path = scratch.path().join("out-macos-arm64/runtime_scalar_splats");
-        let run = std::process::Command::new(&binary_path).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "macos_arm64 run failed: {run:?}"
-        );
-
-        let disasm = std::process::Command::new("otool")
-            .args(["-tV"])
-            .arg(&binary_path)
-            .output()
-            .unwrap();
-        assert!(disasm.status.success());
-        let text = String::from_utf8_lossy(&disasm.stdout);
-        let mut found_dispatch_duplicate = false;
-        for section in text.split("_omega_terminal_machine_").skip(1) {
-            if section.matches("dup.16b").count() >= 2
-                && section.contains("dup.8h")
-                && section.matches("dup.4s").count() >= 2
-                && !section.contains("strb")
-                && !section.contains("strh")
-            {
-                found_dispatch_duplicate = true;
-                break;
+    run_vector128_case(
+        "runtime_scalar_splats",
+        source,
+        &["TargetScalarCleanup"],
+        true,
+        &["macos_arm64", "linux_x86_64", "windows_x86_64"],
+        Some(&|text| {
+            let mut found_dispatch_dup = false;
+            for section in text.split("_omega_terminal_machine_").skip(1) {
+                if section.matches("dup.16b").count() >= 2
+                    && section.contains("dup.8h")
+                    && section.matches("dup.4s").count() >= 2
+                    && !section.contains("strb")
+                    && !section.contains("strh")
+                {
+                    found_dispatch_dup = true;
+                    break;
+                }
             }
-        }
-        assert!(
-            found_dispatch_duplicate,
-            "expected dispatch_runtime_splats to emit dup.16b + dup.8h + dup.4s with 0 strb and 0 strh:\n{text}"
-        );
-    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let binary_path = scratch
-            .path()
-            .join("out-linux-x86_64/runtime_scalar_splats");
-        let run = std::process::Command::new(&binary_path).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "linux_x86_64 run failed: {run:?}"
-        );
-    }
+            assert!(
+                found_dispatch_dup,
+                "expected dispatch_runtime_splats to emit dup.16b + dup.8h + dup.4s with 0 strb and 0 strh:\n{text}"
+            );
+        }),
+    );
 }
 
 #[test]
@@ -1074,125 +768,43 @@ terminates? reaches |process_exit|::ProcessExit {
     }
 }
 "#;
-    let build = r#"use {omega}/build/dependency.omg;
-use {omega}/language/core/process/process_exit.omg;
-use {omega}/language/core/authority/process_authority.omg;
-use main.omg as app;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "aarch64_vector_ssa_4x16" };
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
-    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let services: [BoundaryServiceReference; 3] = [
-        Build::service::<|process_authority|::StandardInput>(builder),
-        Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, sys, @services[..]);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::GlobalValueNumbering);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
-    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
-}
-"#;
-    let scratch = project::stage(
-        "aarch64-vector-ssa-4x16",
-        &[("build.omg", build), ("main.omg", source)],
+    run_vector128_case(
+        "aarch64_vector_ssa_4x16",
+        source,
+        &["GlobalValueNumbering", "TargetScalarCleanup"],
+        true,
+        &["macos_arm64", "linux_arm64", "linux_x86_64"],
+        Some(&|text| {
+            let mut found_clean_rgb_tint = false;
+            let mut found_clean_quad_loop = false;
+            for section in text.split("_omega_terminal_machine_").skip(1) {
+                if section.contains("ld3.16b")
+                    && section.contains("st4.16b")
+                    && section.contains("add.16b")
+                    && !section.contains("fmov")
+                    && !section.contains("mov.d")
+                    && !section.contains("stp\tx")
+                {
+                    found_clean_rgb_tint = true;
+                }
+                if section.contains("ld4.16b")
+                    && section.matches("add.16b").count() >= 4
+                    && !section.contains("fmov")
+                    && !section.contains("mov.d")
+                {
+                    found_clean_quad_loop = true;
+                }
+            }
+            assert!(
+                found_clean_rgb_tint,
+                "expected rgb24_tint_to_rgba32 to emit ld3.16b + add.16b + st4.16b with zero GPR-pair fmov/mov.d/stp x spills:\n{text}"
+            );
+            assert!(
+                found_clean_quad_loop,
+                "expected accumulate_quad_loop to emit ld4.16b + 4x add.16b in NEON registers with zero fmov/mov.d spills:\n{text}"
+            );
+        }),
     );
-
-    let psi = project::omega(scratch.path(), &["run", "build.omg"]);
-    let (psi_ok, psi_report) = project::status(&psi);
-    assert!(psi_ok, "Psi run failed:\n{psi_report}");
-
-    for (target, output_directory) in [
-        ("macos_arm64", "out-macos-arm64"),
-        ("linux_arm64", "out-linux-arm64"),
-        ("linux_x86_64", "out-linux-x86_64"),
-    ] {
-        let output = project::omega(
-            scratch.path(),
-            &[
-                "build",
-                "--every-validator",
-                "--target",
-                target,
-                "--build-dir",
-                output_directory,
-                "build.omg",
-            ],
-        );
-        let (command_succeeded, report) = project::status(&output);
-        assert!(command_succeeded, "build for {target} failed:\n{report}");
-    }
-
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let binary_path = scratch
-            .path()
-            .join("out-macos-arm64/aarch64_vector_ssa_4x16");
-        let run = std::process::Command::new(&binary_path).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "macos_arm64 run failed: {run:?}"
-        );
-
-        let disasm = std::process::Command::new("otool")
-            .args(["-tV"])
-            .arg(&binary_path)
-            .output()
-            .unwrap();
-        assert!(disasm.status.success());
-        let text = String::from_utf8_lossy(&disasm.stdout);
-        let mut found_clean_rgb_tint = false;
-        let mut found_clean_quad_loop = false;
-        for section in text.split("_omega_terminal_machine_").skip(1) {
-            if section.contains("ld3.16b")
-                && section.contains("st4.16b")
-                && section.contains("add.16b")
-                && !section.contains("fmov")
-                && !section.contains("mov.d")
-                && !section.contains("stp\tx")
-            {
-                found_clean_rgb_tint = true;
-            }
-            if section.contains("ld4.16b")
-                && section.matches("add.16b").count() >= 4
-                && !section.contains("fmov")
-                && !section.contains("mov.d")
-            {
-                found_clean_quad_loop = true;
-            }
-        }
-        assert!(
-            found_clean_rgb_tint,
-            "expected rgb24_tint_to_rgba32 to emit ld3.16b + add.16b + st4.16b with zero GPR-pair fmov/mov.d/stp x spills:\n{text}"
-        );
-        assert!(
-            found_clean_quad_loop,
-            "expected accumulate_quad_loop to emit ld4.16b + 4x add.16b in NEON registers with zero fmov/mov.d spills:\n{text}"
-        );
-    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let binary_path = scratch
-            .path()
-            .join("out-linux-x86_64/aarch64_vector_ssa_4x16");
-        let run = std::process::Command::new(&binary_path).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "linux_x86_64 run failed: {run:?}"
-        );
-    }
 }
 
 #[test]
@@ -1301,119 +913,37 @@ terminates? reaches |process_exit|::ProcessExit {
     };
 }
 "#;
-    let build = r#"use {omega}/build/dependency.omg;
-use {omega}/language/core/process/process_exit.omg;
-use {omega}/language/core/authority/process_authority.omg;
-use main.omg as app;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "indexed_borrow_simd_inline" };
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
-    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let services: [BoundaryServiceReference; 3] = [
-        Build::service::<|process_authority|::StandardInput>(builder),
-        Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, sys, @services[..]);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::GlobalValueNumbering);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
-    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
-}
-"#;
-    let scratch = project::stage(
-        "indexed-borrow-simd-inline",
-        &[("build.omg", build), ("main.omg", source)],
-    );
-
-    let psi = project::omega(scratch.path(), &["run", "build.omg"]);
-    let (psi_ok, psi_report) = project::status(&psi);
-    assert!(psi_ok, "Psi run failed:\n{psi_report}");
-
-    for (target, output_directory) in [
-        ("macos_arm64", "out-macos-arm64"),
-        ("linux_x86_64", "out-linux-x86_64"),
-        ("windows_x86_64", "out-windows-x86_64"),
-    ] {
-        let output = project::omega(
-            scratch.path(),
-            &[
-                "build",
-                "--every-validator",
-                "--target",
-                target,
-                "--build-dir",
-                output_directory,
-                "build.omg",
-            ],
-        );
-        let (command_succeeded, report) = project::status(&output);
-        assert!(command_succeeded, "build for {target} failed:\n{report}");
-    }
-
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let binary_path = scratch
-            .path()
-            .join("out-macos-arm64/indexed_borrow_simd_inline");
-        let run = std::process::Command::new(&binary_path).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "macos_arm64 run failed: {run:?}"
-        );
-
-        let disasm = std::process::Command::new("otool")
-            .args(["-tV"])
-            .arg(&binary_path)
-            .output()
-            .unwrap();
-        assert!(disasm.status.success());
-        let text = String::from_utf8_lossy(&disasm.stdout);
-        let mut found_inlined_butterfly = false;
-        for section in text.split("\n_omega_terminal_machine_").skip(1) {
-            if section.contains("fadd.4s")
-                && section.contains("fmul.4s")
-                && section.matches("fmla.4s").count() >= 2
-            {
-                found_inlined_butterfly = true;
-                assert!(
-                    !section.contains("\tbl\t"),
-                    "expected indexed-borrow SIMD leaf calls to inline with 0 bl instructions:\n{section}"
-                );
-                assert!(
-                    !section.contains("sub\tsp, sp"),
-                    "expected indexed-borrow SIMD leaf loads to stay in NEON registers with 0 stack frame:\n{section}"
-                );
-                break;
+    run_vector128_case(
+        "indexed_borrow_simd_inline",
+        source,
+        &["GlobalValueNumbering", "TargetScalarCleanup"],
+        true,
+        &["macos_arm64", "linux_x86_64", "windows_x86_64"],
+        Some(&|text| {
+            let mut found_inlined_butterfly = false;
+            for section in text.split("\n_omega_terminal_machine_").skip(1) {
+                if section.contains("fadd.4s")
+                    && section.contains("fmul.4s")
+                    && section.matches("fmla.4s").count() >= 2
+                {
+                    found_inlined_butterfly = true;
+                    assert!(
+                        !section.contains("\tbl\t"),
+                        "expected indexed-borrow SIMD leaf calls to inline with 0 bl instructions:\n{section}"
+                    );
+                    assert!(
+                        !section.contains("sub\tsp, sp"),
+                        "expected indexed-borrow SIMD leaf loads to stay in NEON registers with 0 stack frame:\n{section}"
+                    );
+                    break;
+                }
             }
-        }
-        assert!(
-            found_inlined_butterfly,
-            "expected run_butterfly to emit inline fadd.4s + fmul.4s + 2x fmla.4s with 0 bl and 0 stack frame:\n{text}"
-        );
-    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let binary_path = scratch
-            .path()
-            .join("out-linux-x86_64/indexed_borrow_simd_inline");
-        let run = std::process::Command::new(&binary_path).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "linux_x86_64 run failed: {run:?}"
-        );
-    }
+            assert!(
+                found_inlined_butterfly,
+                "expected run_butterfly to emit inline fadd.4s + fmul.4s + 2x fmla.4s with 0 bl and 0 stack frame:\n{text}"
+            );
+        }),
+    );
 }
 
 #[test]
@@ -1676,138 +1206,55 @@ terminates? reaches |exit|::ProcessExit {
     }
 }
 "#;
-    let build = r#"
-use main.omg as app;
-use {omega}/build/dependency.omg;
-use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/process/process_exit.omg;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "shared_let_mla_const_licm" };
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
-    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let services: [BoundaryServiceReference; 3] = [
-        Build::service::<|process_authority|::StandardInput>(builder),
-        Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, sys, @services[..]);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::GlobalValueNumbering);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
-    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
-}
-"#;
-    let scratch = project::stage(
-        "shared-let-mla-const-licm",
-        &[("build.omg", build), ("main.omg", source)],
-    );
-
-    let psi = project::omega(scratch.path(), &["run", "build.omg"]);
-    let (psi_ok, psi_report) = project::status(&psi);
-    assert!(psi_ok, "Psi run failed:\n{psi_report}");
-
-    for (target, output_directory) in [
-        ("macos_arm64", "out-macos-arm64"),
-        ("linux_arm64", "out-linux-arm64"),
-        ("linux_x86_64", "out-linux-x86_64"),
-    ] {
-        let output = project::omega(
-            scratch.path(),
-            &[
-                "build",
-                "--every-validator",
-                "--target",
-                target,
-                "--build-dir",
-                output_directory,
-                "build.omg",
-            ],
-        );
-        let (command_succeeded, report) = project::status(&output);
-        assert!(command_succeeded, "build for {target} failed:\n{report}");
-    }
-
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let binary_path = scratch
-            .path()
-            .join("out-macos-arm64/shared_let_mla_const_licm");
-        let run = std::process::Command::new(&binary_path).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "macos_arm64 run failed: {run:?}"
-        );
-
-        let disasm = std::process::Command::new("otool")
-            .args(["-tV"])
-            .arg(&binary_path)
-            .output()
-            .unwrap();
-        assert!(disasm.status.success());
-        let text = String::from_utf8_lossy(&disasm.stdout);
-        let mut found_shared_let_mla = false;
-        let mut found_hoisted_lanes_loop = false;
-        let mut found_shared_let_fmla = false;
-        for section in text.split("_omega_terminal_machine_").skip(1) {
-            let mla_count = section.matches("mla.8h").count();
-            let mls_count = section.matches("mls.8h").count();
-            let mul_count = section.matches("mul.8h").count();
-            if mla_count >= 4 && mls_count >= 2 && mul_count == 0 {
-                found_shared_let_mla = true;
-            }
-            if mla_count >= 3 && mls_count >= 1 && section.contains("add.16b") {
-                // Verify all `adrp` instructions sit strictly before the loop header compare (`cmp`),
-                // with zero `adrp` inside the loop body and deduplicated distinct literals (<= 5).
-                let total_adrp = section.matches("adrp").count();
-                if let Some((before_loop, in_loop)) = section.split_once("\tcmp\t") {
-                    let in_loop_adrp = in_loop.matches("adrp").count();
-                    if total_adrp <= 5
-                        && before_loop.matches("adrp").count() == total_adrp
-                        && in_loop_adrp == 0
-                    {
-                        found_hoisted_lanes_loop = true;
+    run_vector128_case(
+        "shared_let_mla_const_licm",
+        source,
+        &["GlobalValueNumbering", "TargetScalarCleanup"],
+        true,
+        &["macos_arm64", "linux_arm64", "linux_x86_64"],
+        Some(&|text| {
+            let mut found_shared_let_mla = false;
+            let mut found_hoisted_lanes_loop = false;
+            let mut found_shared_let_fmla = false;
+            for section in text.split("_omega_terminal_machine_").skip(1) {
+                let mla_count = section.matches("mla.8h").count();
+                let mls_count = section.matches("mls.8h").count();
+                let mul_count = section.matches("mul.8h").count();
+                if mla_count >= 4 && mls_count >= 2 && mul_count == 0 {
+                    found_shared_let_mla = true;
+                }
+                if mla_count >= 3 && mls_count >= 1 && section.contains("add.16b") {
+                    // Verify all `adrp` instructions sit strictly before the loop header compare (`cmp`),
+                    // with zero `adrp` inside the loop body and deduplicated distinct literals (<= 5).
+                    let total_adrp = section.matches("adrp").count();
+                    if let Some((before_loop, in_loop)) = section.split_once("\tcmp\t") {
+                        let in_loop_adrp = in_loop.matches("adrp").count();
+                        if total_adrp <= 5
+                            && before_loop.matches("adrp").count() == total_adrp
+                            && in_loop_adrp == 0
+                        {
+                            found_hoisted_lanes_loop = true;
+                        }
                     }
                 }
+                if section.matches("fmla.4s").count() >= 2 && !section.contains("fmul.4s") {
+                    found_shared_let_fmla = true;
+                }
             }
-            if section.matches("fmla.4s").count() >= 2 && !section.contains("fmul.4s") {
-                found_shared_let_fmla = true;
-            }
-        }
-        assert!(
-            found_shared_let_mla,
-            "expected shared_let_mla_chain to emit >=4 mla.8h + >=2 mls.8h with 0 mul.8h:\n{text}"
-        );
-        assert!(
-            found_hoisted_lanes_loop,
-            "expected loop_local_lanes_licm to hoist & deduplicate all <=5 distinct literals before the loop with 0 in-loop adrp:\n{text}"
-        );
-        assert!(
-            found_shared_let_fmla,
-            "expected shared_let_fmla_chain to preserve >=2 fmla.4s with 0 fmul.4s:\n{text}"
-        );
-    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let binary_path = scratch
-            .path()
-            .join("out-linux-x86_64/shared_let_mla_const_licm");
-        let run = std::process::Command::new(&binary_path).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "linux_x86_64 run failed: {run:?}"
-        );
-    }
+            assert!(
+                found_shared_let_mla,
+                "expected shared_let_mla_chain to emit >=4 mla.8h + >=2 mls.8h with 0 mul.8h:\n{text}"
+            );
+            assert!(
+                found_hoisted_lanes_loop,
+                "expected loop_local_lanes_licm to hoist & deduplicate all <=5 distinct literals before the loop with 0 in-loop adrp:\n{text}"
+            );
+            assert!(
+                found_shared_let_fmla,
+                "expected shared_let_fmla_chain to preserve >=2 fmla.4s with 0 fmul.4s:\n{text}"
+            );
+        }),
+    );
 }
 
 #[test]
@@ -1992,147 +1439,75 @@ terminates? reaches |exit|::ProcessExit {
     }
 }
 "#;
-    let build = r#"use main.omg as app;
-use {omega}/build/dependency.omg;
-use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/process/process_exit.omg;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "aarch64_extract_mls" };
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
-    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let services: [BoundaryServiceReference; 3] = [
-        Build::service::<|process_authority|::StandardInput>(builder),
-        Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, sys, @services[..]);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
-    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
-}
-"#;
-    let scratch = project::stage(
-        "aarch64-extract-mls",
-        &[("build.omg", build), ("main.omg", source)],
+    run_vector128_case(
+        "aarch64_extract_mls",
+        source,
+        &["TargetScalarCleanup"],
+        true,
+        &["macos_arm64", "linux_arm64", "linux_x86_64"],
+        Some(&|text| {
+            let mut found_umov_b = false;
+            let mut found_umov_h = false;
+            let mut found_smov_h = false;
+            let mut found_umov_s = false;
+            let mut found_smov_s = false;
+            let mut found_f32_extract = false;
+            let mut found_f64_extract = false;
+            let mut found_mls_4s = false;
+            for section in text.split("_omega_terminal_machine_").skip(1) {
+                let no_stack = !section.contains("sub\tsp, sp")
+                    && !section.contains("str\tq")
+                    && !section.contains("stp\tq");
+                if section.contains("add.16b") && section.matches("umov.b").count() >= 3 && no_stack
+                {
+                    found_umov_b = true;
+                }
+                if section.contains("add.8h") && section.matches("umov.h").count() >= 4 && no_stack
+                {
+                    found_umov_h = true;
+                }
+                if section.contains("add.8h") && section.matches("smov.h").count() >= 3 && no_stack
+                {
+                    found_smov_h = true;
+                }
+                if section.contains("add.4s") && section.matches("mov.s").count() >= 3 && no_stack {
+                    found_umov_s = true;
+                }
+                if section.contains("add.4s") && section.matches("smov.s").count() >= 3 && no_stack
+                {
+                    found_smov_s = true;
+                }
+                if section.contains("fadd.4s") && section.matches("mov.s").count() >= 3 && no_stack
+                {
+                    found_f32_extract = true;
+                }
+                if section.contains("fadd.2d") && section.contains("mov.d") && no_stack {
+                    found_f64_extract = true;
+                }
+                if section.contains("mls.4s")
+                    && !section.contains("mul.4s")
+                    && !section.contains("sub.4s")
+                    && no_stack
+                {
+                    found_mls_4s = true;
+                }
+            }
+            assert!(found_umov_b, "missing stack-free umov.b extract:\n{text}");
+            assert!(found_umov_h, "missing stack-free umov.h extract:\n{text}");
+            assert!(found_smov_h, "missing stack-free smov.h extract:\n{text}");
+            assert!(found_umov_s, "missing stack-free mov.s extract:\n{text}");
+            assert!(found_smov_s, "missing stack-free smov.s extract:\n{text}");
+            assert!(
+                found_f32_extract,
+                "missing stack-free f32 lane extract:\n{text}"
+            );
+            assert!(
+                found_f64_extract,
+                "missing stack-free f64 lane extract:\n{text}"
+            );
+            assert!(found_mls_4s, "missing stack-free mls.4s:\n{text}");
+        }),
     );
-
-    let psi = project::omega(scratch.path(), &["run", "build.omg"]);
-    let (psi_ok, psi_report) = project::status(&psi);
-    assert!(psi_ok, "Psi run failed:\n{psi_report}");
-
-    for (target, output_directory) in [
-        ("macos_arm64", "out-macos-arm64"),
-        ("linux_arm64", "out-linux-arm64"),
-        ("linux_x86_64", "out-linux-x86_64"),
-    ] {
-        let output = project::omega(
-            scratch.path(),
-            &[
-                "build",
-                "--every-validator",
-                "--target",
-                target,
-                "--build-dir",
-                output_directory,
-                "build.omg",
-            ],
-        );
-        let (command_succeeded, report) = project::status(&output);
-        assert!(command_succeeded, "build for {target} failed:\n{report}");
-    }
-
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let binary_path = scratch.path().join("out-macos-arm64/aarch64_extract_mls");
-        let run = std::process::Command::new(&binary_path).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "macos_arm64 run failed: {run:?}"
-        );
-
-        let disasm = std::process::Command::new("otool")
-            .args(["-tV"])
-            .arg(&binary_path)
-            .output()
-            .unwrap();
-        assert!(disasm.status.success());
-        let text = String::from_utf8_lossy(&disasm.stdout);
-        let mut found_umov_b = false;
-        let mut found_umov_h = false;
-        let mut found_smov_h = false;
-        let mut found_umov_s = false;
-        let mut found_smov_s = false;
-        let mut found_f32_extract = false;
-        let mut found_f64_extract = false;
-        let mut found_mls_4s = false;
-        for section in text.split("_omega_terminal_machine_").skip(1) {
-            let no_stack = !section.contains("sub\tsp, sp")
-                && !section.contains("str\tq")
-                && !section.contains("stp\tq");
-            if section.contains("add.16b") && section.matches("umov.b").count() >= 3 && no_stack {
-                found_umov_b = true;
-            }
-            if section.contains("add.8h") && section.matches("umov.h").count() >= 4 && no_stack {
-                found_umov_h = true;
-            }
-            if section.contains("add.8h") && section.matches("smov.h").count() >= 3 && no_stack {
-                found_smov_h = true;
-            }
-            if section.contains("add.4s") && section.matches("mov.s").count() >= 3 && no_stack {
-                found_umov_s = true;
-            }
-            if section.contains("add.4s") && section.matches("smov.s").count() >= 3 && no_stack {
-                found_smov_s = true;
-            }
-            if section.contains("fadd.4s") && section.matches("mov.s").count() >= 3 && no_stack {
-                found_f32_extract = true;
-            }
-            if section.contains("fadd.2d") && section.contains("mov.d") && no_stack {
-                found_f64_extract = true;
-            }
-            if section.contains("mls.4s")
-                && !section.contains("mul.4s")
-                && !section.contains("sub.4s")
-                && no_stack
-            {
-                found_mls_4s = true;
-            }
-        }
-        assert!(found_umov_b, "missing stack-free umov.b extract:\n{text}");
-        assert!(found_umov_h, "missing stack-free umov.h extract:\n{text}");
-        assert!(found_smov_h, "missing stack-free smov.h extract:\n{text}");
-        assert!(found_umov_s, "missing stack-free mov.s extract:\n{text}");
-        assert!(found_smov_s, "missing stack-free smov.s extract:\n{text}");
-        assert!(
-            found_f32_extract,
-            "missing stack-free f32 lane extract:\n{text}"
-        );
-        assert!(
-            found_f64_extract,
-            "missing stack-free f64 lane extract:\n{text}"
-        );
-        assert!(found_mls_4s, "missing stack-free mls.4s:\n{text}");
-    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let binary_path = scratch.path().join("out-linux-x86_64/aarch64_extract_mls");
-        let run = std::process::Command::new(&binary_path).output().unwrap();
-        assert_eq!(
-            run.status.code(),
-            Some(0),
-            "linux_x86_64 run failed: {run:?}"
-        );
-    }
 }
 
 #[test]

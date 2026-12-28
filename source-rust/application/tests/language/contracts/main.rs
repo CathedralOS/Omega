@@ -14,6 +14,8 @@
 // `wiki/spec/language/domains.md`, and `wiki/spec/resources/`, with fixtures under
 // `source-rust/application/tests/fixtures/` and `tests/fixtures/`.
 
+#[path = "../../support/build_manifest.rs"]
+mod build_manifest;
 #[path = "../../support/program.rs"]
 mod program;
 #[path = "../../support/mod.rs"]

@@ -14,62 +14,48 @@ fn stage_source(source: &str) -> TemporaryDirectory {
     project::stage("torture-asm-traps", &[("main.omg", source)])
 }
 
-fn check_x86_source(source: &str) -> (std::process::Output, String) {
-    observations::run(
+fn assert_rejects_cleanly(case_label: &str, source: &str) {
+    let (output, report) = observations::run(
         &stage_source(source),
         &["--check", "--target", "linux_x86_64"],
         &["main.omg"],
-    )
-}
-
-fn assert_no_ice(label: &str, report: &str) {
-    let lowered = report.to_ascii_lowercase();
-    assert!(
-        !lowered.contains("panicked")
-            && !lowered.contains("internal compiler error")
-            && !lowered.contains("stack backtrace"),
-        "compiler ICE detected for `{label}`:\n{report}"
     );
-}
-
-fn assert_rejects_cleanly(label: &str, source: &str) {
-    let (output, report) = check_x86_source(source);
-    assert_no_ice(label, &report);
+    project::assert_no_compiler_ice(case_label, &output);
     assert!(
         !output.status.success(),
-        "negative twin `{label}` unexpectedly succeeded:\n{report}"
+        "negative twin `{case_label}` unexpectedly succeeded:\n{report}"
     );
 }
 
-fn assert_traps_in_psi_and_native(label: &str, source: &str) {
-    let psi_scratch = stage_source(source);
-    let (psi_output, psi_report) = observations::run(&psi_scratch, &["run"], &["main.omg"]);
-    assert_no_ice(&format!("{label} (psi)"), &psi_report);
+fn assert_traps_in_psi_and_native(case_label: &str, source: &str) {
+    let (psi_output, psi_report) =
+        observations::run(&stage_source(source), &["run"], &["main.omg"]);
+    project::assert_no_compiler_ice(&format!("{case_label} (psi)"), &psi_output);
     assert!(
         !psi_output.status.success(),
-        "expected Psi trap for `{label}`, but exited 0:\n{psi_report}"
+        "expected Psi trap for `{case_label}`, but exited 0:\n{psi_report}"
     );
 
     let native_scratch = stage_source(source);
-    let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
-    command
-        .arg("build")
-        .arg("main.omg")
-        .current_dir(native_scratch.path());
-    let result = project::build_and_run_command(&mut command);
-    assert_no_ice(&format!("{label} (native build)"), &result.report);
-    assert!(
-        result.compiler.status.success(),
-        "native build failed for trapping case `{label}`:\n{:?}\n{}",
-        result.compiler,
-        result.report
+    let mut build_command = project::omega_command(native_scratch.path());
+    build_command.args(["build", "main.omg"]);
+    let built_program = project::build_and_run_command(&mut build_command);
+    project::assert_no_compiler_ice(
+        &format!("{case_label} (native build)"),
+        &built_program.compiler,
     );
-    let execution = result
+    assert!(
+        built_program.compiler.status.success(),
+        "native build failed for trapping case `{case_label}`:\n{:?}\n{}",
+        built_program.compiler,
+        built_program.report
+    );
+    let execution = built_program
         .execution
         .expect("compiled trapping binary must be executed");
     assert!(
         !execution.status.success(),
-        "expected native trap for `{label}`, but binary exited 0 (silent wraparound or eliminated trap!):\n{execution:?}"
+        "expected native trap for `{case_label}`, but binary exited 0 (silent wraparound or eliminated trap!):\n{execution:?}"
     );
 }
 
@@ -535,182 +521,159 @@ public machine main() crashes? Trap crashes? Abort {
 
 #[test]
 fn trapping_overflows_div_by_zero_shifts_and_aborts_crash_cleanly_in_psi_and_native() {
-    let cases: &[(&str, &str)] = &[
-        (
-            "u8_add_overflow",
-            "machine f(left: u8, right: u8) -> u8 crashes? Trap { left +! right }
-             public machine main() crashes? Trap { let _unused: u8 = f(255u8, 1u8); }",
-        ),
-        (
-            "i8_add_pos_overflow",
-            "machine f(left: i8, right: i8) -> i8 crashes? Trap { left +! right }
-             public machine main() crashes? Trap { let _unused: i8 = f(127i8, 1i8); }",
-        ),
-        (
-            "i8_add_neg_overflow",
-            "machine f(left: i8, right: i8) -> i8 crashes? Trap { left +! right }
-             public machine main() crashes? Trap { let _unused: i8 = f(-128i8, -1i8); }",
-        ),
-        (
-            "u16_add_overflow",
-            "machine f(left: u16, right: u16) -> u16 crashes? Trap { left +! right }
-             public machine main() crashes? Trap { let _unused: u16 = f(65535u16, 1u16); }",
-        ),
+    for (case_label, left_type, right_type, operator, left_literal, right_literal) in [
+        ("u8_add_overflow", "u8", "u8", "+!", "255u8", "1u8"),
+        ("i8_add_pos_overflow", "i8", "i8", "+!", "127i8", "1i8"),
+        ("i8_add_neg_overflow", "i8", "i8", "+!", "-128i8", "-1i8"),
+        ("u16_add_overflow", "u16", "u16", "+!", "65535u16", "1u16"),
         (
             "i32_add_overflow",
-            "machine f(left: i32, right: i32) -> i32 crashes? Trap { left +! right }
-             public machine main() crashes? Trap { let _unused: i32 = f(2147483647i32, 1i32); }",
+            "i32",
+            "i32",
+            "+!",
+            "2147483647i32",
+            "1i32",
         ),
-        (
-            "u64_add_overflow_in_trapping",
-            "use {omega}/language/core/numeric/numeric_policy.omg;
-             machine f(left: u64 in |numeric_policy|::Trapping, right: u64) -> u64 in |numeric_policy|::Trapping crashes? Trap { left + right }
-             public machine main() crashes? Trap { let _unused: u64 in |numeric_policy|::Trapping = f(18446744073709551615u64 as + |numeric_policy|::Trapping, 1u64); }",
-        ),
-        (
-            "i64_add_overflow_in_trapping",
-            "use {omega}/language/core/numeric/numeric_policy.omg;
-             machine f(left: i64 in |numeric_policy|::Trapping, right: i64) -> i64 in |numeric_policy|::Trapping crashes? Trap { left + right }
-             public machine main() crashes? Trap { let _unused: i64 in |numeric_policy|::Trapping = f(9223372036854775807i64 as + |numeric_policy|::Trapping, 1i64); }",
-        ),
-        (
-            "u8_sub_underflow",
-            "machine f(left: u8, right: u8) -> u8 crashes? Trap { left -! right }
-             public machine main() crashes? Trap { let _unused: u8 = f(0u8, 1u8); }",
-        ),
-        (
-            "i8_sub_underflow",
-            "machine f(left: i8, right: i8) -> i8 crashes? Trap { left -! right }
-             public machine main() crashes? Trap { let _unused: i8 = f(-128i8, 1i8); }",
-        ),
-        (
-            "i8_sub_overflow",
-            "machine f(left: i8, right: i8) -> i8 crashes? Trap { left -! right }
-             public machine main() crashes? Trap { let _unused: i8 = f(127i8, -1i8); }",
-        ),
-        (
-            "u64_sub_underflow_in_trapping",
-            "use {omega}/language/core/numeric/numeric_policy.omg;
-             machine f(left: u64 in |numeric_policy|::Trapping, right: u64) -> u64 in |numeric_policy|::Trapping crashes? Trap { left - right }
-             public machine main() crashes? Trap { let _unused: u64 in |numeric_policy|::Trapping = f(0u64 as + |numeric_policy|::Trapping, 1u64); }",
-        ),
+        ("u8_sub_underflow", "u8", "u8", "-!", "0u8", "1u8"),
+        ("i8_sub_underflow", "i8", "i8", "-!", "-128i8", "1i8"),
+        ("i8_sub_overflow", "i8", "i8", "-!", "127i8", "-1i8"),
         (
             "i64_sub_underflow",
-            "machine f(left: i64, right: i64) -> i64 crashes? Trap { left -! right }
-             public machine main() crashes? Trap { let _unused: i64 = f(-9223372036854775808i64, 1i64); }",
+            "i64",
+            "i64",
+            "-!",
+            "-9223372036854775808i64",
+            "1i64",
         ),
-        (
-            "u8_mul_overflow",
-            "machine f(left: u8, right: u8) -> u8 crashes? Trap { left *! right }
-             public machine main() crashes? Trap { let _unused: u8 = f(16u8, 16u8); }",
-        ),
-        (
-            "i8_mul_min_neg_one",
-            "machine f(left: i8, right: i8) -> i8 crashes? Trap { left *! right }
-             public machine main() crashes? Trap { let _unused: i8 = f(-128i8, -1i8); }",
-        ),
+        ("u8_mul_overflow", "u8", "u8", "*!", "16u8", "16u8"),
+        ("i8_mul_min_neg_one", "i8", "i8", "*!", "-128i8", "-1i8"),
         (
             "u32_mul_overflow",
-            "machine f(left: u32, right: u32) -> u32 crashes? Trap { left *! right }
-             public machine main() crashes? Trap { let _unused: u32 = f(65536u32, 65536u32); }",
+            "u32",
+            "u32",
+            "*!",
+            "65536u32",
+            "65536u32",
         ),
         (
             "u64_mul_overflow",
-            "machine f(left: u64, right: u64) -> u64 crashes? Trap { left *! right }
-             public machine main() crashes? Trap { let _unused: u64 = f(4294967296u64, 4294967296u64); }",
+            "u64",
+            "u64",
+            "*!",
+            "4294967296u64",
+            "4294967296u64",
         ),
-        (
-            "i64_mul_min_neg_one_in_trapping",
-            "use {omega}/language/core/numeric/numeric_policy.omg;
-             machine f(left: i64 in |numeric_policy|::Trapping, right: i64) -> i64 in |numeric_policy|::Trapping crashes? Trap { left * right }
-             public machine main() crashes? Trap { let _unused: i64 in |numeric_policy|::Trapping = f(-9223372036854775808i64 as + |numeric_policy|::Trapping, -1i64); }",
-        ),
-        (
-            "u8_div_zero",
-            "machine f(left: u8, right: u8) -> u8 crashes? Trap { left /! right }
-             public machine main() crashes? Trap { let _unused: u8 = f(10u8, 0u8); }",
-        ),
-        (
-            "i32_rem_zero",
-            "machine f(left: i32, right: i32) -> i32 crashes? Trap { left %! right }
-             public machine main() crashes? Trap { let _unused: i32 = f(10i32, 0i32); }",
-        ),
-        (
-            "u64_div_zero_in_trapping",
-            "use {omega}/language/core/numeric/numeric_policy.omg;
-             machine f(left: u64 in |numeric_policy|::Trapping, right: u64) -> u64 in |numeric_policy|::Trapping crashes? Trap { left / right }
-             public machine main() crashes? Trap { let _unused: u64 in |numeric_policy|::Trapping = f(42u64 as + |numeric_policy|::Trapping, 0u64); }",
-        ),
-        (
-            "i8_div_min_neg_one",
-            "machine f(left: i8, right: i8) -> i8 crashes? Trap { left /! right }
-             public machine main() crashes? Trap { let _unused: i8 = f(-128i8, -1i8); }",
-        ),
+        ("u8_div_zero", "u8", "u8", "/!", "10u8", "0u8"),
+        ("i32_rem_zero", "i32", "i32", "%!", "10i32", "0i32"),
+        ("i8_div_min_neg_one", "i8", "i8", "/!", "-128i8", "-1i8"),
         (
             "i64_div_min_neg_one",
-            "machine f(left: i64, right: i64) -> i64 crashes? Trap { left /! right }
-             public machine main() crashes? Trap { let _unused: i64 = f(-9223372036854775808i64, -1i64); }",
+            "i64",
+            "i64",
+            "/!",
+            "-9223372036854775808i64",
+            "-1i64",
         ),
         (
             "i64_rem_min_neg_one",
-            "machine f(left: i64, right: i64) -> i64 crashes? Trap { left %! right }
-             public machine main() crashes? Trap { let _unused: i64 = f(-9223372036854775808i64, -1i64); }",
+            "i64",
+            "i64",
+            "%!",
+            "-9223372036854775808i64",
+            "-1i64",
         ),
-        (
-            "u8_shl_count_eq_width",
-            "machine f(value: u8, count: u8) -> u8 crashes? Trap { value <<! count }
-             public machine main() crashes? Trap { let _unused: u8 = f(1u8, 8u8); }",
-        ),
+        ("u8_shl_count_eq_width", "u8", "u8", "<<!", "1u8", "8u8"),
         (
             "u64_shl_count_eq_width",
-            "machine f(value: u64, count: u64) -> u64 crashes? Trap { value <<! count }
-             public machine main() crashes? Trap { let _unused: u64 = f(1u64, 64u64); }",
+            "u64",
+            "u64",
+            "<<!",
+            "1u64",
+            "64u64",
         ),
         (
             "i64_shr_negative_count",
-            "machine f(value: i64, count: i64) -> i64 crashes? Trap { value >>! count }
-             public machine main() crashes? Trap { let _unused: i64 = f(16i64, -1i64); }",
+            "i64",
+            "i64",
+            ">>!",
+            "16i64",
+            "-1i64",
         ),
-        (
-            "u8_shl_msb_overflow",
-            "machine f(value: u8, count: u8) -> u8 crashes? Trap { value <<! count }
-             public machine main() crashes? Trap { let _unused: u8 = f(128u8, 1u8); }",
-        ),
-        (
-            "u64_shl_msb_overflow_in_trapping",
-            "use {omega}/language/core/numeric/numeric_policy.omg;
-             machine f(value: u64 in |numeric_policy|::Trapping, count: u64) -> u64 in |numeric_policy|::Trapping crashes? Trap { value << count }
-             public machine main() crashes? Trap { let _unused: u64 in |numeric_policy|::Trapping = f(9223372036854775808u64 as + |numeric_policy|::Trapping, 1u64); }",
-        ),
-        (
-            "i8_shl_sign_flip_overflow",
-            "machine f(value: i8, count: u8) -> i8 crashes? Trap { value <<! count }
-             public machine main() crashes? Trap { let _unused: i8 = f(1i8, 7u8); }",
-        ),
+        ("u8_shl_msb_overflow", "u8", "u8", "<<!", "128u8", "1u8"),
+        ("i8_shl_sign_flip_overflow", "i8", "u8", "<<!", "1i8", "7u8"),
         (
             "i64_shl_sign_flip_overflow",
-            "machine f(value: i64, count: u64) -> i64 crashes? Trap { value <<! count }
-             public machine main() crashes? Trap { let _unused: i64 = f(1i64, 63u64); }",
+            "i64",
+            "u64",
+            "<<!",
+            "1i64",
+            "63u64",
         ),
         (
             "i64_shl_negative_overflow",
-            "machine f(value: i64, count: u64) -> i64 crashes? Trap { value <<! count }
-             public machine main() crashes? Trap { let _unused: i64 = f(-4611686018427387905i64, 1u64); }",
+            "i64",
+            "u64",
+            "<<!",
+            "-4611686018427387905i64",
+            "1u64",
         ),
-        (
-            "explicit_crash_abort",
-            "machine fail() crashes Abort { crash Abort; }
-             public machine main() crashes? Abort { fail(); }",
-        ),
-        (
-            "explicit_crash_trap",
-            "machine fail() crashes Trap { crash Trap; }
-             public machine main() crashes? Trap { fail(); }",
-        ),
-    ];
+    ] {
+        let source = format!(
+            "machine op(left: {left_type}, right: {right_type}) -> {left_type} crashes? Trap {{ left {operator} right }}\n\
+             public machine main() crashes? Trap {{ let _unused: {left_type} = op({left_literal}, {right_literal}); }}"
+        );
+        assert_traps_in_psi_and_native(case_label, &source);
+    }
 
-    for (label, source) in cases {
-        assert_traps_in_psi_and_native(label, source);
+    for (case_label, value_type, operator, left_literal, right_literal) in [
+        (
+            "u64_add_overflow_in_trapping",
+            "u64",
+            "+",
+            "18446744073709551615u64",
+            "1u64",
+        ),
+        (
+            "i64_add_overflow_in_trapping",
+            "i64",
+            "+",
+            "9223372036854775807i64",
+            "1i64",
+        ),
+        ("u64_sub_underflow_in_trapping", "u64", "-", "0u64", "1u64"),
+        (
+            "i64_mul_min_neg_one_in_trapping",
+            "i64",
+            "*",
+            "-9223372036854775808i64",
+            "-1i64",
+        ),
+        ("u64_div_zero_in_trapping", "u64", "/", "42u64", "0u64"),
+        (
+            "u64_shl_msb_overflow_in_trapping",
+            "u64",
+            "<<",
+            "9223372036854775808u64",
+            "1u64",
+        ),
+    ] {
+        let source = format!(
+            "use {{omega}}/language/core/numeric/numeric_policy.omg;\n\
+             machine op(left: {value_type} in |numeric_policy|::Trapping, right: {value_type}) -> {value_type} in |numeric_policy|::Trapping crashes? Trap {{ left {operator} right }}\n\
+             public machine main() crashes? Trap {{ let _unused: {value_type} in |numeric_policy|::Trapping = op({left_literal} as + |numeric_policy|::Trapping, {right_literal}); }}"
+        );
+        assert_traps_in_psi_and_native(case_label, &source);
+    }
+
+    for (case_label, crash_kind) in [
+        ("explicit_crash_abort", "Abort"),
+        ("explicit_crash_trap", "Trap"),
+    ] {
+        let source = format!(
+            "machine fail() crashes {crash_kind} {{ crash {crash_kind}; }}\n\
+             public machine main() crashes? {crash_kind} {{ fail(); }}"
+        );
+        assert_traps_in_psi_and_native(case_label, &source);
     }
 }
 
@@ -720,58 +683,36 @@ fn trapping_overflows_div_by_zero_shifts_and_aborts_crash_cleanly_in_psi_and_nat
 
 #[test]
 fn negative_twins_undeclared_trap_or_abort_fail_closed_with_zero_ices() {
-    let cases: &[(&str, &str)] = &[
-        (
-            "undeclared_trap_add",
-            "machine f(left: u32, right: u32) -> u32 { left +! right }
-             public machine main() { let _x: u32 = f(1u32, 2u32); }",
-        ),
-        (
-            "undeclared_trap_sub",
-            "machine f(left: u32, right: u32) -> u32 { left -! right }
-             public machine main() { let _x: u32 = f(2u32, 1u32); }",
-        ),
-        (
-            "undeclared_trap_mul",
-            "machine f(left: u32, right: u32) -> u32 { left *! right }
-             public machine main() { let _x: u32 = f(2u32, 3u32); }",
-        ),
-        (
-            "undeclared_trap_div",
-            "machine f(left: u32, right: u32) -> u32 { left /! right }
-             public machine main() { let _x: u32 = f(6u32, 2u32); }",
-        ),
-        (
-            "undeclared_trap_rem",
-            "machine f(left: u32, right: u32) -> u32 { left %! right }
-             public machine main() { let _x: u32 = f(6u32, 2u32); }",
-        ),
-        (
-            "undeclared_trap_shl",
-            "machine f(left: u32, right: u32) -> u32 { left <<! right }
-             public machine main() { let _x: u32 = f(1u32, 2u32); }",
-        ),
-        (
-            "undeclared_trap_shr",
-            "machine f(left: u32, right: u32) -> u32 { left >>! right }
-             public machine main() { let _x: u32 = f(8u32, 1u32); }",
-        ),
-        (
-            "undeclared_trap_in_trapping_domain_add",
-            "use {omega}/language/core/numeric/numeric_policy.omg;
-             machine f(left: u64 in |numeric_policy|::Trapping, right: u64) -> u64 in |numeric_policy|::Trapping { left + right }
-             public machine main() { let _x: u64 in |numeric_policy|::Trapping = f(1u64 as + |numeric_policy|::Trapping, 2u64); }",
-        ),
-        (
-            "undeclared_trap_in_trapping_domain_shl",
-            "use {omega}/language/core/numeric/numeric_policy.omg;
-             machine f(left: u64 in |numeric_policy|::Trapping, right: u64) -> u64 in |numeric_policy|::Trapping { left << right }
-             public machine main() { let _x: u64 in |numeric_policy|::Trapping = f(1u64 as + |numeric_policy|::Trapping, 2u64); }",
-        ),
+    for (case_label, operator, left_literal, right_literal) in [
+        ("undeclared_trap_add", "+!", "1u32", "2u32"),
+        ("undeclared_trap_sub", "-!", "2u32", "1u32"),
+        ("undeclared_trap_mul", "*!", "2u32", "3u32"),
+        ("undeclared_trap_div", "/!", "6u32", "2u32"),
+        ("undeclared_trap_rem", "%!", "6u32", "2u32"),
+        ("undeclared_trap_shl", "<<!", "1u32", "2u32"),
+        ("undeclared_trap_shr", ">>!", "8u32", "1u32"),
+    ] {
+        let source = format!(
+            "machine op(left: u32, right: u32) -> u32 {{ left {operator} right }}\n\
+             public machine main() {{ let _unused: u32 = op({left_literal}, {right_literal}); }}"
+        );
+        assert_rejects_cleanly(case_label, &source);
+    }
+    for (case_label, operator) in [
+        ("undeclared_trap_in_trapping_domain_add", "+"),
+        ("undeclared_trap_in_trapping_domain_shl", "<<"),
+    ] {
+        let source = format!(
+            "use {{omega}}/language/core/numeric/numeric_policy.omg;\n\
+             machine op(left: u64 in |numeric_policy|::Trapping, right: u64) -> u64 in |numeric_policy|::Trapping {{ left {operator} right }}\n\
+             public machine main() {{ let _unused: u64 in |numeric_policy|::Trapping = op(1u64 as + |numeric_policy|::Trapping, 2u64); }}"
+        );
+        assert_rejects_cleanly(case_label, &source);
+    }
+    for (case_label, source) in [
         (
             "caller_missing_crashes_trap_for_callee",
-            "machine callee(left: u32, right: u32) -> u32 crashes? Trap { left +! right }
-             public machine main() { let _x: u32 = callee(1u32, 2u32); }",
+            "machine callee(left: u32, right: u32) -> u32 crashes? Trap { left +! right }\npublic machine main() { let _unused: u32 = callee(1u32, 2u32); }",
         ),
         (
             "crash_abort_in_trap_only_machine",
@@ -783,13 +724,10 @@ fn negative_twins_undeclared_trap_or_abort_fail_closed_with_zero_ices() {
         ),
         (
             "calling_abort_callee_from_trap_only_caller",
-            "machine aborting() crashes Abort { crash Abort; }
-             public machine main() crashes? Trap { aborting(); }",
+            "machine aborting() crashes Abort { crash Abort; }\npublic machine main() crashes? Trap { aborting(); }",
         ),
-    ];
-
-    for (label, source) in cases {
-        assert_rejects_cleanly(label, source);
+    ] {
+        assert_rejects_cleanly(case_label, source);
     }
 }
 

@@ -2,21 +2,74 @@
 
 use super::project;
 
-const MAIN: &str = include_str!("../../fixtures/cpu_features/positive/mixed_policies/main.omg");
-const BUILD: &str = include_str!("../../fixtures/cpu_features/positive/mixed_policies/build.omg");
+const MIXED_POLICIES_MAIN: &str =
+    include_str!("../../fixtures/cpu_features/positive/mixed_policies/main.omg");
+const MIXED_POLICIES_BUILD: &str =
+    include_str!("../../fixtures/cpu_features/positive/mixed_policies/build.omg");
+const CHECK_LINUX_X86_ARGS: &[&str] = &["--check", "--target", "linux_x86_64", "build.omg"];
 
-fn check(name: &str, build: &str) -> (bool, String) {
+fn check_linux_x86(case_name: &str, build_source: &str) -> (bool, String) {
     project::check(
-        name,
-        &[("main.omg", MAIN), ("build.omg", build)],
-        &["--check", "--target", "linux_x86_64", "build.omg"],
+        case_name,
+        &[
+            ("main.omg", MIXED_POLICIES_MAIN),
+            ("build.omg", build_source),
+        ],
+        CHECK_LINUX_X86_ARGS,
     )
+}
+
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "windows", target_arch = "x86_64"),
+    all(
+        any(target_os = "linux", target_os = "macos", target_os = "windows"),
+        target_arch = "aarch64"
+    )
+))]
+fn assert_compare_test_agrees(
+    case_prefix: &str,
+    build_source: &str,
+    main_source: &str,
+    target_name: &str,
+    test_name: &str,
+) {
+    let (_scratch, output, report) = project::stage_and_run(
+        case_prefix,
+        &[("build.omg", build_source), ("main.omg", main_source)],
+        &[
+            "build",
+            "--compare-tests",
+            "--target",
+            target_name,
+            "build.omg",
+        ],
+    );
+    assert!(output.status.success(), "{report}");
+    let needle = format!("test `{test_name}`");
+    assert!(
+        report.lines().any(|line| {
+            line.contains(&needle)
+                && line.contains("passed on Psi interpreter, native")
+                && line.contains("native/Psi comparison agrees")
+        }),
+        "{report}"
+    );
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn find_test_line<'report>(report: &'report str, test_name: &str) -> &'report str {
+    let needle = format!("test `{test_name}`");
+    report
+        .lines()
+        .find(|line| line.contains(&needle))
+        .unwrap_or_else(|| panic!("{report}"))
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
 fn arm_feature_guard_proves_only_its_true_edge_and_runs_on_the_host_stack() {
-    let build = include_str!("../../fixtures/cpu_features/positive/hosted_arm/build.omg");
+    let build_source = include_str!("../../fixtures/cpu_features/positive/hosted_arm/build.omg");
     let source = r#"use {omega}/language/core/hardware/aarch64.omg as chip;
 machine guarded() requires |chip|::cpu_supports(|chip|::Feature::DotProd) {}
 machine main() {
@@ -26,31 +79,27 @@ machine main() {
     };
     machine done() {}
 }"#;
-    let project = project::stage(
+    let scratch_directory = project::stage(
         "hosted-feature-guard",
-        &[("main.omg", source), ("build.omg", build)],
+        &[("main.omg", source), ("build.omg", build_source)],
     );
-    let psi = project::omega(project.path(), &["run", "main.omg"]);
-    assert!(psi.status.success(), "{psi:?}");
-    let native = project::build_and_run(project.path(), &["--offline", "build.omg"]);
-    assert!(native.status.success(), "{native:?}");
+    project::assert_omega_succeeds(scratch_directory.path(), &["run", "main.omg"]);
+    let native_output =
+        project::build_and_run(scratch_directory.path(), &["--offline", "build.omg"]);
+    project::assert_output_succeeds(&native_output, "hosted ARM feature guard native run");
 
     for marker in ["suspends", "blocks", "suspends?", "blocks?"] {
-        let marked = format!(
+        let marked_source = format!(
             r#"use {{omega}}/language/core/hardware/aarch64.omg as chip;
 machine main() {{ let observed: bool8 = {marker} |chip|::cpu_supports(|chip|::Feature::DotProd); }}"#
         );
-        let (command_succeeded, report) = project::check(
+        let (succeeded, report) = project::check(
             "feature-waiting",
-            &[("build.omg", build), ("main.omg", &marked)],
+            &[("build.omg", build_source), ("main.omg", &marked_source)],
             &["--check", "build.omg"],
         );
-        assert_eq!(
-            command_succeeded,
-            marker.ends_with('?'),
-            "{marker}: {report}"
-        );
-        if !command_succeeded {
+        assert_eq!(succeeded, marker.ends_with('?'), "{marker}: {report}");
+        if !succeeded {
             assert!(
                 report.contains("CPU feature queries never suspend or block"),
                 "{report}"
@@ -58,16 +107,17 @@ machine main() {{ let observed: bool8 = {marker} |chip|::cpu_supports(|chip|::Fe
         }
     }
 
-    let reversed = source
+    let reversed_source = source
         .replace("true -> guarded()", "true -> done()")
         .replace("false -> done()", "false -> guarded()");
-    let imitation = source.replace("{omega}/language/core/hardware/aarch64.omg", "other.omg");
-    for invalid in [reversed, imitation] {
-        let (command_succeeded, report) = project::check(
+    let imitation_source =
+        source.replace("{omega}/language/core/hardware/aarch64.omg", "other.omg");
+    for invalid_source in [reversed_source, imitation_source] {
+        let (succeeded, report) = project::check(
             "unproved-feature",
             &[
-                ("build.omg", build),
-                ("main.omg", &invalid),
+                ("build.omg", build_source),
+                ("main.omg", &invalid_source),
                 (
                     "other.omg",
                     "public data Feature [copy] { case DotProd; }
@@ -77,29 +127,29 @@ public machine cpu_supports(feature: Feature) -> bool8 { false }",
             &["--check", "build.omg"],
         );
         assert!(
-            !command_succeeded && report.contains("cannot prove requires contract"),
+            !succeeded && report.contains("cannot prove requires contract"),
             "{report}"
         );
     }
 }
 
-fn arm_build(settings: &[(&str, &str)]) -> String {
-    let mut build = String::from(
+fn arm_policy_build(settings: &[(&str, &str)]) -> String {
+    let mut build_source = String::from(
         r#"use {omega}/language/core/hardware/aarch64.omg as chip;
 use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "feature_policy" };
 "#,
     );
-    for (index, (feature, policy)) in settings.iter().enumerate() {
-        build.push_str(&format!(
+    for (index, (feature_name, policy_name)) in settings.iter().enumerate() {
+        build_source.push_str(&format!(
             "builder.cpu_features.macos_arm64[{index}] = CpuFeatureSetting::<|chip|::Feature>::Set {{
-                feature: |chip|::Feature::{feature}, policy: CpuFeaturePolicy::{policy}
+                feature: |chip|::Feature::{feature_name}, policy: CpuFeaturePolicy::{policy_name}
             }};\n"
         ));
     }
-    build.push_str("Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);\n}");
-    build
+    build_source.push_str("Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);\n}");
+    build_source
 }
 
 #[test]
@@ -108,8 +158,8 @@ fn selected_arm_policy_controls_calls_and_executable_guards() {
 machine guarded() crashes? Trap !|chip|::cpu_supports(|chip|::Feature::DotProd) {}
 machine main() { guarded(); }"#;
     let probe = "|chip|::cpu_supports(|chip|::Feature::DotProd)";
-    let present = source.replace(&format!("!{probe}"), probe);
-    let dispatch = source.replace(
+    let present_source = source.replace(&format!("!{probe}"), probe);
+    let dispatch_source = source.replace(
         "guarded();",
         &format!(
             "match {probe} {{ true -> done(), false -> bad() }};
@@ -117,25 +167,25 @@ machine main() { guarded(); }"#;
         machine bad() crashes Trap {{ crash Trap; }}"
         ),
     );
-    for (policy, program, expected) in [
+    for (policy_name, program_source, expected_accepted) in [
         ("Guaranteed", source, true),
-        ("Guaranteed", present.as_str(), false),
+        ("Guaranteed", present_source.as_str(), false),
         ("Disabled", source, false),
-        ("Disabled", present.as_str(), true),
+        ("Disabled", present_source.as_str(), true),
         ("Runtime", source, false),
-        ("Runtime", present.as_str(), false),
-        ("Guaranteed", dispatch.as_str(), true),
-        ("Disabled", dispatch.as_str(), false),
-        ("Runtime", dispatch.as_str(), false),
+        ("Runtime", present_source.as_str(), false),
+        ("Guaranteed", dispatch_source.as_str(), true),
+        ("Disabled", dispatch_source.as_str(), false),
+        ("Runtime", dispatch_source.as_str(), false),
     ] {
         // The other bound product uses its own policy and must not affect this selection.
-        let build = arm_build(&[("DotProd", policy)]).replace(
+        let build_source = arm_policy_build(&[("DotProd", policy_name)]).replace(
             "Build::bind(",
             "Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);\nBuild::bind(",
         );
         let (accepted, report) = project::check(
             "selected-feature-policy",
-            &[("build.omg", &build), ("main.omg", program)],
+            &[("build.omg", &build_source), ("main.omg", program_source)],
             &[
                 "--emit-psi",
                 "checked.psi",
@@ -144,7 +194,10 @@ machine main() { guarded(); }"#;
                 "build.omg",
             ],
         );
-        assert_eq!(accepted, expected, "{policy} {program}: {report}");
+        assert_eq!(
+            accepted, expected_accepted,
+            "{policy_name} {program_source}: {report}"
+        );
         if !accepted {
             assert!(report.contains("uncovered Trap"), "{report}");
         }
@@ -158,14 +211,14 @@ use {hardware}/simd/simd.omg as simd;
 machine main() {
     let value: |simd|::Lanes<u32, 4> = |lanes|::min(@|lanes|::splat(3u32), @|lanes|::splat(5u32));
 }"#;
-    let build = format!(
+    let build_source = format!(
         "use {{omega}}/build/dependency.omg;\n{}",
-        arm_build(&[]).replace("Build::bind(", r#"_ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
+        arm_policy_build(&[]).replace("Build::bind(", r#"_ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
     Build::bind("#),
     );
     let (accepted, report) = project::check(
         "arm-simd-minimum",
-        &[("build.omg", &build), ("main.omg", source)],
+        &[("build.omg", &build_source), ("main.omg", source)],
         &[
             "--emit-psi",
             "checked.psi",
@@ -188,26 +241,26 @@ machine main() {
     mutable output: [i16; 8];
     add(@write output, @values, @values);
 }"#;
-    for (policy, accepted) in [
+    for (policy_name, expected_accepted) in [
         ("Guaranteed", true),
         ("Runtime", false),
         ("Disabled", false),
     ] {
-        let plan = arm_build(&[
+        let build_source = arm_policy_build(&[
             ("DotProd", "Runtime"),
             ("Pmull", "Runtime"),
             ("Sha3", "Runtime"),
-            ("Neon", policy),
+            ("Neon", policy_name),
         ]);
-        let (command_succeeded, report) = project::check(
+        let (succeeded, report) = project::check(
             "arm-baseline-override",
-            &[("build.omg", &plan), ("main.omg", source)],
+            &[("build.omg", &build_source), ("main.omg", source)],
             &["--check", "--target", "macos_arm64", "build.omg"],
         );
-        assert_eq!(command_succeeded, accepted, "{policy}: {report}");
-        if policy == "Runtime" {
+        assert_eq!(succeeded, expected_accepted, "{policy_name}: {report}");
+        if policy_name == "Runtime" {
             assert!(report.contains("uncovered Trap"), "{report}");
-        } else if policy == "Disabled" {
+        } else if policy_name == "Disabled" {
             assert!(report.contains("disabled CPU feature"), "{report}");
         }
     }
@@ -215,13 +268,13 @@ machine main() {
 
 #[test]
 fn cpu_feature_policies_are_typed_and_evaluated_per_target_row() {
-    let (compiled, stderr) = check("cpu-feature-policies", BUILD);
+    let (compiled, stderr) = check_linux_x86("cpu-feature-policies", MIXED_POLICIES_BUILD);
     assert!(compiled, "{stderr}");
 }
 
 #[test]
 fn cpu_feature_policies_refuse_a_feature_from_the_wrong_isa_even_on_an_inactive_row() {
-    let (compiled, stderr) = check(
+    let (compiled, stderr) = check_linux_x86(
         "foreign-cpu-feature",
         include_str!("../../fixtures/cpu_features/negative/foreign_architecture/build.omg"),
     );
@@ -236,18 +289,15 @@ fn cpu_feature_policies_refuse_a_feature_from_the_wrong_isa_even_on_an_inactive_
 #[test]
 fn folded_cpu_queries_agree_between_psi_and_native() {
     for (source, should_pass) in [
-        (MAIN.to_owned(), true),
+        (MIXED_POLICIES_MAIN.to_owned(), true),
         (
-            MAIN.replace("false -> done()", "false -> unexpected()"),
+            MIXED_POLICIES_MAIN.replace("false -> done()", "false -> unexpected()"),
             false,
         ),
     ] {
-        let scratch = project::stage(
+        let (_scratch, output, report) = project::stage_and_run(
             "folded-cpu-queries",
-            &[("build.omg", BUILD), ("main.omg", &source)],
-        );
-        let output = project::omega(
-            scratch.path(),
+            &[("build.omg", MIXED_POLICIES_BUILD), ("main.omg", &source)],
             &[
                 "build",
                 "--compare-tests",
@@ -256,36 +306,22 @@ fn folded_cpu_queries_agree_between_psi_and_native() {
                 "build.omg",
             ],
         );
-        let report = format!(
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
         assert_eq!(output.status.success(), should_pass, "{report}");
-        let guaranteed = report
-            .lines()
-            .find(|line| line.contains("test `guaranteed_feature`"))
-            .unwrap_or_else(|| panic!("{report}"));
+        let guaranteed_line = find_test_line(&report, "guaranteed_feature");
         assert!(
-            guaranteed.contains("passed on Psi interpreter, native"),
+            guaranteed_line.contains("passed on Psi interpreter, native")
+                && guaranteed_line.contains("native/Psi comparison agrees"),
             "{report}"
         );
-        assert!(
-            guaranteed.contains("native/Psi comparison agrees"),
-            "{report}"
-        );
-        let disabled = report
-            .lines()
-            .find(|line| line.contains("test `disabled_feature`"))
-            .unwrap_or_else(|| panic!("{report}"));
-        let expected = if should_pass {
+        let disabled_line = find_test_line(&report, "disabled_feature");
+        let expected_outcome = if should_pass {
             "passed on Psi interpreter, native"
         } else {
             "crashed with Trap"
         };
-        assert!(disabled.contains(expected), "{report}");
         assert!(
-            disabled.contains("native/Psi comparison agrees"),
+            disabled_line.contains(expected_outcome)
+                && disabled_line.contains("native/Psi comparison agrees"),
             "{report}"
         );
     }
@@ -294,14 +330,12 @@ fn folded_cpu_queries_agree_between_psi_and_native() {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn runtime_cpu_queries_agree_with_the_host_on_psi_and_native() {
-    let build = BUILD.replace("CpuFeaturePolicy::Guaranteed", "CpuFeaturePolicy::Runtime");
-    let source = MAIN.replace("Feature::Avx)", "Feature::Avx2)");
-    let scratch = project::stage(
+    let build_source =
+        MIXED_POLICIES_BUILD.replace("CpuFeaturePolicy::Guaranteed", "CpuFeaturePolicy::Runtime");
+    let main_source = MIXED_POLICIES_MAIN.replace("Feature::Avx)", "Feature::Avx2)");
+    let (_scratch, output, report) = project::stage_and_run(
         "runtime-cpu-queries",
-        &[("build.omg", &build), ("main.omg", &source)],
-    );
-    let output = project::omega(
-        scratch.path(),
+        &[("build.omg", &build_source), ("main.omg", &main_source)],
         &[
             "build",
             "--compare-tests",
@@ -310,24 +344,16 @@ fn runtime_cpu_queries_agree_with_the_host_on_psi_and_native() {
             "build.omg",
         ],
     );
-    let report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let available = std::arch::is_x86_feature_detected!("avx2");
-    assert_eq!(output.status.success(), available, "{report}");
-    let result = report
-        .lines()
-        .find(|line| line.contains("test `guaranteed_feature`"))
-        .unwrap_or_else(|| panic!("{report}"));
-    assert!(result.contains("native/Psi comparison agrees"), "{report}");
+    let avx2_available = std::arch::is_x86_feature_detected!("avx2");
+    assert_eq!(output.status.success(), avx2_available, "{report}");
+    let result_line = find_test_line(&report, "guaranteed_feature");
     assert!(
-        result.contains(if available {
-            "passed on Psi interpreter, native"
-        } else {
-            "crashed with Trap"
-        }),
+        result_line.contains("native/Psi comparison agrees")
+            && result_line.contains(if avx2_available {
+                "passed on Psi interpreter, native"
+            } else {
+                "crashed with Trap"
+            }),
         "{report}"
     );
 }
@@ -335,7 +361,7 @@ fn runtime_cpu_queries_agree_with_the_host_on_psi_and_native() {
 #[test]
 fn cpu_feature_obligations_cover_packed_instructions_and_calls() {
     let source = include_str!("../../fixtures/cpu_features/positive/guarded_simd/main.omg");
-    let build = include_str!("../../fixtures/cpu_features/positive/guarded_simd/build.omg");
+    let build_source = include_str!("../../fixtures/cpu_features/positive/guarded_simd/build.omg");
     let query = "|x86|::cpu_supports(|x86|::Feature::Avx2)";
     let unguarded = source.replace(&format!("requires {query}"), "");
     let unrelated = source.replace(&format!("match {query}"), "match true");
@@ -360,7 +386,7 @@ fn cpu_feature_obligations_cover_packed_instructions_and_calls() {
         &format!("requires {query}"),
         "crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Fma)",
     );
-    for (name, program, policy, accepted) in [
+    for (case_name, program_source, policy_name, expected_accepted) in [
         ("runtime", source, "Runtime", true),
         ("guaranteed", &unguarded, "Guaranteed", true),
         ("implied", &implied, "Runtime", true),
@@ -373,102 +399,75 @@ fn cpu_feature_obligations_cover_packed_instructions_and_calls() {
         ("disabled_trap", &direct_trap, "Disabled", false),
         ("disabled_guarded", source, "Disabled", true),
     ] {
-        let settings = build.replace(
+        let policy_build = build_source.replace(
             "CpuFeaturePolicy::Runtime",
-            &format!("CpuFeaturePolicy::{policy}"),
+            &format!("CpuFeaturePolicy::{policy_name}"),
         );
         let (compiled, report) = project::check(
-            name,
-            &[("main.omg", program), ("build.omg", &settings)],
-            &["--check", "--target", "linux_x86_64", "build.omg"],
+            case_name,
+            &[("main.omg", program_source), ("build.omg", &policy_build)],
+            CHECK_LINUX_X86_ARGS,
         );
-        assert_eq!(compiled, accepted, "{name}: {report}");
+        assert_eq!(compiled, expected_accepted, "{case_name}: {report}");
     }
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn cpu_feature_dispatch_executes_the_expected_vector_or_fallback() {
-    let source = include_str!("../../fixtures/cpu_features/positive/guarded_simd/main.omg");
-    let build = include_str!("../../fixtures/cpu_features/positive/guarded_simd/build.omg");
-    let scratch = project::stage(
+    assert_compare_test_agrees(
         "cpu-feature-dispatch",
-        &[("main.omg", source), ("build.omg", build)],
-    );
-    let output = project::omega(
-        scratch.path(),
-        &[
-            "build",
-            "--compare-tests",
-            "--target",
-            "linux_x86_64",
-            "build.omg",
-        ],
-    );
-    let report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(output.status.success(), "{report}");
-    assert!(
-        report.lines().any(|line| {
-            line.contains("test `dispatch_result`")
-                && line.contains("passed on Psi interpreter, native")
-                && line.contains("native/Psi comparison agrees")
-        }),
-        "{report}"
+        include_str!("../../fixtures/cpu_features/positive/guarded_simd/build.omg"),
+        include_str!("../../fixtures/cpu_features/positive/guarded_simd/main.omg"),
+        "linux_x86_64",
+        "dispatch_result",
     );
 }
 
 #[test]
 fn hosted_aarch64_cpu_queries_link_the_target_os_probe() {
     let source = include_str!("../../fixtures/cpu_features/positive/hosted_arm/main.omg");
-    let build = include_str!("../../fixtures/cpu_features/positive/hosted_arm/build.omg");
-    for (target, symbol) in [
+    let build_source = include_str!("../../fixtures/cpu_features/positive/hosted_arm/build.omg");
+    for (target_name, probe_symbol) in [
         ("linux_arm64", "getauxval"),
         ("macos_arm64", "_sysctlbyname"),
         ("windows_arm64", "IsProcessorFeaturePresent"),
     ] {
-        let scratch = project::stage(
+        let scratch_directory = project::stage(
             "arm-cpu-query",
-            &[("main.omg", source), ("build.omg", build)],
+            &[("main.omg", source), ("build.omg", build_source)],
         );
-        let output = project::omega(
-            scratch.path(),
+        project::assert_omega_succeeds(
+            scratch_directory.path(),
             &[
                 "build",
                 "--target",
-                target,
+                target_name,
                 "--build-dir",
                 "out",
                 "build.omg",
             ],
         );
-        assert!(
-            output.status.success(),
-            "{target}: {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let name = if target == "windows_arm64" {
+        let binary_name = if target_name == "windows_arm64" {
             "feature_policy.exe"
         } else {
             "feature_policy"
         };
-        let image = std::fs::read(scratch.path().join("out").join(name)).unwrap();
+        let image_bytes =
+            std::fs::read(scratch_directory.path().join("out").join(binary_name)).unwrap();
         assert!(
-            image
-                .windows(symbol.len())
-                .any(|window| window == symbol.as_bytes()),
-            "{target} lacks {symbol}"
+            image_bytes
+                .windows(probe_symbol.len())
+                .any(|window| window == probe_symbol.as_bytes()),
+            "{target_name} lacks {probe_symbol}"
         );
     }
 }
 
 #[test]
 fn arch_x86_64_missing_feature_precondition_is_refused_at_compile_time() {
-    let build = include_str!("../../fixtures/arch_x86_64/negative/missing_feature_guard/build.omg");
+    let build_source =
+        include_str!("../../fixtures/arch_x86_64/negative/missing_feature_guard/build.omg");
     let avx2_main =
         include_str!("../../fixtures/arch_x86_64/negative/missing_feature_guard/main.omg");
     let ssse3_main = r#"use {hardware}/x86_64/ssse3.omg as ssse3;
@@ -505,8 +504,8 @@ machine main() {
     ] {
         let (compiled, report) = project::check(
             case_name,
-            &[("main.omg", source), ("build.omg", build)],
-            &["--check", "--target", "linux_x86_64", "build.omg"],
+            &[("main.omg", source), ("build.omg", build_source)],
+            CHECK_LINUX_X86_ARGS,
         );
         assert!(
             !compiled,
@@ -517,33 +516,27 @@ machine main() {
 
 #[test]
 fn arch_x86_64_simd_dispatch_and_guaranteed_policy_check() {
-    let dispatch_build =
-        include_str!("../../fixtures/arch_x86_64/positive/simd_dispatch/build.omg");
-    let dispatch_main = include_str!("../../fixtures/arch_x86_64/positive/simd_dispatch/main.omg");
-    let guaranteed_build =
-        include_str!("../../fixtures/arch_x86_64/positive/guaranteed_avx2/build.omg");
-    let guaranteed_main =
-        include_str!("../../fixtures/arch_x86_64/positive/guaranteed_avx2/main.omg");
-    for target in ["linux_x86_64", "windows_x86_64"] {
-        let (dispatch_ok, dispatch_report) = project::check(
-            &format!("arch-x86-64-dispatch-{target}"),
-            &[("main.omg", dispatch_main), ("build.omg", dispatch_build)],
-            &["--check", "--target", target, "build.omg"],
-        );
-        assert!(dispatch_ok, "{target} dispatch failed: {dispatch_report}");
-
-        let (guaranteed_ok, guaranteed_report) = project::check(
-            &format!("arch-x86-64-guaranteed-{target}"),
-            &[
-                ("main.omg", guaranteed_main),
-                ("build.omg", guaranteed_build),
-            ],
-            &["--check", "--target", target, "build.omg"],
-        );
-        assert!(
-            guaranteed_ok,
-            "{target} guaranteed failed: {guaranteed_report}"
-        );
+    let cases = [
+        (
+            "dispatch",
+            include_str!("../../fixtures/arch_x86_64/positive/simd_dispatch/build.omg"),
+            include_str!("../../fixtures/arch_x86_64/positive/simd_dispatch/main.omg"),
+        ),
+        (
+            "guaranteed",
+            include_str!("../../fixtures/arch_x86_64/positive/guaranteed_avx2/build.omg"),
+            include_str!("../../fixtures/arch_x86_64/positive/guaranteed_avx2/main.omg"),
+        ),
+    ];
+    for target_name in ["linux_x86_64", "windows_x86_64"] {
+        for (label, build_source, main_source) in cases {
+            let (succeeded, report) = project::check(
+                &format!("arch-x86-64-{label}-{target_name}"),
+                &[("main.omg", main_source), ("build.omg", build_source)],
+                &["--check", "--target", target_name, "build.omg"],
+            );
+            assert!(succeeded, "{target_name} {label} failed: {report}");
+        }
     }
 }
 
@@ -553,94 +546,28 @@ fn arch_x86_64_simd_dispatch_and_guaranteed_policy_check() {
 ))]
 #[test]
 fn arch_x86_64_simd_wrappers_agree_between_psi_and_native() {
-    let host_target = if cfg!(target_os = "windows") {
-        "windows_x86_64"
-    } else {
-        "linux_x86_64"
-    };
-
-    let dispatch_scratch = project::stage(
+    let host_target = project::host_target_name();
+    assert_compare_test_agrees(
         "arch-x86-64-simd-dispatch",
-        &[
-            (
-                "build.omg",
-                include_str!("../../fixtures/arch_x86_64/positive/simd_dispatch/build.omg"),
-            ),
-            (
-                "main.omg",
-                include_str!("../../fixtures/arch_x86_64/positive/simd_dispatch/main.omg"),
-            ),
-        ],
+        include_str!("../../fixtures/arch_x86_64/positive/simd_dispatch/build.omg"),
+        include_str!("../../fixtures/arch_x86_64/positive/simd_dispatch/main.omg"),
+        host_target,
+        "layer1_x86_64_simd_dispatch",
     );
-    let dispatch_output = project::omega(
-        dispatch_scratch.path(),
-        &[
-            "build",
-            "--compare-tests",
-            "--target",
-            host_target,
-            "build.omg",
-        ],
-    );
-    let dispatch_report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&dispatch_output.stdout),
-        String::from_utf8_lossy(&dispatch_output.stderr)
-    );
-    assert!(dispatch_output.status.success(), "{dispatch_report}");
-    assert!(
-        dispatch_report.lines().any(|line| {
-            line.contains("test `layer1_x86_64_simd_dispatch`")
-                && line.contains("passed on Psi interpreter, native")
-                && line.contains("native/Psi comparison agrees")
-        }),
-        "{dispatch_report}"
-    );
-
     if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
-        let guaranteed_scratch = project::stage(
+        assert_compare_test_agrees(
             "arch-x86-64-guaranteed-avx2",
-            &[
-                (
-                    "build.omg",
-                    include_str!("../../fixtures/arch_x86_64/positive/guaranteed_avx2/build.omg"),
-                ),
-                (
-                    "main.omg",
-                    include_str!("../../fixtures/arch_x86_64/positive/guaranteed_avx2/main.omg"),
-                ),
-            ],
-        );
-        let guaranteed_output = project::omega(
-            guaranteed_scratch.path(),
-            &[
-                "build",
-                "--compare-tests",
-                "--target",
-                host_target,
-                "build.omg",
-            ],
-        );
-        let guaranteed_report = format!(
-            "{}{}",
-            String::from_utf8_lossy(&guaranteed_output.stdout),
-            String::from_utf8_lossy(&guaranteed_output.stderr)
-        );
-        assert!(guaranteed_output.status.success(), "{guaranteed_report}");
-        assert!(
-            guaranteed_report.lines().any(|line| {
-                line.contains("test `guaranteed_avx2_and_fma`")
-                    && line.contains("passed on Psi interpreter, native")
-                    && line.contains("native/Psi comparison agrees")
-            }),
-            "{guaranteed_report}"
+            include_str!("../../fixtures/arch_x86_64/positive/guaranteed_avx2/build.omg"),
+            include_str!("../../fixtures/arch_x86_64/positive/guaranteed_avx2/main.omg"),
+            host_target,
+            "guaranteed_avx2_and_fma",
         );
     }
 }
 
 #[test]
 fn arch_aarch64_missing_feature_precondition_is_refused_at_compile_time() {
-    let build =
+    let build_source =
         include_str!("../../fixtures/arch_aarch64/negative/missing_feature_guard/build.omg");
     let dotprod_zero_main =
         include_str!("../../fixtures/arch_aarch64/negative/missing_feature_guard/main.omg");
@@ -673,7 +600,7 @@ machine main() {
     _ = |pmull|::vmull_p64_fold(@left, @right);
 }
 "#;
-    for target in ["linux_arm64", "windows_arm64"] {
+    for target_name in ["linux_arm64", "windows_arm64"] {
         for (case_name, source) in [
             ("arch-aarch64-missing-dotprod-zero", dotprod_zero_main),
             (
@@ -684,13 +611,13 @@ machine main() {
             ("arch-aarch64-missing-pmull", pmull_main),
         ] {
             let (compiled, report) = project::check(
-                &format!("{case_name}-{target}"),
-                &[("main.omg", source), ("build.omg", build)],
-                &["--check", "--target", target, "build.omg"],
+                &format!("{case_name}-{target_name}"),
+                &[("main.omg", source), ("build.omg", build_source)],
+                &["--check", "--target", target_name, "build.omg"],
             );
             assert!(
                 !compiled,
-                "{case_name} on {target} should be refused without CPU feature precondition: {report}"
+                "{case_name} on {target_name} should be refused without CPU feature precondition: {report}"
             );
         }
     }
@@ -706,98 +633,50 @@ fn arch_aarch64_simd_dispatch_and_guaranteed_policy_check() {
     let guaranteed_main =
         include_str!("../../fixtures/arch_aarch64/positive/guaranteed_dotprod_pmull/main.omg");
 
-    for target in ["linux_arm64", "macos_arm64", "windows_arm64"] {
+    for target_name in ["linux_arm64", "macos_arm64", "windows_arm64"] {
         let dispatch_scratch = project::stage(
-            &format!("arch-aarch64-dispatch-{target}"),
+            &format!("arch-aarch64-dispatch-{target_name}"),
             &[("main.omg", dispatch_main), ("build.omg", dispatch_build)],
         );
-        if target == "macos_arm64" {
-            let dispatch_psi = project::omega(
-                dispatch_scratch.path(),
-                &["run", "--tests", "--target", target, "build.omg"],
-            );
-            let dispatch_psi_report = format!(
-                "{}{}",
-                String::from_utf8_lossy(&dispatch_psi.stdout),
-                String::from_utf8_lossy(&dispatch_psi.stderr)
-            );
-            assert!(
-                dispatch_psi.status.success(),
-                "{target} dispatch Psi tests failed: {dispatch_psi_report}"
-            );
+        let dispatch_check_args: &[&str] = if target_name == "macos_arm64" {
+            &["run", "--tests", "--target", target_name, "build.omg"]
         } else {
-            let (dispatch_ok, dispatch_report) = project::check(
-                &format!("arch-aarch64-dispatch-check-{target}"),
-                &[("main.omg", dispatch_main), ("build.omg", dispatch_build)],
-                &["--check", "--target", target, "build.omg"],
-            );
-            assert!(
-                dispatch_ok,
-                "{target} dispatch check failed: {dispatch_report}"
-            );
-        }
-
-        let dispatch_build_output = project::omega(
+            &["--check", "--target", target_name, "build.omg"]
+        };
+        project::assert_omega_succeeds(dispatch_scratch.path(), dispatch_check_args);
+        project::assert_omega_succeeds(
             dispatch_scratch.path(),
             &[
                 "build",
                 "--target",
-                target,
+                target_name,
                 "--build-dir",
                 "out",
                 "build.omg",
             ],
         );
-        let dispatch_build_report = format!(
-            "{}{}",
-            String::from_utf8_lossy(&dispatch_build_output.stdout),
-            String::from_utf8_lossy(&dispatch_build_output.stderr)
-        );
-        assert!(
-            dispatch_build_output.status.success(),
-            "{target} dispatch cross-build failed: {dispatch_build_report}"
-        );
 
         let guaranteed_scratch = project::stage(
-            &format!("arch-aarch64-guaranteed-{target}"),
+            &format!("arch-aarch64-guaranteed-{target_name}"),
             &[
                 ("main.omg", guaranteed_main),
                 ("build.omg", guaranteed_build),
             ],
         );
-        let guaranteed_psi = project::omega(
+        project::assert_omega_succeeds(
             guaranteed_scratch.path(),
-            &["run", "--tests", "--target", target, "build.omg"],
+            &["run", "--tests", "--target", target_name, "build.omg"],
         );
-        let guaranteed_psi_report = format!(
-            "{}{}",
-            String::from_utf8_lossy(&guaranteed_psi.stdout),
-            String::from_utf8_lossy(&guaranteed_psi.stderr)
-        );
-        assert!(
-            guaranteed_psi.status.success(),
-            "{target} guaranteed Psi tests failed: {guaranteed_psi_report}"
-        );
-
-        let guaranteed_build_output = project::omega(
+        project::assert_omega_succeeds(
             guaranteed_scratch.path(),
             &[
                 "build",
                 "--target",
-                target,
+                target_name,
                 "--build-dir",
                 "out",
                 "build.omg",
             ],
-        );
-        let guaranteed_build_report = format!(
-            "{}{}",
-            String::from_utf8_lossy(&guaranteed_build_output.stdout),
-            String::from_utf8_lossy(&guaranteed_build_output.stderr)
-        );
-        assert!(
-            guaranteed_build_output.status.success(),
-            "{target} guaranteed cross-build failed: {guaranteed_build_report}"
         );
     }
 }
@@ -808,93 +687,21 @@ fn arch_aarch64_simd_dispatch_and_guaranteed_policy_check() {
 ))]
 #[test]
 fn arch_aarch64_simd_wrappers_agree_between_psi_and_native() {
-    let host_target = if cfg!(target_os = "macos") {
-        "macos_arm64"
-    } else if cfg!(target_os = "windows") {
-        "windows_arm64"
-    } else {
-        "linux_arm64"
-    };
-
-    let dispatch_scratch = project::stage(
+    let host_target = project::host_target_name();
+    assert_compare_test_agrees(
         "arch-aarch64-simd-dispatch",
-        &[
-            (
-                "build.omg",
-                include_str!("../../fixtures/arch_aarch64/positive/simd_dispatch/build.omg"),
-            ),
-            (
-                "main.omg",
-                include_str!("../../fixtures/arch_aarch64/positive/simd_dispatch/main.omg"),
-            ),
-        ],
+        include_str!("../../fixtures/arch_aarch64/positive/simd_dispatch/build.omg"),
+        include_str!("../../fixtures/arch_aarch64/positive/simd_dispatch/main.omg"),
+        host_target,
+        "layer1_aarch64_simd_dispatch",
     );
-    let dispatch_output = project::omega(
-        dispatch_scratch.path(),
-        &[
-            "build",
-            "--compare-tests",
-            "--target",
-            host_target,
-            "build.omg",
-        ],
-    );
-    let dispatch_report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&dispatch_output.stdout),
-        String::from_utf8_lossy(&dispatch_output.stderr)
-    );
-    assert!(dispatch_output.status.success(), "{dispatch_report}");
-    assert!(
-        dispatch_report.lines().any(|line| {
-            line.contains("test `layer1_aarch64_simd_dispatch`")
-                && line.contains("passed on Psi interpreter, native")
-                && line.contains("native/Psi comparison agrees")
-        }),
-        "{dispatch_report}"
-    );
-
     if cfg!(target_os = "macos") {
-        let guaranteed_scratch = project::stage(
+        assert_compare_test_agrees(
             "arch-aarch64-guaranteed-dotprod-pmull",
-            &[
-                (
-                    "build.omg",
-                    include_str!(
-                        "../../fixtures/arch_aarch64/positive/guaranteed_dotprod_pmull/build.omg"
-                    ),
-                ),
-                (
-                    "main.omg",
-                    include_str!(
-                        "../../fixtures/arch_aarch64/positive/guaranteed_dotprod_pmull/main.omg"
-                    ),
-                ),
-            ],
-        );
-        let guaranteed_output = project::omega(
-            guaranteed_scratch.path(),
-            &[
-                "build",
-                "--compare-tests",
-                "--target",
-                host_target,
-                "build.omg",
-            ],
-        );
-        let guaranteed_report = format!(
-            "{}{}",
-            String::from_utf8_lossy(&guaranteed_output.stdout),
-            String::from_utf8_lossy(&guaranteed_output.stderr)
-        );
-        assert!(guaranteed_output.status.success(), "{guaranteed_report}");
-        assert!(
-            guaranteed_report.lines().any(|line| {
-                line.contains("test `guaranteed_dotprod_and_pmull`")
-                    && line.contains("passed on Psi interpreter, native")
-                    && line.contains("native/Psi comparison agrees")
-            }),
-            "{guaranteed_report}"
+            include_str!("../../fixtures/arch_aarch64/positive/guaranteed_dotprod_pmull/build.omg"),
+            include_str!("../../fixtures/arch_aarch64/positive/guaranteed_dotprod_pmull/main.omg"),
+            host_target,
+            "guaranteed_dotprod_and_pmull",
         );
     }
 }
@@ -902,7 +709,7 @@ fn arch_aarch64_simd_wrappers_agree_between_psi_and_native() {
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
 fn arch_aarch64_auto_vectorizes_absolute_differences() {
-    let scratch = project::stage(
+    let scratch_directory = project::stage(
         "arch-aarch64-absolute-difference",
         &[
             (
@@ -915,7 +722,7 @@ fn arch_aarch64_auto_vectorizes_absolute_differences() {
             ),
         ],
     );
-    let build = |options: &[&str]| {
+    let run_build = |extra_options: &[&str]| {
         let arguments = [
             &[
                 "build",
@@ -924,26 +731,23 @@ fn arch_aarch64_auto_vectorizes_absolute_differences() {
                 "--target",
                 "macos_arm64",
             ][..],
-            options,
+            extra_options,
             &["build.omg"],
         ]
         .concat();
-        let output = project::omega(scratch.path(), &arguments);
-        let (success, report) = project::status(&output);
-        assert!(success, "{report}");
-        report
+        project::assert_omega_succeeds(scratch_directory.path(), &arguments)
     };
-    let report = build(&["--compare-tests"]);
-    for test in [
+    let report = run_build(&["--compare-tests"]);
+    for test_name in [
         "byte_pairs_cross_halfword_limit",
         "compare_before_or_after_wrapping",
         "halfword_magnitude_extension",
         "preserve_guard_lanes",
     ] {
-        let name = format!("test `{test}`");
+        let needle = format!("test `{test_name}`");
         assert!(
             report.lines().any(|line| {
-                line.contains(&name) && line.contains("native/Psi comparison agrees")
+                line.contains(&needle) && line.contains("native/Psi comparison agrees")
             }),
             "{report}"
         );
@@ -951,19 +755,23 @@ fn arch_aarch64_auto_vectorizes_absolute_differences() {
 
     // Only the kernels are exported. Test setup and assertions cannot
     // supply a matching instruction or specialize the inputs to constants.
-    for enabled in [false, true] {
+    for auto_vectorize_enabled in [false, true] {
         let mut options = vec!["--profile", "exports", "--build-dir", "exports"];
-        if !enabled {
+        if !auto_vectorize_enabled {
             options.extend(["--disable-optimization", "AutoVectorize"]);
         }
-        build(&options);
+        run_build(&options);
         let disassembly = std::process::Command::new("otool")
             .arg("-tvV")
-            .arg(scratch.path().join("exports/libabsolute_difference.dylib"))
+            .arg(
+                scratch_directory
+                    .path()
+                    .join("exports/libabsolute_difference.dylib"),
+            )
             .output()
             .unwrap();
         assert!(disassembly.status.success(), "{disassembly:?}");
-        let text = String::from_utf8(disassembly.stdout).unwrap();
+        let disassembly_text = String::from_utf8(disassembly.stdout).unwrap();
         for instruction in [
             "uabd.16b",
             "uadalp.8h",
@@ -977,10 +785,11 @@ fn arch_aarch64_auto_vectorizes_absolute_differences() {
             "sadalp.4s",
         ] {
             assert_eq!(
-                text.lines()
+                disassembly_text
+                    .lines()
                     .any(|line| line.split_ascii_whitespace().nth(1) == Some(instruction)),
-                enabled,
-                "{instruction} with AutoVectorize enabled={enabled}\n{text}"
+                auto_vectorize_enabled,
+                "{instruction} with AutoVectorize enabled={auto_vectorize_enabled}\n{disassembly_text}"
             );
         }
     }

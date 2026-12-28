@@ -2,105 +2,152 @@
 // chains into `ProcessExit`, plus pre-entry refusal (exit 200) for unavailable
 // or cross-host kernel adapters.
 
+#[path = "../../support/build_manifest.rs"]
+mod build_manifest;
 #[path = "../../support/project.rs"]
 mod project;
 
-fn matching_linux_host(target: &str) -> bool {
-    (cfg!(all(target_os = "linux", target_arch = "x86_64")) && target == "linux_x86_64")
-        || (cfg!(all(target_os = "linux", target_arch = "aarch64")) && target == "linux_arm64")
+use std::fmt::Write;
+
+struct LinuxSyscallOperation {
+    method_name: &'static str,
+    parameters: &'static str,
+    return_type: &'static str,
+    arguments: &'static str,
+    x86_64_number: u32,
+    arm64_number: u32,
+}
+
+fn matching_linux_host(target_name: &str) -> bool {
+    (cfg!(all(target_os = "linux", target_arch = "x86_64")) && target_name == "linux_x86_64")
+        || (cfg!(all(target_os = "linux", target_arch = "aarch64")) && target_name == "linux_arm64")
+}
+
+fn build_linux_syscall_fixture(
+    product_name: &str,
+    boundary_trait_name: &str,
+    provider_suffix: &str,
+    operations: &[LinuxSyscallOperation],
+    include_foreign_math: bool,
+    entry_machine_source: &str,
+) -> (String, String) {
+    let mut build_source = format!(
+        "use main.omg as app;\n\
+         use {{omega}}/build/dependency.omg;\n\
+         use {{omega}}/language/core/process/external_binding.omg as native;\n\
+         use {{omega}}/language/core/process/process_exit.omg;\n\n\
+         machine build(builder: @mutable BuildPlan) {{\n\
+         \x20   builder.product = BuildProduct::Application {{ name: \"{product_name}\" }};\n\
+         \x20   let system: DependencyDescription = |dependency|::from_source(Source::Bundled {{ name: \"system\" }});\n\
+         \x20   let allowed: [BoundaryServiceReference; 1] = [Build::service::<|process_exit|::ProcessExit>(builder)];\n\
+         \x20   _ = |dependency|::add(builder, system, @allowed[..]);\n\
+         \x20   Build::select_provider::<|app|::{boundary_trait_name}, |app|::LinuxX86{provider_suffix}>(builder, linux_x86_64);\n\
+         \x20   Build::select_provider::<|app|::{boundary_trait_name}, |app|::LinuxArm64{provider_suffix}>(builder, linux_arm64);\n\
+         \x20   Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);\n\
+         \x20   Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);\n"
+    );
+    for operation in operations {
+        for (trait_prefix, target_name, syscall_number) in [
+            ("LinuxX86Syscalls", "linux_x86_64", operation.x86_64_number),
+            ("LinuxArm64Syscalls", "linux_arm64", operation.arm64_number),
+        ] {
+            writeln!(
+                build_source,
+                "    Build::bind_native::<|app|::{trait_prefix}::{}>(builder, {target_name}, |native|::ForeignBinding::Syscall {{ number: {syscall_number} }});",
+                operation.method_name
+            )
+            .unwrap();
+        }
+    }
+    if include_foreign_math {
+        for (target_name, glibc_version) in [
+            ("linux_x86_64", "GLIBC_2.2.5"),
+            ("linux_arm64", "GLIBC_2.17"),
+        ] {
+            writeln!(
+                build_source,
+                "    Build::bind_native::<|app|::ForeignMath::absolute>(builder, {target_name}, |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::ElfVersioned {{ object: \"libc.so.6\", symbol: \"abs\", version: \"{glibc_version}\" }} }});"
+            )
+            .unwrap();
+        }
+    }
+    build_source.push_str("}\n");
+
+    let mut main_source = String::from(
+        "use {omega}/language/core/process/process_exit.omg;\n\
+         use {system}/calling/calling.omg as abi;\n\
+         use {system}/calling/platforms/posix/byte_view_calling.omg as syscall_abi;\n\n",
+    );
+    for trait_header in [
+        format!("public boundary trait {boundary_trait_name}"),
+        "boundary trait LinuxX86Syscalls: |abi|::Calling<|syscall_abi|::LinuxX86ByteViewCalling>"
+            .to_owned(),
+        "boundary trait LinuxArm64Syscalls: |abi|::Calling<|syscall_abi|::LinuxArm64ByteViewCalling>"
+            .to_owned(),
+    ] {
+        writeln!(main_source, "{trait_header} {{").unwrap();
+        for operation in operations {
+            writeln!(
+                main_source,
+                "    machine {}({}) -> {} reaches {boundary_trait_name};",
+                operation.method_name, operation.parameters, operation.return_type
+            )
+            .unwrap();
+        }
+        main_source.push_str("}\n\n");
+    }
+    for (provider_prefix, syscalls_trait) in [
+        ("LinuxX86", "LinuxX86Syscalls"),
+        ("LinuxArm64", "LinuxArm64Syscalls"),
+    ] {
+        writeln!(
+            main_source,
+            "{provider_prefix}{provider_suffix} satisfies {boundary_trait_name} {{"
+        )
+        .unwrap();
+        for operation in operations {
+            writeln!(
+                main_source,
+                "    machine {}({}) -> {} reaches {boundary_trait_name} {{ {syscalls_trait}::{}({}) }}",
+                operation.method_name,
+                operation.parameters,
+                operation.return_type,
+                operation.method_name,
+                operation.arguments,
+            )
+            .unwrap();
+        }
+        main_source.push_str("}\n\n");
+    }
+    if include_foreign_math {
+        main_source.push_str(
+            "public boundary trait ForeignMath {\n\
+             \x20   machine absolute(value: i32) -> i32\n\
+             \x20   reaches ForeignMath\n\
+             \x20   requires value > -2147483648;\n\
+             }\n\n",
+        );
+    }
+    main_source.push_str(entry_machine_source);
+    (build_source, main_source)
 }
 
 #[test]
 fn linux_kernel_import_result_chain_propagates_to_next_operation_and_process_exit() {
-    let build = r#"use main.omg as app;
-use {omega}/build/dependency.omg;
-use {omega}/language/core/process/external_binding.omg as native;
-use {omega}/language/core/process/process_exit.omg;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "linux_kernel_import_chain" };
-    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|process_exit|::ProcessExit>(builder)];
-    _ = |dependency|::add(builder, system, @allowed[..]);
-    Build::select_provider::<|app|::KernelWrite, |app|::LinuxX86Write>(builder, linux_x86_64);
-    Build::select_provider::<|app|::KernelWrite, |app|::LinuxArm64Write>(builder, linux_arm64);
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
-    Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
-    Build::bind_native::<|app|::LinuxX86Syscalls::write_bytes>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::Syscall { number: 1 },
-    );
-    Build::bind_native::<|app|::LinuxArm64Syscalls::write_bytes>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::Syscall { number: 64 },
-    );
-    Build::bind_native::<|app|::ForeignMath::absolute>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned {
-                object: "libc.so.6",
-                symbol: "abs",
-                version: "GLIBC_2.2.5",
-            },
-        },
-    );
-    Build::bind_native::<|app|::ForeignMath::absolute>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned {
-                object: "libc.so.6",
-                symbol: "abs",
-                version: "GLIBC_2.17",
-            },
-        },
-    );
-}
-"#;
-
-    let main_source = r#"use {omega}/language/core/process/process_exit.omg;
-use {system}/calling/calling.omg as abi;
-use {system}/calling/platforms/posix/byte_view_calling.omg as syscall_abi;
-
-public boundary trait KernelWrite {
-    machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
-    reaches KernelWrite;
-}
-
-boundary trait LinuxX86Syscalls: |abi|::Calling<|syscall_abi|::LinuxX86ByteViewCalling> {
-    machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
-    reaches KernelWrite;
-}
-
-boundary trait LinuxArm64Syscalls: |abi|::Calling<|syscall_abi|::LinuxArm64ByteViewCalling> {
-    machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
-    reaches KernelWrite;
-}
-
-LinuxX86Write satisfies KernelWrite {
-    machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
-    reaches KernelWrite {
-        LinuxX86Syscalls::write_bytes(descriptor, bytes)
-    }
-}
-
-LinuxArm64Write satisfies KernelWrite {
-    machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
-    reaches KernelWrite {
-        LinuxArm64Syscalls::write_bytes(descriptor, bytes)
-    }
-}
-
-public boundary trait ForeignMath {
-    machine absolute(value: i32) -> i32
-    reaches ForeignMath
-    requires value > -2147483648;
-}
-
-public machine entry_start()
+    let (build_source, main_source) = build_linux_syscall_fixture(
+        "linux_kernel_import_chain",
+        "KernelWrite",
+        "Write",
+        &[LinuxSyscallOperation {
+            method_name: "write_bytes",
+            parameters: "descriptor: i32, bytes: @[u8]",
+            return_type: "i64",
+            arguments: "descriptor, bytes",
+            x86_64_number: 1,
+            arm64_number: 64,
+        }],
+        true,
+        r#"public machine entry_start()
 reaches KernelWrite + ForeignMath + |process_exit|::ProcessExit
 {
     let first: [u8; 2] = [111u8, 107u8];
@@ -121,126 +168,74 @@ reaches KernelWrite + ForeignMath + |process_exit|::ProcessExit
             false -> fail()
         }
     }
-    machine done(code: i32) {
-        |process_exit|::ProcessExit::exit_process(code);
-    }
-    machine fail() {
-        |process_exit|::ProcessExit::exit_process(71i32);
-    }
+    machine done(code: i32) { |process_exit|::ProcessExit::exit_process(code); }
+    machine fail() { |process_exit|::ProcessExit::exit_process(71i32); }
 }
-"#;
-
-    let scratch = project::stage(
-        "linux-kernel-import-chain",
-        &[("build.omg", build), ("main.omg", main_source)],
+"#,
     );
-    for target in ["linux_x86_64", "linux_arm64"] {
-        let psi = project::observe(scratch.path(), &["run", "--target", target, "build.omg"]);
-        let stderr = String::from_utf8_lossy(&psi.stderr);
-        assert_eq!(psi.status.code(), Some(70), "{target}: {stderr}");
-        assert_eq!(psi.stdout, b"ok!", "{target}: {stderr}");
 
-        if matching_linux_host(target) {
-            let native =
-                project::observe(scratch.path(), &["build", "--target", target, "build.omg"]);
-            let native_stderr = String::from_utf8_lossy(&native.stderr);
-            assert_eq!(
-                native.status.code(),
-                Some(70),
-                "{target} native: {native_stderr}"
+    let scratch_directory = project::stage(
+        "linux-kernel-import-chain",
+        &[("build.omg", &build_source), ("main.omg", &main_source)],
+    );
+    for &target_name in build_manifest::LINUX_PAIR_TARGETS {
+        let psi_output = project::observe(
+            scratch_directory.path(),
+            &["run", "--target", target_name, "build.omg"],
+        );
+        let psi_stderr = String::from_utf8_lossy(&psi_output.stderr);
+        assert_eq!(
+            psi_output.status.code(),
+            Some(70),
+            "{target_name}: {psi_stderr}"
+        );
+        assert_eq!(psi_output.stdout, b"ok!", "{target_name}: {psi_stderr}");
+
+        if matching_linux_host(target_name) {
+            let native_output = project::observe(
+                scratch_directory.path(),
+                &["build", "--target", target_name, "build.omg"],
             );
-            assert_eq!(native.stdout, b"ok!", "{target} native: {native_stderr}");
+            let native_stderr = String::from_utf8_lossy(&native_output.stderr);
+            assert_eq!(
+                native_output.status.code(),
+                Some(70),
+                "{target_name} native: {native_stderr}"
+            );
+            assert_eq!(
+                native_output.stdout, b"ok!",
+                "{target_name} native: {native_stderr}"
+            );
         }
     }
 }
 
 #[test]
 fn unavailable_linux_syscall_adapter_refuses_before_issuing_any_operation() {
-    let build = r#"use main.omg as app;
-use {omega}/build/dependency.omg;
-use {omega}/language/core/process/external_binding.omg as native;
-use {omega}/language/core/process/process_exit.omg;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "unavailable_linux_syscall" };
-    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|process_exit|::ProcessExit>(builder)];
-    _ = |dependency|::add(builder, system, @allowed[..]);
-    Build::select_provider::<|app|::KernelChain, |app|::LinuxX86Chain>(builder, linux_x86_64);
-    Build::select_provider::<|app|::KernelChain, |app|::LinuxArm64Chain>(builder, linux_arm64);
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
-    Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
-    Build::bind_native::<|app|::LinuxX86Syscalls::write_bytes>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::Syscall { number: 1 },
-    );
-    Build::bind_native::<|app|::LinuxArm64Syscalls::write_bytes>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::Syscall { number: 64 },
-    );
-    Build::bind_native::<|app|::LinuxX86Syscalls::unavailable>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::Syscall { number: 999999 },
-    );
-    Build::bind_native::<|app|::LinuxArm64Syscalls::unavailable>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::Syscall { number: 999999 },
-    );
-}
-"#;
-
-    let main_source = r#"use {omega}/language/core/process/process_exit.omg;
-use {system}/calling/calling.omg as abi;
-use {system}/calling/platforms/posix/byte_view_calling.omg as syscall_abi;
-
-public boundary trait KernelChain {
-    machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
-    reaches KernelChain;
-    machine unavailable() -> i32
-    reaches KernelChain;
-}
-
-boundary trait LinuxX86Syscalls: |abi|::Calling<|syscall_abi|::LinuxX86ByteViewCalling> {
-    machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
-    reaches KernelChain;
-    machine unavailable() -> i32
-    reaches KernelChain;
-}
-
-boundary trait LinuxArm64Syscalls: |abi|::Calling<|syscall_abi|::LinuxArm64ByteViewCalling> {
-    machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
-    reaches KernelChain;
-    machine unavailable() -> i32
-    reaches KernelChain;
-}
-
-LinuxX86Chain satisfies KernelChain {
-    machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
-    reaches KernelChain {
-        LinuxX86Syscalls::write_bytes(descriptor, bytes)
-    }
-    machine unavailable() -> i32
-    reaches KernelChain {
-        LinuxX86Syscalls::unavailable()
-    }
-}
-
-LinuxArm64Chain satisfies KernelChain {
-    machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
-    reaches KernelChain {
-        LinuxArm64Syscalls::write_bytes(descriptor, bytes)
-    }
-    machine unavailable() -> i32
-    reaches KernelChain {
-        LinuxArm64Syscalls::unavailable()
-    }
-}
-
-public machine entry_start()
+    let (build_source, main_source) = build_linux_syscall_fixture(
+        "unavailable_linux_syscall",
+        "KernelChain",
+        "Chain",
+        &[
+            LinuxSyscallOperation {
+                method_name: "write_bytes",
+                parameters: "descriptor: i32, bytes: @[u8]",
+                return_type: "i64",
+                arguments: "descriptor, bytes",
+                x86_64_number: 1,
+                arm64_number: 64,
+            },
+            LinuxSyscallOperation {
+                method_name: "unavailable",
+                parameters: "",
+                return_type: "i32",
+                arguments: "",
+                x86_64_number: 999999,
+                arm64_number: 999999,
+            },
+        ],
+        false,
+        r#"public machine entry_start()
 reaches KernelChain + |process_exit|::ProcessExit
 {
     let marker: [u8; 6] = [77u8, 65u8, 82u8, 75u8, 69u8, 82u8];
@@ -250,150 +245,65 @@ reaches KernelChain + |process_exit|::ProcessExit
         true -> done(),
         false -> fail()
     }
-    machine done() {
-        |process_exit|::ProcessExit::exit_process(70i32);
-    }
-    machine fail() {
-        |process_exit|::ProcessExit::exit_process(71i32);
-    }
+    machine done() { |process_exit|::ProcessExit::exit_process(70i32); }
+    machine fail() { |process_exit|::ProcessExit::exit_process(71i32); }
 }
-"#;
-
-    let scratch = project::stage(
-        "unavailable-linux-syscall",
-        &[("build.omg", build), ("main.omg", main_source)],
+"#,
     );
-    for target in ["linux_x86_64", "linux_arm64"] {
-        let psi = project::observe(scratch.path(), &["run", "--target", target, "build.omg"]);
-        let stderr = String::from_utf8_lossy(&psi.stderr);
-        assert_eq!(psi.status.code(), Some(200), "{target}: {stderr}");
-        assert!(
-            psi.stdout.is_empty(),
-            "{target}: earlier write must not run before unavailable adapter refusal; got {:?}",
-            String::from_utf8_lossy(&psi.stdout)
+
+    let scratch_directory = project::stage(
+        "unavailable-linux-syscall",
+        &[("build.omg", &build_source), ("main.omg", &main_source)],
+    );
+    for &target_name in build_manifest::LINUX_PAIR_TARGETS {
+        let psi_output = project::observe(
+            scratch_directory.path(),
+            &["run", "--target", target_name, "build.omg"],
+        );
+        let psi_stderr = String::from_utf8_lossy(&psi_output.stderr);
+        assert_eq!(
+            psi_output.status.code(),
+            Some(200),
+            "{target_name}: {psi_stderr}"
         );
         assert!(
-            stderr.contains("runtime-host-import-bindings"),
-            "{target}: {stderr}"
+            psi_output.stdout.is_empty(),
+            "{target_name}: earlier write must not run before unavailable adapter refusal; got {:?}",
+            String::from_utf8_lossy(&psi_output.stdout)
+        );
+        assert!(
+            psi_stderr.contains("runtime-host-import-bindings"),
+            "{target_name}: {psi_stderr}"
         );
     }
 }
 
 #[test]
 fn linux_process_identity_chain_runs_on_matching_linux_and_refuses_before_effects_elsewhere() {
-    let build = r#"use main.omg as app;
-use {omega}/build/dependency.omg;
-use {omega}/language/core/process/external_binding.omg as native;
-use {omega}/language/core/process/process_exit.omg;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "linux_process_identity_chain" };
-    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|process_exit|::ProcessExit>(builder)];
-    _ = |dependency|::add(builder, system, @allowed[..]);
-    Build::select_provider::<|app|::ProcessProbe, |app|::LinuxX86Probe>(builder, linux_x86_64);
-    Build::select_provider::<|app|::ProcessProbe, |app|::LinuxArm64Probe>(builder, linux_arm64);
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
-    Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
-    Build::bind_native::<|app|::LinuxX86Syscalls::process_id>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::Syscall { number: 39 },
-    );
-    Build::bind_native::<|app|::LinuxArm64Syscalls::process_id>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::Syscall { number: 172 },
-    );
-    Build::bind_native::<|app|::LinuxX86Syscalls::group_id>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::Syscall { number: 121 },
-    );
-    Build::bind_native::<|app|::LinuxArm64Syscalls::group_id>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::Syscall { number: 155 },
-    );
-    Build::bind_native::<|app|::ForeignMath::absolute>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned {
-                object: "libc.so.6",
-                symbol: "abs",
-                version: "GLIBC_2.2.5",
+    let (build_source, main_source) = build_linux_syscall_fixture(
+        "linux_process_identity_chain",
+        "ProcessProbe",
+        "Probe",
+        &[
+            LinuxSyscallOperation {
+                method_name: "process_id",
+                parameters: "",
+                return_type: "i32",
+                arguments: "",
+                x86_64_number: 39,
+                arm64_number: 172,
             },
-        },
-    );
-    Build::bind_native::<|app|::ForeignMath::absolute>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::DllImport {
-            import: |native|::DllImport::ElfVersioned {
-                object: "libc.so.6",
-                symbol: "abs",
-                version: "GLIBC_2.17",
+            LinuxSyscallOperation {
+                method_name: "group_id",
+                parameters: "process: i32",
+                return_type: "i32",
+                arguments: "process",
+                x86_64_number: 121,
+                arm64_number: 155,
             },
-        },
-    );
-}
-"#;
-
-    let main_source = r#"use {omega}/language/core/process/process_exit.omg;
-use {system}/calling/calling.omg as abi;
-use {system}/calling/platforms/posix/byte_view_calling.omg as syscall_abi;
-
-public boundary trait ProcessProbe {
-    machine process_id() -> i32
-    reaches ProcessProbe;
-    machine group_id(process: i32) -> i32
-    reaches ProcessProbe;
-}
-
-boundary trait LinuxX86Syscalls: |abi|::Calling<|syscall_abi|::LinuxX86ByteViewCalling> {
-    machine process_id() -> i32
-    reaches ProcessProbe;
-    machine group_id(process: i32) -> i32
-    reaches ProcessProbe;
-}
-
-boundary trait LinuxArm64Syscalls: |abi|::Calling<|syscall_abi|::LinuxArm64ByteViewCalling> {
-    machine process_id() -> i32
-    reaches ProcessProbe;
-    machine group_id(process: i32) -> i32
-    reaches ProcessProbe;
-}
-
-LinuxX86Probe satisfies ProcessProbe {
-    machine process_id() -> i32
-    reaches ProcessProbe {
-        LinuxX86Syscalls::process_id()
-    }
-    machine group_id(process: i32) -> i32
-    reaches ProcessProbe {
-        LinuxX86Syscalls::group_id(process)
-    }
-}
-
-LinuxArm64Probe satisfies ProcessProbe {
-    machine process_id() -> i32
-    reaches ProcessProbe {
-        LinuxArm64Syscalls::process_id()
-    }
-    machine group_id(process: i32) -> i32
-    reaches ProcessProbe {
-        LinuxArm64Syscalls::group_id(process)
-    }
-}
-
-public boundary trait ForeignMath {
-    machine absolute(value: i32) -> i32
-    reaches ForeignMath
-    requires value > -2147483648;
-}
-
-public machine entry_start()
+        ],
+        true,
+        r#"public machine entry_start()
 reaches ProcessProbe + ForeignMath + |process_exit|::ProcessExit
 {
     let process: i32 = ProcessProbe::process_id();
@@ -412,38 +322,48 @@ reaches ProcessProbe + ForeignMath + |process_exit|::ProcessExit
             false -> bad()
         }
     }
-    machine good() {
-        |process_exit|::ProcessExit::exit_process(70i32);
-    }
-    machine bad() {
-        |process_exit|::ProcessExit::exit_process(71i32);
-    }
+    machine good() { |process_exit|::ProcessExit::exit_process(70i32); }
+    machine bad() { |process_exit|::ProcessExit::exit_process(71i32); }
 }
-"#;
-
-    let scratch = project::stage(
-        "linux-process-identity-chain",
-        &[("build.omg", build), ("main.omg", main_source)],
+"#,
     );
-    for target in ["linux_x86_64", "linux_arm64"] {
-        let psi = project::observe(scratch.path(), &["run", "--target", target, "build.omg"]);
-        let stderr = String::from_utf8_lossy(&psi.stderr);
-        if matching_linux_host(target) {
-            assert_eq!(psi.status.code(), Some(70), "{target}: {stderr}");
-            let native =
-                project::observe(scratch.path(), &["build", "--target", target, "build.omg"]);
-            let native_stderr = String::from_utf8_lossy(&native.stderr);
+
+    let scratch_directory = project::stage(
+        "linux-process-identity-chain",
+        &[("build.omg", &build_source), ("main.omg", &main_source)],
+    );
+    for &target_name in build_manifest::LINUX_PAIR_TARGETS {
+        let psi_output = project::observe(
+            scratch_directory.path(),
+            &["run", "--target", target_name, "build.omg"],
+        );
+        let psi_stderr = String::from_utf8_lossy(&psi_output.stderr);
+        if matching_linux_host(target_name) {
             assert_eq!(
-                native.status.code(),
+                psi_output.status.code(),
                 Some(70),
-                "{target} native: {native_stderr}"
+                "{target_name}: {psi_stderr}"
+            );
+            let native_output = project::observe(
+                scratch_directory.path(),
+                &["build", "--target", target_name, "build.omg"],
+            );
+            let native_stderr = String::from_utf8_lossy(&native_output.stderr);
+            assert_eq!(
+                native_output.status.code(),
+                Some(70),
+                "{target_name} native: {native_stderr}"
             );
         } else {
-            assert_eq!(psi.status.code(), Some(200), "{target}: {stderr}");
-            assert!(psi.stdout.is_empty(), "{target}: {stderr}");
+            assert_eq!(
+                psi_output.status.code(),
+                Some(200),
+                "{target_name}: {psi_stderr}"
+            );
+            assert!(psi_output.stdout.is_empty(), "{target_name}: {psi_stderr}");
             assert!(
-                stderr.contains("runtime-linux-process-identity"),
-                "{target}: {stderr}"
+                psi_stderr.contains("runtime-linux-process-identity"),
+                "{target_name}: {psi_stderr}"
             );
         }
     }

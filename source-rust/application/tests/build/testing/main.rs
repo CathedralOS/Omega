@@ -10,6 +10,8 @@
 //
 // Shared fixtures live under `tests/fixtures/build/run/` and `tests/fixtures/providers/run/`.
 
+#[path = "../../support/build_manifest.rs"]
+mod build_manifest;
 #[path = "../../support/project.rs"]
 mod project;
 
@@ -20,3 +22,22 @@ mod registered_private_filesystem;
 mod registered_streams;
 mod registered_test_adapter;
 mod registered_test_selection;
+
+#[track_caller]
+pub(crate) fn test_report_row<'a>(report: &'a str, test_name: &str, group_name: &str) -> &'a str {
+    let label = format!("test `{test_name}` in group `{group_name}`");
+    report
+        .lines()
+        .find(|line| line.contains(&label))
+        .unwrap_or_else(|| panic!("missing result for `{test_name}` in `{group_name}`:\n{report}"))
+}
+
+#[track_caller]
+pub(crate) fn assert_test_agreed_both_engines(report: &str, test_name: &str, group_name: &str) {
+    let row = test_report_row(report, test_name, group_name);
+    assert!(
+        row.contains("passed on Psi interpreter, native")
+            && row.contains("native/Psi comparison agrees"),
+        "{row}"
+    );
+}

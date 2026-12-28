@@ -1,318 +1,117 @@
 // Category 2: Use-after-move, double-move, and linear obligation drops across
 // `match`/`transition` arms and early returns.
 
-use super::{assert_evil_rejected, assert_legal_twin};
+use super::{assert_all_evil_rejected, assert_all_evil_with_prelude, assert_all_legal_twins};
+
+const TOKEN_PRELUDE: &str =
+    "data Token { id: u64; }\nmachine consume(token: Token) -> u64 { token.id }";
+const INNER_OUTER_AFFINE: &str = "data Inner { id: u64; }\ndata Outer { a: Inner; b: Inner; }";
 
 #[test]
 fn evil_moves_double_and_partial_moves() {
-    // 25. Simple double-move of affine record
-    assert_evil_rejected(
-        "double_move_affine_record",
-        r"data Token { id: u64; }
-machine consume(token: Token) -> u64 { token.id }
-machine main() {
-    let token: Token = Token { id: 1u64 };
-    let first: u64 = consume(token);
-    let second: u64 = consume(token);
-    let _: u64 = first +% second;
-}",
+    assert_all_evil_with_prelude(
+        TOKEN_PRELUDE,
+        &[
+            (
+                "double_move_affine_record",
+                "machine main() {\n    let token: Token = Token { id: 1u64 };\n    let first: u64 = consume(token);\n    let second: u64 = consume(token);\n    let _: u64 = first +% second;\n}",
+            ),
+            (
+                "use_field_after_whole_affine_move",
+                "machine main() {\n    let token: Token = Token { id: 7u64 };\n    let _: u64 = consume(token);\n    let leaked: u64 = token.id;\n    let _: u64 = leaked;\n}",
+            ),
+            (
+                "move_affine_into_first_arg_and_reuse_in_second_arg",
+                "machine pair(a: Token, b: Token) -> u64 { a.id +% b.id }\nmachine main() { let token: Token = Token { id: 5u64 }; let _: u64 = pair(token, token); }",
+            ),
+        ],
     );
-
-    // 26. Read field after whole affine record moved
-    assert_evil_rejected(
-        "use_field_after_whole_affine_move",
-        r"data Token { id: u64; }
-machine consume(token: Token) -> u64 { token.id }
-machine main() {
-    let token: Token = Token { id: 7u64 };
-    let _: u64 = consume(token);
-    let leaked: u64 = token.id;
-    let _: u64 = leaked;
-}",
+    assert_all_evil_with_prelude(
+        INNER_OUTER_AFFINE,
+        &[
+            (
+                "partial_move_field_then_reuse_field",
+                "machine consume(x: Inner) -> u64 { x.id }\nmachine main() {\n    let outer: Outer = Outer { a: Inner { id: 1u64 }, b: Inner { id: 2u64 } };\n    let _: u64 = consume(outer.a); let _: u64 = consume(outer.a);\n}",
+            ),
+            (
+                "partial_move_field_then_move_whole",
+                "machine consume_inner(x: Inner) -> u64 { x.id }\nmachine consume_outer(x: Outer) -> u64 { x.b.id }\nmachine main() {\n    let outer: Outer = Outer { a: Inner { id: 1u64 }, b: Inner { id: 2u64 } };\n    let _: u64 = consume_inner(outer.a); let _: u64 = consume_outer(outer);\n}",
+            ),
+        ],
     );
-
-    // 27. Partial move of affine field then reuse same field
-    assert_evil_rejected(
-        "partial_move_field_then_reuse_field",
-        r"data Inner { id: u64; }
-data Outer { a: Inner; b: Inner; }
-machine consume(x: Inner) -> u64 { x.id }
-machine main() {
-    let outer: Outer = Outer { a: Inner { id: 1u64 }, b: Inner { id: 2u64 } };
-    let _: u64 = consume(outer.a);
-    let _: u64 = consume(outer.a);
-}",
-    );
-
-    // 28. Partial move of affine field then move whole record
-    assert_evil_rejected(
-        "partial_move_field_then_move_whole",
-        r"data Inner { id: u64; }
-data Outer { a: Inner; b: Inner; }
-machine consume_inner(x: Inner) -> u64 { x.id }
-machine consume_outer(x: Outer) -> u64 { x.b.id }
-machine main() {
-    let outer: Outer = Outer { a: Inner { id: 1u64 }, b: Inner { id: 2u64 } };
-    let _: u64 = consume_inner(outer.a);
-    let _: u64 = consume_outer(outer);
-}",
-    );
-
-    // 29. Double move of `@mutable` reference
-    assert_evil_rejected(
-        "double_move_mutable_reference",
-        r"machine main() {
-    mutable cell: i64 = 1;
-    let r1: @mutable i64 = @mutable cell;
-    let r2: @mutable i64 = r1;
-    let r3: @mutable i64 = r1;
-    $r2 = 2;
-    $r3 = 3;
-}",
-    );
-
-    // 30. Pass same `@mutable` reference twice to a helper call
-    assert_evil_rejected(
-        "pass_same_mutable_reference_twice_to_helper",
-        r"machine write_both(a: @mutable i64, b: @mutable i64) {
-    $a = 10;
-    $b = 20;
-}
-machine main() {
-    mutable cell: i64 = 1;
-    let r: @mutable i64 = @mutable cell;
-    write_both(r, r);
-}",
-    );
-
-    // 31. Move affine local into first call argument and reuse in second argument
-    assert_evil_rejected(
-        "move_affine_into_first_arg_and_reuse_in_second_arg",
-        r"data Token { id: u64; }
-machine pair(a: Token, b: Token) -> u64 { a.id +% b.id }
-machine main() {
-    let token: Token = Token { id: 5u64 };
-    let _: u64 = pair(token, token);
-}",
-    );
+    assert_all_evil_rejected(&[
+        (
+            "double_move_mutable_reference",
+            "machine main() {\n    mutable cell: i64 = 1;\n    let r1: @mutable i64 = @mutable cell;\n    let r2: @mutable i64 = r1; let r3: @mutable i64 = r1;\n    $r2 = 2; $r3 = 3;\n}",
+        ),
+        (
+            "pass_same_mutable_reference_twice_to_helper",
+            "machine write_both(a: @mutable i64, b: @mutable i64) { $a = 10; $b = 20; }\nmachine main() { mutable cell: i64 = 1; let r: @mutable i64 = @mutable cell; write_both(r, r); }",
+        ),
+    ]);
 }
 
 #[test]
 fn evil_moves_branches_sums_and_linear() {
-    // 32. Conditional move in one arm of `match`, then use after join
-    assert_evil_rejected(
-        "conditional_move_in_match_then_use",
-        r"data Token { id: u64; }
-machine consume(token: Token) -> u64 { token.id }
-machine attack(flag: bool8) -> u64 {
-    let token: Token = Token { id: 3u64 };
-    match flag {
-        true -> { let consumed: u64 = consume(token); _ = consumed; },
-        false -> {},
-    };
-    consume(token)
-}
-machine main() { let _: u64 = attack(true); }",
+    assert_all_evil_with_prelude(
+        TOKEN_PRELUDE,
+        &[
+            (
+                "conditional_move_in_match_then_use",
+                "machine attack(flag: bool8) -> u64 {\n    let token: Token = Token { id: 3u64 };\n    match flag { true -> { let consumed: u64 = consume(token); _ = consumed; }, false -> {}, };\n    consume(token)\n}\nmachine main() { let _: u64 = attack(true); }",
+            ),
+            (
+                "conditional_move_in_transition_then_use",
+                "machine attack(flag: bool8) -> u64 {\n    let token: Token = Token { id: 3u64 };\n    let _: u64 = match flag { true -> consume(token), false -> 0u64, };\n    transition flag { true -> 1u64, false -> consume(token) }\n}\nmachine main() { let _: u64 = attack(false); }",
+            ),
+            (
+                "move_in_match_arm_then_use_in_same_arm",
+                "machine attack(flag: bool8) -> u64 {\n    let token: Token = Token { id: 9u64 };\n    let outcome: u64 = match flag { true -> { let a: u64 = consume(token); let b: u64 = consume(token); a +% b }, false -> 0u64, };\n    outcome\n}\nmachine main() { let _: u64 = attack(true); }",
+            ),
+            (
+                "move_sum_payload_then_use_whole_sum",
+                "data MaybeToken { case None; case Some(token: Token); }\nmachine consume_maybe(m: MaybeToken) -> u64 { transition m { MaybeToken::Some { token } -> token.id, MaybeToken::None -> 0u64, } }\nmachine main() {\n    let m: MaybeToken = MaybeToken::Some { token: Token { id: 4u64 } };\n    let _: u64 = match m { MaybeToken::Some { token } -> consume(token), MaybeToken::None -> 0u64, };\n    let _: u64 = consume_maybe(m);\n}",
+            ),
+            (
+                "move_sum_payload_twice_in_arm",
+                "data MaybeToken { case None; case Some(token: Token); }\nmachine main() {\n    let m: MaybeToken = MaybeToken::Some { token: Token { id: 4u64 } };\n    let _: u64 = match m { MaybeToken::Some { token } -> { let a: u64 = consume(token); let b: u64 = consume(token); a +% b }, MaybeToken::None -> 0u64, };\n}",
+            ),
+            (
+                "move_affine_before_transition_then_use_in_arm",
+                "machine attack(flag: bool8) -> u64 {\n    let token: Token = Token { id: 6u64 };\n    let a: u64 = consume(token);\n    transition flag { true -> a, false -> consume(token) }\n}\nmachine main() { let _: u64 = attack(false); }",
+            ),
+        ],
     );
-
-    // 33. Conditional move in one arm of `match`, then use in `transition`
-    assert_evil_rejected(
-        "conditional_move_in_transition_then_use",
-        r"data Token { id: u64; }
-machine consume(token: Token) -> u64 { token.id }
-machine attack(flag: bool8) -> u64 {
-    let token: Token = Token { id: 3u64 };
-    let _: u64 = match flag {
-        true -> consume(token),
-        false -> 0u64,
-    };
-    transition flag {
-        true -> 1u64,
-        false -> consume(token)
-    }
-}
-machine main() { let _: u64 = attack(false); }",
-    );
-
-    // 34. Move in `match` arm then use again in the same arm
-    assert_evil_rejected(
-        "move_in_match_arm_then_use_in_same_arm",
-        r"data Token { id: u64; }
-machine consume(token: Token) -> u64 { token.id }
-machine attack(flag: bool8) -> u64 {
-    let token: Token = Token { id: 9u64 };
-    let outcome: u64 = match flag {
-        true -> {
-            let a: u64 = consume(token);
-            let b: u64 = consume(token);
-            a +% b
-        },
-        false -> 0u64,
-    };
-    outcome
-}
-machine main() { let _: u64 = attack(true); }",
-    );
-
-    // 35. Move owned sum payload then use whole sum
-    assert_evil_rejected(
-        "move_sum_payload_then_use_whole_sum",
-        r"data Token { id: u64; }
-data MaybeToken { case None; case Some(token: Token); }
-machine consume(token: Token) -> u64 { token.id }
-machine consume_maybe(m: MaybeToken) -> u64 {
-    transition m {
-        MaybeToken::Some { token } -> token.id,
-        MaybeToken::None -> 0u64,
-    }
-}
-machine main() {
-    let m: MaybeToken = MaybeToken::Some { token: Token { id: 4u64 } };
-    let _: u64 = match m {
-        MaybeToken::Some { token } -> consume(token),
-        MaybeToken::None -> 0u64,
-    };
-    let _: u64 = consume_maybe(m);
-}",
-    );
-
-    // 36. Move owned sum payload twice in same match arm
-    assert_evil_rejected(
-        "move_sum_payload_twice_in_arm",
-        r"data Token { id: u64; }
-data MaybeToken { case None; case Some(token: Token); }
-machine consume(token: Token) -> u64 { token.id }
-machine main() {
-    let m: MaybeToken = MaybeToken::Some { token: Token { id: 4u64 } };
-    let _: u64 = match m {
-        MaybeToken::Some { token } -> {
-            let a: u64 = consume(token);
-            let b: u64 = consume(token);
-            a +% b
-        },
-        MaybeToken::None -> 0u64,
-    };
-}",
-    );
-
-    // 37. Move affine before `transition` early-return split, then use in arm
-    assert_evil_rejected(
-        "move_affine_before_transition_then_use_in_arm",
-        r"data Token { id: u64; }
-machine consume(token: Token) -> u64 { token.id }
-machine attack(flag: bool8) -> u64 {
-    let token: Token = Token { id: 6u64 };
-    let a: u64 = consume(token);
-    transition flag {
-        true -> a,
-        false -> consume(token)
-    }
-}
-machine main() { let _: u64 = attack(false); }",
-    );
-
-    // 38. Linear value silently dropped without consumption
-    assert_evil_rejected(
-        "linear_dropped_without_consumption",
-        r"data Lease [linear] { id: u64; }
-machine main() {
-    let lease: Lease = Lease { id: 1u64 };
-}",
-    );
-
-    // 39. Linear value dropped on early-return `transition` arm
-    assert_evil_rejected(
-        "linear_dropped_on_early_transition_arm",
-        r"data Lease [linear] { id: u64; }
-machine release(lease: Lease) -> u64 {
-    let Lease { id } = lease;
-    id
-}
-machine attack(flag: bool8) -> u64 {
-    let lease: Lease = Lease { id: 11u64 };
-    transition flag {
-        true -> 0u64,
-        false -> release(lease)
-    }
-}
-machine main() { let _: u64 = attack(true); }",
-    );
-
-    // 40. Unselected sum variant payload access after `transition`
-    assert_evil_rejected(
-        "unselected_sum_payload_access",
-        r"data Found [copy] { case Missing; case Present(value: i64); }
-machine inspect(item: Found) -> i64 {
-    transition item {
-        Found::Present { value } -> value,
-        Found::Missing -> item.value
-    }
-}
-machine main() { let _: i64 = inspect(Found::Missing); }",
-    );
+    assert_all_evil_rejected(&[
+        (
+            "linear_dropped_without_consumption",
+            "data Lease [linear] { id: u64; }\nmachine main() { let lease: Lease = Lease { id: 1u64 }; }",
+        ),
+        (
+            "linear_dropped_on_early_transition_arm",
+            "data Lease [linear] { id: u64; }\nmachine release(lease: Lease) -> u64 { let Lease { id } = lease; id }\nmachine attack(flag: bool8) -> u64 {\n    let lease: Lease = Lease { id: 11u64 };\n    transition flag { true -> 0u64, false -> release(lease) }\n}\nmachine main() { let _: u64 = attack(true); }",
+        ),
+        (
+            "unselected_sum_payload_access",
+            "data Found [copy] { case Missing; case Present(value: i64); }\nmachine inspect(item: Found) -> i64 { transition item { Found::Present { value } -> value, Found::Missing -> item.value } }\nmachine main() { let _: i64 = inspect(Found::Missing); }",
+        ),
+    ]);
 }
 
 #[test]
 fn legal_move_twins_match_psi_and_native() {
-    // Disjoint move in both transition arms
-    assert_legal_twin(
-        "legal_move_affine_in_disjoint_transition_arms",
-        r"data Token { id: u64; }
-machine consume(token: Token) -> u64 { token.id }
-machine run_case(flag: bool8) -> u64 {
-    let token: Token = Token { id: 12u64 };
-    let outcome: u64 = match flag {
-        true -> consume(token),
-        false -> consume(token) +% 1u64
-    };
-    outcome
-}
-machine main() crashes? Trap {
-    match run_case(true) == 12u64 && run_case(false) == 13u64 {
-        true -> {},
-        false -> { crash Trap; },
-    };
-}",
-    );
-
-    // Linear consumed in both arms
-    assert_legal_twin(
-        "legal_linear_consumed_in_both_arms",
-        r"data Lease [linear] { id: u64; }
-machine release(lease: Lease) -> u64 {
-    let Lease { id } = lease;
-    id
-}
-machine run_case(flag: bool8) -> u64 {
-    let lease: Lease = Lease { id: 11u64 };
-    let outcome: u64 = match flag {
-        true -> release(lease) +% 1u64,
-        false -> release(lease)
-    };
-    outcome
-}
-machine main() crashes? Trap {
-    match run_case(true) == 12u64 && run_case(false) == 11u64 {
-        true -> {},
-        false -> { crash Trap; },
-    };
-}",
-    );
-
-    // Partial move of disjoint affine fields
-    assert_legal_twin(
-        "legal_partial_move_disjoint_affine_fields",
-        r"data Inner { id: u64; }
-data Outer { a: Inner; b: Inner; }
-machine consume(x: Inner) -> u64 { x.id }
-machine main() crashes? Trap {
-    let outer: Outer = Outer { a: Inner { id: 3u64 }, b: Inner { id: 4u64 } };
-    let first: u64 = consume(outer.a);
-    let second: u64 = consume(outer.b);
-    transition first +% second == 7u64 {
-        true -> {},
-        false -> { crash Trap; },
-    }
-}",
-    );
+    assert_all_legal_twins(&[
+        (
+            "legal_move_affine_in_disjoint_transition_arms",
+            "data Token { id: u64; }\nmachine consume(token: Token) -> u64 { token.id }\nmachine run_case(flag: bool8) -> u64 {\n    let token: Token = Token { id: 12u64 };\n    let outcome: u64 = match flag { true -> consume(token), false -> consume(token) +% 1u64 };\n    outcome\n}\nmachine main() crashes? Trap { match run_case(true) == 12u64 && run_case(false) == 13u64 { true -> {}, false -> { crash Trap; }, }; }",
+        ),
+        (
+            "legal_linear_consumed_in_both_arms",
+            "data Lease [linear] { id: u64; }\nmachine release(lease: Lease) -> u64 { let Lease { id } = lease; id }\nmachine run_case(flag: bool8) -> u64 {\n    let lease: Lease = Lease { id: 11u64 };\n    let outcome: u64 = match flag { true -> release(lease) +% 1u64, false -> release(lease) };\n    outcome\n}\nmachine main() crashes? Trap { match run_case(true) == 12u64 && run_case(false) == 11u64 { true -> {}, false -> { crash Trap; }, }; }",
+        ),
+        (
+            "legal_partial_move_disjoint_affine_fields",
+            "data Inner { id: u64; }\ndata Outer { a: Inner; b: Inner; }\nmachine consume(x: Inner) -> u64 { x.id }\nmachine main() crashes? Trap {\n    let outer: Outer = Outer { a: Inner { id: 3u64 }, b: Inner { id: 4u64 } };\n    let first: u64 = consume(outer.a); let second: u64 = consume(outer.b);\n    transition first +% second == 7u64 { true -> {}, false -> { crash Trap; }, }\n}",
+        ),
+    ]);
 }

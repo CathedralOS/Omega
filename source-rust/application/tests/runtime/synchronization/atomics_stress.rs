@@ -13,275 +13,38 @@
 //
 // Strictly respects Lean `synchronization.rs` admission rules without weakening any check.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+#[path = "../../support/build_manifest.rs"]
+mod build_manifest;
+#[path = "../../support/project.rs"]
+mod project;
 
-struct ScratchDir {
-    path: PathBuf,
-}
-
-impl ScratchDir {
-    fn new(label: &str) -> Self {
-        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-        let sequence = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "omega-atomics-stress-{label}-{}-{sequence}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).expect("create scratch directory");
-        Self { path }
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for ScratchDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
-
-fn workspace_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("source-rust directory")
-        .parent()
-        .expect("repository root")
-        .to_path_buf()
-}
-
-fn omega_command(working_directory: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
-    command
-        .current_dir(working_directory)
-        .env(
-            "OMEGA_LIBRARY_ROOT",
-            workspace_root().join("source/library"),
-        )
-        .env_remove("OMEGA_HOST_PACKAGE_LOCK")
-        .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
-        .stdin(Stdio::null());
-    command
-}
-
-fn host_target_name() -> &'static str {
-    if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-        "windows_x86_64"
-    } else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
-        "windows_arm64"
-    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        "linux_x86_64"
-    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-        "linux_arm64"
-    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        "macos_arm64"
-    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
-        "macos_x86_64"
-    } else {
-        panic!("unsupported host target")
-    }
-}
+use build_manifest::ALL_HOSTED_TARGETS;
 
 fn hosted_build_plan(product_name: &str) -> String {
-    format!(
-        r#"use main.omg as app;
-machine build(builder: @mutable BuildPlan) {{
-    builder.product = BuildProduct::Application {{ name: "{product_name}" }};
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
-}}
-"#
+    build_manifest::hosted_application_manifest(
+        product_name,
+        "|app|::main",
+        ALL_HOSTED_TARGETS,
+        &[],
+        &[],
+        &[],
+        "",
     )
 }
 
-fn assert_no_ice(label: &str, output: &Output) {
-    let combined = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let lowered = combined.to_ascii_lowercase();
-    assert!(
-        !lowered.contains("panicked at")
-            && !lowered.contains("internal compiler error")
-            && !lowered.contains("stack backtrace"),
-        "{label} triggered a compiler panic/ICE:\n{combined}"
-    );
-    // Catch Windows ACCESS_VIOLATION / STACK_OVERFLOW / STATUS_FATAL_APP_EXIT codes.
-    if let Some(code) = output.status.code() {
-        assert!(
-            code != -1073741819 && code != -1073741571 && code != 101,
-            "{label} crashed with abnormal exit code {code}:\n{combined}"
-        );
-    }
-}
-
 fn verify_psi_native_validators_and_cross_targets(
-    label: &str,
+    case_label: &str,
     build_source: &str,
     main_source: &str,
     cross_targets: &[&str],
 ) {
-    let scratch = ScratchDir::new(label);
-    let application_directory = scratch.path().join("app");
-    fs::create_dir_all(&application_directory).unwrap();
-    fs::write(application_directory.join("build.omg"), build_source).unwrap();
-    fs::write(application_directory.join("main.omg"), main_source).unwrap();
-
-    // 1. Psi execution
-    let psi_output = omega_command(&application_directory)
-        .args(["run", "build.omg"])
-        .output()
-        .expect("run omega Psi interpreter");
-    assert_no_ice(&format!("{label} (psi)"), &psi_output);
-    assert!(
-        psi_output.status.success(),
-        "{label} Psi run failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&psi_output.stdout),
-        String::from_utf8_lossy(&psi_output.stderr),
+    project::assert_validated_psi_native_and_cross_targets(
+        case_label,
+        build_source,
+        main_source,
+        cross_targets,
     );
-
-    // 2. Host native build with --every-validator
-    let host_target = host_target_name();
-    let host_build_directory = scratch.path().join("host_out");
-    let host_report_path = scratch.path().join("host_report.txt");
-    let host_build = omega_command(&application_directory)
-        .args([
-            "build",
-            "--every-validator",
-            "--target",
-            host_target,
-            "--build-dir",
-        ])
-        .arg(&host_build_directory)
-        .arg("--report-file")
-        .arg(&host_report_path)
-        .arg("build.omg")
-        .output()
-        .expect("build host native executable");
-    assert_no_ice(&format!("{label} (host native build)"), &host_build);
-    let host_report = fs::read_to_string(&host_report_path).unwrap_or_default();
-    assert!(
-        host_build.status.success(),
-        "{label} host native build with --every-validator failed:\nstdout:\n{}\nstderr:\n{}\nreport:\n{host_report}",
-        String::from_utf8_lossy(&host_build.stdout),
-        String::from_utf8_lossy(&host_build.stderr),
-    );
-    assert!(
-        host_report.contains(&format!(
-            "stage validator TargetOperationCorrespondence (target {host_target}, stage target operations): passed"
-        )),
-        "{label}: TargetOperationCorrespondence did not pass for {host_target}:\n{host_report}"
-    );
-    assert!(
-        host_report.contains(&format!(
-            "stage validator FixedFrameCorrespondence (target {host_target}, stage fixed-frame machine code): passed"
-        )),
-        "{label}: FixedFrameCorrespondence did not pass for {host_target}:\n{host_report}"
-    );
-
-    // 3. Host native execution + Psi agreement
-    let executable_path = PathBuf::from(
-        host_report
-            .lines()
-            .find_map(|line| line.strip_prefix("published native output to "))
-            .expect("published executable"),
-    );
-    assert!(
-        executable_path.is_file(),
-        "{label}: missing native executable at {}",
-        executable_path.display()
-    );
-    let native_run = Command::new(&executable_path)
-        .stdin(Stdio::null())
-        .output()
-        .expect("execute host native binary");
-    assert!(
-        native_run.status.success(),
-        "{label} native execution failed (status {:?}):\nstdout:\n{}\nstderr:\n{}",
-        native_run.status,
-        String::from_utf8_lossy(&native_run.stdout),
-        String::from_utf8_lossy(&native_run.stderr),
-    );
-    assert_eq!(
-        native_run.status.code(),
-        psi_output.status.code(),
-        "{label}: native vs Psi exit code mismatch"
-    );
-    assert_eq!(
-        native_run.stdout, psi_output.stdout,
-        "{label}: native vs Psi stdout mismatch"
-    );
-    assert_eq!(
-        native_run.stderr, psi_output.stderr,
-        "{label}: native vs Psi stderr mismatch"
-    );
-
-    // Clean host build dir promptly to conserve disk space.
-    let _ = fs::remove_dir_all(&host_build_directory);
-
-    // 4. Cross-target builds with --every-validator
-    for &target in cross_targets {
-        if target == host_target {
-            continue;
-        }
-        let cross_build_directory = scratch.path().join(format!("cross_{target}"));
-        let cross_report_path = scratch.path().join(format!("cross_{target}_report.txt"));
-        let cross_build = omega_command(&application_directory)
-            .args([
-                "build",
-                "--every-validator",
-                "--target",
-                target,
-                "--build-dir",
-            ])
-            .arg(&cross_build_directory)
-            .arg("--report-file")
-            .arg(&cross_report_path)
-            .arg("build.omg")
-            .output()
-            .expect("cross-target build");
-        assert_no_ice(&format!("{label} (cross {target})"), &cross_build);
-        let cross_report = fs::read_to_string(&cross_report_path).unwrap_or_default();
-        assert!(
-            cross_build.status.success(),
-            "{label} cross-target build failed for {target}:\nstdout:\n{}\nstderr:\n{}\nreport:\n{cross_report}",
-            String::from_utf8_lossy(&cross_build.stdout),
-            String::from_utf8_lossy(&cross_build.stderr),
-        );
-        assert!(
-            cross_report.contains(&format!(
-                "stage validator TargetOperationCorrespondence (target {target}, stage target operations): passed"
-            )),
-            "{label}: TargetOperationCorrespondence did not pass for {target}:\n{cross_report}"
-        );
-        assert!(
-            cross_report.contains(&format!(
-                "stage validator FixedFrameCorrespondence (target {target}, stage fixed-frame machine code): passed"
-            )),
-            "{label}: FixedFrameCorrespondence did not pass for {target}:\n{cross_report}"
-        );
-        let _ = fs::remove_dir_all(&cross_build_directory);
-    }
 }
-
-const ALL_HOSTED_TARGETS: &[&str] = &[
-    "linux_x86_64",
-    "linux_arm64",
-    "macos_arm64",
-    "macos_x86_64",
-    "windows_x86_64",
-    "windows_arm64",
-];
 
 #[test]
 fn atomic_width_and_ordering_matrix_agrees_in_psi_native_and_validators() {
@@ -1023,276 +786,197 @@ public machine main() crashes? Trap {
 }
 "#;
 
-    let scratch = ScratchDir::new("portable-fences");
-    let application_directory = scratch.path().join("app");
-    fs::create_dir_all(&application_directory).unwrap();
-    fs::write(
-        application_directory.join("build.omg"),
-        hosted_build_plan("portable_fences_stress"),
-    )
-    .unwrap();
-    fs::write(application_directory.join("main.omg"), main_source).unwrap();
+    let build_source = hosted_build_plan("portable_fences_stress");
+    let scratch_directory = project::stage(
+        "portable-fences",
+        &[
+            ("app/build.omg", &build_source),
+            ("app/main.omg", main_source),
+        ],
+    );
 
     // Native output and in-memory Psi both execute the checked fences.
     verify_psi_native_validators_and_cross_targets(
         "portable-fences",
-        &hosted_build_plan("portable_fences_stress"),
+        &build_source,
         main_source,
         &[],
     );
 
     // The portable artifact must still refuse the fence opcode.
-    let artifact = scratch.path().join("fences.psi");
-    let build = omega_command(&application_directory)
-        .arg("--emit-psi")
-        .arg(&artifact)
-        .arg("build.omg")
-        .output()
-        .expect("build fenced program");
-    assert_no_ice("portable-fences (publication admission)", &build);
-    let stderr = String::from_utf8_lossy(&build.stderr);
+    let artifact_path = scratch_directory.path().join("fences.psi");
+    project::assert_check_refused_without_ice(
+        &scratch_directory.path().join("app"),
+        &["--emit-psi", artifact_path.to_str().unwrap(), "build.omg"],
+        &["tag 76"],
+        "portable-fences (publication admission)",
+    );
     assert!(
-        !build.status.success() && stderr.contains("tag 76") && !artifact.exists(),
-        "expected fail-closed synchronization.rs tag 76 refusal on portable publication, got:\nstdout:\n{}\nstderr:\n{stderr}",
-        String::from_utf8_lossy(&build.stdout),
+        !artifact_path.exists(),
+        "failed portable publication must not write {}",
+        artifact_path.display()
     );
 }
 
 #[test]
 fn boolean_atomic_updates_require_integer_storage() {
-    let scratch = ScratchDir::new("boolean-updates");
-    let root = scratch.path();
-    fs::write(root.join("build.omg"), hosted_build_plan("boolean_updates")).unwrap();
-    for method in ["fetch_add", "fetch_sub"] {
+    let scratch_directory = project::stage(
+        "boolean-updates",
+        &[("build.omg", &hosted_build_plan("boolean_updates"))],
+    );
+    for method_name in ["fetch_add", "fetch_sub"] {
         let source = format!(
-            "public machine main() {{
-                mutable flag: AtomicBool;
-                flag.store(false, Publish);
-                let _: bool8 = flag.{method}(true, ReceivePublish);
-            }}"
+            "public machine main() {{\n    mutable flag: AtomicBool;\n    flag.store(false, Publish);\n    let _: bool8 = flag.{method_name}(true, ReceivePublish);\n}}\n"
         );
-        fs::write(root.join("main.omg"), source).unwrap();
-        let output = omega_command(root)
-            .args(["--check", "build.omg"])
-            .output()
-            .expect("check Boolean atomic update");
-        assert_no_ice(method, &output);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            !output.status.success()
-                && stderr.contains("atomic read-modify-write requires an integer resident"),
-            "{method}: {stderr}"
+        project::write(scratch_directory.path(), &[("main.omg", &source)]);
+        project::assert_check_refused_without_ice(
+            scratch_directory.path(),
+            &["--check", "build.omg"],
+            &["atomic read-modify-write requires an integer resident"],
+            method_name,
         );
     }
 }
 
 #[test]
 fn negative_refusal_twins_fail_closed_without_ice() {
-    let scratch = ScratchDir::new("negative-twins");
-    let application_directory = scratch.path().join("app");
-    fs::create_dir_all(&application_directory).unwrap();
-    fs::write(
-        application_directory.join("build.omg"),
-        hosted_build_plan("atomic_negative_twins"),
-    )
-    .unwrap();
+    let scratch_directory = project::stage(
+        "negative-twins",
+        &[("app/build.omg", &hosted_build_plan("atomic_negative_twins"))],
+    );
+    let application_directory = scratch_directory.path().join("app");
 
-    let cases: &[(&str, &str)] = &[
-        // --- Invalid memory orderings ---
-        (
-            "AtomicU8 load(Publish)",
-            r#"public machine main() {
-    mutable cell: AtomicU8;
-    cell.store(1u8, Publish);
-    let _: u8 = cell.load(Publish);
-}"#,
-        ),
-        (
-            "AtomicU32 load(ReceivePublish)",
-            r#"public machine main() {
-    mutable cell: AtomicU32;
-    cell.store(1u32, Publish);
-    let _: u32 = cell.load(ReceivePublish);
-}"#,
-        ),
-        (
-            "AtomicU64 load(Publish)",
-            r#"public machine main() {
-    mutable cell: AtomicU64;
-    cell.store(1u64, Publish);
-    let _: u64 = cell.load(Publish);
-}"#,
-        ),
-        (
-            "AtomicBool load(ReceivePublish)",
-            r#"public machine main() {
-    mutable cell: AtomicBool;
-    cell.store(true, Publish);
-    let _: bool8 = cell.load(ReceivePublish);
-}"#,
-        ),
-        (
-            "AtomicU8 store(Receive)",
-            r#"public machine main() {
-    mutable cell: AtomicU8;
-    cell.store(1u8, Receive);
-}"#,
-        ),
-        (
-            "AtomicU32 store(ReceivePublish)",
-            r#"public machine main() {
-    mutable cell: AtomicU32;
-    cell.store(1u32, ReceivePublish);
-}"#,
-        ),
-        (
-            "AtomicU64 store(Receive)",
-            r#"public machine main() {
-    mutable cell: AtomicU64;
-    cell.store(1u64, Receive);
-}"#,
-        ),
-        (
-            "AtomicBool store(ReceivePublish)",
-            r#"public machine main() {
-    mutable cell: AtomicBool;
-    cell.store(true, ReceivePublish);
-}"#,
-        ),
+    let mut cases: Vec<(String, String)> = Vec::new();
+    // Invalid load orderings
+    for (cell_type, value_type, literal, ordering) in [
+        ("AtomicU8", "u8", "1u8", "Publish"),
+        ("AtomicU32", "u32", "1u32", "ReceivePublish"),
+        ("AtomicU64", "u64", "1u64", "Publish"),
+        ("AtomicBool", "bool8", "true", "ReceivePublish"),
+    ] {
+        cases.push((
+            format!("{cell_type} load({ordering})"),
+            format!(
+                "public machine main() {{ mutable cell: {cell_type}; cell.store({literal}, Publish); let _: {value_type} = cell.load({ordering}); }}"
+            ),
+        ));
+    }
+    // Invalid store orderings
+    for (cell_type, literal, ordering) in [
+        ("AtomicU8", "1u8", "Receive"),
+        ("AtomicU32", "1u32", "ReceivePublish"),
+        ("AtomicU64", "1u64", "Receive"),
+        ("AtomicBool", "true", "ReceivePublish"),
+    ] {
+        cases.push((
+            format!("{cell_type} store({ordering})"),
+            format!("public machine main() {{ mutable cell: {cell_type}; cell.store({literal}, {ordering}); }}"),
+        ));
+    }
+    // Invalid compare_exchange / compare_exchange_once orderings
+    for (
+        case_label,
+        cell_type,
+        value_type,
+        outcome_type,
+        method_name,
+        success_order,
+        failure_order,
+    ) in [
         (
             "AtomicU32 compare_exchange illegal failure ordering Publish",
-            r#"use {omega}/language/core/memory/layout.omg;
-public machine main() {
-    mutable cell: AtomicU32;
-    cell.store(1u32, Publish);
-    let _: |layout|::AtomicCompareExchangeOutcome<u32> =
-        cell.compare_exchange(1u32, 2u32, GlobalOrder, Publish);
-}"#,
+            "AtomicU32",
+            "u32",
+            "AtomicCompareExchangeOutcome",
+            "compare_exchange",
+            "GlobalOrder",
+            "Publish",
         ),
         (
             "AtomicU64 compare_exchange illegal failure ordering ReceivePublish",
-            r#"use {omega}/language/core/memory/layout.omg;
-public machine main() {
-    mutable cell: AtomicU64;
-    cell.store(1u64, Publish);
-    let _: |layout|::AtomicCompareExchangeOutcome<u64> =
-        cell.compare_exchange(1u64, 2u64, GlobalOrder, ReceivePublish);
-}"#,
+            "AtomicU64",
+            "u64",
+            "AtomicCompareExchangeOutcome",
+            "compare_exchange",
+            "GlobalOrder",
+            "ReceivePublish",
         ),
         (
             "AtomicU32 compare_exchange failure stronger than success (NoOrdering, Receive)",
-            r#"use {omega}/language/core/memory/layout.omg;
-public machine main() {
-    mutable cell: AtomicU32;
-    cell.store(1u32, Publish);
-    let _: |layout|::AtomicCompareExchangeOutcome<u32> =
-        cell.compare_exchange(1u32, 2u32, NoOrdering, Receive);
-}"#,
+            "AtomicU32",
+            "u32",
+            "AtomicCompareExchangeOutcome",
+            "compare_exchange",
+            "NoOrdering",
+            "Receive",
         ),
         (
             "AtomicU64 compare_exchange failure stronger than success (Publish, GlobalOrder)",
-            r#"use {omega}/language/core/memory/layout.omg;
-public machine main() {
-    mutable cell: AtomicU64;
-    cell.store(1u64, Publish);
-    let _: |layout|::AtomicCompareExchangeOutcome<u64> =
-        cell.compare_exchange(1u64, 2u64, Publish, GlobalOrder);
-}"#,
+            "AtomicU64",
+            "u64",
+            "AtomicCompareExchangeOutcome",
+            "compare_exchange",
+            "Publish",
+            "GlobalOrder",
         ),
         (
             "AtomicU32 compare_exchange_once illegal failure ordering Publish",
-            r#"use {omega}/language/core/memory/layout.omg;
-public machine main() {
-    mutable cell: AtomicU32;
-    cell.store(1u32, Publish);
-    let _: |layout|::AtomicCompareExchangeOnceOutcome<u32> =
-        cell.compare_exchange_once(1u32, 2u32, ReceivePublish, Publish);
-}"#,
+            "AtomicU32",
+            "u32",
+            "AtomicCompareExchangeOnceOutcome",
+            "compare_exchange_once",
+            "ReceivePublish",
+            "Publish",
         ),
+    ] {
+        cases.push((
+            case_label.to_owned(),
+            format!(
+                "use {{omega}}/language/core/memory/layout.omg;\npublic machine main() {{ mutable cell: {cell_type}; cell.store(1{value_type}, Publish); let _: |layout|::{outcome_type}<{value_type}> = cell.{method_name}(1{value_type}, 2{value_type}, {success_order}, {failure_order}); }}"
+            ),
+        ));
+    }
+    // AtomicBool arithmetic RMW, non-atomic shared mutation, and unauthorized sync crossings
+    for (case_label, source) in [
         (
             "AtomicBool arithmetic fetch_add refused",
-            r#"public machine main() {
-    mutable flag: AtomicBool;
-    flag.store(false, Publish);
-    let _: bool8 = flag.fetch_add(true, ReceivePublish);
-}"#,
+            "public machine main() { mutable flag: AtomicBool; flag.store(false, Publish); let _: bool8 = flag.fetch_add(true, ReceivePublish); }",
         ),
         (
             "AtomicBool arithmetic fetch_sub refused",
-            r#"public machine main() {
-    mutable flag: AtomicBool;
-    flag.store(true, Publish);
-    let _: bool8 = flag.fetch_sub(true, ReceivePublish);
-}"#,
+            "public machine main() { mutable flag: AtomicBool; flag.store(true, Publish); let _: bool8 = flag.fetch_sub(true, ReceivePublish); }",
         ),
-        // --- Non-atomic shared mutation ---
         (
             "non-atomic field mutation through immutable shared reference",
-            r#"data SharedRecord {
-    plain_counter: u64;
-}
-machine mutate_shared(record: @SharedRecord) {
-    record.plain_counter = 42u64;
-}
-public machine main() {
-    mutable record: SharedRecord;
-    record.plain_counter = 1u64;
-    mutate_shared(@record);
-}"#,
+            "data SharedRecord { plain_counter: u64; }\nmachine mutate_shared(record: @SharedRecord) { record.plain_counter = 42u64; }\npublic machine main() { mutable record: SharedRecord; record.plain_counter = 1u64; mutate_shared(@record); }",
         ),
         (
             "atomic RMW method on non-atomic u32 field",
-            r#"data PlainCell {
-    value: u32;
-}
-public machine main() {
-    mutable cell: PlainCell;
-    cell.value = 1u32;
-    let _: u32 = cell.value.fetch_add(1u32, ReceivePublish);
-}"#,
+            "data PlainCell { value: u32; }\npublic machine main() { mutable cell: PlainCell; cell.value = 1u32; let _: u32 = cell.value.fetch_add(1u32, ReceivePublish); }",
         ),
         (
             "aliased mutable borrow of same cell",
-            r#"machine collide<'a, 'b>(left: @'a mutable u64, right: @'b mutable u64) {
-    $left = 1u64;
-    $right = 2u64;
-}
-public machine main() {
-    mutable counter: u64 = 0u64;
-    collide(@mutable counter, @mutable counter);
-}"#,
+            "machine collide<'a, 'b>(left: @'a mutable u64, right: @'b mutable u64) { $left = 1u64; $right = 2u64; }\npublic machine main() { mutable counter: u64 = 0u64; collide(@mutable counter, @mutable counter); }",
         ),
-        // --- Unauthorized synchronization crossings ---
         (
             "calling blocking sync machine without blocks? marker",
-            r#"use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
-public machine main() reaches |core_wait|::WaitWake {
-    let word: u64 = 0u64;
-    let _: |core_wait|::WaitOutcome = |core_wait|::WaitWake::wait(@word, 1u64);
-}"#,
+            "use {omega}/language/core/concurrency/wait_wake.omg as core_wait;\npublic machine main() reaches |core_wait|::WaitWake { let word: u64 = 0u64; let _: |core_wait|::WaitOutcome = |core_wait|::WaitWake::wait(@word, 1u64); }",
         ),
         (
             "calling WaitWake without reaches authority",
-            r#"use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
-public machine main() blocks? reaches none {
-    let word: u64 = 0u64;
-    let _: |core_wait|::WaitOutcome = blocks? |core_wait|::WaitWake::wait(@word, 1u64);
-}"#,
+            "use {omega}/language/core/concurrency/wait_wake.omg as core_wait;\npublic machine main() blocks? reaches none { let word: u64 = 0u64; let _: |core_wait|::WaitOutcome = blocks? |core_wait|::WaitWake::wait(@word, 1u64); }",
         ),
-    ];
+    ] {
+        cases.push((case_label.to_owned(), source.to_owned()));
+    }
 
-    for (label, source) in cases {
-        fs::write(application_directory.join("main.omg"), source).unwrap();
-        let output = omega_command(&application_directory)
-            .args(["--check", "build.omg"])
-            .output()
-            .expect("run omega build --check");
-        assert_no_ice(label, &output);
-        assert!(
-            !output.status.success(),
-            "negative twin `{label}` unexpectedly succeeded!\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
+    for (case_label, source) in &cases {
+        project::write(&application_directory, &[("main.omg", source)]);
+        project::assert_check_refused_without_ice(
+            &application_directory,
+            &["--check", "build.omg"],
+            &[],
+            case_label,
         );
     }
 }
@@ -1301,10 +985,8 @@ public machine main() blocks? reaches none {
 fn linear_lock_refusals_identify_the_failed_obligation() {
     let source = include_str!("../../fixtures/synchronization/positive/linear_waits/main.omg");
     let build = include_str!("../../fixtures/synchronization/positive/linear_waits/hosted.omg");
-    let directory = ScratchDir::new("guard-refusals");
-    let root = directory.path();
-    fs::write(root.join("build.omg"), build).unwrap();
-    for (program, reason) in [
+    let scratch_directory = project::stage("guard-refusals", &[("build.omg", build)]);
+    for (program_source, expected_reason) in [
         (
             source.replace("@first, @second", "@first, @first"),
             "deadlock",
@@ -1314,20 +996,12 @@ fn linear_lock_refusals_identify_the_failed_obligation() {
             "component disposition needs an established active case",
         ),
     ] {
-        fs::write(root.join("main.omg"), program).unwrap();
-        let output = omega_command(root)
-            .args(["--check", "build.omg"])
-            .output()
-            .unwrap();
-        assert_no_ice(reason, &output);
-        let report = format!(
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(
-            !output.status.success() && report.contains(reason),
-            "{reason}: {report}"
+        project::write(scratch_directory.path(), &[("main.omg", &program_source)]);
+        project::assert_check_refused_without_ice(
+            scratch_directory.path(),
+            &["--check", "build.omg"],
+            &[expected_reason],
+            expected_reason,
         );
     }
 }

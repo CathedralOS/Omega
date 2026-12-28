@@ -97,3 +97,66 @@ pub fn assert_selected_fixture_silent_return(fixture: &Path, optimizations: &[&s
         BUILD_INPUTS,
     );
 }
+
+pub fn assert_check_succeeds(source: &str) -> String {
+    let (output, report) = invoke(source, &["--check"]);
+    assert!(output.status.success(), "{report}");
+    report
+}
+
+pub fn assert_check_refused(source: &str, expected_fragments: &[&str]) -> String {
+    let (output, report) = invoke(source, &["--check"]);
+    assert!(
+        !output.status.success(),
+        "expected `--check` refusal, got success:\n{report}"
+    );
+    for expected_fragment in expected_fragments {
+        assert!(
+            report.contains(expected_fragment),
+            "missing expected diagnostic fragment `{expected_fragment}`:\n{report}"
+        );
+    }
+    report
+}
+
+pub fn assert_files_check_succeeds(files: &[(&str, &str)]) -> String {
+    let (output, report) = invoke_files(files, &["--check"]);
+    assert!(output.status.success(), "{report}");
+    report
+}
+
+pub fn assert_files_check_refused(files: &[(&str, &str)], expected_fragments: &[&str]) -> String {
+    let (output, report) = invoke_files(files, &["--check"]);
+    assert!(
+        !output.status.success(),
+        "expected `--check` refusal, got success:\n{report}"
+    );
+    for expected_fragment in expected_fragments {
+        assert!(
+            report.contains(expected_fragment),
+            "missing expected diagnostic fragment `{expected_fragment}`:\n{report}"
+        );
+    }
+    report
+}
+
+pub fn assert_fixture_check_succeeds(fixture: &Path) -> String {
+    let (output, report) = check_fixture(fixture);
+    assert!(output.status.success(), "{report}");
+    report
+}
+
+pub fn assert_fixture_check_refused(fixture: &Path, expected_fragments: &[&str]) -> String {
+    let (output, report) = check_fixture(fixture);
+    assert!(
+        !output.status.success(),
+        "expected fixture `--check` refusal, got success:\n{report}"
+    );
+    for expected_fragment in expected_fragments {
+        assert!(
+            report.contains(expected_fragment),
+            "missing expected diagnostic fragment `{expected_fragment}`:\n{report}"
+        );
+    }
+    report
+}

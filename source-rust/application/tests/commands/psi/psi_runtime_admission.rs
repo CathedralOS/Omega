@@ -1,63 +1,72 @@
 // We test Psi runtime admission and execution for platform console descriptors,
 // owned record sequences, atomic fences, and sum-typed constants.
+#[path = "../../support/build_manifest.rs"]
+mod build_manifest;
 #[path = "../../support/project.rs"]
 mod project;
+
+fn assert_psi_runs(case_name: &str, source: &str) {
+    let build_source = build_manifest::hosted_application_manifest(
+        "structural_domain_issuer",
+        "|app|::main",
+        &[
+            "linux_x86_64",
+            "linux_arm64",
+            "macos_arm64",
+            "macos_x86_64",
+            "windows_x86_64",
+        ],
+        &[],
+        &[],
+        &[],
+        "",
+    );
+    let scratch_directory = project::stage(
+        case_name,
+        &[("main.omg", source), ("build.omg", &build_source)],
+    );
+    let (output, report) = project::run_combined(scratch_directory.path(), &["run", "build.omg"]);
+    assert!(
+        output.status.success() && output.stdout.is_empty(),
+        "{report}"
+    );
+}
+
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
     all(target_os = "linux", target_arch = "x86_64"),
 ))]
-#[path = "../../support/mod.rs"]
-mod support;
-
-const BUILD: &str = r#"use main.omg as app;
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "structural_domain_issuer" };
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-}
-"#;
-
-fn assert_psi_runs(name: &str, source: &str) {
-    let scratch = project::stage(name, &[("main.omg", source), ("build.omg", BUILD)]);
-    let output = project::omega(scratch.path(), &["run", "build.omg"]);
-    let report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
+fn system_console_input_manifest(product_name: &str, targets: &[&str]) -> String {
+    let system_path =
+        project::omega_path_literal(&project::library_root_directory().join("system"));
+    let mut manifest = format!(
+        "use main.omg as app;\n\
+         use {{omega}}/build/dependency.omg;\n\
+         use {{omega}}/language/core/authority/process_authority.omg;\n\
+         use {{omega}}/language/core/process/process_exit.omg;\n\
+         machine build(builder: @mutable BuildPlan) {{\n\
+         \x20   builder.product = BuildProduct::Application {{ name: \"{product_name}\" }};\n\
+         \x20   let allowed: [BoundaryServiceReference; 2] = [\n\
+         \x20       Build::service::<|process_authority|::StandardInput>(builder),\n\
+         \x20       Build::service::<|process_exit|::ProcessExit>(builder)\n\
+         \x20   ];\n\
+         \x20   _ = |dependency|::add(builder, |dependency|::from_source(Source::Path {{ location: \"{system_path}\" }}), @allowed[..]);\n"
     );
-    assert!(output.status.success(), "{report}");
-    assert!(output.stdout.is_empty(), "{report}");
+    for target_name in targets {
+        manifest.push_str(&format!(
+            "    Build::bind(builder, {target_name}::ProgramEntry, |app|::main);\n"
+        ));
+    }
+    manifest.push_str("}\n");
+    manifest
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
 fn interpreted_and_built_programs_replay_eof_for_the_darwin_console_descriptor() {
-    use std::process::{Command, Stdio};
-
-    let library = support::repository_root().join("source/library");
-    let build = format!(
-        r#"use main.omg as app;
-use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/authority/process_authority.omg;
-use {{omega}}/language/core/process/process_exit.omg;
-machine build(builder: @mutable BuildPlan) {{
-    builder.product = BuildProduct::Application {{ name: "console_descriptor_eof" }};
-    let allowed: [BoundaryServiceReference; 2] = [
-        Build::service::<|process_authority|::StandardInput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder)
-    ];
-    let system: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "{}" }});
-    _ = |dependency|::add(builder, system, @allowed[..]);
-    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
-}}
-"#,
-        library.join("system").display()
-    );
-    let scratch = project::stage(
+    let build_source =
+        system_console_input_manifest("console_descriptor_eof", &["macos_arm64", "macos_x86_64"]);
+    let scratch_directory = project::stage(
         "darwin-descriptor-input",
         &[
             (
@@ -74,20 +83,21 @@ machine main() reaches |process_exit|::ProcessExit + |process_authority|::Standa
 }
 "#,
             ),
-            ("build.omg", &build),
+            ("build.omg", &build_source),
         ],
     );
-    for command in ["run", "build"] {
+    let library_root = project::library_root_directory();
+    for action in ["run", "build"] {
         let output = project::observe_command(
-            Command::new(env!("CARGO_BIN_EXE_omega"))
-                .args([command, "build.omg"])
-                .current_dir(scratch.path())
-                .env("OMEGA_LIBRARY_ROOT", &library)
-                .stdin(Stdio::null()),
+            project::omega_command(scratch_directory.path())
+                .args([action, "build.omg"])
+                .env("OMEGA_LIBRARY_ROOT", &library_root),
         );
-        let report = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "{report}");
-        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(
+            output.status.success() && output.stdout.is_empty(),
+            "{}",
+            project::combined_output(&output)
+        );
     }
 }
 
@@ -99,25 +109,8 @@ fn failed_standard_input_returns_the_written_prefix() {
     use std::os::unix::net::UnixStream;
     use std::process::{Command, Stdio};
 
-    let library = support::repository_root().join("source/library");
-    let build = format!(
-        r#"use main.omg as app;
-use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/authority/process_authority.omg as streams;
-use {{omega}}/language/core/process/process_exit.omg as process;
-machine build(builder: @mutable BuildPlan) {{
-    builder.product = BuildProduct::Application {{ name: "partial_read_error" }};
-    let allowed: [BoundaryServiceReference; 2] = [
-        Build::service::<|streams|::StandardInput>(builder),
-        Build::service::<|process|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path {{ location: "{}" }}), @allowed[..]);
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-}}
-"#,
-        library.join("system").display()
-    );
-    let scratch = project::stage(
+    let build_source = system_console_input_manifest("partial_read_error", &["linux_x86_64"]);
+    let scratch_directory = project::stage(
         "partial-read-error",
         &[
             (
@@ -144,44 +137,43 @@ machine main() reaches |process_authority|::StandardInput + |process_exit|::Proc
 }
 "#,
             ),
-            ("build.omg", &build),
+            ("build.omg", &build_source),
         ],
     );
-    let output = scratch.path().join("native");
-    let build = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(["build", "--target", "linux_x86_64", "--build-dir"])
-        .arg(&output)
-        .arg("build.omg")
-        .current_dir(scratch.path())
-        .env("OMEGA_LIBRARY_ROOT", library)
-        .output()
-        .unwrap();
-    assert!(
-        build.status.success(),
-        "{}",
-        String::from_utf8_lossy(&build.stderr)
+    let output_directory = scratch_directory.path().join("native");
+    let library_root = project::library_root_directory();
+    let build_output = project::omega_with_env(
+        scratch_directory.path(),
+        &[
+            "build",
+            "--target",
+            "linux_x86_64",
+            "--build-dir",
+            output_directory.to_str().unwrap(),
+            "build.omg",
+        ],
+        &[("OMEGA_LIBRARY_ROOT", library_root.to_str().unwrap())],
     );
+    project::assert_output_succeeds(&build_output, "partial_read_error build");
 
-    // The third read observes EAGAIN while the writer stays open.
-    let (input, mut writer) = UnixStream::pair().unwrap();
-    input.set_nonblocking(true).unwrap();
-    writer.write_all(b"AB").unwrap();
-    let result = Command::new(output.join("partial_read_error"))
-        .stdin(Stdio::from(OwnedFd::from(input)))
+    let (input_stream, mut writer_stream) = UnixStream::pair().unwrap();
+    input_stream.set_nonblocking(true).unwrap();
+    writer_stream.write_all(b"AB").unwrap();
+    let status = Command::new(output_directory.join("partial_read_error"))
+        .stdin(Stdio::from(OwnedFd::from(input_stream)))
         .status()
         .unwrap();
-    assert_eq!(result.code(), Some(0));
+    assert_eq!(status.code(), Some(0));
 }
 
 #[test]
 fn psi_runs_an_owned_record_sequence_literal() {
     assert_psi_runs(
         "owned-sequence",
-        "data Ticket { number: u32; }
-machine main() {
-    let tickets: [Ticket] = [Ticket { number: 11u32 }];
-}
-",
+        "data Ticket { number: u32; }\n\
+         machine main() {\n\
+         \x20   let tickets: [Ticket] = [Ticket { number: 11u32 }];\n\
+         }\n",
     );
 }
 
@@ -189,15 +181,10 @@ machine main() {
 fn psi_moves_a_returned_owned_sequence_into_a_by_value_argument() {
     assert_psi_runs(
         "move-owned-sequence",
-        "data Ticket { number: u32; }
-machine main() {
-    consume(make(11u32));
-}
-machine make(number: u32) -> [Ticket] {
-    [Ticket { number: number }]
-}
-machine consume(tickets: [Ticket]) {}
-",
+        "data Ticket { number: u32; }\n\
+         machine main() { consume(make(11u32)); }\n\
+         machine make(number: u32) -> [Ticket] { [Ticket { number: number }] }\n\
+         machine consume(tickets: [Ticket]) {}\n",
     );
 }
 
@@ -220,25 +207,12 @@ machine main() {
 
 #[test]
 fn psi_runs_a_named_sum_constant_with_its_case_payload() {
-    assert_psi_runs(
-        "sum-constant",
-        r#"data Policy [copy] {
-    case Read(number: u64);
-    case Write(number: u64);
-}
-const selected: Policy = Policy::Read { number: 7u64 };
-machine main() crashes? Trap {
-    let result: u64 = match selected {
-        Policy::Read { number } -> number,
-        _ -> 99u64
-    };
-    transition result == 7u64 {
-        true -> done(),
-        false -> bad()
-    }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
-}
-"#,
+    let source = build_manifest::trap_check_program(
+        "data Policy [copy] { case Read(number: u64); case Write(number: u64); }\n\
+         const selected: Policy = Policy::Read { number: 7u64 };",
+        "",
+        "    let result: u64 = match selected { Policy::Read { number } -> number, _ -> 99u64 };",
+        "result == 7u64",
     );
+    assert_psi_runs("sum-constant", &source);
 }

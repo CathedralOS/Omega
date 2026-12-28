@@ -2,18 +2,17 @@
 
 #[path = "../../support/project.rs"]
 mod project;
-#[path = "../../support/mod.rs"]
-mod support;
 
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::fs;
-use std::process::{Command, Output, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::Output;
 
-const SERVICE: &str = r#"public boundary trait Meter {
+const METER_SERVICE: &str = r#"public boundary trait Meter {
     machine read() -> u32 reaches none;
 }"#;
 
-const BACKINGS: &str = r#"use main.omg as api;
+const METER_BACKINGS: &str = r#"use main.omg as api;
 public Seventeen satisfies |api|::Meter {
     machine read() -> u32 reaches none { 17u32 }
 }
@@ -23,102 +22,6 @@ public TwentyThree satisfies |api|::Meter {
 
 const PRODUCT_ENTRIES: &str = r#"public machine return_normally() {}
 public machine trap() crashes? Trap { crash Trap; }"#;
-
-#[derive(Clone, Copy)]
-enum ProviderSource {
-    Dependency, // Provider lives in a sibling `meter` package registered by stage 1.
-    Local,      // Provider lives in the same `app` package as the staged Build.
-}
-
-enum ProductEntries {
-    Separate, // Final product entry lives in `product.omg`, isolated from stage-1 Build imports.
-    SharedWithBuild, // Final product entry is defined inside `configure.omg` to test Build-scope leakage refusal.
-}
-
-fn project(
-    target: &str,
-    provider: Option<&str>,
-    source: ProviderSource,
-    before_read: &str,
-    entries: ProductEntries,
-) -> TemporaryDirectory {
-    let sandbox = TemporaryDirectory::create("staged-build-providers", false).unwrap();
-    let application_directory = sandbox.path().join("app");
-    fs::create_dir(&application_directory).unwrap();
-    let (meter, import_root, dependency_import, registration) = match source {
-        ProviderSource::Local => (application_directory.clone(), "", "", ""),
-        ProviderSource::Dependency => {
-            let meter = sandbox.path().join("meter");
-            fs::create_dir(&meter).unwrap();
-            fs::write(
-                meter.join("build.omg"),
-                r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "meter" }; }"#,
-            )
-            .unwrap();
-            (
-                meter,
-                "{meter}/",
-                "use {omega}/build/dependency.omg;\n",
-                r#"let source: DependencyDescription = |dependency|::from_source(Source::Path { location: "../meter" });
-    _ = Build::dependency(builder, source);"#,
-            )
-        }
-    };
-    fs::write(meter.join("main.omg"), SERVICE).unwrap();
-    fs::write(meter.join("backings.omg"), BACKINGS).unwrap();
-
-    let (provider_files, selection) = match provider {
-        Some(name) => (
-            format!("use {import_root}main.omg as api; use {import_root}backings.omg;"),
-            format!(
-                "Build::select_provider::<|api|::Meter, |backings|::{name}>(builder, interpreter);"
-            ),
-        ),
-        None => (String::new(), String::new()),
-    };
-    fs::write(
-        application_directory.join("build.omg"),
-        format!(
-            r#"{dependency_import}{provider_files}
-machine build(builder: @mutable BuildPlan) {{
-    {registration}
-    builder.product = BuildProduct::InterpretedBuild {{ entry: "configure.omg" }};
-    {selection}
-}}"#
-        ),
-    )
-    .unwrap();
-    let (product_import, qualifier, shared_entries) = match entries {
-        ProductEntries::Separate => {
-            fs::write(application_directory.join("product.omg"), PRODUCT_ENTRIES).unwrap();
-            ("use product.omg as entries;", "|entries|::", "")
-        }
-        ProductEntries::SharedWithBuild => ("", "", PRODUCT_ENTRIES),
-    };
-    fs::write(
-        application_directory.join("configure.omg"),
-        format!(
-            r#"use {import_root}main.omg as api;
-{product_import}
-machine build(builder: @mutable BuildPlan) {{
-    {before_read}
-    let observed: u32 = |api|::Meter::read();
-    builder.product = BuildProduct::Application {{ name: "staged_provider" }};
-    transition observed {{
-        17u32 -> select_return(builder),
-        23u32 -> select_trap(builder),
-        _ -> reject(builder)
-    }}
-    machine select_return(builder: @mutable BuildPlan) {{ Build::bind(builder, {target}::ProgramEntry, {qualifier}return_normally); }}
-    machine select_trap(builder: @mutable BuildPlan) {{ Build::bind(builder, {target}::ProgramEntry, {qualifier}trap); }}
-    machine reject(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Unselected; }}
-}}
-{shared_entries}"#
-        ),
-    )
-    .unwrap();
-    sandbox
-}
 
 const BUILD_INPUTS: &[&str] = &[
     "--build-input",
@@ -134,48 +37,182 @@ const BUILD_INPUTS: &[&str] = &[
     "build.omg",
 ];
 
-fn run(project: &TemporaryDirectory) -> (Output, String) {
-    let arguments = [&["run"][..], BUILD_INPUTS].concat();
-    let output = project::omega(&project.path().join("app"), &arguments);
-    let report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+#[derive(Clone, Copy)]
+enum ProviderSource {
+    Dependency, // Provider lives in a sibling `meter` package registered by stage 1.
+    Local,      // Provider lives in the same `app` package as the staged Build.
+}
+
+enum ProductEntries {
+    Separate, // Final product entry lives in `product.omg`, isolated from stage-1 Build imports.
+    SharedWithBuild, // Final product entry is defined inside `configure.omg` to test Build-scope leakage refusal.
+}
+
+fn resolved_library_root() -> PathBuf {
+    std::env::var_os("OMEGA_LIBRARY_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(project::library_root_directory)
+}
+
+fn format_diagnostics(diagnostics: &[diagnostics::Diagnostic]) -> String {
+    diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn omega_with_library(working_directory: &Path, library_root: &Path, arguments: &[&str]) -> Output {
+    project::omega_with_env(
+        working_directory,
+        arguments,
+        &[("OMEGA_LIBRARY_ROOT", library_root.to_str().unwrap())],
+    )
+}
+
+fn stage_meter_project(
+    target_name: &str,
+    provider_name: Option<&str>,
+    provider_source: ProviderSource,
+    before_read: &str,
+    entries: ProductEntries,
+) -> TemporaryDirectory {
+    let scratch_directory = TemporaryDirectory::create("staged-build-providers", false).unwrap();
+    let app_directory = scratch_directory.path().join("app");
+    fs::create_dir(&app_directory).unwrap();
+    let (meter_directory, import_root, dependency_import, registration) = match provider_source {
+        ProviderSource::Local => (app_directory.clone(), "", "", ""),
+        ProviderSource::Dependency => {
+            let meter_directory = scratch_directory.path().join("meter");
+            project::write(
+                &meter_directory,
+                &[(
+                    "build.omg",
+                    r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "meter" }; }"#,
+                )],
+            );
+            (
+                meter_directory,
+                "{meter}/",
+                "use {omega}/build/dependency.omg;\n",
+                r#"let source: DependencyDescription = |dependency|::from_source(Source::Path { location: "../meter" });
+    _ = Build::dependency(builder, source);"#,
+            )
+        }
+    };
+    project::write(
+        &meter_directory,
+        &[
+            ("main.omg", METER_SERVICE),
+            ("backings.omg", METER_BACKINGS),
+        ],
     );
-    (output, report)
+
+    let (provider_files, selection) = match provider_name {
+        Some(name) => (
+            format!("use {import_root}main.omg as api; use {import_root}backings.omg;"),
+            format!(
+                "Build::select_provider::<|api|::Meter, |backings|::{name}>(builder, interpreter);"
+            ),
+        ),
+        None => (String::new(), String::new()),
+    };
+    let (product_import, qualifier, shared_entries) = match entries {
+        ProductEntries::Separate => {
+            project::write(&app_directory, &[("product.omg", PRODUCT_ENTRIES)]);
+            ("use product.omg as entries;", "|entries|::", "")
+        }
+        ProductEntries::SharedWithBuild => ("", "", PRODUCT_ENTRIES),
+    };
+    let build_source = format!(
+        r#"{dependency_import}{provider_files}
+machine build(builder: @mutable BuildPlan) {{
+    {registration}
+    builder.product = BuildProduct::InterpretedBuild {{ entry: "configure.omg" }};
+    {selection}
+}}"#
+    );
+    let configure_source = format!(
+        r#"use {import_root}main.omg as api;
+{product_import}
+machine build(builder: @mutable BuildPlan) {{
+    {before_read}
+    let observed: u32 = |api|::Meter::read();
+    builder.product = BuildProduct::Application {{ name: "staged_provider" }};
+    transition observed {{
+        17u32 -> select_return(builder),
+        23u32 -> select_trap(builder),
+        _ -> reject(builder)
+    }}
+    machine select_return(builder: @mutable BuildPlan) {{ Build::bind(builder, {target_name}::ProgramEntry, {qualifier}return_normally); }}
+    machine select_trap(builder: @mutable BuildPlan) {{ Build::bind(builder, {target_name}::ProgramEntry, {qualifier}trap); }}
+    machine reject(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Unselected; }}
+}}
+{shared_entries}"#
+    );
+    project::write(
+        &app_directory,
+        &[
+            ("build.omg", &build_source),
+            ("configure.omg", &configure_source),
+        ],
+    );
+    scratch_directory
+}
+
+fn run_meter_project(scratch_directory: &TemporaryDirectory) -> (Output, String) {
+    let arguments = [&["run"][..], BUILD_INPUTS].concat();
+    project::run_combined(&scratch_directory.path().join("app"), &arguments)
+}
+
+fn prepare_stock_filesystem(board_directory: &Path, system_library: &Path) {
+    let source = r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+machine build(plan: @mutable BuildPlan) {
+    let allowed: [BoundaryServiceReference; 4] = [
+        Build::service::<|authority|::FilesystemContentRead>(plan),
+        Build::service::<|authority|::FilesystemContentWrite>(plan),
+        Build::service::<|authority|::FilesystemMetadataMutation>(plan),
+        Build::service::<|authority|::FilesystemNamespaceMutation>(plan)
+    ];
+    let system: DependencyDescription = |dependency|::from_source(Source::Path { location: "SYSTEM_PATH" });
+    _ = |dependency|::add(plan, system, @allowed[..]);
+    plan.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };
+}"#
+    .replace("SYSTEM_PATH", &project::omega_path_literal(system_library));
+    project::write(board_directory, &[("build.omg", &source)]);
 }
 
 #[test]
 fn changing_only_the_interpreter_selection_changes_the_final_product() {
-    let Some(host) = target::TargetProfile::host_if_supported() else {
+    let Some(host_profile) = target::TargetProfile::host_if_supported() else {
         return;
     };
-    for source in [ProviderSource::Dependency, ProviderSource::Local] {
-        for (provider, native_trap) in [("Seventeen", false), ("TwentyThree", true)] {
-            let fixture = project(
-                host.target_name(),
-                Some(provider),
-                source,
+    for provider_source in [ProviderSource::Dependency, ProviderSource::Local] {
+        for (provider_name, expect_trap) in [("Seventeen", false), ("TwentyThree", true)] {
+            let fixture = stage_meter_project(
+                host_profile.target_name(),
+                Some(provider_name),
+                provider_source,
                 "",
                 ProductEntries::Separate,
             );
-            let (output, report) = run(&fixture);
-            if native_trap {
-                assert_eq!(output.status.code(), Some(203), "{provider}: {report}");
+            let (output, report) = run_meter_project(&fixture);
+            if expect_trap {
+                assert_eq!(output.status.code(), Some(203), "{provider_name}: {report}");
                 assert!(
                     String::from_utf8_lossy(&output.stderr).contains("Psi crash: Trap"),
-                    "{provider}: {report}"
+                    "{provider_name}: {report}"
                 );
             } else {
-                assert!(output.status.success(), "{provider}: {report}");
                 assert!(
-                    output.stdout.is_empty() && output.stderr.is_empty(),
-                    "{provider}: {report}"
+                    output.status.success() && output.stdout.is_empty() && output.stderr.is_empty(),
+                    "{provider_name}: {report}"
                 );
             }
 
             let compiled = project::build_and_run(&fixture.path().join("app"), BUILD_INPUTS);
-            if native_trap {
+            if expect_trap {
                 let status =
                     project_build::observations::ProcessExitObservation::observe(&compiled.status);
                 assert_eq!(
@@ -193,82 +230,82 @@ fn changing_only_the_interpreter_selection_changes_the_final_product() {
 #[test]
 fn a_successor_with_an_unmapped_service_cannot_begin_execution() {
     let poison = "let fabricated: PackageBinding = PackageBinding {}; Build::validate(builder, @fabricated);";
-    let fixture = project(
+    let unmapped_fixture = stage_meter_project(
         "linux_x86_64",
         None,
         ProviderSource::Dependency,
         poison,
         ProductEntries::Separate,
     );
-    let (output, report) = run(&fixture);
-    assert!(!output.status.success(), "{report}");
+    let (output, report) = run_meter_project(&unmapped_fixture);
     assert!(
-        report.contains("before entry; no interpreter provider or host binding was supplied"),
-        "{report}"
-    );
-    assert!(
-        !report.contains("requires a PackageBinding this activation issued"),
+        !output.status.success()
+            && report
+                .contains("before entry; no interpreter provider or host binding was supplied")
+            && !report.contains("requires a PackageBinding this activation issued"),
         "{report}"
     );
 
-    let admitted = project(
+    let admitted_fixture = stage_meter_project(
         "linux_x86_64",
         Some("Seventeen"),
         ProviderSource::Dependency,
         poison,
         ProductEntries::Separate,
     );
-    let (output, report) = run(&admitted);
-    assert!(!output.status.success(), "{report}");
+    let (output, report) = run_meter_project(&admitted_fixture);
     assert!(
-        report.contains("requires a PackageBinding this activation issued"),
+        !output.status.success()
+            && report.contains("requires a PackageBinding this activation issued"),
         "{report}"
     );
 }
 
 #[test]
 fn the_selected_build_provider_must_have_its_imports_before_entry() {
-    let backings = format!(
+    let broken_backings = format!(
         "use future.omg;\n{}",
-        BACKINGS.replace("17u32", "|future|::read()")
+        METER_BACKINGS.replace("17u32", "|future|::read()")
     );
-    for (provider, refusal) in [
+    for (provider_name, expected_refusal) in [
         ("Seventeen", "no admitted logical file `future.omg`"),
         (
             "TwentyThree",
             "Build path must be a normalized relative path",
         ),
     ] {
-        let fixture = project(
+        let fixture = stage_meter_project(
             "linux_x86_64",
-            Some(provider),
+            Some(provider_name),
             ProviderSource::Local,
             r#"_ = Build::source_path(builder, "../entered");"#,
             ProductEntries::Separate,
         );
-        fs::write(fixture.path().join("app/backings.omg"), &backings).unwrap();
-        let (output, report) = run(&fixture);
-        assert!(!output.status.success(), "{provider}: {report}");
-        assert!(report.contains(refusal), "{provider}: {report}");
+        project::write(fixture.path(), &[("app/backings.omg", &broken_backings)]);
+        let (output, report) = run_meter_project(&fixture);
+        assert!(
+            !output.status.success() && report.contains(expected_refusal),
+            "{provider_name}: {report}"
+        );
     }
 }
 
 #[test]
 fn a_shared_product_entry_cannot_use_the_builds_meter_dependency() {
-    let fixture = project(
+    let fixture = stage_meter_project(
         "linux_x86_64",
         Some("Seventeen"),
         ProviderSource::Dependency,
         "",
         ProductEntries::SharedWithBuild,
     );
-    let (output, report) = run(&fixture);
-    assert!(!output.status.success(), "{report}");
+    let (output, report) = run_meter_project(&fixture);
     assert!(
-        report.contains("dependency `meter` is unavailable in the product scope"),
+        !output.status.success()
+            && report.contains("dependency `meter` is unavailable in the product scope")
+            && report.contains("configure.omg:1:5"),
         "{report}"
     );
-    assert!(report.contains("configure.omg:1:5"), "{report}");
 }
 
 #[test]
@@ -278,43 +315,44 @@ fn sandbox_standard_output_and_system_editor_guide() {
     };
     use target::TargetProfile;
 
-    let Some(target) = TargetProfile::host_if_supported() else {
+    let Some(host_profile) = TargetProfile::host_if_supported() else {
         return;
     };
-    let root = support::repository_root();
-    package_compilation::toolchain_library::configure(&root.join("source/library")).unwrap();
-    let work = TemporaryDirectory::create("stock-successor-console", false).unwrap();
-    let project = work.path().join("editor");
-    fs::create_dir_all(&project).unwrap();
-    let guide = fs::read_to_string(root.join("wiki/language_guide/packages.md")).unwrap();
-    let (_, guide) = guide
+    let repository_root = project::repository_root();
+    package_compilation::toolchain_library::configure(&project::library_root_directory()).unwrap();
+    let scratch_directory = TemporaryDirectory::create("stock-successor-console", false).unwrap();
+    let editor_directory = scratch_directory.path().join("editor");
+    fs::create_dir_all(&editor_directory).unwrap();
+    let guide_text =
+        fs::read_to_string(repository_root.join("wiki/language_guide/packages.md")).unwrap();
+    let (_, guide_section) = guide_text
         .split_once("## Using the same console in a Build and an application")
         .expect("the packages guide contains the staged editor");
     for filename in ["build.omg", "build_0.omg", "generated.omg", "main.omg"] {
         let opening = format!("```omega\n// {filename}");
-        let (_, example) = guide
+        let (_, example) = guide_section
             .split_once(&opening)
             .expect("the guide names its source file");
-        let (_, source) = example.split_once('\n').unwrap();
-        let (source, _) = source.split_once("\n```").unwrap();
-        let source = if filename == "build_0.omg" {
-            source.replace(
+        let (_, source_body) = example.split_once('\n').unwrap();
+        let (source_body, _) = source_body.split_once("\n```").unwrap();
+        let source_text = if filename == "build_0.omg" {
+            source_body.replace(
                 "linux_x86_64::ProgramEntry",
-                &format!("{}::ProgramEntry", target.target_name()),
+                &format!("{}::ProgramEntry", host_profile.target_name()),
             )
         } else {
-            source.to_owned()
+            source_body.to_owned()
         };
-        fs::write(project.join(filename), source).unwrap();
+        project::write(&editor_directory, &[(filename, &source_text)]);
     }
 
-    let outputs = work.path().join("outputs");
-    fs::create_dir(&outputs).unwrap();
+    let output_directory = scratch_directory.path().join("outputs");
+    fs::create_dir(&output_directory).unwrap();
     let product = package_manager::project::open_product(
-        &project.join("build.omg"),
-        target,
+        &editor_directory.join("build.omg"),
+        host_profile,
         true,
-        &outputs,
+        &output_directory,
         None,
     )
     .expect("run the staged guide under the package driver");
@@ -327,9 +365,9 @@ fn sandbox_standard_output_and_system_editor_guide() {
         .unwrap();
     assert_eq!(summary.build_log(), b"configuring editor\n");
 
-    let plan = product.product_stage(&[target]).unwrap();
-    let program = plan.program(target, Vec::new()).unwrap();
-    let compiler::Artifact::Native(output) = compiler::compile(
+    let plan = product.product_stage(&[host_profile]).unwrap();
+    let program = plan.program(host_profile, Vec::new()).unwrap();
+    let compiler::Artifact::Native(native_output) = compiler::compile(
         compiler::CompileRequest::Native {
             program,
             entry_memory: &[],
@@ -341,35 +379,34 @@ fn sandbox_standard_output_and_system_editor_guide() {
     else {
         panic!("expected a native application");
     };
-    let file = work.path().join(if cfg!(windows) {
+    let executable_path = scratch_directory.path().join(if cfg!(windows) {
         "editor.exe"
     } else {
         "editor-bin"
     });
-    let artifact = output.retained_native_artifact().unwrap();
-    fs::write(&file, &artifact.image().output().bytes).unwrap();
-    platform_custody::file_publication::make_executable(&file).unwrap();
-    let execution = Command::new(file).output().unwrap();
-    assert!(execution.status.success(), "{execution:?}");
+    let artifact = native_output.retained_native_artifact().unwrap();
+    fs::write(&executable_path, &artifact.image().output().bytes).unwrap();
+    platform_custody::file_publication::make_executable(&executable_path).unwrap();
+    let execution = project::assert_executable_exit(&executable_path, 0, "editor binary");
     assert_eq!(execution.stdout, b"editor started\n");
 
     // Pre-entry negative cases: poison build_0.omg before its announce call so
     // any entry into build_0.omg would report the fabricated PackageBinding.
-    let original_build = fs::read_to_string(project.join("build.omg")).unwrap();
-    let original_stage = fs::read_to_string(project.join("build_0.omg")).unwrap();
+    let original_build = fs::read_to_string(editor_directory.join("build.omg")).unwrap();
+    let original_stage = fs::read_to_string(editor_directory.join("build_0.omg")).unwrap();
     let poisoned_stage = original_stage.replace(
         "|generated|::announce(\"configuring editor\");",
         "let fabricated: PackageBinding = PackageBinding {};\n    Build::validate(build, @fabricated);\n    |generated|::announce(\"configuring editor\");",
     );
     assert_ne!(poisoned_stage, original_stage);
-    fs::write(project.join("build_0.omg"), &poisoned_stage).unwrap();
+    project::write(&editor_directory, &[("build_0.omg", &poisoned_stage)]);
 
     // Negative 1: retain InterpreterConsole, withhold the diagnostic sink.
-    let withheld_directory = work.path().join("withheld");
+    let withheld_directory = scratch_directory.path().join("withheld");
     fs::create_dir(&withheld_directory).unwrap();
-    let withheld = open_products(
-        ProjectInput::Staged(&project.join("build.omg")),
-        &[target],
+    let withheld_diagnostics = open_products(
+        ProjectInput::Staged(&editor_directory.join("build.omg")),
+        &[host_profile],
         true,
         false,
         &withheld_directory,
@@ -380,18 +417,11 @@ fn sandbox_standard_output_and_system_editor_guide() {
     )
     .err()
     .expect("withholding the diagnostic sink must fail before build_0.omg enters");
-    let withheld_report = withheld
-        .iter()
-        .map(|diagnostic| diagnostic.message.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let withheld_report = format_diagnostics(&withheld_diagnostics);
     assert!(
         withheld_report.contains("before entry")
-            && withheld_report.contains("StandardOutput diagnostic sink"),
-        "{withheld_report}"
-    );
-    assert!(
-        !withheld_report.contains("requires a PackageBinding this activation issued"),
+            && withheld_report.contains("StandardOutput diagnostic sink")
+            && !withheld_report.contains("requires a PackageBinding this activation issued"),
         "{withheld_report}"
     );
 
@@ -401,48 +431,44 @@ fn sandbox_standard_output_and_system_editor_guide() {
         "",
     );
     assert_ne!(without_provider, original_build);
-    fs::write(project.join("build.omg"), &without_provider).unwrap();
-    let missing_directory = work.path().join("missing-provider");
+    project::write(&editor_directory, &[("build.omg", &without_provider)]);
+    let missing_directory = scratch_directory.path().join("missing-provider");
     fs::create_dir(&missing_directory).unwrap();
-    let missing = package_manager::project::open_product(
-        &project.join("build.omg"),
-        target,
+    let missing_diagnostics = package_manager::project::open_product(
+        &editor_directory.join("build.omg"),
+        host_profile,
         true,
         &missing_directory,
         None,
     )
     .err()
     .expect("omitting the interpreter provider must fail before build_0.omg enters");
-    let missing_report = missing
-        .iter()
-        .map(|diagnostic| diagnostic.message.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let missing_report = format_diagnostics(&missing_diagnostics);
     assert!(
         missing_report
-            .contains("before entry; no interpreter provider or host binding was supplied"),
-        "{missing_report}"
-    );
-    assert!(
-        !missing_report.contains("requires a PackageBinding this activation issued"),
+            .contains("before entry; no interpreter provider or host binding was supplied")
+            && !missing_report.contains("requires a PackageBinding this activation issued"),
         "{missing_report}"
     );
 }
 
 #[test]
 fn a_returned_dependency_reads_only_its_own_captured_package() {
-    let sandbox = TemporaryDirectory::create("board-filesystem", false).unwrap();
-    let application_directory = sandbox.path().join("app");
-    let board = sandbox.path().join("board");
-    fs::create_dir(&application_directory).unwrap();
-    fs::create_dir(&board).unwrap();
-    fs::write(application_directory.join("build.omg"), r#"use {omega}/build/dependency.omg;
+    let scratch_directory = project::stage(
+        "board-filesystem",
+        &[
+            (
+                "app/build.omg",
+                r#"use {omega}/build/dependency.omg;
 machine build(plan: @mutable BuildPlan) {
     let board: DependencyDescription = |dependency|::from_source(Source::Path { location: "../board" });
     _ = |dependency|::add(plan, board);
     plan.product = BuildProduct::Package { name: "firmware" };
-}"#).unwrap();
-    fs::write(board.join("configure.omg"), r#"use {system}/filesystem/filesystem.omg as files;
+}"#,
+            ),
+            (
+                "board/configure.omg",
+                r#"use {system}/filesystem/filesystem.omg as files;
 use {system}/filesystem/filesystem_host.omg as paths;
 machine build(plan: @mutable BuildPlan) blocks? {
     mutable bytes: [u8; 1] = [0u8];
@@ -472,94 +498,80 @@ machine build(plan: @mutable BuildPlan) blocks? {
     machine wrong(plan: @mutable BuildPlan) {
         plan.product = BuildProduct::InterpretedBuild { entry: "unexpected-board-read.omg" };
     }
-}"#).unwrap();
-    let library = std::env::var_os("OMEGA_LIBRARY_ROOT")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| support::repository_root().join("source/library"));
-    let system = library.join("system");
-    let check = || {
-        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
-            .env("OMEGA_LIBRARY_ROOT", &library)
-            .args([
+}"#,
+            ),
+            ("app/board.cfg", "P"),
+            ("board/board.cfg", "R"),
+        ],
+    );
+    let app_directory = scratch_directory.path().join("app");
+    let board_directory = scratch_directory.path().join("board");
+    let library_root = resolved_library_root();
+    let system_library = library_root.join("system");
+    let check_app = || {
+        omega_with_library(
+            &app_directory,
+            &library_root,
+            &[
                 "--check",
                 "--build-input",
                 "build.omg",
                 "--build-input",
                 "board.cfg",
                 "build.omg",
-            ])
-            .current_dir(&application_directory)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        let report = format!(
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        (output.status, report)
+            ],
+        )
     };
-    fs::write(application_directory.join("board.cfg"), b"P").unwrap();
-    fs::write(board.join("board.cfg"), b"R").unwrap();
-    prepare_stock_filesystem(&board, &system);
-    let (status, report) = check();
-    assert!(status.success(), "{report}");
+    prepare_stock_filesystem(&board_directory, &system_library);
+    project::assert_output_succeeds(&check_app(), "captured board config");
 
-    fs::remove_file(board.join("board.cfg")).unwrap();
-    let (status, report) = check();
-    assert!(!status.success(), "{report}");
-    assert!(report.contains("board-input-was-absent.omg"), "{report}");
+    fs::remove_file(board_directory.join("board.cfg")).unwrap();
+    project::assert_output_refused(
+        &check_app(),
+        &["board-input-was-absent.omg"],
+        "missing board config",
+    );
 
-    let copy = sandbox.path().join("another-system");
-    fs::create_dir_all(copy.join("filesystem")).unwrap();
-    for name in [
+    let copied_system = scratch_directory.path().join("another-system");
+    fs::create_dir_all(copied_system.join("filesystem")).unwrap();
+    for relative_path in [
         "filesystem/filesystem.omg",
         "filesystem/filesystem_host.omg",
     ] {
-        fs::copy(system.join(name), copy.join(name)).unwrap();
+        fs::copy(
+            system_library.join(relative_path),
+            copied_system.join(relative_path),
+        )
+        .unwrap();
     }
-    fs::write(
-        copy.join("build.omg"),
-        r#"machine build(plan: @mutable BuildPlan) {
+    project::write(
+        &copied_system,
+        &[(
+            "build.omg",
+            r#"machine build(plan: @mutable BuildPlan) {
         plan.product = BuildProduct::Package { name: "system" };
     }"#,
-    )
-    .unwrap();
-    prepare_stock_filesystem(&board, &copy);
-    let (status, report) = check();
-    assert!(!status.success(), "{report}");
-    assert!(
-        report.contains("no interpreter provider or host binding was supplied"),
-        "{report}"
+        )],
     );
-}
-
-fn prepare_stock_filesystem(board: &std::path::Path, library: &std::path::Path) {
-    let source = r#"use {omega}/build/dependency.omg;
-use {omega}/language/core/authority/filesystem_authority.omg as authority;
-machine build(plan: @mutable BuildPlan) {
-    let allowed: [BoundaryServiceReference; 4] = [
-        Build::service::<|authority|::FilesystemContentRead>(plan),
-        Build::service::<|authority|::FilesystemContentWrite>(plan),
-        Build::service::<|authority|::FilesystemMetadataMutation>(plan),
-        Build::service::<|authority|::FilesystemNamespaceMutation>(plan)
-    ];
-    let system: DependencyDescription = |dependency|::from_source(Source::Path { location: "SYSTEM_PATH" });
-    _ = |dependency|::add(plan, system, @allowed[..]);
-    plan.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };
-}"#.replace("SYSTEM_PATH", &library.to_string_lossy().replace('\\', "/"));
-    fs::write(board.join("build.omg"), source).unwrap();
+    prepare_stock_filesystem(&board_directory, &copied_system);
+    project::assert_output_refused(
+        &check_app(),
+        &["no interpreter provider or host binding was supplied"],
+        "unprivileged copied system",
+    );
 }
 
 #[test]
 fn a_generator_writes_an_ordinary_file_in_its_own_private_staging() {
-    let sandbox = TemporaryDirectory::create("generator-filesystem", false).unwrap();
-    let root = sandbox.path();
-    let library = std::env::var_os("OMEGA_LIBRARY_ROOT")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| support::repository_root().join("source/library"));
-    prepare_stock_filesystem(root, &library.join("system"));
-    fs::write(root.join("configure.omg"), r#"use {system}/filesystem/filesystem.omg as files;
+    let scratch_directory = TemporaryDirectory::create("generator-filesystem", false).unwrap();
+    let project_root = scratch_directory.path();
+    let library_root = resolved_library_root();
+    prepare_stock_filesystem(project_root, &library_root.join("system"));
+    project::write(
+        project_root,
+        &[(
+            "configure.omg",
+            r#"use {system}/filesystem/filesystem.omg as files;
 use {system}/filesystem/filesystem_host.omg as paths;
 machine build(plan: @mutable BuildPlan) blocks? terminates? {
     let written: |files|::UnitResult = blocks? |files|::Filesystem::write_all(
@@ -613,40 +625,31 @@ machine build(plan: @mutable BuildPlan) blocks? terminates? {
     machine failed(plan: @mutable BuildPlan) {
         plan.product = BuildProduct::InterpretedBuild { entry: "generator-write-failed.omg" };
     }
-}"#).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .env("OMEGA_LIBRARY_ROOT", library)
-        .current_dir(root)
-        .args(["build", "build.omg"])
-        .output()
-        .unwrap();
-    let report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+}"#,
+        )],
     );
-    assert!(output.status.success(), "{report}");
-    let published = report
+    let output = omega_with_library(project_root, &library_root, &["build", "build.omg"]);
+    let report = project::assert_output_succeeds(&output, "generator private staging");
+    let published_root = report
         .lines()
         .find_map(|line| line.strip_prefix("published completed build outputs to "))
         .unwrap_or_else(|| panic!("missing generator output: {report}"));
     assert_eq!(
-        fs::read(std::path::Path::new(published).join("files/generated.omg")).unwrap(),
+        fs::read(Path::new(published_root).join("files/generated.omg")).unwrap(),
         b"public machine answer() -> u32 { 17u32 }"
     );
-    assert!(!root.join("generated.omg").exists());
+    assert!(!project_root.join("generated.omg").exists());
 }
 
 #[test]
 fn a_returned_directory_supplies_the_successor_entry_import_and_runtime_file() {
-    let sandbox = TemporaryDirectory::create("generated-successor-package", false).unwrap();
-    let root = sandbox.path();
-    let library = std::env::var_os("OMEGA_LIBRARY_ROOT")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| support::repository_root().join("source/library"));
-    prepare_stock_filesystem(root, &library.join("system"));
+    let scratch_directory =
+        TemporaryDirectory::create("generated-successor-package", false).unwrap();
+    let project_root = scratch_directory.path();
+    let library_root = resolved_library_root();
+    prepare_stock_filesystem(project_root, &library_root.join("system"));
 
-    let entry = r#"use {omega}/build/filesystem.omg as fs;
+    let entry_source = r#"use {omega}/build/filesystem.omg as fs;
 use policy.omg;
 machine build(plan: @mutable BuildPlan) blocks? {
     mutable bytes: [u8; 1] = [0u8];
@@ -672,7 +675,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
     machine ok(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "generated_board" }; }
     machine fail(plan: @mutable BuildPlan) { plan.product = BuildProduct::InterpretedBuild { entry: "wrong-settings.omg" }; }
 }"#;
-    let generator = r#"use {system}/filesystem/filesystem.omg as files;
+    let generator_source = r#"use {system}/filesystem/filesystem.omg as files;
 use {system}/filesystem/filesystem_host.omg as paths;
 machine build(plan: @mutable BuildPlan) blocks? terminates? {
     _ = blocks? |files|::Filesystem::create_dir("generated" as + |paths|::Path);
@@ -687,91 +690,93 @@ machine build(plan: @mutable BuildPlan) blocks? terminates? {
     SELECT
     plan.product = BuildProduct::InterpretedBuild { entry: "next.omg" };
 }"#
-    .replace("ENTRY", &entry.escape_default().to_string());
-    fs::write(
-        root.join("parent_only.omg"),
-        "public machine valid(value: u8) -> bool8 { false }",
-    )
-    .unwrap();
-    let run = |generator: &str, select: &str| {
-        fs::write(
-            root.join("configure.omg"),
-            generator.replace("SELECT", select),
-        )
-        .unwrap();
-        let result = Command::new(env!("CARGO_BIN_EXE_omega"))
-            .env("OMEGA_LIBRARY_ROOT", &library)
-            .current_dir(root)
-            .args(["build", "build.omg"])
-            .output()
-            .unwrap();
-        (
-            result.status.success(),
-            format!(
-                "{}{}",
-                String::from_utf8_lossy(&result.stdout),
-                String::from_utf8_lossy(&result.stderr)
-            ),
-        )
+    .replace("ENTRY", &entry_source.escape_default().to_string());
+    project::write(
+        project_root,
+        &[(
+            "parent_only.omg",
+            "public machine valid(value: u8) -> bool8 { false }",
+        )],
+    );
+    let run_generator = |generator_text: &str, select_statement: &str| {
+        project::write(
+            project_root,
+            &[(
+                "configure.omg",
+                &generator_text.replace("SELECT", select_statement),
+            )],
+        );
+        omega_with_library(project_root, &library_root, &["build", "build.omg"])
     };
-    let select = r#"let generated: BuildPath = Build::output_path(plan, "generated");
+    let select_generated = r#"let generated: BuildPath = Build::output_path(plan, "generated");
     plan.package_root = BuildPackageRoot::Directory { path: generated };"#;
-    let (command_succeeded, report) = run(&generator, select);
-    assert!(command_succeeded, "{report}");
-    for name in ["generated", "sibling.omg"] {
-        assert!(!root.join(name).exists(), "{name} escaped private staging");
+    project::assert_output_succeeds(
+        &run_generator(&generator_source, select_generated),
+        "generated successor package",
+    );
+    for private_name in ["generated", "sibling.omg"] {
+        assert!(
+            !project_root.join(private_name).exists(),
+            "{private_name} escaped private staging"
+        );
     }
 
-    let (command_succeeded, report) = run(&generator, "");
-    assert!(
-        !command_succeeded && report.contains("next.omg"),
-        "{report}"
-    );
-    let (command_succeeded, report) = run(
-        &generator.replace("use policy.omg;", "use parent_only.omg as policy;"),
-        select,
-    );
-    assert!(
-        !command_succeeded && report.contains("parent_only.omg"),
-        "{report}"
-    );
-    let (command_succeeded, report) = run(
-        &generator.replace("use policy.omg;", "use sibling.omg as policy;"),
-        select,
-    );
-    assert!(
-        !command_succeeded && report.contains("sibling.omg"),
-        "{report}"
-    );
-    let (command_succeeded, report) = run(
-        &generator,
-        "plan.package_root = BuildPackageRoot::Directory { path: BuildPath {} };",
-    );
-    assert!(!command_succeeded && report.contains("issued"), "{report}");
+    for (case_name, source_text, select_stmt, expected_fragment) in [
+        ("missing-root", generator_source.clone(), "", "next.omg"),
+        (
+            "parent-only-import",
+            generator_source.replace("use policy.omg;", "use parent_only.omg as policy;"),
+            select_generated,
+            "parent_only.omg",
+        ),
+        (
+            "sibling-import",
+            generator_source.replace("use policy.omg;", "use sibling.omg as policy;"),
+            select_generated,
+            "sibling.omg",
+        ),
+        (
+            "unissued-path",
+            generator_source,
+            "plan.package_root = BuildPackageRoot::Directory { path: BuildPath {} };",
+            "issued",
+        ),
+    ] {
+        project::assert_output_refused(
+            &run_generator(&source_text, select_stmt),
+            &[expected_fragment],
+            case_name,
+        );
+    }
 }
 
 #[test]
 fn successor_runtime_directories_are_narrowed_and_end_at_the_next_build() {
-    let sandbox = TemporaryDirectory::create("successor-runtime-directories", false).unwrap();
-    let root = sandbox.path();
-    let sdk = std::env::var_os("OMEGA_LIBRARY_ROOT")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| support::repository_root().join("source/library"));
-    let package = root.join("package");
-    fs::create_dir_all(package.join("sdk/headers")).unwrap();
-    fs::write(package.join("sdk/headers/input"), b"R").unwrap();
-    fs::write(package.join("sdk/secret"), b"S").unwrap();
-    prepare_stock_filesystem(&package, &sdk.join("system"));
-    let preparing = fs::read_to_string(package.join("build.omg")).unwrap();
-    let choose = r#"let headers: BuildPath = Build::source_path(plan, "sdk/headers");
+    let scratch_directory = project::stage(
+        "successor-runtime-directories",
+        &[
+            ("package/sdk/headers/input", "R"),
+            ("package/sdk/secret", "S"),
+        ],
+    );
+    let package_directory = scratch_directory.path().join("package");
+    let library_root = resolved_library_root();
+    prepare_stock_filesystem(&package_directory, &library_root.join("system"));
+    let preparing_build = fs::read_to_string(package_directory.join("build.omg")).unwrap();
+    let choose_mounts = r#"let headers: BuildPath = Build::source_path(plan, "sdk/headers");
     let out: BuildPath = Build::output_path(plan, "");
     plan.directories = Build::map_readonly(plan.directories, headers, "/sdk");
     plan.directories = Build::map_readwrite(plan.directories, out, "/out");"#;
-    fs::write(
-        package.join("build.omg"),
-        preparing.replace("    plan.product", &format!("{choose}\n    plan.product")),
-    )
-    .unwrap();
+    project::write(
+        &package_directory,
+        &[(
+            "build.omg",
+            &preparing_build.replace(
+                "    plan.product",
+                &format!("{choose_mounts}\n    plan.product"),
+            ),
+        )],
+    );
 
     let imports = "use {system}/filesystem/filesystem.omg as files;\nuse {system}/filesystem/filesystem_host.omg as paths;\n";
     let helper_definitions = r#"
@@ -812,7 +817,7 @@ machine expect_missing_kind(kind: |files|::ErrorKind) crashes? Trap {
     let scratch: |files|::UnitResult = blocks? |files|::Filesystem::write_all("stage2_scratch.txt" as + |paths|::Path, "S");
     expect_write(scratch);
 "#;
-    let next_template = preparing
+    let next_template = preparing_build
         .replace(
             "machine build(plan: @mutable BuildPlan) {",
             "machine build(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {",
@@ -822,15 +827,9 @@ machine expect_missing_kind(kind: |files|::ErrorKind) crashes? Trap {
             &format!("{checks}\n    DIRECTORIES\n    plan.product"),
         )
         .replace("configure.omg", "last.omg");
-    fs::write(
-        package.join("configure.omg"),
-        format!(
-            "{imports}{}{helper_definitions}",
-            next_template.replace("DIRECTORIES", "")
-        ),
-    )
-    .unwrap();
-    fs::write(package.join("last.omg"), format!("{imports}{}", r#"machine build(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {
+    let last_source = format!(
+        "{imports}{}",
+        r#"machine build(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {
     mutable bytes: [u8; 1] = [0u8];
     let sdk_missing: |files|::IoResult = blocks? |files|::Filesystem::read_all("/sdk/input" as + |paths|::Path, @mutable bytes[..], 1u64);
     transition sdk_missing { |files|::IoResult::Error { kind } -> blocks? check_sdk_denied(plan, kind), _ -> failed() }
@@ -869,101 +868,80 @@ machine check_fresh_byte(plan: @mutable BuildPlan, count: u64, byte: u8) crashes
         false -> failed()
     };
 }
-machine failed() crashes? Trap { crash Trap; }"#)).unwrap();
-    let check = || {
-        Command::new(env!("CARGO_BIN_EXE_omega"))
-            .args([
-                "--check",
-                "--build-input",
-                "build.omg",
-                "--build-input",
+machine failed() crashes? Trap { crash Trap; }"#
+    );
+    project::write(&package_directory, &[("last.omg", &last_source)]);
+    let check_args = [
+        "--check",
+        "--build-input",
+        "build.omg",
+        "--build-input",
+        "configure.omg",
+        "--build-input",
+        "last.omg",
+        "--build-input",
+        "sdk",
+        "build.omg",
+    ];
+    for directories_statement in ["", "plan.directories = BuildDirectories {};"] {
+        project::write(
+            &package_directory,
+            &[(
                 "configure.omg",
-                "--build-input",
-                "last.omg",
-                "--build-input",
-                "sdk",
-                "build.omg",
-            ])
-            .current_dir(&package)
-            .output()
-            .unwrap()
-    };
-    for directories in ["", "plan.directories = BuildDirectories {};"] {
-        fs::write(
-            package.join("configure.omg"),
-            format!(
-                "{imports}{}{helper_definitions}",
-                next_template.replace("DIRECTORIES", directories)
-            ),
-        )
-        .unwrap();
-        let result = check();
-        assert!(
-            result.status.success(),
-            "directories `{directories}` failed: {}",
-            String::from_utf8_lossy(&result.stderr)
+                &format!(
+                    "{imports}{}{helper_definitions}",
+                    next_template.replace("DIRECTORIES", directories_statement)
+                ),
+            )],
         );
-        assert_eq!(fs::read(package.join("sdk/headers/input")).unwrap(), b"R");
-        assert!(!package.join("test").exists());
-        assert!(!package.join("stage2_scratch.txt").exists());
-        assert!(!package.join("stage3_scratch.txt").exists());
+        project::assert_omega_succeeds(&package_directory, &check_args);
+        assert_eq!(
+            fs::read(package_directory.join("sdk/headers/input")).unwrap(),
+            b"R"
+        );
+        for scratch_file in ["test", "stage2_scratch.txt", "stage3_scratch.txt"] {
+            assert!(!package_directory.join(scratch_file).exists());
+        }
     }
 
-    for (selection, expected) in [
+    for (selection, expected_fragment) in [
         (
-            choose.replace("map_readonly", "map_readwrite"),
+            choose_mounts.replace("map_readonly", "map_readwrite"),
             "cannot be delegated read-write",
         ),
         (
-            choose.replace("\"/out\"", "\"/sdk\""),
+            choose_mounts.replace("\"/out\"", "\"/sdk\""),
             "duplicate guest directory",
         ),
         (
-            choose.replace("sdk/headers", "sdk/headers/input"),
+            choose_mounts.replace("sdk/headers", "sdk/headers/input"),
             "directory",
         ),
     ] {
-        fs::write(
-            package.join("build.omg"),
-            preparing.replace(
-                "    plan.product",
-                &format!("{selection}\n    plan.product"),
-            ),
-        )
-        .unwrap();
-        let result = check();
-        assert!(!result.status.success());
-        let error = String::from_utf8_lossy(&result.stderr);
-        assert!(error.contains(expected), "{error}");
+        project::write(
+            &package_directory,
+            &[(
+                "build.omg",
+                &preparing_build.replace(
+                    "    plan.product",
+                    &format!("{selection}\n    plan.product"),
+                ),
+            )],
+        );
+        project::assert_omega_refused(&package_directory, &check_args, &[expected_fragment]);
     }
 }
 
 #[test]
 fn explicitly_forwarding_a_runtime_subtree_keeps_its_shadowing_readonly_mount() {
-    let sandbox = TemporaryDirectory::create("forward-runtime-directories", false).unwrap();
-    let root = sandbox.path();
-    let project = root.join("package");
-    let parent = root.join("incoming");
-    let private = root.join("private");
-    fs::create_dir(&project).unwrap();
-    fs::create_dir_all(parent.join("team/private")).unwrap();
-    fs::create_dir(&private).unwrap();
-    fs::write(parent.join("team/private/key"), b"H").unwrap();
-    fs::write(private.join("key"), b"R").unwrap();
-
-    let sdk = std::env::var_os("OMEGA_LIBRARY_ROOT")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| support::repository_root().join("source/library"));
-    prepare_stock_filesystem(&project, &sdk.join("system"));
-    let preparing = fs::read_to_string(project.join("build.omg")).unwrap();
-    let select = |source: &str| {
-        fs::write(
-        project.join("build.omg"),
-        preparing.replace("    plan.product", &format!(r#"    plan.directories = Build::forward_readwrite(plan.directories, "{source}", "/team");
-    plan.product"#)),
-    ).unwrap()
-    };
-    fs::write(project.join("configure.omg"), r#"use {system}/filesystem/filesystem.omg as files;
+    let scratch_directory = project::stage(
+        "forward-runtime-directories",
+        &[
+            ("incoming/team/private/key", "H"),
+            ("private/key", "R"),
+            (
+                "package/configure.omg",
+                r#"use {system}/filesystem/filesystem.omg as files;
 use {system}/filesystem/filesystem_host.omg as paths;
 machine build(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {
     mutable byte: [u8; 1] = [0u8];
@@ -985,37 +963,58 @@ machine try_writable(plan: @mutable BuildPlan) blocks? crashes? Trap terminates?
     match result { |files|::UnitResult::Ok -> { plan.product = BuildProduct::Package { name: "forwarded" }; }, _ -> failed() };
 }
 machine failed() crashes? Trap { crash Trap; }
-"#).unwrap();
-    let check = || {
-        Command::new(env!("CARGO_BIN_EXE_omega"))
-            .args(["--check", "--build-directories-readwrite"])
-            .arg(format!("{}::/incoming", parent.display()))
-            .arg("--build-directories-readonly")
-            .arg(format!("{}::/incoming/team/private", private.display()))
-            .arg("build.omg")
-            .current_dir(&project)
-            .output()
-            .unwrap()
-    };
-    select("/incoming/team");
-    let result = check();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
+"#,
+            ),
+        ],
     );
-    assert_eq!(fs::read(parent.join("team/result")).unwrap(), b"W");
-    assert_eq!(fs::read(parent.join("team/private/key")).unwrap(), b"H");
-    assert_eq!(fs::read(private.join("key")).unwrap(), b"R");
-    assert!(!parent.join("result").exists());
-    for path in ["/incoming/team/private", "/not-granted"] {
-        select(path);
-        let result = check();
-        assert!(!result.status.success());
-        assert!(
-            String::from_utf8_lossy(&result.stderr).contains("cannot forward directory"),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
+    let package_directory = scratch_directory.path().join("package");
+    let incoming_directory = scratch_directory.path().join("incoming");
+    let private_directory = scratch_directory.path().join("private");
+
+    prepare_stock_filesystem(&package_directory, &resolved_library_root().join("system"));
+    let preparing_build = fs::read_to_string(package_directory.join("build.omg")).unwrap();
+    let select_forward = |source_path: &str| {
+        project::write(
+            &package_directory,
+            &[(
+                "build.omg",
+                &preparing_build.replace(
+                    "    plan.product",
+                    &format!(
+                        "    plan.directories = Build::forward_readwrite(plan.directories, \"{source_path}\", \"/team\");\n    plan.product"
+                    ),
+                ),
+            )],
+        );
+    };
+    let rw_mapping = format!("{}::/incoming", incoming_directory.display());
+    let ro_mapping = format!("{}::/incoming/team/private", private_directory.display());
+    let check_args = [
+        "--check",
+        "--build-directories-readwrite",
+        &rw_mapping,
+        "--build-directories-readonly",
+        &ro_mapping,
+        "build.omg",
+    ];
+    select_forward("/incoming/team");
+    project::assert_omega_succeeds(&package_directory, &check_args);
+    assert_eq!(
+        fs::read(incoming_directory.join("team/result")).unwrap(),
+        b"W"
+    );
+    assert_eq!(
+        fs::read(incoming_directory.join("team/private/key")).unwrap(),
+        b"H"
+    );
+    assert_eq!(fs::read(private_directory.join("key")).unwrap(), b"R");
+    assert!(!incoming_directory.join("result").exists());
+    for forbidden_path in ["/incoming/team/private", "/not-granted"] {
+        select_forward(forbidden_path);
+        project::assert_omega_refused(
+            &package_directory,
+            &check_args,
+            &["cannot forward directory"],
         );
     }
 }
@@ -1028,40 +1027,20 @@ fn concurrent_children_read_same_path_from_different_views() {
     use std::sync::Barrier;
     use target::TargetProfile;
 
-    let Some(host) = TargetProfile::host_if_supported() else {
+    let Some(host_profile) = TargetProfile::host_if_supported() else {
         return;
     };
-    let library = std::env::var_os("OMEGA_LIBRARY_ROOT")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| support::repository_root().join("source/library"));
-    package_compilation::toolchain_library::configure(&library).unwrap();
+    let library_root = resolved_library_root();
+    package_compilation::toolchain_library::configure(&library_root).unwrap();
 
-    let sandbox = TemporaryDirectory::create("concurrent-child-views", false).unwrap();
-    let root = sandbox.path();
-    let directory_a = root.join("dir_a");
-    let directory_b = root.join("dir_b");
-    let child = root.join("child");
-    let parent = root.join("parent");
-    fs::create_dir_all(&directory_a).unwrap();
-    fs::create_dir_all(&directory_b).unwrap();
-    fs::create_dir_all(&child).unwrap();
-    fs::create_dir_all(&parent).unwrap();
-    fs::write(directory_a.join("tag.txt"), b"A").unwrap();
-    fs::write(directory_b.join("tag.txt"), b"B").unwrap();
-
-    prepare_stock_filesystem(&child, &library.join("system"));
-    let child_stage1 = fs::read_to_string(child.join("build.omg")).unwrap();
-    fs::write(
-        child.join("build.omg"),
-        child_stage1.replace(
-            "    plan.product",
-            "    plan.directories = Build::forward_readonly(plan.directories, \"/view\", \"/view\");\n    plan.product",
-        ),
-    )
-    .unwrap();
-    fs::write(
-        child.join("configure.omg"),
-        r#"use {system}/filesystem/filesystem.omg as files;
+    let scratch_directory = project::stage(
+        "concurrent-child-views",
+        &[
+            ("dir_a/tag.txt", "A"),
+            ("dir_b/tag.txt", "B"),
+            (
+                "child/configure.omg",
+                r#"use {system}/filesystem/filesystem.omg as files;
 use {system}/filesystem/filesystem_host.omg as paths;
 machine build(plan: @mutable BuildPlan) blocks? terminates? {
     mutable byte: [u8; 1] = [0u8];
@@ -1096,48 +1075,68 @@ machine build(plan: @mutable BuildPlan) blocks? terminates? {
         plan.product = BuildProduct::InterpretedBuild { entry: "unexpected-view-byte.omg" };
     }
 }"#,
-    )
-    .unwrap();
-    fs::write(
-        parent.join("build.omg"),
-        r#"use {omega}/build/dependency.omg;
+            ),
+            (
+                "parent/build.omg",
+                r#"use {omega}/build/dependency.omg;
 machine build(plan: @mutable BuildPlan) {
     let opts: DependencyOptions = |dependency|::remap_directory(plan, DependencyOptions {}, "/input", "/view");
     _ = Build::dependency(plan, Source::Path { location: "../child" }, opts);
     plan.product = BuildProduct::Package { name: "parent" };
 }"#,
-    )
-    .unwrap();
+            ),
+        ],
+    );
+    let root = scratch_directory.path();
+    let dir_a = root.join("dir_a");
+    let dir_b = root.join("dir_b");
+    let child_directory = root.join("child");
+    let parent_directory = root.join("parent");
 
-    let run_parent =
-        |grant_directory: &std::path::Path, output_directory: &std::path::Path| -> String {
-            let mut directory_mappings = DirectoryMappings::default();
-            directory_mappings
-                .grant(grant_directory, "/input", DirectoryAccess::ReadOnly)
-                .unwrap();
-            let products = open_products(
-                ProjectInput::Staged(&parent.join("build.omg")),
-                &[host],
-                true,
-                false,
-                output_directory,
-                RootBuildInputs {
-                    snapshot: Some(
-                        BuildSnapshotRequest::for_activation(false)
-                            .with_directories(directory_mappings),
-                    ),
-                    ..Default::default()
-                },
-            )
+    prepare_stock_filesystem(&child_directory, &library_root.join("system"));
+    let child_stage1 = fs::read_to_string(child_directory.join("build.omg")).unwrap();
+    project::write(
+        &child_directory,
+        &[(
+            "build.omg",
+            &child_stage1.replace(
+                "    plan.product",
+                "    plan.directories = Build::forward_readonly(plan.directories, \"/view\", \"/view\");\n    plan.product",
+            ),
+        )],
+    );
+
+    let run_parent = |grant_directory: &Path, output_directory: &Path| -> String {
+        let mut mappings = DirectoryMappings::default();
+        mappings
+            .grant(grant_directory, "/input", DirectoryAccess::ReadOnly)
             .unwrap();
-            let inputs = products.select(host).unwrap().package_inputs().unwrap();
-            let names: Vec<_> = inputs
-                .dependency_build_handoffs()
-                .map(|row| inputs.package_name(row.package()).unwrap().to_owned())
-                .collect();
-            assert_eq!(names.len(), 1, "expected one child handoff, got {names:?}");
-            names.into_iter().next().unwrap()
-        };
+        let products = open_products(
+            ProjectInput::Staged(&parent_directory.join("build.omg")),
+            &[host_profile],
+            true,
+            false,
+            output_directory,
+            RootBuildInputs {
+                snapshot: Some(
+                    BuildSnapshotRequest::for_activation(false).with_directories(mappings),
+                ),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let inputs = products
+            .select(host_profile)
+            .unwrap()
+            .package_inputs()
+            .unwrap();
+        let names: Vec<_> = inputs
+            .dependency_build_handoffs()
+            .map(|row| inputs.package_name(row.package()).unwrap().to_owned())
+            .collect();
+        assert_eq!(names.len(), 1, "expected one child handoff, got {names:?}");
+        names.into_iter().next().unwrap()
+    };
 
     for round in 0..3 {
         let barrier = Barrier::new(2);
@@ -1146,11 +1145,11 @@ machine build(plan: @mutable BuildPlan) {
         let (seen_a, seen_b) = std::thread::scope(|scope| {
             let left = scope.spawn(|| {
                 barrier.wait();
-                run_parent(&directory_a, &output_a)
+                run_parent(&dir_a, &output_a)
             });
             let right = scope.spawn(|| {
                 barrier.wait();
-                run_parent(&directory_b, &output_b)
+                run_parent(&dir_b, &output_b)
             });
             (left.join().unwrap(), right.join().unwrap())
         });
@@ -1165,9 +1164,9 @@ machine build(plan: @mutable BuildPlan) {
     }
 
     // Negative control: running child directly without a /view grant cannot forward /view.
-    let ungranted = open_products(
-        ProjectInput::Staged(&child.join("build.omg")),
-        &[host],
+    let ungranted_diagnostics = open_products(
+        ProjectInput::Staged(&child_directory.join("build.omg")),
+        &[host_profile],
         true,
         false,
         &root.join("out-ungranted"),
@@ -1178,11 +1177,7 @@ machine build(plan: @mutable BuildPlan) {
     )
     .err()
     .expect("ungranted child must not see either concurrent view");
-    let ungranted_report = ungranted
-        .iter()
-        .map(|diagnostic| diagnostic.message.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let ungranted_report = format_diagnostics(&ungranted_diagnostics);
     assert!(
         ungranted_report.contains("cannot forward directory"),
         "{ungranted_report}"
@@ -1200,17 +1195,15 @@ fn missing_host_binding_rejects_before_first_observable_write() {
     use semantic_vocabulary::dependency_reach::DependencyReach;
     use target::TargetProfile;
 
-    let Some(host) = TargetProfile::host_if_supported() else {
+    let Some(host_profile) = TargetProfile::host_if_supported() else {
         return;
     };
-    let library = std::env::var_os("OMEGA_LIBRARY_ROOT")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| support::repository_root().join("source/library"));
-    package_compilation::toolchain_library::configure(&library).unwrap();
+    let library_root = resolved_library_root();
+    package_compilation::toolchain_library::configure(&library_root).unwrap();
 
-    let system = BuildLibraryRequest {
+    let system_library_request = BuildLibraryRequest {
         alias: ProjectName::parse("system").unwrap(),
-        source: BuildDependencySource::Path(library.join("system").to_str().unwrap().into()),
+        source: BuildDependencySource::Path(library_root.join("system").to_str().unwrap().into()),
         max_reach: DependencyReach::from_checked_services(
             [
                 "FilesystemContentRead",
@@ -1218,46 +1211,59 @@ fn missing_host_binding_rejects_before_first_observable_write() {
                 "FilesystemMetadataMutation",
                 "FilesystemNamespaceMutation",
             ]
-            .map(|name| {
+            .map(|service_name| {
                 format!(
-                    r"trait-application(declaration(nominal\(toolchain-owner\,path\({name}\)\)),arguments(),lifetimes())"
+                    r"trait-application(declaration(nominal\(toolchain-owner\,path\({service_name}\)\)),arguments(),lifetimes())"
                 )
             }),
         ),
     };
 
-    let sandbox = TemporaryDirectory::create("missing-binding-before-write", false).unwrap();
-    let root = sandbox.path();
+    let scratch_directory = project::stage(
+        "missing-binding-before-write",
+        &[
+            (
+                "unbound_lib/build.omg",
+                r#"machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "unbound_lib" }; }"#,
+            ),
+            (
+                "unbound_lib/api.omg",
+                "public boundary trait Unbound { machine ping() reaches none; }",
+            ),
+        ],
+    );
+    let root = scratch_directory.path();
     let package_directory = root.join("pkg");
-    let unbound_library = root.join("unbound_lib");
+    let unbound_directory = root.join("unbound_lib");
     let output_directory = root.join("host_out");
     fs::create_dir_all(&package_directory).unwrap();
-    fs::create_dir_all(&unbound_library).unwrap();
     fs::create_dir_all(&output_directory).unwrap();
-    fs::write(
-        unbound_library.join("build.omg"),
-        r#"machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "unbound_lib" }; }"#,
-    )
-    .unwrap();
-    fs::write(
-        unbound_library.join("api.omg"),
-        r#"public boundary trait Unbound {
-    machine ping() reaches none;
-}"#,
-    )
-    .unwrap();
-    let unbound_library_request = BuildLibraryRequest {
-        alias: ProjectName::parse("unbound").unwrap(),
-        source: BuildDependencySource::Path(unbound_library.to_str().unwrap().into()),
-        max_reach: Default::default(),
-    };
-    let libraries = [system, unbound_library_request];
-    let probe = output_directory.join("probe.txt");
+    let libraries = [
+        system_library_request,
+        BuildLibraryRequest {
+            alias: ProjectName::parse("unbound").unwrap(),
+            source: BuildDependencySource::Path(unbound_directory.to_str().unwrap().into()),
+            max_reach: Default::default(),
+        },
+    ];
+    let probe_path = output_directory.join("probe.txt");
 
-    let run = |source: &str, diagnostic_sink: DiagnosticSinkGrant, session_name: &str| {
-        fs::write(package_directory.join("build.omg"), source).unwrap();
-        let mut directory_mappings = DirectoryMappings::default();
-        directory_mappings
+    let probe_build = |extra_use: &str, blocked_statement: &str| {
+        format!(
+            r#"use {{system}}/filesystem/filesystem.omg as files;
+use {{system}}/filesystem/filesystem_host.omg as paths;
+{extra_use}
+machine build(plan: @mutable BuildPlan) blocks? terminates? {{
+    _ = blocks? |files|::Filesystem::write_all("/out/probe.txt" as + |paths|::Path, "W");
+    {blocked_statement}
+    plan.product = BuildProduct::Package {{ name: "probe" }};
+}}"#
+        )
+    };
+    let run_probe = |source: &str, diagnostic_sink: DiagnosticSinkGrant, session_name: &str| {
+        project::write(&package_directory, &[("build.omg", source)]);
+        let mut mappings = DirectoryMappings::default();
+        mappings
             .grant(&output_directory, "/out", DirectoryAccess::ReadWrite)
             .unwrap();
         open_products(
@@ -1265,13 +1271,13 @@ fn missing_host_binding_rejects_before_first_observable_write() {
                 file: &package_directory.join("build.omg"),
                 libraries: &libraries,
             },
-            &[host],
+            &[host_profile],
             true,
             false,
             &root.join(session_name),
             RootBuildInputs {
                 snapshot: Some(
-                    BuildSnapshotRequest::for_activation(true).with_directories(directory_mappings),
+                    BuildSnapshotRequest::for_activation(true).with_directories(mappings),
                 ),
                 diagnostic_sink,
                 ..Default::default()
@@ -1279,94 +1285,57 @@ fn missing_host_binding_rejects_before_first_observable_write() {
         )
     };
 
-    // Case 1: SandboxOutput::write after an observable write.
-    let sandbox_source = r#"use {system}/filesystem/filesystem.omg as files;
-use {system}/filesystem/filesystem_host.omg as paths;
-use {omega}/language/core/sandbox/streams.omg as sandbox;
-machine build(plan: @mutable BuildPlan) blocks? terminates? {
-    _ = blocks? |files|::Filesystem::write_all("/out/probe.txt" as + |paths|::Path, "W");
-    |sandbox|::SandboxOutput::write("hello");
-    plan.product = BuildProduct::Package { name: "probe" };
-}"#;
-    let withheld = run(
-        sandbox_source,
-        DiagnosticSinkGrant::Withheld,
-        "out-withheld",
-    )
-    .err()
-    .expect("withheld diagnostic sink must reject before entry");
-    let withheld_report = withheld
-        .iter()
-        .map(|diagnostic| diagnostic.message.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(
-        withheld_report.contains("before entry")
-            && withheld_report.contains("StandardOutput diagnostic sink"),
-        "{withheld_report}"
+    let sandbox_source = probe_build(
+        "use {omega}/language/core/sandbox/streams.omg as sandbox;",
+        "|sandbox|::SandboxOutput::write(\"hello\");",
     );
-    assert!(
-        !probe.exists(),
-        "missing SandboxOutput host binding must reject before the first observable write"
+    let unbound_source = probe_build("use {unbound}/api.omg as api;", "|api|::Unbound::ping();");
+    let program_source = probe_build(
+        "use {omega}/build/program.omg as program;",
+        "let args: [@[u8]; 0] = [];\n    _ = blocks? |program|::launch_program(\"/bin/tool\", @args[..]);",
     );
+
+    // Negative cases: missing SandboxOutput sink, unmapped trait, and missing ProgramLaunch grant
+    // must all reject before executing the observable write to `/out/probe.txt`.
+    for (session_name, source, diagnostic_sink, expected_fragments) in [
+        (
+            "out-withheld",
+            sandbox_source.as_str(),
+            DiagnosticSinkGrant::Withheld,
+            &["before entry", "StandardOutput diagnostic sink"][..],
+        ),
+        (
+            "out-unbound",
+            unbound_source.as_str(),
+            DiagnosticSinkGrant::Default,
+            &["before entry; no interpreter provider or host binding was supplied"][..],
+        ),
+        (
+            "out-program",
+            program_source.as_str(),
+            DiagnosticSinkGrant::Default,
+            &["uses `ProgramLaunch` without permission"][..],
+        ),
+    ] {
+        let diagnostics = run_probe(source, diagnostic_sink, session_name)
+            .err()
+            .unwrap_or_else(|| panic!("{session_name} must reject before entry"));
+        let report = format_diagnostics(&diagnostics);
+        for expected_fragment in expected_fragments {
+            assert!(
+                report.contains(expected_fragment),
+                "{session_name}: missing `{expected_fragment}`:\n{report}"
+            );
+        }
+        assert!(
+            !probe_path.exists(),
+            "{session_name} performed an observable write before entry rejection"
+        );
+    }
 
     // Positive twin: supplying the diagnostic sink enters and performs the write.
-    run(sandbox_source, DiagnosticSinkGrant::Bounded(64), "out-ok")
+    run_probe(&sandbox_source, DiagnosticSinkGrant::Bounded(64), "out-ok")
         .expect("installed SandboxOutput host binding must succeed");
-    assert_eq!(fs::read(&probe).unwrap(), b"W");
-    fs::remove_file(&probe).unwrap();
-
-    // Case 2: Unmapped boundary trait after an observable write.
-    let unbound_source = r#"use {system}/filesystem/filesystem.omg as files;
-use {system}/filesystem/filesystem_host.omg as paths;
-use {unbound}/api.omg as api;
-machine build(plan: @mutable BuildPlan) blocks? terminates? {
-    _ = blocks? |files|::Filesystem::write_all("/out/probe.txt" as + |paths|::Path, "W");
-    |api|::Unbound::ping();
-    plan.product = BuildProduct::Package { name: "probe" };
-}"#;
-    let unbound = run(unbound_source, DiagnosticSinkGrant::Default, "out-unbound")
-        .err()
-        .expect("unmapped boundary trait must reject before entry");
-    let unbound_report = unbound
-        .iter()
-        .map(|diagnostic| diagnostic.message.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(
-        unbound_report
-            .contains("before entry; no interpreter provider or host binding was supplied"),
-        "{unbound_report}"
-    );
-    assert!(
-        !probe.exists(),
-        "missing provider/host binding must reject before the first observable write"
-    );
-
-    // Case 3: omega::build ProgramLaunch binding without a ProgramLaunch grant.
-    let program_source = r#"use {system}/filesystem/filesystem.omg as files;
-use {system}/filesystem/filesystem_host.omg as paths;
-use {omega}/build/program.omg as program;
-machine build(plan: @mutable BuildPlan) blocks? terminates? {
-    _ = blocks? |files|::Filesystem::write_all("/out/probe.txt" as + |paths|::Path, "W");
-    let args: [@[u8]; 0] = [];
-    _ = blocks? |program|::launch_program("/bin/tool", @args[..]);
-    plan.product = BuildProduct::Package { name: "probe" };
-}"#;
-    let program_diagnostics = run(program_source, DiagnosticSinkGrant::Default, "out-program")
-        .err()
-        .expect("missing ProgramLaunch ceiling must reject before entry");
-    let program_report = program_diagnostics
-        .iter()
-        .map(|diagnostic| diagnostic.message.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(
-        program_report.contains("uses `ProgramLaunch` without permission"),
-        "{program_report}"
-    );
-    assert!(
-        !probe.exists(),
-        "missing ProgramLaunch host binding must reject before the first observable write"
-    );
+    assert_eq!(fs::read(&probe_path).unwrap(), b"W");
+    fs::remove_file(&probe_path).unwrap();
 }

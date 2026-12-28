@@ -2,21 +2,111 @@
 // initialization and local-edge contracts, zero-overhead adjacent emission,
 // port I/O and software-interrupt authority, modeled Psi system registers, and
 // zero-prologue hardware entry images.
+#[path = "../support/build_manifest.rs"]
+mod build_manifest;
 #[path = "../support/observations.rs"]
 mod observations;
+
 use observations::project;
 use platform_custody::temporary_directory::TemporaryDirectory;
+use std::path::Path;
+use std::sync::Arc;
+use terminal_codec::CanonicalTerminalArtifact;
 
 fn stage_source(source: &str) -> TemporaryDirectory {
     project::stage("checked-assembly", &[("main.omg", source)])
 }
 
-fn check_x86_source(source: &str) -> (std::process::Output, String) {
-    observations::run(
+fn assert_x86_check_succeeds(source: &str) {
+    let (output, report) = observations::run(
         &stage_source(source),
         &["--check", "--target", "linux_x86_64"],
         &["main.omg"],
-    )
+    );
+    assert!(output.status.success(), "{report}");
+}
+
+fn assert_x86_check_refused(source: &str, expected_fragments: &[&str]) -> String {
+    let (output, _report) = observations::run(
+        &stage_source(source),
+        &["--check", "--target", "linux_x86_64"],
+        &["main.omg"],
+    );
+    project::assert_output_refused(&output, expected_fragments, "x86-64 --check")
+}
+
+fn assert_x86_run_silent(source: &str) {
+    let (output, report) = observations::run(
+        &stage_source(source),
+        &["run", "--target", "linux_x86_64"],
+        &["main.omg"],
+    );
+    assert!(
+        output.status.success() && output.stdout.is_empty(),
+        "{report}"
+    );
+}
+
+fn emit_and_decode_psi(
+    directory: &Path,
+    target_name: &str,
+    entry_file: &str,
+    psi_filename: &str,
+) -> CanonicalTerminalArtifact {
+    project::assert_omega_succeeds(
+        directory,
+        &[
+            "--emit-psi",
+            psi_filename,
+            "--target",
+            target_name,
+            entry_file,
+        ],
+    );
+    let psi_bytes = std::fs::read(directory.join(psi_filename)).unwrap();
+    CanonicalTerminalArtifact::from_bytes(&psi_bytes).unwrap()
+}
+
+fn inspect_and_decode_psi(
+    source: &str,
+    machine_name: &str,
+    target_name: &str,
+    psi_filename: &str,
+) -> CanonicalTerminalArtifact {
+    let directory = stage_source(source);
+    let (output, report) = observations::run(
+        &directory,
+        &[
+            "psi",
+            "inspect",
+            "--machine",
+            machine_name,
+            "--target",
+            target_name,
+            "--output",
+            psi_filename,
+        ],
+        &["main.omg"],
+    );
+    assert!(output.status.success(), "{report}");
+    let psi_bytes = std::fs::read(directory.path().join(psi_filename)).unwrap();
+    CanonicalTerminalArtifact::from_bytes(&psi_bytes).unwrap()
+}
+
+fn has_register_access_event(
+    artifact: &CanonicalTerminalArtifact,
+    predicate: impl Fn(&terminal_psi::RegisterAccessEvent) -> bool,
+) -> bool {
+    artifact.view().module().machines.iter().any(|machine| {
+        machine.blocks.iter().any(|block| {
+            block.operations.iter().any(|operation| {
+                matches!(
+                    &operation.kind,
+                    terminal_psi::OperationKind::RegisterAccess { event, .. } if predicate(event)
+                )
+            })
+        })
+    })
 }
 
 const ANSWER: &str = r#"
@@ -47,36 +137,32 @@ fn a_checked_assembly_return_reaches_its_caller_in_psi_and_native() {
 
 #[test]
 fn the_incoming_register_value_must_prove_the_local_entry_requirement() {
-    let wrong = ANSWER.replace("mov eax, 42", "mov eax, 41");
-    let (status, report) = check_x86_source(&wrong);
-    assert!(!status.status.success(), "{report}");
-    assert!(
-        report.contains("entry requirement of assembly block") && report.contains("finish"),
-        "{report}"
+    assert_x86_check_refused(
+        &ANSWER.replace("mov eax, 42", "mov eax, 41"),
+        &["entry requirement of assembly block", "finish"],
     );
 }
 
 #[test]
 fn a_working_register_has_no_default_incoming_value() {
-    let unreadable = ANSWER.replace("mov eax, 42", "mov eax, ecx");
-    let (status, report) = check_x86_source(&unreadable);
-    assert!(!status.status.success(), "{report}");
-    assert!(report.contains("reads a register before"), "{report}");
+    assert_x86_check_refused(
+        &ANSWER.replace("mov eax, 42", "mov eax, ecx"),
+        &["reads a register before"],
+    );
 }
 
 #[test]
 fn moves_can_only_read_registers_initialized_in_the_same_machine() {
     let source = "asm machine main() { mov eax, 37; mov ecx, eax; ret; }";
-    let (status, report) = check_x86_source(source);
-    assert!(status.status.success(), "{report}");
+    assert_x86_check_succeeds(source);
     for moves in [
         "mov ecx, eax",
         "mov eax, 37; ret; } asm machine other() { mov ecx, eax",
     ] {
-        let (status, report) =
-            check_x86_source(&source.replace("mov eax, 37; mov ecx, eax", moves));
-        assert!(!status.status.success(), "{report}");
-        assert!(report.contains("reads a register before"), "{report}");
+        assert_x86_check_refused(
+            &source.replace("mov eax, 37; mov ecx, eax", moves),
+            &["reads a register before"],
+        );
     }
 }
 
@@ -104,13 +190,10 @@ machine main() crashes? Trap {
     machine bad() crashes Trap { crash Trap; }
 }
 "#;
-    let (status, report) = check_x86_source(SPECIALIZED);
-    assert!(status.status.success(), "{report}");
-    let (status, report) = check_x86_source(&SPECIALIZED.replace("mov eax, 9", "mov eax, 11"));
-    assert!(!status.status.success(), "{report}");
-    assert!(
-        report.contains("ensures") && report.contains("specialized"),
-        "{report}"
+    assert_x86_check_succeeds(SPECIALIZED);
+    assert_x86_check_refused(
+        &SPECIALIZED.replace("mov eax, 9", "mov eax, 11"),
+        &["ensures", "specialized"],
     );
 }
 
@@ -119,19 +202,7 @@ fn the_artifact_retains_the_local_edge_and_its_discharged_precondition() {
     use terminal_psi::AssemblyExitConstraint::{Adjacent, ScalarReturn};
 
     let scratch = stage_source(ANSWER);
-    let output = project::omega(
-        scratch.path(),
-        &[
-            "--emit-psi",
-            "answer.psi",
-            "--target",
-            "linux_x86_64",
-            "main.omg",
-        ],
-    );
-    assert!(output.status.success(), "{output:?}");
-    let bytes = std::fs::read(scratch.path().join("answer.psi")).unwrap();
-    let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    let artifact = emit_and_decode_psi(scratch.path(), "linux_x86_64", "main.omg", "answer.psi");
     let module = artifact.view().module();
     let answer = module
         .machines
@@ -177,17 +248,18 @@ fn an_adjacent_edge_emits_no_jump_or_register_setup() {
 
 #[test]
 fn selecting_call_inlining_preserves_the_checked_assembly_call_and_return() {
-    let build = r#"
-use main.omg as app;
-machine build(plan: @mutable BuildPlan) {
-    plan.product = BuildProduct::Application { name: "assembly_return" };
-    Optimizations::enable(@mutable plan.optimizations, Optimization::SelectedAcyclicCallInlining);
-    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
-}
-"#;
+    let build_source = build_manifest::hosted_application_manifest(
+        "assembly_return",
+        "|app|::main",
+        &["linux_x86_64"],
+        &[],
+        &["SelectedAcyclicCallInlining"],
+        &[],
+        "",
+    );
     let scratch = project::stage(
         "inlined-checked-assembly",
-        &[("build.omg", build), ("main.omg", ANSWER)],
+        &[("build.omg", &build_source), ("main.omg", ANSWER)],
     );
     assert_immediate_return_image(
         scratch.path(),
@@ -202,35 +274,32 @@ machine build(plan: @mutable BuildPlan) {
     );
 }
 
-fn assert_immediate_return_image(directory: &std::path::Path, inputs: &[&str], expected: &[u32]) {
-    let mut options = vec!["build", "--target", "linux_x86_64", "--build-dir", "image"];
-    options.extend_from_slice(inputs);
-    let output = project::omega(directory, &options);
-    assert!(output.status.success(), "{output:?}");
-    let report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+fn assert_immediate_return_image(directory: &Path, inputs: &[&str], expected_immediates: &[u32]) {
+    let mut arguments = vec!["build", "--target", "linux_x86_64", "--build-dir", "image"];
+    arguments.extend_from_slice(inputs);
+    let report = project::assert_omega_succeeds(directory, &arguments);
     let executable = report
         .lines()
         .find_map(|line| line.strip_prefix("published native output to "))
         .expect("published native executable");
-    let image = std::fs::read(directory.join(executable)).unwrap();
+    let image_bytes = std::fs::read(directory.join(executable)).unwrap();
     // Follow a direct CALL in the image. Its destination begins with the
     // authored immediate write and the very next byte starts RET. A branch or
     // register copy at `finish` breaks this assertion even if main still exits 0.
-    let called_bodies = image.windows(5).enumerate().filter_map(|(offset, call)| {
-        if call[0] != 0xe8 {
-            return None;
-        }
-        let displacement = i32::from_le_bytes(call[1..].try_into().unwrap());
-        let start = (offset + 5).checked_add_signed(displacement as isize)?;
-        image.get(start..)
-    });
+    let called_bodies = image_bytes
+        .windows(5)
+        .enumerate()
+        .filter_map(|(offset, call)| {
+            if call[0] != 0xe8 {
+                return None;
+            }
+            let displacement = i32::from_le_bytes(call[1..].try_into().unwrap());
+            let start = (offset + 5).checked_add_signed(displacement as isize)?;
+            image_bytes.get(start..)
+        });
     assert!(
         called_bodies.into_iter().any(|callee| {
-            expected
+            expected_immediates
                 .iter()
                 .try_fold(callee, |remaining, &value| {
                     after_write_to_eax(remaining, value)
@@ -267,13 +336,9 @@ fn a_register_overwritten_after_a_local_edge_retains_both_versions() {
     let scratch = stage_source(&source);
     assert_immediate_return_image(scratch.path(), &["main.omg"], &[1, 42]);
     observations::assert_silent_return(|| stage_source(&source), &["main.omg"]);
-    let missing_intermediate = source.replace("mov eax, 1;", "mov eax, 2;");
-    let (output, report) = check_x86_source(&missing_intermediate);
-    assert!(
-        !output.status.success()
-            && report.contains("entry requirement of assembly block")
-            && report.contains("finish"),
-        "{report}"
+    assert_x86_check_refused(
+        &source.replace("mov eax, 1;", "mov eax, 2;"),
+        &["entry requirement of assembly block", "finish"],
     );
 }
 
@@ -296,34 +361,39 @@ public machine acknowledge() reaches |assembly|::PortIo {
 
 fn inspect_port_writes(
     source: &str,
-    target: &str,
+    target_name: &str,
 ) -> (TemporaryDirectory, std::process::Output, String) {
-    let project = stage_source(source);
+    let scratch = stage_source(source);
     let (output, report) = observations::run(
-        &project,
+        &scratch,
         &[
             "psi",
             "inspect",
             "--machine",
             "acknowledge",
             "--target",
-            target,
+            target_name,
             "--output",
             "ports.psi",
         ],
         &["main.omg"],
     );
-    (project, output, report)
+    (scratch, output, report)
+}
+
+fn assert_port_write_refused(source: &str, expected_fragments: &[&str]) -> String {
+    let (_, output, report) = inspect_port_writes(source, "uefi_x86_64");
+    project::assert_output_refused(&output, expected_fragments, "port-write inspect");
+    report
 }
 
 #[test]
 fn port_writes_retain_their_operands_and_require_an_x86_environment() {
-    use std::sync::Arc;
     use terminal_interpreter::{
         TerminalProgram, TerminalRuntimeSupplyRequest, terminal_target_context,
     };
 
-    let (project, output, report) = inspect_port_writes(PORT_WRITES, "uefi_x86_64");
+    let (scratch, output, report) = inspect_port_writes(PORT_WRITES, "uefi_x86_64");
     assert!(output.status.success(), "{report}");
     let mut instructions = report
         .lines()
@@ -351,8 +421,8 @@ fn port_writes_retain_their_operands_and_require_an_x86_environment() {
         .count();
     assert_eq!(register_writes, 2, "{report}");
 
-    let bytes = std::fs::read(project.path().join("ports.psi")).unwrap();
-    let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    let bytes = std::fs::read(scratch.path().join("ports.psi")).unwrap();
+    let artifact = CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
     let module = artifact.view().module();
     let (sender, writes) = module
         .machines
@@ -394,23 +464,23 @@ fn port_writes_retain_their_operands_and_require_an_x86_environment() {
         )),
     )
     .unwrap();
-    let program = TerminalProgram::admit(&authorized);
-    for (name, compatible) in [("uefi_x86_64", true), ("linux_arm64", false)] {
-        let target = terminal_target_context(authorized.artifact().view(), name);
-        let supplies = program
+    let terminal_program = TerminalProgram::admit(&authorized);
+    for (target_name, compatible) in [("uefi_x86_64", true), ("linux_arm64", false)] {
+        let target_context = terminal_target_context(authorized.artifact().view(), target_name);
+        let supplies = terminal_program
             .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
                 entry: None,
                 installation: None,
                 host_imports: &[],
                 external_completions: &[],
-                target_machines: Some(&target),
+                target_machines: Some(&target_context),
                 target_layouts: None,
                 native_code_layouts: None,
                 memory_ordering: None,
                 x86_flags: None,
             })
             .unwrap();
-        let requirements = program.execution_requirements(
+        let requirements = terminal_program.execution_requirements(
             terminal_interpreter::TerminalExecutionRequirementsRequest::installed(&supplies),
         );
         if compatible {
@@ -433,13 +503,9 @@ fn port_writes_retain_their_operands_and_require_an_x86_environment() {
 
 #[test]
 fn port_writes_require_the_catalog_operand_width() {
-    let (_, status, report) =
-        inspect_port_writes(&PORT_WRITES.replace("0x31u8", "0x31u16"), "uefi_x86_64");
-    assert!(
-        !status.status.success()
-            && report.contains("scalar carrier `u16`")
-            && report.contains("context requires `u8`"),
-        "{report}"
+    assert_port_write_refused(
+        &PORT_WRITES.replace("0x31u8", "0x31u16"),
+        &["scalar carrier `u16`", "context requires `u8`"],
     );
 }
 
@@ -447,8 +513,10 @@ fn port_writes_require_the_catalog_operand_width() {
 fn a_port_write_infers_its_service_when_the_ceiling_is_omitted() {
     let source = PORT_WRITES.replace(" reaches |assembly|::PortIo", "");
     let (_, output, report) = inspect_port_writes(&source, "uefi_x86_64");
-    assert!(output.status.success(), "{report}");
-    assert!(report.contains("kind=PortWrite "), "{report}");
+    assert!(
+        output.status.success() && report.contains("kind=PortWrite "),
+        "{report}"
+    );
 }
 
 #[test]
@@ -459,14 +527,11 @@ fn an_unrelated_service_cannot_authorize_a_port_write() {
             "use {omega}/language/core/hardware/assembly.omg;\npublic boundary trait Other {}",
         )
         .replace("reaches |assembly|::PortIo", "reaches Other");
-    let (_, output, report) = inspect_port_writes(&source, "uefi_x86_64");
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report.contains(
-            "assembly operation reaches PortIo outside this machine's authored service ceiling"
-        ) && !report.contains("defect of the checker"),
-        "{report}"
+    let report = assert_port_write_refused(
+        &source,
+        &["assembly operation reaches PortIo outside this machine's authored service ceiling"],
     );
+    assert!(!report.contains("defect of the checker"), "{report}");
 }
 
 #[test]
@@ -478,11 +543,7 @@ public asm machine acknowledge() reaches |assembly|::PortIo {
     ret;
 }
 "#;
-    let (_, result, report) = inspect_port_writes(source, "uefi_x86_64");
-    assert!(
-        !result.status.success() && report.contains("register before"),
-        "{report}"
-    );
+    assert_port_write_refused(source, &["register before"]);
 }
 
 #[test]
@@ -496,11 +557,7 @@ public asm machine acknowledge() reaches |assembly|::PortIo {
 "#;
     let (_, accepted, report) = inspect_port_writes(source, "uefi_x86_64");
     assert!(accepted.status.success(), "{report}");
-    let (_, refused, report) = inspect_port_writes(&source.replace("ebx", "eax"), "uefi_x86_64");
-    assert!(
-        !refused.status.success() && report.contains("register before"),
-        "{report}"
-    );
+    assert_port_write_refused(&source.replace("ebx", "eax"), &["register before"]);
 }
 
 #[test]
@@ -526,19 +583,10 @@ machine main() terminates? crashes? Trap {
     machine bad() crashes Trap { crash Trap; }
 }
 "#;
-    let (run, report) = observations::run(
-        &stage_source(positive),
-        &["run", "--target", "linux_x86_64"],
-        &["main.omg"],
-    );
-    assert!(run.status.success() && run.stdout.is_empty(), "{report}");
-
-    let uninitialized = positive.replace("mov eax, seed;\n    ", "");
-    let (refused, refused_report) = check_x86_source(&uninitialized);
-    assert!(
-        !refused.status.success()
-            && refused_report.contains("initialized register on its incoming edge"),
-        "{refused_report}"
+    assert_x86_run_silent(positive);
+    assert_x86_check_refused(
+        &positive.replace("mov eax, seed;\n    ", ""),
+        &["initialized register on its incoming edge"],
     );
 }
 
@@ -565,28 +613,14 @@ machine main() crashes? Trap {
     }
 }
 "#;
-    let (run, report) = observations::run(
-        &stage_source(positive),
-        &["run", "--target", "linux_x86_64"],
-        &["main.omg"],
+    assert_x86_run_silent(positive);
+    assert_x86_check_refused(
+        &positive.replace("transition -> done;", "transition -> missing;"),
+        &["assembly transition requires an adjacent visible block"],
     );
-    assert!(run.status.success() && run.stdout.is_empty(), "{report}");
-
-    let wrong_edge = positive.replace("transition -> done;", "transition -> missing;");
-    let (bad_edge, bad_edge_report) = check_x86_source(&wrong_edge);
-    assert!(
-        !bad_edge.status.success()
-            && bad_edge_report.contains("assembly transition requires an adjacent visible block"),
-        "{bad_edge_report}"
-    );
-
-    let wrong_fact = positive.replace("requires $output == SEVEN", "requires $output == 9");
-    let (bad_fact, bad_fact_report) = check_x86_source(&wrong_fact);
-    assert!(
-        !bad_fact.status.success()
-            && bad_fact_report.contains("entry requirement of assembly block")
-            && bad_fact_report.contains("done"),
-        "{bad_fact_report}"
+    assert_x86_check_refused(
+        &positive.replace("requires $output == SEVEN", "requires $output == 9"),
+        &["entry requirement of assembly block", "done"],
     );
 }
 
@@ -650,27 +684,21 @@ public machine main() terminates? crashes? Trap {
     machine bad() crashes Trap { crash Trap; }
 }
 "#;
-    let (run, report) = observations::run(
-        &stage_source(drain),
-        &["run", "--target", "linux_x86_64"],
-        &["main.omg"],
-    );
-    assert!(run.status.success() && run.stdout.is_empty(), "{report}");
+    assert_x86_run_silent(drain);
 
-    // Both forms of transition must reach the next physical block. A real
-    // jump may skip a block, but a synthesized trampoline would change the code.
-    for (before, after) in [
-        ("transition -> check;", "transition -> done;"),
-        ("transition -> step;", "transition -> done;"),
-    ] {
-        let (output, report) = check_x86_source(&drain.replace(before, after));
-        assert!(
-            !output.status.success()
-                && report.contains("assembly transition requires an adjacent visible block"),
-            "{report}"
-        );
-    }
-    for (before, after, reason) in [
+    // Both forms of transition must reach the next physical block, and invalid
+    // terminators / contracts / register clauses must refuse cleanly.
+    for (before, after, expected_reason) in [
+        (
+            "transition -> check;",
+            "transition -> done;",
+            "assembly transition requires an adjacent visible block",
+        ),
+        (
+            "transition -> step;",
+            "transition -> done;",
+            "assembly transition requires an adjacent visible block",
+        ),
         (
             "jz done;",
             "jz done; test ecx, ecx;",
@@ -686,144 +714,148 @@ public machine main() terminates? crashes? Trap {
             "",
             "requires an explicit transfer or exit",
         ),
+        ("transition -> step;", "", "complete explicit terminator"),
+        ("ensures eax == 42u32", "ensures eax == 99u32", "add_them"),
+        (
+            "registers eax = a, edx = b",
+            "registers eax = a, eax = b",
+            "binds `eax` more than once",
+        ),
+        (
+            "asm machine check {",
+            "asm machine check registers eax = 1 {",
+            "only permitted on an independently entered `asm machine`",
+        ),
     ] {
-        let (output, report) = check_x86_source(&drain.replace(before, after));
-        assert!(
-            !output.status.success() && report.contains(reason),
-            "{report}"
-        );
+        assert_x86_check_refused(&drain.replace(before, after), &[expected_reason]);
     }
-
-    // Negative twin 1: conditional branch without explicit adjacent `transition -> next;`.
-    let missing_not_taken = drain.replace("transition -> step;", "");
-    let (bad_term, bad_term_report) = check_x86_source(&missing_not_taken);
-    assert!(
-        !bad_term.status.success() && bad_term_report.contains("complete explicit terminator"),
-        "{bad_term_report}"
-    );
-
-    // Negative twin 2: false block `ensures` guarantee on a nested `asm machine`.
-    let bad_ensures = drain.replace("ensures eax == 42u32", "ensures eax == 99u32");
-    let (bad_ensures_output, bad_ensures_report) = check_x86_source(&bad_ensures);
-    assert!(
-        !bad_ensures_output.status.success() && bad_ensures_report.contains("add_them"),
-        "{bad_ensures_report}"
-    );
-
-    // Negative twin 3: duplicate register in `registers` clause.
-    let duplicate_register =
-        drain.replace("registers eax = a, edx = b", "registers eax = a, eax = b");
-    let (duplicate_output, duplicate_report) = check_x86_source(&duplicate_register);
-    assert!(
-        !duplicate_output.status.success()
-            && duplicate_report.contains("binds `eax` more than once"),
-        "{duplicate_report}"
-    );
-
-    // Negative twin 4: `registers` clause on a nested `asm machine` block.
-    let nested_register = drain.replace(
-        "asm machine check {",
-        "asm machine check registers eax = 1 {",
-    );
-    let (nested_output, nested_report) = check_x86_source(&nested_register);
-    assert!(
-        !nested_output.status.success()
-            && nested_report.contains("only permitted on an independently entered `asm machine`"),
-        "{nested_report}"
-    );
 }
 
 #[test]
 fn asm_machine_conditional_branch_executes_natively_and_in_psi() {
-    let source = if cfg!(target_arch = "aarch64") {
+    let (register_name, decrement_instruction, branch_zero, jump_loop) =
+        if cfg!(target_arch = "aarch64") {
+            ("w0", "subs w0, w0, 1;", "b.eq done;", "b loop_head;")
+        } else {
+            ("eax", "sub eax, 1;", "jz done;", "jmp loop_head;")
+        };
+    let source = format!(
         r#"
 asm machine countdown(seed: u32) -> u32
 requires seed == 2u32
 ensures result == 0u32
 terminates?
-registers w0 = seed
-{
+registers {register_name} = seed
+{{
     transition -> loop_head;
-
-    asm machine loop_head
-    requires w0 > 0u32
-    {
-        subs w0, w0, 1;
-        b.eq done;
+    asm machine loop_head requires {register_name} > 0u32 {{
+        {decrement_instruction}
+        {branch_zero}
         transition -> repeat;
+        asm machine repeat requires {register_name} > 0u32 {{ {jump_loop} }}
+    }}
+    asm machine done requires {register_name} == 0u32 ensures {register_name} == 0u32 {{ ret; }}
+}}
 
-        asm machine repeat
-        requires w0 > 0u32
-        {
-            b loop_head;
-        }
-    }
-
-    asm machine done
-    requires w0 == 0u32
-    ensures w0 == 0u32
-    {
-        ret;
-    }
-}
-
-public machine main() terminates? crashes? Trap {
-    match countdown(2u32) == 0u32 { true -> ok(), false -> bad() };
-    machine ok() {}
-    machine bad() crashes Trap { crash Trap; }
-}
+public machine main() terminates? crashes? Trap {{
+    match countdown(2u32) == 0u32 {{ true -> ok(), false -> bad() }};
+    machine ok() {{}}
+    machine bad() crashes Trap {{ crash Trap; }}
+}}
 "#
-    } else {
-        r#"
-asm machine countdown(seed: u32) -> u32
-requires seed == 2u32
-ensures result == 0u32
-terminates?
-registers eax = seed
-{
-    transition -> loop_head;
-
-    asm machine loop_head
-    requires eax > 0u32
-    {
-        sub eax, 1;
-        jz done;
-        transition -> repeat;
-
-        asm machine repeat
-        requires eax > 0u32
-        {
-            jmp loop_head;
-        }
-    }
-
-    asm machine done
-    requires eax == 0u32
-    ensures eax == 0u32
-    {
-        ret;
-    }
-}
-
-public machine main() terminates? crashes? Trap {
-    match countdown(2u32) == 0u32 { true -> ok(), false -> bad() };
-    machine ok() {}
-    machine bad() crashes Trap { crash Trap; }
-}
-"#
-    };
-    observations::assert_silent_return(|| stage_source(source), &["main.omg"]);
+    );
+    observations::assert_silent_return(|| stage_source(&source), &["main.omg"]);
 }
 
 #[test]
 fn interpreted_system_registers_and_gdt_require_and_update_supplied_psi_model() {
-    use std::sync::Arc;
     use terminal_interpreter::{
         TerminalDescriptorTableState, TerminalExecutionStatus, TerminalInstantiation,
         TerminalInterpretError, TerminalProcessorStateEnvironment, TerminalProgram,
         TerminalRuntimeSupplyRequest, TerminalX86FlagsEnvironment, terminal_target_context,
     };
     use terminal_psi::{ControlRegister, RegisterOperation, SystemRegister};
+
+    let run_modeled_exercise =
+        |source: &str,
+         target_name: &str,
+         psi_filename: &str,
+         x86_flags: Option<TerminalX86FlagsEnvironment>,
+         expected_missing_register: SystemRegister,
+         processor_model: TerminalProcessorStateEnvironment| {
+            let artifact = inspect_and_decode_psi(source, "exercise", target_name, psi_filename);
+            let authorized = psi_authorization::authorize_terminal_artifact(
+                Arc::new(artifact),
+                Some(&psi_authorization::HostProducerTrust::accept(
+                    "test compiler",
+                )),
+            )
+            .unwrap();
+            let terminal_program = TerminalProgram::admit(&authorized);
+            let target_context = terminal_target_context(authorized.artifact().view(), target_name);
+            let base_supplies = terminal_program
+                .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
+                    entry: None,
+                    installation: None,
+                    host_imports: &[],
+                    external_completions: &[],
+                    target_machines: Some(&target_context),
+                    target_layouts: None,
+                    native_code_layouts: None,
+                    memory_ordering: None,
+                    x86_flags,
+                })
+                .unwrap();
+
+            // Without a supplied processor model, preflight must reject explicitly.
+            let missing_model_result = terminal_program.execution_requirements(
+                terminal_interpreter::TerminalExecutionRequirementsRequest::installed(
+                    &base_supplies,
+                ),
+            );
+            assert!(
+                matches!(
+                    missing_model_result,
+                    Err(TerminalInterpretError::UnsupportedCapability(
+                        terminal_interpreter::TerminalUnsupportedCapability::RegisterAccess {
+                            operation: RegisterOperation::SystemRead(register)
+                        }
+                    )) if register == expected_missing_register
+                ),
+                "{missing_model_result:?}"
+            );
+
+            let supplied = base_supplies.with_processor_state(processor_model).unwrap();
+            terminal_program
+                .execution_requirements(
+                    terminal_interpreter::TerminalExecutionRequirementsRequest::installed(
+                        &supplied,
+                    ),
+                )
+                .unwrap();
+            let mut instance = terminal_program
+                .instantiate(TerminalInstantiation {
+                    installation: Some(&supplied),
+                    ..TerminalInstantiation::default()
+                })
+                .unwrap();
+            let outcome = instance
+                .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+                .unwrap();
+            assert!(
+                matches!(outcome, TerminalExecutionStatus::Complete(_)),
+                "{outcome:?}"
+            );
+            (
+                instance.x86_flags().map(|flags| flags.snapshot()),
+                instance
+                    .processor_state()
+                    .and_then(|state| state.descriptor_tables().map(|tables| tables.gdtr_base)),
+                instance
+                    .processor_state()
+                    .and_then(|state| state.system_register(SystemRegister::SctlrEl1)),
+            )
+        };
 
     // 1. x86-64 control register + MSR + interrupt control + SGDT/LGDT round-trip.
     let x86_source = r#"
@@ -850,68 +882,7 @@ public machine exercise() reaches MachineControl crashes? Trap {
     }
 }
 "#;
-    let directory = stage_source(x86_source);
-    let (output, report) = observations::run(
-        &directory,
-        &[
-            "psi",
-            "inspect",
-            "--machine",
-            "exercise",
-            "--target",
-            "uefi_x86_64",
-            "--output",
-            "x86.psi",
-        ],
-        &["main.omg"],
-    );
-    assert!(output.status.success(), "{report}");
-    let bytes = std::fs::read(directory.path().join("x86.psi")).unwrap();
-    let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
-    let authorized = psi_authorization::authorize_terminal_artifact(
-        Arc::new(artifact),
-        Some(&psi_authorization::HostProducerTrust::accept(
-            "test compiler",
-        )),
-    )
-    .unwrap();
-    let program = TerminalProgram::admit(&authorized);
-    let target = terminal_target_context(authorized.artifact().view(), "uefi_x86_64");
-    let base_supplies = program
-        .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
-            entry: None,
-            installation: None,
-            host_imports: &[],
-            external_completions: &[],
-            target_machines: Some(&target),
-            target_layouts: None,
-            native_code_layouts: None,
-            memory_ordering: None,
-            x86_flags: Some(TerminalX86FlagsEnvironment::new(0x202).unwrap()),
-        })
-        .unwrap();
-
-    // Without a supplied processor model, preflight must reject explicitly.
-    let missing = program.execution_requirements(
-        terminal_interpreter::TerminalExecutionRequirementsRequest::installed(&base_supplies),
-    );
-    assert!(
-        matches!(
-            missing,
-            Err(TerminalInterpretError::UnsupportedCapability(
-                terminal_interpreter::TerminalUnsupportedCapability::RegisterAccess {
-                    operation: RegisterOperation::SystemRead(SystemRegister::Control(
-                        ControlRegister::Cr0
-                    ))
-                }
-            ))
-        ),
-        "{missing:?}"
-    );
-
-    // With the supplied x86-64 processor model, Psi executes end-to-end and
-    // updates the live modeled state.
-    let model = TerminalProcessorStateEnvironment::x86_64()
+    let x86_model = TerminalProcessorStateEnvironment::x86_64()
         .with_system_register(SystemRegister::Control(ControlRegister::Cr0), 2147811379u64)
         .unwrap()
         .with_model_specific_register(3221225600u32, 1281u64)
@@ -930,34 +901,16 @@ public machine exercise() reaches MachineControl crashes? Trap {
             gs_segment: 0,
         })
         .unwrap();
-    let supplied = base_supplies.with_processor_state(model).unwrap();
-    program
-        .execution_requirements(
-            terminal_interpreter::TerminalExecutionRequirementsRequest::installed(&supplied),
-        )
-        .unwrap();
-    let mut instance = program
-        .instantiate(TerminalInstantiation {
-            installation: Some(&supplied),
-            ..TerminalInstantiation::default()
-        })
-        .unwrap();
-    let mut meter = terminal_work::WorkMeter::with_budget(10_000);
-    let outcome = instance.invoke(&mut meter).unwrap();
-    assert!(
-        matches!(outcome, TerminalExecutionStatus::Complete(_)),
-        "{outcome:?}"
+    let (flags_snapshot, gdtr_base, _) = run_modeled_exercise(
+        x86_source,
+        "uefi_x86_64",
+        "x86.psi",
+        Some(TerminalX86FlagsEnvironment::new(0x202).unwrap()),
+        SystemRegister::Control(ControlRegister::Cr0),
+        x86_model,
     );
-    assert_eq!(instance.x86_flags().unwrap().snapshot(), 0x002);
-    assert_eq!(
-        instance
-            .processor_state()
-            .unwrap()
-            .descriptor_tables()
-            .unwrap()
-            .gdtr_base,
-        0x0000_0000_0010_0000
-    );
+    assert_eq!(flags_snapshot, Some(0x002));
+    assert_eq!(gdtr_base, Some(0x0000_0000_0010_0000));
 
     // 2. AArch64 system register read/write on a supplied AArch64 Psi model.
     let arm_source = r#"
@@ -979,94 +932,27 @@ public machine exercise() reaches MachineControl crashes? Trap {
     }
 }
 "#;
-    let arm_directory = stage_source(arm_source);
-    let (arm_output, arm_report) = observations::run(
-        &arm_directory,
-        &[
-            "psi",
-            "inspect",
-            "--machine",
-            "exercise",
-            "--target",
-            "linux_arm64",
-            "--output",
-            "arm.psi",
-        ],
-        &["main.omg"],
-    );
-    assert!(arm_output.status.success(), "{arm_report}");
-    let arm_bytes = std::fs::read(arm_directory.path().join("arm.psi")).unwrap();
-    let arm_artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&arm_bytes).unwrap();
-    let arm_auth = psi_authorization::authorize_terminal_artifact(
-        Arc::new(arm_artifact),
-        Some(&psi_authorization::HostProducerTrust::accept(
-            "test compiler",
-        )),
-    )
-    .unwrap();
-    let arm_program = TerminalProgram::admit(&arm_auth);
-    let arm_target = terminal_target_context(arm_auth.artifact().view(), "linux_arm64");
-    let arm_base = arm_program
-        .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
-            entry: None,
-            installation: None,
-            host_imports: &[],
-            external_completions: &[],
-            target_machines: Some(&arm_target),
-            target_layouts: None,
-            native_code_layouts: None,
-            memory_ordering: None,
-            x86_flags: None,
-        })
-        .unwrap();
-    assert!(matches!(
-        arm_program.execution_requirements(
-            terminal_interpreter::TerminalExecutionRequirementsRequest::installed(&arm_base),
-        ),
-        Err(TerminalInterpretError::UnsupportedCapability(
-            terminal_interpreter::TerminalUnsupportedCapability::RegisterAccess {
-                operation: RegisterOperation::SystemRead(SystemRegister::SctlrEl1)
-            }
-        ))
-    ));
     let arm_model = TerminalProcessorStateEnvironment::aarch64()
         .with_system_register(SystemRegister::SctlrEl1, 42u64)
         .unwrap()
         .with_system_register(SystemRegister::EsrEl1, 99u64)
         .unwrap();
-    let arm_supplied = arm_base.with_processor_state(arm_model).unwrap();
-    arm_program
-        .execution_requirements(
-            terminal_interpreter::TerminalExecutionRequirementsRequest::installed(&arm_supplied),
-        )
-        .unwrap();
-    let mut arm_instance = arm_program
-        .instantiate(TerminalInstantiation {
-            installation: Some(&arm_supplied),
-            ..TerminalInstantiation::default()
-        })
-        .unwrap();
-    let arm_outcome = arm_instance
-        .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
-        .unwrap();
-    assert!(
-        matches!(arm_outcome, TerminalExecutionStatus::Complete(_)),
-        "{arm_outcome:?}"
+    let (_, _, observed_sctlr) = run_modeled_exercise(
+        arm_source,
+        "linux_arm64",
+        "arm.psi",
+        None,
+        SystemRegister::SctlrEl1,
+        arm_model,
     );
-    assert_eq!(
-        arm_instance
-            .processor_state()
-            .unwrap()
-            .system_register(SystemRegister::SctlrEl1),
-        Some(77u64)
-    );
+    assert_eq!(observed_sctlr, Some(77u64));
 }
 
 #[test]
 fn exact_control_hardware_entry_emits_zero_prologue_x86_64_image() {
     use terminal_psi::{AssemblyExitConstraint, AssemblyHardwareEntry};
 
-    let build = r#"use main.omg as app;
+    let build_source = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 
 machine build(builder: @mutable BuildPlan) {
@@ -1076,7 +962,6 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, uefi_x86_64::PhysicalEntry, |app|::efi_main);
 }
 "#;
-
     let main_source = r#"use {omega}/language/core/hardware/assembly.omg;
 use {omega}/language/core/hardware/assembly_model.omg;
 use {system}/firmware/platforms/uefi/x86_64/session.omg as session;
@@ -1111,28 +996,11 @@ reaches |assembly|::MachineControl
 
     let scratch = project::stage(
         "exact-control-hardware-entry",
-        &[("build.omg", build), ("main.omg", main_source)],
+        &[("build.omg", build_source), ("main.omg", main_source)],
     );
 
     // 1. Emit canonical Terminal Psi and confirm the hardware-entry exit constraint survives round-trip.
-    let psi_emission = project::omega(
-        scratch.path(),
-        &[
-            "--target",
-            "uefi_x86_64",
-            "--emit-psi",
-            "stub.psi",
-            "build.omg",
-        ],
-    );
-    assert!(
-        psi_emission.status.success(),
-        "emit-psi failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&psi_emission.stdout),
-        String::from_utf8_lossy(&psi_emission.stderr),
-    );
-    let psi_bytes = std::fs::read(scratch.path().join("stub.psi")).unwrap();
-    let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&psi_bytes).unwrap();
+    let artifact = emit_and_decode_psi(scratch.path(), "uefi_x86_64", "build.omg", "stub.psi");
     assert!(
         artifact.view().module().machines.iter().any(|machine| {
             machine.blocks.iter().any(|block| {
@@ -1145,8 +1013,8 @@ reaches |assembly|::MachineControl
         "published Terminal Psi must carry HardwareEntryExit(Syscall)"
     );
 
-    // 2. Build the native x86-64 PE32+ image through all 15 native stages (zero-prologue validation + independent preservation replay).
-    let native_build = project::omega(
+    // 2. Build the native x86-64 PE32+ image through all 15 native stages.
+    project::assert_omega_succeeds(
         scratch.path(),
         &[
             "build",
@@ -1157,53 +1025,39 @@ reaches |assembly|::MachineControl
             "build.omg",
         ],
     );
-    assert!(
-        native_build.status.success(),
-        "uefi_x86_64 native build failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&native_build.stdout),
-        String::from_utf8_lossy(&native_build.stderr),
-    );
-    let image = std::fs::read(scratch.path().join("out/syscall_stub_efi.exe")).unwrap();
+    let image_bytes = std::fs::read(scratch.path().join("out/syscall_stub_efi.exe")).unwrap();
     // Emitted machine code must contain `swapgs; swapgs` (`0f 01 f8 0f 01 f8`) and `sysretq` (`48 0f 07`).
     assert!(
-        image
+        image_bytes
             .windows(6)
             .any(|instruction_bytes| instruction_bytes == [0x0f, 0x01, 0xf8, 0x0f, 0x01, 0xf8]),
         "native x86-64 image must contain paired `swapgs` bytes"
     );
     assert!(
-        image
+        image_bytes
             .windows(3)
             .any(|instruction_bytes| instruction_bytes == [0x48, 0x0f, 0x07]),
         "native x86-64 image must contain `sysretq` (`48 0f 07`) bytes"
     );
 
     // 3. Negative twin: omitting the exit `swapgs` before `sysretq` must refuse.
-    let bad_scratch = project::stage(
+    project::stage_and_assert_omega_refused(
         "exact-control-hardware-entry-bad-gs",
         &[
-            ("build.omg", build),
+            ("build.omg", build_source),
             (
                 "main.omg",
                 &main_source.replace("swapgs;\n    swapgs;", "swapgs;"),
             ),
         ],
-    );
-    let missing_swapgs_check = project::omega(
-        bad_scratch.path(),
         &["--check", "--target", "uefi_x86_64", "build.omg"],
-    );
-    assert!(
-        !missing_swapgs_check.status.success(),
-        "SYSCALL entry forgetting exit swapgs must refuse:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&missing_swapgs_check.stdout),
-        String::from_utf8_lossy(&missing_swapgs_check.stderr),
+        &[],
     );
 }
 
 #[test]
 fn software_interrupt_requires_constant_u8_vector_and_dual_authority() {
-    use terminal_psi::{OperationKind, RegisterAccessEvent};
+    use terminal_psi::RegisterAccessEvent;
 
     let positive = r#"
 use {omega}/language/core/hardware/assembly.omg as assembly;
@@ -1217,80 +1071,35 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl {
 public machine main() {}
 "#;
     let scratch = stage_source(positive);
-    let psi_emission = project::omega(
-        scratch.path(),
-        &[
-            "--emit-psi",
-            "int48.psi",
-            "--target",
-            "linux_x86_64",
-            "main.omg",
-        ],
-    );
+    let artifact = emit_and_decode_psi(scratch.path(), "linux_x86_64", "main.omg", "int48.psi");
     assert!(
-        psi_emission.status.success(),
-        "emit-psi for int 48 failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&psi_emission.stdout),
-        String::from_utf8_lossy(&psi_emission.stderr),
-    );
-    let psi_bytes = std::fs::read(scratch.path().join("int48.psi")).unwrap();
-    let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&psi_bytes).unwrap();
-    assert!(
-        artifact.view().module().machines.iter().any(|machine| {
-            machine.blocks.iter().any(|block| {
-                block.operations.iter().any(|operation| {
-                    matches!(
-                        operation.kind,
-                        OperationKind::RegisterAccess {
-                            event: RegisterAccessEvent::SoftwareInterrupt { vector: 48 },
-                            ..
-                        }
-                    )
-                })
-            })
-        }),
+        has_register_access_event(&artifact, |event| matches!(
+            event,
+            RegisterAccessEvent::SoftwareInterrupt { vector: 48 }
+        )),
         "published Terminal Psi must carry RegisterAccessEvent::SoftwareInterrupt {{ vector: 48 }}"
     );
 
-    // Negative 1: missing InterruptControl reach must refuse.
-    let without_interrupt_control = positive.replace(
-        "|assembly|::MachineControl + |assembly|::InterruptControl",
-        "|assembly|::MachineControl",
-    );
-    let (status, report) = check_x86_source(&without_interrupt_control);
-    assert!(
-        !status.status.success(),
-        "missing InterruptControl must refuse:\n{report}"
-    );
-
-    // Negative 2: missing MachineControl reach must refuse.
-    let without_machine_control = positive.replace(
-        "|assembly|::MachineControl + |assembly|::InterruptControl",
-        "|assembly|::InterruptControl",
-    );
-    let (status, report) = check_x86_source(&without_machine_control);
-    assert!(
-        !status.status.success(),
-        "missing MachineControl must refuse:\n{report}"
-    );
-
-    // Negative 3: out-of-range vector 256 must refuse.
-    let out_of_range_vector = positive.replace("int 48", "int 256");
-    let (status, report) = check_x86_source(&out_of_range_vector);
-    assert!(!status.status.success(), "int 256 must refuse:\n{report}");
-
-    // Negative 4: non-constant variable vector must refuse.
-    let runtime_vector = positive.replace("int 48", "int v");
-    let (status, report) = check_x86_source(&runtime_vector);
-    assert!(
-        !status.status.success(),
-        "non-constant int v must refuse:\n{report}"
-    );
+    // Negative twins: missing InterruptControl, missing MachineControl, vector 256, non-constant vector.
+    for (before, after) in [
+        (
+            "|assembly|::MachineControl + |assembly|::InterruptControl",
+            "|assembly|::MachineControl",
+        ),
+        (
+            "|assembly|::MachineControl + |assembly|::InterruptControl",
+            "|assembly|::InterruptControl",
+        ),
+        ("int 48", "int 256"),
+        ("int 48", "int v"),
+    ] {
+        assert_x86_check_refused(&positive.replace(before, after), &[]);
+    }
 }
 
 #[test]
 fn port_io_16_32_and_rdtsc_enforce_authority_and_execute_natively() {
-    use terminal_psi::{OperationKind, RegisterAccessEvent};
+    use terminal_psi::RegisterAccessEvent;
 
     let positive = r#"
 use {omega}/language/core/hardware/assembly.omg as assembly;
@@ -1299,105 +1108,49 @@ machine read_port16(port: u16) -> u16 reaches |assembly|::PortIo {
     mutable v: u16 = 0u16;
     read(@write v, port);
     v
-    asm machine read(dst: @write u16, port: u16) {
-        inw $dst, port;
-        ret;
-    }
+    asm machine read(dst: @write u16, port: u16) { inw $dst, port; ret; }
 }
-
-asm machine write_port16(port: u16, val: u16) reaches |assembly|::PortIo {
-    outw port, val;
-    ret;
-}
-
+asm machine write_port16(port: u16, val: u16) reaches |assembly|::PortIo { outw port, val; ret; }
 machine read_port32(port: u16) -> u32 reaches |assembly|::PortIo {
     mutable v: u32 = 0u32;
     read(@write v, port);
     v
-    asm machine read(dst: @write u32, port: u16) {
-        inl $dst, port;
-        ret;
-    }
+    asm machine read(dst: @write u32, port: u16) { inl $dst, port; ret; }
 }
-
-asm machine write_port32(port: u16, val: u32) reaches |assembly|::PortIo {
-    outl port, val;
-    ret;
-}
-
+asm machine write_port32(port: u16, val: u32) reaches |assembly|::PortIo { outl port, val; ret; }
 machine read_tsc() -> u64 reaches none {
     mutable t: u64 = 0u64;
     read(@write t);
     t
-    asm machine read(dst: @write u64) {
-        rdtsc $dst;
-        ret;
-    }
+    asm machine read(dst: @write u64) { rdtsc $dst; ret; }
 }
-
 machine ok() reaches none {}
-
-machine fail() reaches none crashes? Trap {
-    crash Trap;
-}
-
+machine fail() reaches none crashes? Trap { crash Trap; }
 public machine main() reaches none crashes? Trap {
     let t1: u64 = read_tsc();
     let t2: u64 = read_tsc();
-    transition t1 > 0u64 && t2 >= t1 {
-        true -> ok(),
-        false -> fail()
-    }
+    transition t1 > 0u64 && t2 >= t1 { true -> ok(), false -> fail() }
 }
 "#;
     let scratch = stage_source(positive);
-    let psi_emission = project::omega(
-        scratch.path(),
-        &[
-            "--emit-psi",
-            "port_tsc.psi",
-            "--target",
-            "linux_x86_64",
-            "main.omg",
-        ],
-    );
-    assert!(
-        psi_emission.status.success(),
-        "emit-psi for 16/32-bit port I/O and rdtsc failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&psi_emission.stdout),
-        String::from_utf8_lossy(&psi_emission.stderr),
-    );
-    let psi_bytes = std::fs::read(scratch.path().join("port_tsc.psi")).unwrap();
-    let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&psi_bytes).unwrap();
-    let has_event = |matches_event: &dyn Fn(&RegisterAccessEvent) -> bool| {
-        artifact.view().module().machines.iter().any(|machine| {
-            machine.blocks.iter().any(|block| {
-                block.operations.iter().any(|operation| {
-                    matches!(
-                        &operation.kind,
-                        OperationKind::RegisterAccess { event, .. } if matches_event(event)
-                    )
-                })
-            })
-        })
-    };
-    assert!(has_event(&|event| matches!(
+    let artifact = emit_and_decode_psi(scratch.path(), "linux_x86_64", "main.omg", "port_tsc.psi");
+    assert!(has_register_access_event(&artifact, |event| matches!(
         event,
         RegisterAccessEvent::PortRead16 { .. }
     )));
-    assert!(has_event(&|event| matches!(
+    assert!(has_register_access_event(&artifact, |event| matches!(
         event,
         RegisterAccessEvent::PortWrite16 { .. }
     )));
-    assert!(has_event(&|event| matches!(
+    assert!(has_register_access_event(&artifact, |event| matches!(
         event,
         RegisterAccessEvent::PortRead32 { .. }
     )));
-    assert!(has_event(&|event| matches!(
+    assert!(has_register_access_event(&artifact, |event| matches!(
         event,
         RegisterAccessEvent::PortWrite32 { .. }
     )));
-    assert!(has_event(&|event| matches!(
+    assert!(has_register_access_event(&artifact, |event| matches!(
         event,
         RegisterAccessEvent::TimeStampCounterRead
     )));
@@ -1405,7 +1158,7 @@ public machine main() reaches none crashes? Trap {
     // Build and execute native x86-64 binary verifying rdtsc returns monotonic non-zero ticks.
     if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         let output_directory = scratch.path().join("out");
-        let native_build = project::omega(
+        project::assert_omega_succeeds(
             scratch.path(),
             &[
                 "build",
@@ -1416,58 +1169,18 @@ public machine main() reaches none crashes? Trap {
                 "main.omg",
             ],
         );
-        assert!(
-            native_build.status.success(),
-            "native build for rdtsc failed:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&native_build.stdout),
-            String::from_utf8_lossy(&native_build.stderr),
-        );
-        let executable = output_directory.join("omega-program");
-        let run = std::process::Command::new(&executable).output().unwrap();
-        assert!(
-            run.status.success(),
-            "native rdtsc binary failed: status={:?} stderr={}",
-            run.status.code(),
-            String::from_utf8_lossy(&run.stderr)
+        project::assert_executable_exit(
+            &output_directory.join("omega-program"),
+            0,
+            "native rdtsc binary",
         );
     }
 
-    // Negative 1: inw without PortIo must refuse.
-    let no_port_inw = r#"
-use {omega}/language/core/hardware/assembly.omg as assembly;
-
-machine bad_inw(port: u16) -> u16 reaches none {
-    mutable v: u16 = 0u16;
-    read(@write v, port);
-    v
-    asm machine read(dst: @write u16, port: u16) {
-        inw $dst, port;
-        ret;
+    // Negative 1 & 2: inw and outl without PortIo must refuse.
+    for rejected_source in [
+        "use {omega}/language/core/hardware/assembly.omg as assembly;\nmachine bad_inw(port: u16) -> u16 reaches none { mutable v: u16 = 0u16; read(@write v, port); v asm machine read(dst: @write u16, port: u16) { inw $dst, port; ret; } }\npublic machine main() {}\n",
+        "use {omega}/language/core/hardware/assembly.omg as assembly;\nasm machine bad_outl(port: u16, val: u32) reaches none { outl port, val; ret; }\npublic machine main() {}\n",
+    ] {
+        assert_x86_check_refused(rejected_source, &[]);
     }
-}
-
-public machine main() {}
-"#;
-    let (status, report) = check_x86_source(no_port_inw);
-    assert!(
-        !status.status.success(),
-        "inw without PortIo must refuse:\n{report}"
-    );
-
-    // Negative 2: outl without PortIo must refuse.
-    let no_port_outl = r#"
-use {omega}/language/core/hardware/assembly.omg as assembly;
-
-asm machine bad_outl(port: u16, val: u32) reaches none {
-    outl port, val;
-    ret;
-}
-
-public machine main() {}
-"#;
-    let (status, report) = check_x86_source(no_port_outl);
-    assert!(
-        !status.status.success(),
-        "outl without PortIo must refuse:\n{report}"
-    );
 }

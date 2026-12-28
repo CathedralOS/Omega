@@ -4,6 +4,7 @@ use component_description::{
     inventory::derive_component_inventory,
     records::{ComponentDescription, DescriptionFrontier, ExportSurface},
 };
+use platform_custody::temporary_directory::TemporaryDirectory;
 use psi_authorization::{HostProducerTrust, authorize_terminal_artifact};
 use semantic_vocabulary::{BoundaryMachineId, IntegerValue};
 use std::{fs, path::Path, sync::Arc};
@@ -15,69 +16,30 @@ use terminal_interpreter::{
 use terminal_runtime::embedding::OwnedPsiProvider;
 use terminal_work::WorkMeter;
 
-#[test]
-fn supplier_export_survives_without_a_static_provider_selection() {
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/spec/build/provider_export");
-    let build = fs::read_to_string(fixture.join("build.omg")).unwrap();
-    let source = fs::read_to_string(fixture.join("main.omg")).unwrap();
-    let interface_build = fs::read_to_string(fixture.join("interface/build.omg")).unwrap();
-    let interface_source = fs::read_to_string(fixture.join("interface/main.omg")).unwrap();
-    let scratch = project::stage(
-        "provider-export-publication",
+fn stage_supplier_fixture(
+    directory_prefix: &str,
+    fixture_directory: &Path,
+) -> (TemporaryDirectory, String, String) {
+    let build = fs::read_to_string(fixture_directory.join("build.omg")).unwrap();
+    let main_source = fs::read_to_string(fixture_directory.join("main.omg")).unwrap();
+    let interface_build =
+        fs::read_to_string(fixture_directory.join("interface/build.omg")).unwrap();
+    let interface_source =
+        fs::read_to_string(fixture_directory.join("interface/main.omg")).unwrap();
+    let scratch_directory = project::stage(
+        directory_prefix,
         &[
             ("build.omg", &build),
-            ("main.omg", &source),
+            ("main.omg", &main_source),
             ("interface/build.omg", &interface_build),
             ("interface/main.omg", &interface_source),
         ],
     );
-    let output = project::omega(
-        scratch.path(),
-        &[
-            "--emit-psi",
-            "supplier.psi",
-            "--target",
-            "windows_x86_64",
-            "build.omg",
-        ],
-    );
-    let (command_succeeded, diagnostic) = project::status(&output);
-    assert!(command_succeeded, "{diagnostic}");
-
-    let artifact = CanonicalTerminalArtifact::from_bytes(
-        &fs::read(scratch.path().join("supplier.psi")).unwrap(),
-    )
-    .unwrap();
-    let module = artifact.semantic_module();
-    assert!(module.interfaces.provider_selections.is_empty());
-    let [export] = module.interfaces.provider_exports.as_slice() else {
-        panic!("expected one independently published provider export");
-    };
-    // The schema is imported from output_api. Writer is local to the supplier.
-    let schema = module.identities.text(export.schema_declaration).unwrap();
-    let digest = schema
-        .strip_prefix("nominal(package-owner(32:")
-        .and_then(|text| text.strip_suffix("),path(Output))"))
-        .unwrap_or_else(|| panic!("expected package-owned Output, got {schema}"));
-    assert_eq!(digest.len(), 64);
-    assert!(digest.bytes().all(|byte| byte.is_ascii_hexdigit()));
-    assert_eq!(
-        module.identities.text(export.provider_identity),
-        Some("Writer")
-    );
-    let [member] = export.members.as_slice() else {
-        panic!("expected one checked exported method");
-    };
-    let [candidate] = module.interfaces.provider_candidates.as_slice() else {
-        panic!("expected one checked provider candidate");
-    };
-    assert_eq!(member.boundary, candidate.boundary);
-    assert_eq!(member.machine, candidate.candidate);
+    (scratch_directory, build, main_source)
 }
 
 fn supplier_artifact(project_root: &Path) -> CanonicalTerminalArtifact {
-    let output = project::omega(
+    project::assert_omega_succeeds(
         project_root,
         &[
             "--emit-psi",
@@ -87,8 +49,6 @@ fn supplier_artifact(project_root: &Path) -> CanonicalTerminalArtifact {
             "build.omg",
         ],
     );
-    let (command_succeeded, diagnostic) = project::status(&output);
-    assert!(command_succeeded, "{diagnostic}");
     CanonicalTerminalArtifact::from_bytes(&fs::read(project_root.join("supplier.psi")).unwrap())
         .unwrap()
 }
@@ -149,28 +109,63 @@ fn invoke_value(
     }
 }
 
+fn first_action_identity(
+    artifact: &CanonicalTerminalArtifact,
+) -> component_description::inspection::ActionIdentity {
+    let inspector =
+        component_description::inspect_component(&artifact.to_bytes(), Default::default()).unwrap();
+    inspector
+        .export_at(0)
+        .unwrap()
+        .actions()
+        .unwrap()
+        .action_at(0)
+        .unwrap()
+        .identity
+}
+
+#[test]
+fn supplier_export_survives_without_a_static_provider_selection() {
+    let fixture = project::repository_root().join("samples/spec/build/provider_export");
+    let (scratch_directory, _, _) = stage_supplier_fixture("provider-export-publication", &fixture);
+    let artifact = supplier_artifact(scratch_directory.path());
+    let module = artifact.semantic_module();
+    assert!(module.interfaces.provider_selections.is_empty());
+    let [export] = module.interfaces.provider_exports.as_slice() else {
+        panic!("expected one independently published provider export");
+    };
+    // The schema is imported from output_api. Writer is local to the supplier.
+    let schema = module.identities.text(export.schema_declaration).unwrap();
+    let digest = schema
+        .strip_prefix("nominal(package-owner(32:")
+        .and_then(|text| text.strip_suffix("),path(Output))"))
+        .unwrap_or_else(|| panic!("expected package-owned Output, got {schema}"));
+    assert_eq!(digest.len(), 64);
+    assert!(digest.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    assert_eq!(
+        module.identities.text(export.provider_identity),
+        Some("Writer")
+    );
+    let [member] = export.members.as_slice() else {
+        panic!("expected one checked exported method");
+    };
+    let [candidate] = module.interfaces.provider_candidates.as_slice() else {
+        panic!("expected one checked provider candidate");
+    };
+    assert_eq!(member.boundary, candidate.boundary);
+    assert_eq!(member.machine, candidate.candidate);
+}
+
 #[test]
 fn independent_supplier_replacement_preserves_the_old_provider_on_refusal() {
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/spec/build/provider_export");
-    let first_source = fs::read_to_string(fixture.join("main.omg")).unwrap();
+    let fixture = project::repository_root().join("samples/spec/build/provider_export");
+    let (scratch_directory, _, first_source) =
+        stage_supplier_fixture("owned-provider-replacement", &fixture);
     let second_source = first_source.replace("1u8", "2u8");
     assert_ne!(first_source, second_source);
-    let build = fs::read_to_string(fixture.join("build.omg")).unwrap();
-    let interface_build = fs::read_to_string(fixture.join("interface/build.omg")).unwrap();
-    let interface_source = fs::read_to_string(fixture.join("interface/main.omg")).unwrap();
-    let scratch = project::stage(
-        "owned-provider-replacement",
-        &[
-            ("build.omg", &build),
-            ("main.omg", &first_source),
-            ("interface/build.omg", &interface_build),
-            ("interface/main.omg", &interface_source),
-        ],
-    );
-    let first_artifact = supplier_artifact(scratch.path());
-    project::write(scratch.path(), &[("main.omg", &second_source)]);
-    let second_artifact = supplier_artifact(scratch.path());
+    let first_artifact = supplier_artifact(scratch_directory.path());
+    project::write(scratch_directory.path(), &[("main.omg", &second_source)]);
+    let second_artifact = supplier_artifact(scratch_directory.path());
     let original = first_action_identity(&first_artifact);
     let replacement = first_action_identity(&second_artifact);
     assert_eq!(
@@ -189,9 +184,11 @@ fn independent_supplier_replacement_preserves_the_old_provider_on_refusal() {
         .semantic_module()
         .interfaces
         .provider_exports[0];
-    let declaration = export.schema_declaration;
-    let application = export.schema_application;
-    let requirement = export.members[0].boundary;
+    let (declaration, application, requirement) = (
+        export.schema_declaration,
+        export.schema_application,
+        export.members[0].boundary,
+    );
     let first_schema = first
         .artifact()
         .semantic_module()
@@ -265,15 +262,6 @@ fn independent_supplier_replacement_preserves_the_old_provider_on_refusal() {
     replacement.retire().unwrap();
 }
 
-fn first_action_identity(
-    artifact: &CanonicalTerminalArtifact,
-) -> component_description::inspection::ActionIdentity {
-    let inspector =
-        component_description::inspect_component(&artifact.to_bytes(), Default::default()).unwrap();
-    let actions = inspector.export_at(0).unwrap().actions().unwrap();
-    actions.action_at(0).unwrap().identity
-}
-
 #[test]
 fn saved_supplier_inspection_is_bounded_and_only_lists_explicit_actions() {
     use component_description::{
@@ -283,22 +271,10 @@ fn saved_supplier_inspection_is_bounded_and_only_lists_explicit_actions() {
     use terminal_codec::PsiLoadLimits;
     use terminal_psi::StructuralAccess;
 
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/runtime/run/provider_inspection");
-    let build = fs::read_to_string(fixture.join("build.omg")).unwrap();
-    let source = fs::read_to_string(fixture.join("main.omg")).unwrap();
-    let interface_build = fs::read_to_string(fixture.join("interface/build.omg")).unwrap();
-    let interface_source = fs::read_to_string(fixture.join("interface/main.omg")).unwrap();
-    let scratch = project::stage(
-        "bounded-provider-inspection",
-        &[
-            ("build.omg", &build),
-            ("main.omg", &source),
-            ("interface/build.omg", &interface_build),
-            ("interface/main.omg", &interface_source),
-        ],
-    );
-    let artifact = supplier_artifact(scratch.path());
+    let fixture = project::fixture_directory("runtime/run/provider_inspection");
+    let (scratch_directory, build, _) =
+        stage_supplier_fixture("bounded-provider-inspection", &fixture);
+    let artifact = supplier_artifact(scratch_directory.path());
     let bytes = artifact.to_bytes();
     let limits = PsiLoadLimits {
         max_input_bytes: Some(bytes.len() as u64),
@@ -377,8 +353,8 @@ fn saved_supplier_inspection_is_bounded_and_only_lists_explicit_actions() {
         "Build::select_provider::<|api|::Output, |supplier|::Writer>(builder, windows_x86_64)",
     );
     assert_ne!(build, selected);
-    project::write(scratch.path(), &[("build.omg", &selected)]);
-    let private = supplier_artifact(scratch.path());
+    project::write(scratch_directory.path(), &[("build.omg", &selected)]);
+    let private = supplier_artifact(scratch_directory.path());
     assert!(
         !private
             .semantic_module()

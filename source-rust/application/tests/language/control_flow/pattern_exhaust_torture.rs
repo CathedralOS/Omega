@@ -11,94 +11,33 @@
 //! - zero ICEs/panics/backtraces occur, and
 //! - the diagnostic matches the violated pattern, exhaustiveness, or ownership rule.
 
-#[allow(dead_code)]
 #[path = "../../support/observations.rs"]
 mod observations;
 
-use observations::project;
-use std::process::Command;
+fn assert_native_matches_psi_with_every_validator(case_label: &str, source: &str) {
+    observations::assert_silent_native_matches_psi_every_validator(case_label, source, false);
+}
 
-fn assert_native_matches_psi_with_every_validator(case: &str, source: &str) {
-    let psi_scratch = project::stage(case, &[("main.omg", source)]);
-    let (psi_output, psi_report) = observations::run(&psi_scratch, &["run"], &["main.omg"]);
-    assert!(
-        psi_output.status.success(),
-        "{case}: Psi run failed:\n{psi_report}"
-    );
-    let psi_stdout = psi_output.stdout;
-    let psi_stderr = psi_output.stderr;
-    assert!(
-        psi_stdout.is_empty() && psi_stderr.is_empty(),
-        "{case}: unexpected Psi output:\n{psi_report}"
-    );
-
-    let native_scratch = project::stage(case, &[("main.omg", source)]);
-    let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
-    command
-        .args(["build", "--every-validator", "main.omg"])
-        .current_dir(native_scratch.path());
-    let built = project::build_and_run_command(&mut command);
-    assert!(
-        built.compiler.status.success(),
-        "{case}: native build --every-validator failed:\nstdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&built.compiler.stdout),
-        String::from_utf8_lossy(&built.compiler.stderr),
-    );
-    let native = built
-        .execution
-        .expect("built executable must run after successful build");
-    assert!(
-        native.status.success(),
-        "{case}: native execution failed with status {:?}:\nstdout: {}\nstderr: {}",
-        native.status,
-        String::from_utf8_lossy(&native.stdout),
-        String::from_utf8_lossy(&native.stderr),
-    );
-    assert_eq!(
-        native.stdout, psi_stdout,
-        "{case}: native stdout differed from Psi stdout"
-    );
-    assert_eq!(
-        native.stderr, psi_stderr,
-        "{case}: native stderr differed from Psi stderr"
+fn assert_soundly_rejected_no_ice(case_label: &str, source: &str, expected_any: &[&str]) {
+    observations::assert_check_refused_cleanly(
+        case_label,
+        source,
+        expected_any,
+        true,
+        &[
+            "ICE",
+            "thread '",
+            "side-table lowering refused",
+            "ForeignIdentity",
+            "Psi exit",
+        ],
     );
 }
 
-fn assert_soundly_rejected_no_ice(case: &str, source: &str, expected_any: &[&str]) {
-    let scratch = project::stage(case, &[("main.omg", source)]);
-    let (output, report) = observations::run(&scratch, &["--check"], &["main.omg"]);
-    assert!(
-        !output.status.success(),
-        "{case}: expected rejection, but `--check` succeeded:\n{report}"
-    );
-    assert_eq!(
-        output.status.code(),
-        Some(1),
-        "{case}: expected clean exit code 1 (not crash/panic), got {:?}:\n{report}",
-        output.status.code()
-    );
-    for forbidden in [
-        "panicked at",
-        "internal compiler error",
-        "ICE",
-        "thread '",
-        "stack backtrace",
-        "side-table lowering refused",
-        "ForeignIdentity",
-    ] {
-        assert!(
-            !report.contains(forbidden),
-            "{case}: compiler ICE/panic detected (`{forbidden}`):\n{report}"
-        );
+fn assert_all_rejected(cases: &[(&str, &str, &[&str])]) {
+    for &(case_label, source, expected_any) in cases {
+        assert_soundly_rejected_no_ice(case_label, source, expected_any);
     }
-    assert!(
-        !report.contains("Psi exit"),
-        "{case}: refused program must not execute:\n{report}"
-    );
-    assert!(
-        expected_any.iter().any(|needle| report.contains(needle)),
-        "{case}: expected one of {expected_any:?} in diagnostic:\n{report}"
-    );
 }
 
 #[test]
@@ -808,52 +747,28 @@ machine main() crashes? Trap {
 
 #[test]
 fn negative_missing_variant_match_and_transition() {
-    const MATCH_MISSING: &str = r#"
-data Tri [copy] {
-    case A;
-    case B(v: u64);
-    case C;
-}
+    const EXPECTED: &[&str] = &["not exhaustive", "cannot prove", "missing", "uncovered"];
+    assert_all_rejected(&[
+        (
+            "neg-missing-variant-match",
+            r#"data Tri [copy] { case A; case B(v: u64); case C; }
+machine pick(t: Tri) -> u64 { transition t { Tri::A -> 1u64, Tri::B { v } -> v, } }
+machine main() { let _: u64 = pick(Tri::A); }"#,
+            EXPECTED,
+        ),
+        (
+            "neg-missing-variant-transition",
+            r#"data Tri [copy] { case A; case B(v: u64); case C; }
 machine pick(t: Tri) -> u64 {
-    transition t {
-        Tri::A -> 1u64,
-        Tri::B { v } -> v,
-    }
-}
-machine main() { let _: u64 = pick(Tri::A); }
-"#;
-    assert_soundly_rejected_no_ice(
-        "neg-missing-variant-match",
-        MATCH_MISSING,
-        &["not exhaustive", "cannot prove", "missing", "uncovered"],
-    );
-
-    const TRANSITION_MISSING: &str = r#"
-data Tri [copy] {
-    case A;
-    case B(v: u64);
-    case C;
-}
-machine pick(t: Tri) -> u64 {
-    transition t {
-        Tri::A -> done(1u64),
-        Tri::C -> done(3u64),
-    }
+    transition t { Tri::A -> done(1u64), Tri::C -> done(3u64), }
     machine done(v: u64) -> u64 { v }
 }
-machine main() { let _: u64 = pick(Tri::A); }
-"#;
-    assert_soundly_rejected_no_ice(
-        "neg-missing-variant-transition",
-        TRANSITION_MISSING,
-        &["not exhaustive", "cannot prove", "missing", "uncovered"],
-    );
-
-    const MATRIX_MISSING: &str = r#"
-data Bit [copy] {
-    case Zero;
-    case One;
-}
+machine main() { let _: u64 = pick(Tri::A); }"#,
+            EXPECTED,
+        ),
+        (
+            "neg-missing-variant-tuple-matrix",
+            r#"data Bit [copy] { case Zero; case One; }
 machine pair(a: Bit, b: Bit) -> u64 {
     transition (a, b) {
         (Bit::Zero, Bit::Zero) -> done(0u64),
@@ -862,129 +777,88 @@ machine pair(a: Bit, b: Bit) -> u64 {
     }
     machine done(v: u64) -> u64 { v }
 }
-machine main() { let _: u64 = pair(Bit::Zero, Bit::Zero); }
-"#;
-    assert_soundly_rejected_no_ice(
-        "neg-missing-variant-tuple-matrix",
-        MATRIX_MISSING,
-        &["not exhaustive", "cannot prove", "missing", "uncovered"],
-    );
+machine main() { let _: u64 = pair(Bit::Zero, Bit::Zero); }"#,
+            EXPECTED,
+        ),
+    ]);
 }
 
 #[test]
 fn negative_missing_guard_fallback_all_forms() {
-    const SUM_GUARD_NO_FALLBACK: &str = r#"
-data Reply [copy] {
-    case Busy;
-    case Ready(code: u8);
-}
+    const EXPECTED: &[&str] = &["cannot prove", "not exhaustive", "guard", "arrival"];
+    assert_all_rejected(&[
+        (
+            "neg-missing-guard-fallback-sum",
+            r#"data Reply [copy] { case Busy; case Ready(code: u8); }
 machine pick(reply: Reply) -> u8 {
-    transition reply {
-        Reply::Ready { code } if code == 7u8 -> 3u8,
-        Reply::Busy -> 0u8,
-    }
+    transition reply { Reply::Ready { code } if code == 7u8 -> 3u8, Reply::Busy -> 0u8, }
 }
-machine main() { let _: u8 = pick(Reply::Busy); }
-"#;
-    assert_soundly_rejected_no_ice(
-        "neg-missing-guard-fallback-sum",
-        SUM_GUARD_NO_FALLBACK,
-        &["cannot prove", "not exhaustive", "guard", "arrival"],
-    );
-
-    const RECORD_GUARD_NO_FALLBACK: &str = r#"
-data Header [copy] { ok: u8; version: u8; }
+machine main() { let _: u8 = pick(Reply::Busy); }"#,
+            EXPECTED,
+        ),
+        (
+            "neg-missing-guard-fallback-record",
+            r#"data Header [copy] { ok: u8; version: u8; }
 machine pick(h: Header) -> u8 {
     transition h {
         Header { ok: 0u8, version } -> version,
         Header { ok as _, version } if version == 3u8 -> 19u8,
     }
 }
-machine main() { let _: u8 = pick(Header { ok: 0u8, version: 1u8 }); }
-"#;
-    assert_soundly_rejected_no_ice(
-        "neg-missing-guard-fallback-record",
-        RECORD_GUARD_NO_FALLBACK,
-        &["cannot prove", "not exhaustive", "guard", "arrival"],
-    );
-
-    const SUBJECTLESS_TRANSITION_GAP: &str = r#"
-machine route(x: u64) -> u64 {
-    transition {
-        x > 10u64 -> hit(1u64),
-        x < 5u64 -> hit(2u64),
-    }
+machine main() { let _: u8 = pick(Header { ok: 0u8, version: 1u8 }); }"#,
+            EXPECTED,
+        ),
+        (
+            "neg-missing-guard-fallback-subjectless-transition",
+            r#"machine route(x: u64) -> u64 {
+    transition { x > 10u64 -> hit(1u64), x < 5u64 -> hit(2u64), }
     machine hit(v: u64) -> u64 { v }
 }
-machine main() { let _: u64 = route(7u64); }
-"#;
-    assert_soundly_rejected_no_ice(
-        "neg-missing-guard-fallback-subjectless-transition",
-        SUBJECTLESS_TRANSITION_GAP,
-        &["cannot prove", "not exhaustive", "guard", "arrival"],
-    );
-
-    const SUBJECTLESS_MATCH_GAP: &str = r#"
-machine pick(a: u64, b: u64) -> u64 {
-    transition {
-        a > b -> a,
-        a < b -> b,
-    }
-}
-machine main() { let _: u64 = pick(1u64, 1u64); }
-"#;
-    assert_soundly_rejected_no_ice(
-        "neg-missing-guard-fallback-subjectless-match",
-        SUBJECTLESS_MATCH_GAP,
-        &["cannot prove", "not exhaustive", "guard", "arrival"],
-    );
+machine main() { let _: u64 = route(7u64); }"#,
+            EXPECTED,
+        ),
+        (
+            "neg-missing-guard-fallback-subjectless-match",
+            r#"machine pick(a: u64, b: u64) -> u64 { transition { a > b -> a, a < b -> b, } }
+machine main() { let _: u64 = pick(1u64, 1u64); }"#,
+            EXPECTED,
+        ),
+    ]);
 }
 
 #[test]
 fn negative_double_move_affine_payload_and_borrowed_move() {
-    const DOUBLE_MOVE_IN_ARM: &str = r#"
-data Token { id: u64; }
+    const MOVED: &[&str] = &["transferred", "consumed", "moved", "owned storage"];
+    assert_all_rejected(&[
+        (
+            "neg-double-move-in-arm",
+            r#"data Token { id: u64; }
 data Job { case One(token: Token); case Empty; }
 machine consume(token: Token) -> u64 { token.id }
 machine bad(job: Job) -> u64 {
     let outcome: u64 = match job {
-        Job::One { token } -> {
-            let a: u64 = consume(token);
-            let b: u64 = consume(token);
-            a + b
-        },
+        Job::One { token } -> { let a: u64 = consume(token); let b: u64 = consume(token); a + b },
         Job::Empty -> 0u64,
     };
     outcome
 }
-machine main() { let _: u64 = bad(Job::Empty); }
-"#;
-    assert_soundly_rejected_no_ice(
-        "neg-double-move-in-arm",
-        DOUBLE_MOVE_IN_ARM,
-        &["transferred", "consumed", "moved", "owned storage"],
-    );
-
-    const MOVE_IN_ARM_AND_AFTER: &str = r#"
-data Token { id: u64; }
+machine main() { let _: u64 = bad(Job::Empty); }"#,
+            MOVED,
+        ),
+        (
+            "neg-move-in-arm-and-after",
+            r#"data Token { id: u64; }
 machine consume(token: Token) -> u64 { token.id }
 machine bad(flag: bool8, token: Token) -> u64 {
-    let first: u64 = match flag {
-        true -> consume(token),
-        false -> 0u64,
-    };
+    let first: u64 = match flag { true -> consume(token), false -> 0u64, };
     first + consume(token)
 }
-machine main() { let _: u64 = bad(true, Token { id: 1u64 }); }
-"#;
-    assert_soundly_rejected_no_ice(
-        "neg-move-in-arm-and-after",
-        MOVE_IN_ARM_AND_AFTER,
-        &["transferred", "consumed", "moved", "owned storage"],
-    );
-
-    const MOVE_IN_GUARD_AND_BODY: &str = r#"
-data Token { id: u64; }
+machine main() { let _: u64 = bad(true, Token { id: 1u64 }); }"#,
+            MOVED,
+        ),
+        (
+            "neg-move-in-guard-and-body",
+            r#"data Token { id: u64; }
 data Job { case One(token: Token); case Empty; }
 machine consume_bool(token: Token) -> bool8 { token.id > 0u64 }
 machine consume(token: Token) -> u64 { token.id }
@@ -995,176 +869,98 @@ machine bad(job: Job) -> u64 {
     };
     outcome
 }
-machine main() { let _: u64 = bad(Job::Empty); }
-"#;
-    assert_soundly_rejected_no_ice(
-        "neg-move-in-guard-and-body",
-        MOVE_IN_GUARD_AND_BODY,
-        &[
-            "transferred",
-            "consumed",
-            "moved",
-            "owned storage",
-            "guard",
-            "cannot",
-        ],
-    );
-
-    const MOVE_FROM_BORROWED_SUBJECT: &str = r#"
-data Token { id: u64; }
+machine main() { let _: u64 = bad(Job::Empty); }"#,
+            &[
+                "transferred",
+                "consumed",
+                "moved",
+                "owned storage",
+                "guard",
+                "cannot",
+            ],
+        ),
+        (
+            "neg-move-from-borrowed-subject",
+            r#"data Token { id: u64; }
 data Boxed { token: Token; }
 machine consume(token: Token) -> u64 { token.id }
-machine bad(boxed: @Boxed) -> u64 {
-    let Boxed { token } = boxed;
-    consume(token)
-}
-machine main() {
-    let b: Boxed = Boxed { token: Token { id: 1u64 } };
-    let _: u64 = bad(@b);
-}
-"#;
-    assert_soundly_rejected_no_ice(
-        "neg-move-from-borrowed-subject",
-        MOVE_FROM_BORROWED_SUBJECT,
-        &["borrow", "copy", "move", "owned", "cannot"],
-    );
+machine bad(boxed: @Boxed) -> u64 { let Boxed { token } = boxed; consume(token) }
+machine main() { let b: Boxed = Boxed { token: Token { id: 1u64 } }; let _: u64 = bad(@b); }"#,
+            &["borrow", "copy", "move", "owned", "cannot"],
+        ),
+    ]);
 }
 
 #[test]
 fn negative_conflicting_pattern_bindings_and_incomplete_record() {
-    const DUPLICATE_TUPLE_BINDING: &str = r#"
-data Pair [copy] { left: u64; right: u64; }
-machine bad(p: Pair) -> u64 {
-    match p {
-        (dup, dup) -> dup,
-    }
-}
-machine main() { let _: u64 = bad(Pair { left: 1u64, right: 2u64 }); }
-"#;
-    assert_soundly_rejected_no_ice(
-        "neg-duplicate-tuple-binding",
-        DUPLICATE_TUPLE_BINDING,
-        &[
-            "duplicate",
-            "already",
-            "shadow",
-            "redeclar",
-            "bound",
-            "conflict",
-        ],
-    );
-
-    const DUPLICATE_RECORD_ALIAS: &str = r#"
-data Pair [copy] { left: u64; right: u64; }
-machine bad(p: Pair) -> u64 {
-    match p {
-        Pair { left as dup, right as dup } -> dup,
-    }
-}
-machine main() { let _: u64 = bad(Pair { left: 1u64, right: 2u64 }); }
-"#;
-    assert_soundly_rejected_no_ice(
-        "neg-duplicate-record-alias",
-        DUPLICATE_RECORD_ALIAS,
-        &[
-            "duplicate",
-            "already",
-            "shadow",
-            "redeclar",
-            "bound",
-            "conflict",
-        ],
-    );
-
-    const DUPLICATE_RECORD_FIELD: &str = r#"
-data Pair [copy] { left: u64; right: u64; }
-machine bad(p: Pair) -> u64 {
-    match p {
-        Pair { left, left } -> left,
-    }
-}
-machine main() { let _: u64 = bad(Pair { left: 1u64, right: 2u64 }); }
-"#;
-    assert_soundly_rejected_no_ice(
-        "neg-duplicate-record-field",
-        DUPLICATE_RECORD_FIELD,
-        &["duplicate", "already", "repeated", "field", "conflict"],
-    );
-
-    const BARE_BINDING_SHADOWS_PARAM: &str = r#"
-machine bad(received: u64, target: u64) -> u64 {
-    transition received {
-        target -> target,
-    }
-}
-machine main() { let _: u64 = bad(1u64, 2u64); }
-"#;
-    assert_soundly_rejected_no_ice(
-        "neg-bare-binding-shadows-param",
-        BARE_BINDING_SHADOWS_PARAM,
-        &[
-            "already",
-            "shadow",
-            "redeclar",
-            "duplicate",
-            "conflict",
-            "exists",
-        ],
-    );
-
-    const INCOMPLETE_RECORD_WITHOUT_REST: &str = r#"
-data Triple [copy] { a: u64; b: u64; c: u64; }
-machine bad(t: Triple) -> u64 {
-    transition t {
-        Triple { a, b } -> a +% b,
-    }
-}
-machine main() { let _: u64 = bad(Triple { a: 1u64, b: 2u64, c: 3u64 }); }
-"#;
-    assert_soundly_rejected_no_ice(
-        "neg-incomplete-record-without-rest",
-        INCOMPLETE_RECORD_WITHOUT_REST,
-        &["omits field", "missing", "incomplete", "rest", ".."],
-    );
-
-    const INCOMPLETE_CASE_WITHOUT_REST: &str = r#"
-data PairSum [copy] {
-    case Both(left: u64, right: u64);
-    case Empty;
-}
-machine bad(s: PairSum) -> u64 {
-    transition s {
-        PairSum::Both { left } -> left,
-        PairSum::Empty -> 0u64,
-    }
-}
-machine main() { let _: u64 = bad(PairSum::Empty); }
-"#;
-    assert_soundly_rejected_no_ice(
-        "neg-incomplete-case-without-rest",
-        INCOMPLETE_CASE_WITHOUT_REST,
-        &["omits payload field", "missing", "incomplete", "rest", ".."],
-    );
-
-    const REFUTABLE_LET_SUM: &str = r#"
-data OptionU64 [copy] {
-    case Some(v: u64);
-    case None;
-}
-machine bad(opt: OptionU64) -> u64 {
-    let OptionU64::Some { v } = opt;
-    v
-}
-machine main() { let _: u64 = bad(OptionU64::None); }
-"#;
-    assert_soundly_rejected_no_ice(
-        "neg-refutable-let-sum",
-        REFUTABLE_LET_SUM,
-        &[
-            "live facts",
-            "irrefutable",
-            "cannot prove",
-            "unknown type name",
-        ],
-    );
+    const DUPLICATE: &[&str] = &[
+        "duplicate",
+        "already",
+        "shadow",
+        "redeclar",
+        "bound",
+        "conflict",
+    ];
+    assert_all_rejected(&[
+        (
+            "neg-duplicate-tuple-binding",
+            r#"data Pair [copy] { left: u64; right: u64; }
+machine bad(p: Pair) -> u64 { match p { (dup, dup) -> dup, } }
+machine main() { let _: u64 = bad(Pair { left: 1u64, right: 2u64 }); }"#,
+            DUPLICATE,
+        ),
+        (
+            "neg-duplicate-record-alias",
+            r#"data Pair [copy] { left: u64; right: u64; }
+machine bad(p: Pair) -> u64 { match p { Pair { left as dup, right as dup } -> dup, } }
+machine main() { let _: u64 = bad(Pair { left: 1u64, right: 2u64 }); }"#,
+            DUPLICATE,
+        ),
+        (
+            "neg-duplicate-record-field",
+            r#"data Pair [copy] { left: u64; right: u64; }
+machine bad(p: Pair) -> u64 { match p { Pair { left, left } -> left, } }
+machine main() { let _: u64 = bad(Pair { left: 1u64, right: 2u64 }); }"#,
+            &["duplicate", "already", "repeated", "field", "conflict"],
+        ),
+        (
+            "neg-bare-binding-shadows-param",
+            r#"machine bad(received: u64, target: u64) -> u64 { transition received { target -> target, } }
+machine main() { let _: u64 = bad(1u64, 2u64); }"#,
+            &[
+                "already",
+                "shadow",
+                "redeclar",
+                "duplicate",
+                "conflict",
+                "exists",
+            ],
+        ),
+        (
+            "neg-incomplete-record-without-rest",
+            r#"data Triple [copy] { a: u64; b: u64; c: u64; }
+machine bad(t: Triple) -> u64 { transition t { Triple { a, b } -> a +% b, } }
+machine main() { let _: u64 = bad(Triple { a: 1u64, b: 2u64, c: 3u64 }); }"#,
+            &["omits field", "missing", "incomplete", "rest", ".."],
+        ),
+        (
+            "neg-incomplete-case-without-rest",
+            r#"data PairSum [copy] { case Both(left: u64, right: u64); case Empty; }
+machine bad(s: PairSum) -> u64 { transition s { PairSum::Both { left } -> left, PairSum::Empty -> 0u64, } }
+machine main() { let _: u64 = bad(PairSum::Empty); }"#,
+            &["omits payload field", "missing", "incomplete", "rest", ".."],
+        ),
+        (
+            "neg-refutable-let-sum",
+            r#"data OptionU64 [copy] { case Some(v: u64); case None; }
+machine bad(opt: OptionU64) -> u64 { let OptionU64::Some { v } = opt; v }
+machine main() { let _: u64 = bad(OptionU64::None); }"#,
+            &[
+                "live facts",
+                "irrefutable",
+                "cannot prove",
+                "unknown type name",
+            ],
+        ),
+    ]);
 }

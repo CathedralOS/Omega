@@ -1,106 +1,76 @@
-// Verifies registered test adapters that supply mutable fixtures, enforce calling the selected test on every normal return, and observe outputs on both engines.
+// Verifies registered test adapters that supply mutable fixtures, enforce calling the selected
+// test on every normal return, and observe outputs on both engines.
 
-use super::project;
-
-use std::process::Output;
+use super::{assert_test_agreed_both_engines, project, test_report_row};
 
 const BUILD: &str = include_str!("../../fixtures/build/run/registered_test_adapter/build.omg");
 const PRODUCT: &str = include_str!("../../fixtures/build/run/registered_test_adapter/main.omg");
 const CALL: &str = "    Test(@mutable fixture);";
 
-fn compare(build: &str, product: &str, target: &str) -> (bool, String) {
-    let build = build.replace("linux_x86_64", target);
-    let package = project::stage(
+fn compare(build_source: &str, product_source: &str, target_name: &str) -> (bool, String) {
+    let manifest = build_source.replace("linux_x86_64", target_name);
+    let (_, output, report) = project::stage_and_run(
         "omega-registered-test-adapter",
-        &[("main.omg", product), ("build.omg", &build)],
+        &[("main.omg", product_source), ("build.omg", &manifest)],
+        &[
+            "build",
+            "--compare-tests",
+            "--target",
+            target_name,
+            "build.omg",
+        ],
     );
-    let Output {
-        status,
-        stdout,
-        stderr,
-    } = project::omega(
-        package.path(),
-        &["build", "--compare-tests", "--target", target, "build.omg"],
-    );
-    (
-        status.success(),
-        format!(
-            "{}{}",
-            String::from_utf8_lossy(&stdout),
-            String::from_utf8_lossy(&stderr)
-        ),
-    )
-}
-
-fn result_for<'a>(output: &'a str, test: &str) -> &'a str {
-    let label = format!("test `{test}` in group `Checks::modify`");
-    output
-        .lines()
-        .find(|line| line.contains(&label))
-        .unwrap_or_else(|| panic!("missing result for {test}\n{output}"))
+    (output.status.success(), report)
 }
 
 #[test]
 fn a_trapping_callback_preserves_the_adapters_own_trap_dependency() {
     // The adapter checks the mutated fixture. Both callbacks also check
     // the initial value. Plan each specialization separately on a Psi target.
-    let build = BUILD.replace("linux_x86_64", "wasm32_wasi");
-    let package = project::stage(
+    let manifest = BUILD.replace("linux_x86_64", "wasm32_wasi");
+    let (_, report) = project::stage_and_assert_omega_succeeds(
         "omega-adapter-shared-trap",
-        &[("main.omg", PRODUCT), ("build.omg", &build)],
-    );
-    let (passed, output) = project::status(&project::omega(
-        package.path(),
+        &[("main.omg", PRODUCT), ("build.omg", &manifest)],
         &["run", "--tests", "--target", "wasm32_wasi", "build.omg"],
-    ));
-    assert!(passed, "{output}");
-    for name in ["edit", "second"] {
+    );
+    for test_name in ["edit", "second"] {
         assert!(
-            result_for(&output, name).contains("passed on Psi interpreter"),
-            "{output}"
+            test_report_row(&report, test_name, "Checks::modify")
+                .contains("passed on Psi interpreter"),
+            "{report}"
         );
     }
 }
 
 #[test]
 fn each_test_receives_fresh_registers_and_hands_them_back_on_both_engines() {
-    let Some(host) = target::TargetProfile::host_if_supported() else {
+    let Some(host_profile) = target::TargetProfile::host_if_supported() else {
         return;
     };
-    let (passed, output) = compare(BUILD, PRODUCT, host.target_name());
-    assert!(passed, "{output}");
-    for name in ["edit", "second"] {
-        let result = result_for(&output, name);
-        assert!(
-            result.contains("passed on Psi interpreter, native"),
-            "{output}"
-        );
-        assert!(result.contains("native/Psi comparison agrees"), "{output}");
+    let (passed, report) = compare(BUILD, PRODUCT, host_profile.target_name());
+    assert!(passed, "{report}");
+    for test_name in ["edit", "second"] {
+        assert_test_agreed_both_engines(&report, test_name, "Checks::modify");
     }
 
     let wrong_write = PRODUCT.replace("view.transmit = 9u8;", "view.transmit = 11u8;");
-    let (passed, output) = compare(BUILD, &wrong_write, host.target_name());
-    assert!(!passed, "{output}");
-    let edit = result_for(&output, "edit");
+    let (passed, report) = compare(BUILD, &wrong_write, host_profile.target_name());
+    assert!(!passed, "{report}");
+    let edit_row = test_report_row(&report, "edit", "Checks::modify");
     assert!(
-        edit.contains("crashed with Trap") && edit.contains("native/Psi comparison agrees"),
-        "{output}"
+        edit_row.contains("crashed with Trap") && edit_row.contains("native/Psi comparison agrees"),
+        "{report}"
     );
-    let second = result_for(&output, "second");
-    assert!(
-        second.contains("passed on Psi interpreter, native")
-            && second.contains("native/Psi comparison agrees"),
-        "{output}"
-    );
+    assert_test_agreed_both_engines(&report, "second", "Checks::modify");
 }
 
 #[test]
 fn an_adapter_receives_only_the_satisfiers_of_its_concrete_requirement() {
-    let Some(host) = target::TargetProfile::host_if_supported() else {
+    let Some(host_profile) = target::TargetProfile::host_if_supported() else {
         return;
     };
-    let group = "Checks<Primary>::modify";
-    let build = BUILD.replace("Checks::modify", group);
+    let group_name = "Checks<Primary>::modify";
+    let manifest = BUILD.replace("Checks::modify", group_name);
     let product = PRODUCT
         .replace(
             "trait Checks {",
@@ -115,17 +85,10 @@ fn an_adapter_receives_only_the_satisfiers_of_its_concrete_requirement() {
             "satisfies Checks::modify",
             "satisfies Checks<Alternate>::modify",
         );
-    let (passed, output) = compare(&build, &product, host.target_name());
-    assert!(passed, "{output}");
-    assert!(
-        output.lines().any(
-            |line| line.contains("test `edit` in group `Checks<Primary>::modify`")
-                && line.contains("passed on Psi interpreter, native")
-                && line.contains("native/Psi comparison agrees")
-        ),
-        "{output}"
-    );
-    assert!(!output.contains("test `second` in group"), "{output}");
+    let (passed, report) = compare(&manifest, &product, host_profile.target_name());
+    assert!(passed, "{report}");
+    assert_test_agreed_both_engines(&report, "edit", group_name);
+    assert!(!report.contains("test `second` in group"), "{report}");
 }
 
 #[test]
@@ -136,38 +99,44 @@ fn an_adapter_must_call_the_selected_test_on_each_normal_return() {
     let (before, rest) = PRODUCT.split_once(CALL).unwrap();
     let (_, after) = rest.split_once("    machine done() {}").unwrap();
     let conditional = format!(
-        "{before}    transition fixture.transmit == 3u8 {{
-        true -> done(),
-        _ -> Test(@mutable fixture)
-    }}
+        "{before}    transition fixture.transmit == 3u8 {{\n\
+        true -> done(),\n\
+        _ -> Test(@mutable fixture)\n\
+    }}\n\
     machine done() {{}}{after}"
     );
     // For edit, second is a valid handback but a different machine.
     let sibling = PRODUCT.replace(CALL, "    second(@mutable fixture);");
     for product in [skipped, conditional, sibling] {
-        let (passed, output) = compare(BUILD, &product, "linux_x86_64");
-        assert!(!passed, "{output}");
-        let refused = output.lines().any(|line| {
-            line.contains("test adapter `registers_fixture`")
-                && line.contains("selected test `edit`")
-        });
-        assert!(refused, "{output}");
+        let (passed, report) = compare(BUILD, &product, "linux_x86_64");
+        assert!(!passed, "{report}");
         assert!(
-            !output
-                .lines()
-                .any(|line| line.contains("test `edit` in group")
-                    && line.contains("native/Psi comparison agrees")),
-            "{output}"
+            report.lines().any(|line| {
+                line.contains("test adapter `registers_fixture`")
+                    && line.contains("selected test `edit`")
+            }),
+            "{report}"
+        );
+        assert!(
+            !report.lines().any(|line| {
+                line.contains("test `edit` in group")
+                    && line.contains("native/Psi comparison agrees")
+            }),
+            "{report}"
         );
     }
 }
 
 #[test]
 fn an_adapter_observes_returned_values_and_mutated_fields_across_both_engines() {
-    let Some(host) = target::TargetProfile::host_if_supported() else {
+    let Some(host_profile) = target::TargetProfile::host_if_supported() else {
         return;
     };
-    let target = host.target_name();
+    let target_name = host_profile.target_name();
+    let linux_deps = "    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: \"system\" });\n\
+    let allowed: [BoundaryServiceReference; 0] = [];\n\
+    _ = |dependency|::add(builder, system, @allowed[..]);\n";
+    let linux_calling = "use {system}/calling/calling.omg as abi;\nuse {system}/calling/platforms/posix/byte_view_calling.omg as byte_views;\n";
     let (
         build_imports,
         build_deps,
@@ -176,126 +145,86 @@ fn an_adapter_observes_returned_values_and_mutated_fields_across_both_engines() 
         binding,
         write_signature,
         write_call,
-    ) = match host {
+    ) = match host_profile {
         target::TargetProfile::WindowsX64 | target::TargetProfile::WindowsArm64 => (
             "",
             "",
             "",
             "",
             format!(
-                r#"Build::bind_native::<|app|::Out::write>(builder, {target},
-        |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::PeByName {{ library: "msvcrt.dll", export: "_write" }} }});"#
+                "Build::bind_native::<|app|::Out::write>(builder, {target_name},\n\
+        |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::PeByName {{ library: \"msvcrt.dll\", export: \"_write\" }} }});"
             ),
             "machine write(fd: i32, byte: @u8, count: u32) -> i32",
             "let _: i32 = Out::write(1, @value, 1u32);",
         ),
         target::TargetProfile::LinuxX64 => (
             "use {omega}/build/dependency.omg;\n",
-            r#"    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let allowed: [BoundaryServiceReference; 0] = [];
-    _ = |dependency|::add(builder, system, @allowed[..]);
-"#,
-            "use {system}/calling/calling.omg as abi;\nuse {system}/calling/platforms/posix/byte_view_calling.omg as byte_views;\n",
+            linux_deps,
+            linux_calling,
             ": |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling>",
             format!(
-                r#"Build::bind_native::<|app|::Out::write>(builder, {target}, |native|::ForeignBinding::Syscall {{ number: 1 }});"#
+                "Build::bind_native::<|app|::Out::write>(builder, {target_name}, |native|::ForeignBinding::Syscall {{ number: 1 }});"
             ),
             "machine write(fd: i32, byte: @u8, count: u64) -> i64",
             "let _: i64 = Out::write(1, @value, 1u64);",
         ),
         target::TargetProfile::LinuxArm64 => (
             "use {omega}/build/dependency.omg;\n",
-            r#"    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let allowed: [BoundaryServiceReference; 0] = [];
-    _ = |dependency|::add(builder, system, @allowed[..]);
-"#,
-            "use {system}/calling/calling.omg as abi;\nuse {system}/calling/platforms/posix/byte_view_calling.omg as byte_views;\n",
+            linux_deps,
+            linux_calling,
             ": |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling>",
             format!(
-                r#"Build::bind_native::<|app|::Out::write>(builder, {target}, |native|::ForeignBinding::Syscall {{ number: 64 }});"#
+                "Build::bind_native::<|app|::Out::write>(builder, {target_name}, |native|::ForeignBinding::Syscall {{ number: 64 }});"
             ),
             "machine write(fd: i32, byte: @u8, count: u64) -> i64",
             "let _: i64 = Out::write(1, @value, 1u64);",
         ),
         _ => return,
     };
-    let build = format!(
-        r#"use main.omg as app;
-{build_imports}use {{omega}}/language/core/process/external_binding.omg as native;
-
-machine build(builder: @mutable BuildPlan) {{
-    builder.product = BuildProduct::Application {{ name: "observed_value_and_field" }};
-{build_deps}    Build::bind(builder, {target}::ProgramEntry, |app|::main);
-    {binding}
-    let group: TestGroup = builder.tests.group::<|app|::Checks::compute, observe_value_and_field>();
-    TestGroup::expect(group, TestOutput::Stdout, "AB");
-}}"#
+    let build_source = format!(
+        "use main.omg as app;\n\
+{build_imports}use {{omega}}/language/core/process/external_binding.omg as native;\n\
+machine build(builder: @mutable BuildPlan) {{\n\
+    builder.product = BuildProduct::Application {{ name: \"observed_value_and_field\" }};\n\
+{build_deps}    Build::bind(builder, {target_name}::ProgramEntry, |app|::main);\n\
+    {binding}\n\
+    let group: TestGroup = builder.tests.group::<|app|::Checks::compute, observe_value_and_field>();\n\
+    TestGroup::expect(group, TestOutput::Stdout, \"AB\");\n\
+}}"
     );
-    let product = format!(
-        r#"use {{omega}}/language/core/authority/process_authority.omg;
-{calling_imports}
-boundary trait Out{calling_clause} {{
-    {write_signature} reaches |process_authority|::StandardOutput;
-}}
-
-data Registers {{ status: u32; transmit: u8; }}
-
-trait Checks {{
-    machine compute(view: @mutable Registers) -> u8 reaches none crashes? Trap;
-}}
-
-machine first_check(view: @mutable Registers) -> u8 satisfies Checks::compute reaches none {{
-    view.transmit = 66u8;
-    65u8
-}}
-
-machine second_check(view: @mutable Registers) -> u8 satisfies Checks::compute reaches none {{
-    view.transmit = 66u8;
-    65u8
-}}
-
-machine emit(value: u8) reaches |process_authority|::StandardOutput {{
-    {write_call}
-}}
-
-data ObserveRegisterTest = machine(view: @mutable Registers) -> u8 reaches none crashes? Trap;
-machine observe_value_and_field<const Test: ObserveRegisterTest>()
-reaches |process_authority|::StandardOutput
-crashes? Trap
-{{
-    mutable fixture: Registers = Registers {{ status: 41u32, transmit: 3u8 }};
-    let returned: u8 = Test(@mutable fixture);
-    emit(returned);
-    emit(fixture.transmit);
-}}
-
-machine main() {{}}"#
+    let product_source = format!(
+        "use {{omega}}/language/core/authority/process_authority.omg;\n\
+{calling_imports}\n\
+boundary trait Out{calling_clause} {{\n\
+    {write_signature} reaches |process_authority|::StandardOutput;\n\
+}}\n\
+data Registers {{ status: u32; transmit: u8; }}\n\
+trait Checks {{ machine compute(view: @mutable Registers) -> u8 reaches none crashes? Trap; }}\n\
+machine first_check(view: @mutable Registers) -> u8 satisfies Checks::compute reaches none {{ view.transmit = 66u8; 65u8 }}\n\
+machine second_check(view: @mutable Registers) -> u8 satisfies Checks::compute reaches none {{ view.transmit = 66u8; 65u8 }}\n\
+machine emit(value: u8) reaches |process_authority|::StandardOutput {{ {write_call} }}\n\
+data ObserveRegisterTest = machine(view: @mutable Registers) -> u8 reaches none crashes? Trap;\n\
+machine observe_value_and_field<const Test: ObserveRegisterTest>() reaches |process_authority|::StandardOutput crashes? Trap {{\n\
+    mutable fixture: Registers = Registers {{ status: 41u32, transmit: 3u8 }};\n\
+    let returned: u8 = Test(@mutable fixture);\n\
+    emit(returned);\n\
+    emit(fixture.transmit);\n\
+}}\n\
+machine main() {{}}"
     );
 
-    let (passed, output) = compare(&build, &product, target);
-    assert!(passed, "{output}");
-    for name in ["first_check", "second_check"] {
-        let label = format!("test `{name}` in group `Checks::compute`");
-        let row = output
-            .lines()
-            .find(|line| line.contains(&label))
-            .unwrap_or_else(|| panic!("missing result for {name}\n{output}"));
-        assert!(
-            row.contains("passed on Psi interpreter, native")
-                && row.contains("native/Psi comparison agrees"),
-            "{row}"
-        );
+    let (passed, report) = compare(&build_source, &product_source, target_name);
+    assert!(passed, "{report}");
+    for test_name in ["first_check", "second_check"] {
+        assert_test_agreed_both_engines(&report, test_name, "Checks::compute");
     }
 
-    let wrong_expected = build.replace(r#""AB""#, r#""AC""#);
-    let (passed, output) = compare(&wrong_expected, &product, target);
-    assert!(!passed, "{output}");
-    for name in ["first_check", "second_check"] {
-        let label = format!("test `{name}` in group `Checks::compute`");
-        let row = output
-            .lines()
-            .find(|line| line.contains(&label))
-            .unwrap_or_else(|| panic!("missing result for {name}\n{output}"));
+    let wrong_expected = build_source.replace(r#""AB""#, r#""AC""#);
+    let (passed, report) = compare(&wrong_expected, &product_source, target_name);
+    assert!(!passed, "{report}");
+    for test_name in ["first_check", "second_check"] {
+        let row = test_report_row(&report, test_name, "Checks::compute");
         assert!(
             row.contains(
                 "failed on the Psi interpreter engine: stdout byte 1: expected 0x43, observed 0x42"

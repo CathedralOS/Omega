@@ -1,5 +1,6 @@
 // Checks four-way execution agreement across Psi, host native binaries, the Omega Alpha reference interpreter, and streamed Alpha bootstrap seeds for scalar, float, structural, and atomic programs.
-use super::{project, support};
+use super::{build_manifest, project, support};
+use build_manifest::system_services_application_manifest;
 use project_build::observations::{ProcessExitObservation as Exit, trap_presentation};
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -7,6 +8,21 @@ use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use target::TargetProfile;
+
+const EXPECT_PRELUDE: &str = r#"
+machine expect(value: bool8) crashes? Trap {
+    transition value {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+
+const GEOMETRY_TYPES: &str = r#"
+data Point [copy] { x: u32; y: u16; tag: u8; }
+data Segment { start: Point; finish: Point; }
+data Shape { case Circle(radius: u32); case Rect(w: u16, h: u16); }
+"#;
 
 fn build_pair(root: &Path, host: TargetProfile) -> Output {
     project::omega(
@@ -122,15 +138,15 @@ fn alpha_reference_binary(repository: &Path) -> &'static PathBuf {
         let _lock = acquire_reference_build_lock(&target_directory.join("alpha_ref_test_bin.lock"));
         let build_directory = target_directory.join("alpha_ref_test_bin");
         let manifest = repository.join("tests/bootstrap/interpreted/alpha/reference/build.omg");
-        let build = Command::new(env!("CARGO_BIN_EXE_omega"))
-            .arg("build")
-            .arg("--build-dir")
-            .arg(&build_directory)
-            .arg(&manifest)
-            .current_dir(repository)
-            .stdin(Stdio::null())
-            .output()
-            .expect("build alpha_ref executable");
+        let build = project::omega(
+            repository,
+            &[
+                "build",
+                "--build-dir",
+                build_directory.to_str().unwrap(),
+                manifest.to_str().unwrap(),
+            ],
+        );
         assert!(
             build.status.success(),
             "building alpha_ref failed: {build:?}"
@@ -209,178 +225,166 @@ fn check_tape(case: &str, root: &Path, trap: bool) {
     check_execution(case, root, &mut alpha_command(&seed, &tape, b""), expected);
 }
 
-#[test]
-fn alpha_matches_psi_and_native_for_scalar_programs() {
+fn assert_psi_alpha_run(case: &str, root: &Path, trap: bool) {
+    let psi = project::omega(
+        root,
+        &[
+            "run",
+            "--target",
+            "alpha_bootstrap",
+            "--psi-work-budget",
+            "100000",
+            "main.omg",
+        ],
+    );
+    assert_eq!(
+        psi.status.code(),
+        Some(if trap { 203 } else { 0 }),
+        "{case}: {psi:?}"
+    );
+    assert!(psi.stdout.is_empty(), "{case}: {psi:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&psi.stderr).trim_end(),
+        if trap { "Psi crash: Trap" } else { "" },
+        "{case}: {psi:?}"
+    );
+}
+
+fn run_alpha_four_way_case(case: &str, program: &str, trap: bool) {
     let Some(host) = TargetProfile::host_if_supported() else {
         return;
     };
+    let directory = project::stage(case, &[("main.omg", program)]);
+    let root = directory.path();
+    assert_psi_alpha_run(case, root, trap);
+    let build = build_pair(root, host);
+    assert!(build.status.success(), "{case}: {build:?}");
+    check_native(case, root, host, trap);
+    check_tape(case, root, trap);
+}
+
+fn build_alpha_project_tape(
+    case: &str,
+    build_source: &str,
+    main_source: &str,
+) -> (
+    platform_custody::temporary_directory::TemporaryDirectory,
+    PathBuf,
+) {
+    let directory = project::stage(
+        case,
+        &[("build.omg", build_source), ("main.omg", main_source)],
+    );
+    let root = directory.path();
+    let build = project::omega(
+        root,
+        &[
+            "build",
+            "--target",
+            "alpha_bootstrap",
+            "--build-dir",
+            "out",
+            "build.omg",
+        ],
+    );
+    assert!(build.status.success(), "{case} build failed: {build:?}");
+    let tape = root.join("out/omega-program.tape");
+    assert!(
+        tape.exists(),
+        "expected emitted Alpha tape at {}",
+        tape.display()
+    );
+    (directory, tape)
+}
+
+fn with_expect(body: &str) -> String {
+    format!("{EXPECT_PRELUDE}\n{body}")
+}
+
+fn with_geometry_and_expect(body: &str) -> String {
+    format!("{GEOMETRY_TYPES}\n{EXPECT_PRELUDE}\n{body}")
+}
+
+#[test]
+fn alpha_matches_psi_and_native_for_scalar_programs() {
     for (case, program, trap) in [
-        ("alpha-control-flow", CONTROL_FLOW, false),
-        ("alpha-spill-across-calls", PRESSURE, false),
-        ("alpha-structural-locals", STRUCTURAL_LOCALS, false),
-        ("alpha-borrowed-parameters", BORROWED_PARAMETERS, false),
+        ("alpha-control-flow", with_expect(CONTROL_FLOW), false),
+        ("alpha-spill-across-calls", PRESSURE.to_owned(), false),
+        (
+            "alpha-structural-locals",
+            with_geometry_and_expect(STRUCTURAL_LOCALS),
+            false,
+        ),
+        (
+            "alpha-borrowed-parameters",
+            with_geometry_and_expect(BORROWED_PARAMETERS),
+            false,
+        ),
         (
             "alpha-owned-params-and-results",
-            OWNED_PARAMS_AND_RESULTS,
+            with_geometry_and_expect(OWNED_PARAMS_AND_RESULTS),
             false,
         ),
         (
             "alpha-borrowed-scalar-refs",
-            BORROWED_SCALAR_REFERENCES,
+            with_expect(BORROWED_SCALAR_REFERENCES),
             false,
         ),
-        ("alpha-byte-and-view-fields", BYTE_AND_VIEW_FIELDS, false),
-        ("alpha-wide-arguments", WIDE_ARGUMENTS, false),
-        ("alpha-indirect-calls", INDIRECT_CALLS, false),
-        ("alpha-atomics-and-location", ATOMICS_AND_LOCATION, false),
-        ("alpha-intentional-trap", INTENTIONAL_TRAP, true),
+        (
+            "alpha-byte-and-view-fields",
+            with_expect(BYTE_AND_VIEW_FIELDS),
+            false,
+        ),
+        ("alpha-wide-arguments", with_expect(WIDE_ARGUMENTS), false),
+        ("alpha-indirect-calls", with_expect(INDIRECT_CALLS), false),
+        (
+            "alpha-atomics-and-location",
+            format!(
+                "use {{omega}}/language/core/memory/layout.omg;\n{EXPECT_PRELUDE}\n{ATOMICS_AND_LOCATION}"
+            ),
+            false,
+        ),
+        ("alpha-intentional-trap", INTENTIONAL_TRAP.to_owned(), true),
     ] {
-        let directory = project::stage(case, &[("main.omg", program)]);
-        let root = directory.path();
-        let psi = project::omega(
-            root,
-            &[
-                "run",
-                "--target",
-                "alpha_bootstrap",
-                "--psi-work-budget",
-                "100000",
-                "main.omg",
-            ],
-        );
-        assert_eq!(
-            psi.status.code(),
-            Some(if trap { 203 } else { 0 }),
-            "{case}: {psi:?}"
-        );
-        assert!(psi.stdout.is_empty(), "{case}: {psi:?}");
-        assert_eq!(
-            String::from_utf8_lossy(&psi.stderr).trim_end(),
-            if trap { "Psi crash: Trap" } else { "" },
-            "{case}: {psi:?}"
-        );
-
-        let build = build_pair(root, host);
-        assert!(build.status.success(), "{case}: {build:?}");
-        check_native(case, root, host, trap);
-        check_tape(case, root, trap);
+        run_alpha_four_way_case(case, &program, trap);
     }
 }
 
 #[test]
 fn alpha_matches_psi_and_native_for_ieee_float() {
-    let Some(host) = TargetProfile::host_if_supported() else {
-        return;
-    };
-    let case = "alpha-ieee-float";
-    let directory = project::stage(case, &[("main.omg", IEEE_FLOAT_ARITHMETIC)]);
-    let root = directory.path();
-    let psi = project::omega(
-        root,
-        &[
-            "run",
-            "--target",
-            "alpha_bootstrap",
-            "--psi-work-budget",
-            "100000",
-            "main.omg",
-        ],
+    let program = format!(
+        "use {{omega}}/language/core/float/float.omg as flt;\nuse {{omega}}/language/core/float/float_operations.omg as fop;\n{EXPECT_PRELUDE}\n{IEEE_FLOAT_ARITHMETIC}"
     );
-    assert_eq!(psi.status.code(), Some(0), "{case}: {psi:?}");
-    assert!(
-        psi.stdout.is_empty() && psi.stderr.is_empty(),
-        "{case}: {psi:?}"
-    );
-
-    let build = build_pair(root, host);
-    assert!(build.status.success(), "{case}: {build:?}");
-    check_native(case, root, host, false);
-    check_tape(case, root, false);
+    run_alpha_four_way_case("alpha-ieee-float", &program, false);
 }
 
 #[test]
 fn alpha_matches_psi_and_native_for_projected_cases_and_initializers() {
-    let Some(host) = TargetProfile::host_if_supported() else {
-        return;
-    };
-    let case = "alpha-projected-cases-inits";
-    let directory = project::stage(case, &[("main.omg", PROJECTED_CASES_AND_INITS)]);
-    let root = directory.path();
-    let psi = project::omega(
-        root,
-        &[
-            "run",
-            "--target",
-            "alpha_bootstrap",
-            "--psi-work-budget",
-            "100000",
-            "main.omg",
-        ],
+    run_alpha_four_way_case(
+        "alpha-projected-cases-inits",
+        &with_expect(PROJECTED_CASES_AND_INITS),
+        false,
     );
-    assert_eq!(psi.status.code(), Some(0), "{case}: {psi:?}");
-    assert!(
-        psi.stdout.is_empty() && psi.stderr.is_empty(),
-        "{case}: {psi:?}"
-    );
-
-    let build = build_pair(root, host);
-    assert!(build.status.success(), "{case}: {build:?}");
-    check_native(case, root, host, false);
-    check_tape(case, root, false);
 }
 
 #[test]
 fn alpha_matches_psi_and_native_for_accessor_scalar_access() {
-    let Some(host) = TargetProfile::host_if_supported() else {
-        return;
-    };
     // Scalar accessor transfers (u64, signed i16, u8, computed receiver) across all 4 engines.
-    let scalar_case = "alpha-accessor-scalar";
-    let scalar_directory = project::stage(scalar_case, &[("main.omg", ACCESSOR_SCALAR_TRANSFERS)]);
-    let scalar_root = scalar_directory.path();
-    let psi = project::omega(
-        scalar_root,
-        &[
-            "run",
-            "--target",
-            "alpha_bootstrap",
-            "--psi-work-budget",
-            "100000",
-            "main.omg",
-        ],
+    let program = format!(
+        "use {{omega}}/language/core/memory/access.omg;\nuse {{omega}}/language/core/memory/layout.omg;\nuse {{omega}}/language/core/types/reflect.omg;\n{EXPECT_PRELUDE}\n{ACCESSOR_SCALAR_TRANSFERS}"
     );
-    assert_eq!(psi.status.code(), Some(0), "{scalar_case}: {psi:?}");
-    assert!(
-        psi.stdout.is_empty() && psi.stderr.is_empty(),
-        "{scalar_case}: {psi:?}"
-    );
-    let build = build_pair(scalar_root, host);
-    assert!(build.status.success(), "{scalar_case}: {build:?}");
-    check_native(scalar_case, scalar_root, host, false);
-    check_tape(scalar_case, scalar_root, false);
+    run_alpha_four_way_case("alpha-accessor-scalar", &program, false);
 }
 
 #[test]
 fn alpha_matches_psi_for_ieee_float_fma() {
     let case = "alpha-ieee-float-fma";
-    let directory = project::stage(case, &[("main.omg", IEEE_FLOAT_FMA)]);
+    let program = format!(
+        "use {{omega}}/language/core/float/float.omg as flt;\nuse {{omega}}/language/core/float/float_operations.omg as fop;\n{EXPECT_PRELUDE}\n{IEEE_FLOAT_FMA}"
+    );
+    let directory = project::stage(case, &[("main.omg", &program)]);
     let root = directory.path();
-    let psi = project::omega(
-        root,
-        &[
-            "run",
-            "--target",
-            "alpha_bootstrap",
-            "--psi-work-budget",
-            "100000",
-            "main.omg",
-        ],
-    );
-    assert_eq!(psi.status.code(), Some(0), "{case}: {psi:?}");
-    assert!(
-        psi.stdout.is_empty() && psi.stderr.is_empty(),
-        "{case}: {psi:?}"
-    );
+    assert_psi_alpha_run(case, root, false);
 
     let build = project::omega(
         root,
@@ -399,43 +403,14 @@ fn alpha_matches_psi_for_ieee_float_fma() {
 
 #[test]
 fn alpha_matches_psi_and_native_for_wide_128_and_saturating_arithmetic() {
-    let Some(host) = TargetProfile::host_if_supported() else {
-        return;
-    };
-    let case = "alpha-wide-128-and-saturating";
-    let directory = project::stage(case, &[("main.omg", WIDE_128_AND_SATURATING_ARITHMETIC)]);
-    let root = directory.path();
-    let psi = project::omega(
-        root,
-        &[
-            "run",
-            "--target",
-            "alpha_bootstrap",
-            "--psi-work-budget",
-            "100000",
-            "main.omg",
-        ],
+    run_alpha_four_way_case(
+        "alpha-wide-128-and-saturating",
+        &with_expect(WIDE_128_AND_SATURATING_ARITHMETIC),
+        false,
     );
-    assert_eq!(psi.status.code(), Some(0), "{case}: {psi:?}");
-    assert!(
-        psi.stdout.is_empty() && psi.stderr.is_empty(),
-        "{case}: {psi:?}"
-    );
-
-    let build = build_pair(root, host);
-    assert!(build.status.success(), "{case}: {build:?}");
-    check_native(case, root, host, false);
-    check_tape(case, root, false);
 }
 
 const CONTROL_FLOW: &str = r#"
-machine expect(value: bool8) crashes? Trap {
-    transition value {
-        true -> {},
-        false -> { crash Trap; }
-    }
-}
-
 machine difference(a: u64, b: u64) -> u64 { a -% b }
 
 machine reversed(a: u64, b: u64) -> u64 {
@@ -533,16 +508,6 @@ machine main() crashes? Trap {
 "#;
 
 const IEEE_FLOAT_ARITHMETIC: &str = r#"
-use {omega}/language/core/float/float.omg as flt;
-use {omega}/language/core/float/float_operations.omg as fop;
-
-machine expect(value: bool8) crashes? Trap {
-    transition value {
-        true -> {},
-        false -> { crash Trap; }
-    }
-}
-
 machine double_f64(x: f64) -> f64 {
     x + x
 }
@@ -618,16 +583,6 @@ machine main() crashes? Trap {
 "#;
 
 const IEEE_FLOAT_FMA: &str = r#"
-use {omega}/language/core/float/float.omg as flt;
-use {omega}/language/core/float/float_operations.omg as fop;
-
-machine expect(value: bool8) crashes? Trap {
-    transition value {
-        true -> {},
-        false -> { crash Trap; }
-    }
-}
-
 machine main() crashes? Trap {
     // Single-rounding FMA preserves the 2^-103 tail of
     // (1 + 2^-52) * (1 + 2^-51) - 1 = 1.5 * 2^-51 + 2^-103,
@@ -667,13 +622,6 @@ machine main() crashes? Trap {
 "#;
 
 const WIDE_128_AND_SATURATING_ARITHMETIC: &str = r#"
-machine expect(cond: bool8) crashes? Trap {
-    transition cond {
-        true -> {},
-        false -> { crash Trap; }
-    }
-}
-
 machine add_wide_u(a: u128, b: u128) -> u128 { a +% b }
 machine sat_mul_wide(a: u128, b: u128) -> u128 { a *| b }
 machine mul_wide_i(a: i128, b: i128) -> i128 { a *% b }
@@ -715,28 +663,9 @@ machine main() crashes? Trap {
 "#;
 
 const PROJECTED_CASES_AND_INITS: &str = r#"
-data Pair [copy] {
-    left: u64;
-    right: u64;
-}
-
-data Status [copy] {
-    case Empty;
-    case Value(amount: u64);
-}
-
-data Entry [copy] {
-    id: u64;
-    status: Status;
-    pair: Pair;
-}
-
-machine expect(value: bool8) crashes? Trap {
-    transition value {
-        true -> {},
-        false -> { crash Trap; }
-    }
-}
+data Pair [copy] { left: u64; right: u64; }
+data Status [copy] { case Empty; case Value(amount: u64); }
+data Entry [copy] { id: u64; status: Status; pair: Pair; }
 
 machine eval_entry(entry: @Entry) -> u64 {
     transition entry.status {
@@ -804,15 +733,7 @@ machine main() crashes? Trap {
 "#;
 
 const ACCESSOR_SCALAR_TRANSFERS: &str = r#"
-use {omega}/language/core/memory/access.omg;
-use {omega}/language/core/memory/layout.omg;
-use {omega}/language/core/types/reflect.omg;
-
-public data Metrics {
-    big: u64;
-    delta: i16;
-    tag: u8;
-}
+public data Metrics { big: u64; delta: i16; tag: u8; }
 
 public domain Metrics::Placed access MetricsAccess;
 public data MetricsStorage = |layout|::LayoutStorage<Metrics, MetricsLayout>;
@@ -851,13 +772,6 @@ public MetricsAccess satisfies |layout|::AccessPolicy {
     }
 }
 
-machine expect(value: bool8) crashes? Trap {
-    transition value {
-        true -> {},
-        false -> { crash Trap; }
-    }
-}
-
 machine choose<'storage>(
     first: @'storage mutable MetricsStorage in Metrics::Placed,
     second: @'storage mutable MetricsStorage in Metrics::Placed,
@@ -891,23 +805,8 @@ machine main() crashes? Trap {
 "#;
 
 const WIDE_ARGUMENTS: &str = r#"
-data Small [copy] {
-    a: u32;
-    b: u16;
-}
-
-data Wide {
-    x: u64;
-    y: u64;
-    z: u64;
-}
-
-machine expect(value: bool8) crashes? Trap {
-    transition value {
-        true -> {},
-        false -> { crash Trap; }
-    }
-}
+data Small [copy] { a: u32; b: u16; }
+data Wide { x: u64; y: u64; z: u64; }
 
 machine sum_nine(
     a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64
@@ -916,18 +815,8 @@ machine sum_nine(
 }
 
 machine combine_twelve(
-    a: u64,
-    b: u64,
-    c: u64,
-    d: u64,
-    e: u64,
-    f: u64,
-    g: u64,
-    h: u64,
-    ninth: u64,
-    small: Small,
-    wide: Wide,
-    acc: @mutable u64
+    a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64,
+    ninth: u64, small: Small, wide: Wide, acc: @mutable u64
 ) -> u64 {
     let prefix: u64 = sum_nine(a, b, c, d, e, f, g, h, ninth);
     let total: u64 = prefix +% (small.a as u64) +% (small.b as u64) +% wide.x +% wide.y +% wide.z;
@@ -950,38 +839,12 @@ machine main() crashes? Trap {
 "#;
 
 const STRUCTURAL_LOCALS: &str = r#"
-data Point [copy] {
-    x: u32;
-    y: u16;
-    tag: u8;
-}
-
-data Segment {
-    start: Point;
-    finish: Point;
-}
-
-data Shape {
-    case Circle(radius: u32);
-    case Rect(w: u16, h: u16);
-}
-
-machine expect(cond: bool8) crashes? Trap {
-    transition cond {
-        true -> {},
-        false -> { crash Trap; }
-    }
-}
-
 machine shape_area(is_circle: bool8, a: u16, b: u16) -> u32 {
     let outcome: u32 = match is_circle {
         true -> {
             let s: Shape = Shape::Circle { radius: a as u32 };
             let is_rect: bool8 = s in Shape::Rect;
-            let bonus: u32 = match is_rect {
-                true -> 1u32,
-                false -> 0u32,
-            };
+            let bonus: u32 = match is_rect { true -> 1u32, false -> 0u32 };
             let base: u32 = match s {
                 Shape::Circle { radius } -> radius *% radius,
                 Shape::Rect { w, h } -> (w as u32) *% (h as u32),
@@ -991,10 +854,7 @@ machine shape_area(is_circle: bool8, a: u16, b: u16) -> u32 {
         false -> {
             let s: Shape = Shape::Rect { w: a, h: b };
             let is_rect: bool8 = s in Shape::Rect;
-            let bonus: u32 = match is_rect {
-                true -> 1u32,
-                false -> 0u32,
-            };
+            let bonus: u32 = match is_rect { true -> 1u32, false -> 0u32 };
             let base: u32 = match s {
                 Shape::Circle { radius } -> radius *% radius,
                 Shape::Rect { w, h } -> (w as u32) *% (h as u32),
@@ -1013,9 +873,7 @@ machine bit_mix(x: u32, y: u32) -> u32 {
 machine main() crashes? Trap {
     // Local record establish, field read, field update, copy, and local reference.
     mutable p: Point = Point { x: 100u32, y: 25u16, tag: 7u8 };
-    expect(p.x == 100u32);
-    expect(p.y == 25u16);
-    expect(p.tag == 7u8);
+    expect(p.x == 100u32 && p.y == 25u16 && p.tag == 7u8);
     p.y = 42u16;
     expect(p.y == 42u16);
     let r: @Point = @p;
@@ -1027,12 +885,10 @@ machine main() crashes? Trap {
         finish: Point { x: 300u32, y: 55u16, tag: 9u8 },
     };
     seg.finish.y = 77u16;
-    expect(seg.start.y == 42u16);
-    expect(seg.finish.y == 77u16);
+    expect(seg.start.y == 42u16 && seg.finish.y == 77u16);
     mutable pts: [Point; 2] = [seg.start, seg.finish];
     let idx: u64 = 1;
-    expect(pts[0].x == 100u32);
-    expect(pts[idx].y == 77u16);
+    expect(pts[0].x == 100u32 && pts[idx].y == 77u16);
 
     // Local sums: both arms via runtime dispatch plus case membership.
     expect(shape_area(true, 5u16, 0u16) == 25u32);
@@ -1042,22 +898,14 @@ machine main() crashes? Trap {
     mutable arr: [u16; 4] = [10u16, 20u16, 30u16, 40u16];
     arr[2] = 99u16;
     let sview: @[u16] = @arr[1..4];
-    expect(sview.length == 3);
-    expect(sview[1] == 99u16);
-    expect(arr[2] == 99u16);
+    expect(sview.length == 3 && sview[1] == 99u16 && arr[2] == 99u16);
 
     // Local byte literal, byte view subslice over byte array, and byte equality.
     let hello: @[u8] = "hello";
-    expect(hello.length == 5);
-    expect(hello[1] == 101u8);
-    expect(hello == "hello");
-    expect(!(hello == "world"));
+    expect(hello.length == 5 && hello[1] == 101u8 && hello == "hello" && !(hello == "world"));
     mutable buf: [u8; 5] = [104u8, 101u8, 108u8, 108u8, 111u8];
     let sub: @[u8] = @buf[1..4];
-    expect(sub.length == 3);
-    expect(sub[0] == 101u8);
-    expect(sub == "ell");
-    expect(!(sub == "elo"));
+    expect(sub.length == 3 && sub[0] == 101u8 && sub == "ell" && !(sub == "elo"));
 
     // Bitwise and wrapping shifts: (0x0230 | 0x00AA) == 0x02BA.
     expect(bit_mix(0x1234u32, 0x00A5u32) == (0x2BA0u32 ^ 0x002Bu32));
@@ -1065,29 +913,6 @@ machine main() crashes? Trap {
 "#;
 
 const BORROWED_PARAMETERS: &str = r#"
-data Point [copy] {
-    x: u32;
-    y: u16;
-    tag: u8;
-}
-
-data Segment {
-    start: Point;
-    finish: Point;
-}
-
-data Shape {
-    case Circle(radius: u32);
-    case Rect(w: u16, h: u16);
-}
-
-machine expect(cond: bool8) crashes? Trap {
-    transition cond {
-        true -> {},
-        false -> { crash Trap; }
-    }
-}
-
 machine score_point(p: @Point, scale: u32) -> u32 {
     (p.x +% (p.y as u32) +% (p.tag as u32)) *% scale
 }
@@ -1108,8 +933,7 @@ machine score_segment_finish(seg: @Segment, scale: u32) -> u32 {
 }
 
 machine sum_u16_view(v: @[u16], idx: u64, acc: u32) -> u32
-    requires idx <= v.length
-    terminates by v.length - idx
+    requires idx <= v.length terminates by v.length - idx
 {
     transition idx == v.length {
         true -> acc,
@@ -1118,26 +942,21 @@ machine sum_u16_view(v: @[u16], idx: u64, acc: u32) -> u32
 }
 
 machine add_u16_view(v: @mutable [u16], idx: u64, delta: u16)
-    requires idx <= v.length
-    terminates by v.length - idx
+    requires idx <= v.length terminates by v.length - idx
 {
     transition idx == v.length {
         true -> {},
         false -> add_u16_view_advance(v, idx, delta)
     }
-
     machine add_u16_view_advance(v: @mutable [u16], idx: u64, delta: u16)
-    requires idx <= v.length
-    terminates by v.length - idx
-        requires idx != v.length {
-            v[idx] = v[idx] +% delta;
-            add_u16_view(v, idx + 1, delta)
-        }
+    requires idx <= v.length terminates by v.length - idx requires idx != v.length {
+        v[idx] = v[idx] +% delta;
+        add_u16_view(v, idx + 1, delta)
+    }
 }
 
 machine sum_points(pts: @[Point], idx: u64, acc: u32) -> u32
-    requires idx <= pts.length
-    terminates by pts.length - idx
+    requires idx <= pts.length terminates by pts.length - idx
 {
     transition idx == pts.length {
         true -> acc,
@@ -1146,49 +965,35 @@ machine sum_points(pts: @[Point], idx: u64, acc: u32) -> u32
 }
 
 machine bump_points(pts: @mutable [Point], idx: u64, dy: u16)
-    requires idx <= pts.length
-    terminates by pts.length - idx
+    requires idx <= pts.length terminates by pts.length - idx
 {
     transition idx == pts.length {
         true -> {},
         false -> bump_points_advance(pts, idx, dy)
     }
-
     machine bump_points_advance(pts: @mutable [Point], idx: u64, dy: u16)
-    requires idx <= pts.length
-    terminates by pts.length - idx
-        requires idx != pts.length {
-            pts[idx].y = pts[idx].y +% dy;
-            bump_points(pts, idx + 1, dy)
-        }
+    requires idx <= pts.length terminates by pts.length - idx requires idx != pts.length {
+        pts[idx].y = pts[idx].y +% dy;
+        bump_points(pts, idx + 1, dy)
+    }
 }
 
 machine count_byte(s: @[u8], target: u8, idx: u64, acc: u32) -> u32
-    requires idx <= s.length
-    terminates by s.length - idx
+    requires idx <= s.length terminates by s.length - idx
 {
     transition idx == s.length {
         true -> acc,
         false -> count_byte_advance(s, target, idx, acc)
     }
-
     machine count_byte_advance(s: @[u8], target: u8, idx: u64, acc: u32) -> u32
-    requires idx <= s.length
-    terminates by s.length - idx
-        requires idx != s.length {
-            let hit: u32 = match s[idx] == target {
-                true -> 1u32,
-                false -> 0u32
-            };
-            count_byte(s, target, idx + 1, acc +% hit)
-        }
+    requires idx <= s.length terminates by s.length - idx requires idx != s.length {
+        let hit: u32 = match s[idx] == target { true -> 1u32, false -> 0u32 };
+        count_byte(s, target, idx + 1, acc +% hit)
+    }
 }
 
 machine shape_score(s: @Shape) -> u32 {
-    let bonus: u32 = match s in Shape::Rect {
-        true -> 10u32,
-        false -> 1u32
-    };
+    let bonus: u32 = match s in Shape::Rect { true -> 10u32, false -> 1u32 };
     let area: u32 = match s {
         Shape::Circle { radius } -> radius *% radius,
         Shape::Rect { w, h } -> (w as u32) *% (h as u32)
@@ -1197,10 +1002,7 @@ machine shape_score(s: @Shape) -> u32 {
 }
 
 machine choose_point_score(flag: bool8, a: @Point, b: @Point) -> u32 {
-    let chosen: @Point = match flag {
-        true -> a,
-        false -> b
-    };
+    let chosen: @Point = match flag { true -> a, false -> b };
     score_point(chosen, 1u32)
 }
 
@@ -1266,68 +1068,20 @@ machine main() crashes? Trap {
 "#;
 
 const OWNED_PARAMS_AND_RESULTS: &str = r#"
-data Small {
-    a: u32;
-    b: u8;
-}
+data Small { a: u32; b: u8; }
+data Triple { p0: Point; p1: Point; p2: Point; }
 
-data Point {
-    x: u32;
-    y: u16;
-    tag: u8;
-}
-
-data Segment {
-    start: Point;
-    finish: Point;
-}
-
-data Triple {
-    p0: Point;
-    p1: Point;
-    p2: Point;
-}
-
-data Shape {
-    case Circle(radius: u32);
-    case Rect(w: u16, h: u16);
-}
-
-machine expect(cond: bool8) crashes? Trap {
-    transition cond {
-        true -> {},
-        false -> { crash Trap; }
-    }
-}
-
-machine make_small(a: u32, b: u8) -> Small {
-    Small { a: a, b: b }
-}
-
-machine score_small(s: Small, factor: u32) -> u32 {
-    (s.a +% (s.b as u32)) *% factor
-}
-
-machine make_point(x: u32, y: u16, tag: u8) -> Point {
-    Point { x: x, y: y, tag: tag }
-}
-
-machine shift_point(p: Point, dx: u32, dy: u16) -> Point {
-    Point { x: p.x +% dx, y: p.y +% dy, tag: p.tag }
-}
+machine make_small(a: u32, b: u8) -> Small { Small { a: a, b: b } }
+machine score_small(s: Small, factor: u32) -> u32 { (s.a +% (s.b as u32)) *% factor }
+machine make_point(x: u32, y: u16, tag: u8) -> Point { Point { x: x, y: y, tag: tag } }
+machine shift_point(p: Point, dx: u32, dy: u16) -> Point { Point { x: p.x +% dx, y: p.y +% dy, tag: p.tag } }
 
 machine make_segment(x0: u32, y0: u16, x1: u32, y1: u16) -> Segment {
-    Segment {
-        start: make_point(x0, y0, 1u8),
-        finish: make_point(x1, y1, 2u8)
-    }
+    Segment { start: make_point(x0, y0, 1u8), finish: make_point(x1, y1, 2u8) }
 }
 
 machine shift_segment(seg: Segment, dx: u32, dy: u16) -> Segment {
-    Segment {
-        start: shift_point(seg.start, dx, dy),
-        finish: shift_point(seg.finish, dx, dy)
-    }
+    Segment { start: shift_point(seg.start, dx, dy), finish: shift_point(seg.finish, dx, dy) }
 }
 
 machine score_segment(seg: Segment, scale: u32) -> u32 {
@@ -1356,37 +1110,19 @@ machine sum_triple(t: Triple) -> u32 {
 }
 
 machine make_shape(is_circle: bool8, a: u16, b: u16) -> Shape {
-    transition is_circle {
-        true -> Shape::Circle { radius: a as u32 },
-        false -> Shape::Rect { w: a, h: b }
-    }
+    transition is_circle { true -> Shape::Circle { radius: a as u32 }, false -> Shape::Rect { w: a, h: b } }
 }
 
 machine score_shape(s: Shape) -> u32 {
-    transition s {
-        Shape::Circle { radius } -> radius *% radius,
-        Shape::Rect { w, h } -> (w as u32) *% (h as u32)
-    }
+    transition s { Shape::Circle { radius } -> radius *% radius, Shape::Rect { w, h } -> (w as u32) *% (h as u32) }
 }
 
 machine pick_point_ref<'a>(first: bool8, a: @'a Point, b: @'a Point) -> @'a Point {
-    transition first {
-        true -> a,
-        false -> b
-    }
+    transition first { true -> a, false -> b }
 }
 
-machine tail_u16(view: @[u16], start: u64) -> @[u16]
-    requires start <= view.length
-{
-    @view[start..]
-}
-
-machine head_bytes(view: @[u8], end: u64) -> @[u8]
-    requires end <= view.length
-{
-    @view[..end]
-}
+machine tail_u16(view: @[u16], start: u64) -> @[u16] requires start <= view.length { @view[start..] }
+machine head_bytes(view: @[u8], end: u64) -> @[u8] requires end <= view.length { @view[..end] }
 
 machine main() crashes? Trap {
     // Direct-word <= 8B owned arguments and results (including 5-byte packed record).
@@ -1426,58 +1162,21 @@ machine main() crashes? Trap {
 "#;
 
 const BORROWED_SCALAR_REFERENCES: &str = r#"
-data Counters {
-    big: u64;
-    mid: u32;
-    small: i16;
-    tiny: i8;
-    flag: bool8;
-}
+data Counters { big: u64; mid: u32; small: i16; tiny: i8; flag: bool8; }
 
-machine expect(cond: bool8) crashes? Trap {
-    transition cond {
-        true -> {},
-        false -> { crash Trap; }
-    }
-}
-
-machine read_u32(v: @u32) -> u32 {
-    $v
-}
-
-machine add_u32(v: @mutable u32, delta: u32) {
-    $v = $v +% delta;
-}
-
-machine add_u32_twice(v: @mutable u32, delta: u32) {
-    add_u32(v, delta);
-    add_u32(v, delta);
-}
-
-machine flip_bool(b: @mutable bool8) {
-    $b = !$b;
-}
-
-machine bump_i8(v: @mutable i8, delta: i8) {
-    $v = $v +% delta;
-}
-
-machine bump_i16(v: @mutable i16, delta: i16) {
-    $v = $v +% delta;
-}
+machine read_u32(v: @u32) -> u32 { $v }
+machine add_u32(v: @mutable u32, delta: u32) { $v = $v +% delta; }
+machine add_u32_twice(v: @mutable u32, delta: u32) { add_u32(v, delta); add_u32(v, delta); }
+machine flip_bool(b: @mutable bool8) { $b = !$b; }
+machine bump_i8(v: @mutable i8, delta: i8) { $v = $v +% delta; }
+machine bump_i16(v: @mutable i16, delta: i16) { $v = $v +% delta; }
 
 machine pick_u32_ref<'a>(first: bool8, a: @'a u32, b: @'a u32) -> @'a u32 {
-    transition first {
-        true -> a,
-        false -> b
-    }
+    transition first { true -> a, false -> b }
 }
 
 machine pick_mut_u32_and_bump(first: bool8, a: @mutable u32, b: @mutable u32, delta: u32) {
-    let target: @mutable u32 = match first {
-        true -> a,
-        false -> b
-    };
+    let target: @mutable u32 = match first { true -> a, false -> b };
     add_u32(target, delta);
 }
 
@@ -1507,13 +1206,7 @@ machine main() crashes? Trap {
     expect(!flag);
 
     // Borrowed scalar references to packed record fields.
-    mutable c: Counters = Counters {
-        big: 1000u64,
-        mid: 40u32,
-        small: -12i16,
-        tiny: -3i8,
-        flag: true
-    };
+    mutable c: Counters = Counters { big: 1000u64, mid: 40u32, small: -12i16, tiny: -3i8, flag: true };
     add_u32(@mutable c.mid, 2u32);
     bump_i16(@mutable c.small, -8i16);
     bump_i8(@mutable c.tiny, -4i8);
@@ -1539,50 +1232,24 @@ machine main() crashes? Trap {
 "#;
 
 const BYTE_AND_VIEW_FIELDS: &str = r#"
-data Lexer<'src> {
-    source: @'src [u8];
-    pos: u64;
-}
-
-data Item {
-    id: u32;
-    weight: u16;
-}
-
-data Table<'buf> {
-    items: @'buf mutable [Item];
-    bytes: @'buf mutable [u8];
-    scratch: [u16; 4];
-}
-
-machine expect(cond: bool8) crashes? Trap {
-    transition cond {
-        true -> {},
-        false -> { crash Trap; }
-    }
-}
+data Lexer<'src> { source: @'src [u8]; pos: u64; }
+data Item { id: u32; weight: u16; }
+data Table<'buf> { items: @'buf mutable [Item]; bytes: @'buf mutable [u8]; scratch: [u16; 4]; }
 
 machine count_alpha_in_lexer<'src>(lex: @mutable Lexer<'src>, acc: u32) -> u32
-    requires lex.pos <= lex.source.length
-    terminates by lex.source.length - lex.pos
+    requires lex.pos <= lex.source.length terminates by lex.source.length - lex.pos
 {
     transition lex.pos == lex.source.length {
         true -> acc,
         false -> count_alpha_in_lexer_advance(lex, acc)
     }
-
     machine count_alpha_in_lexer_advance(lex: @mutable Lexer<'src>, acc: u32) -> u32
-    requires lex.pos <= lex.source.length
-    terminates by lex.source.length - lex.pos
-        requires lex.pos != lex.source.length {
-            let ch: u8 = lex.source[lex.pos];
-            let hit: u32 = match ch == 97u8 {
-                true -> 1u32,
-                false -> 0u32
-            };
-            lex.pos = lex.pos + 1;
-            count_alpha_in_lexer(lex, acc +% hit)
-        }
+    requires lex.pos <= lex.source.length terminates by lex.source.length - lex.pos requires lex.pos != lex.source.length {
+        let ch: u8 = lex.source[lex.pos];
+        let hit: u32 = match ch == 97u8 { true -> 1u32, false -> 0u32 };
+        lex.pos = lex.pos + 1;
+        count_alpha_in_lexer(lex, acc +% hit)
+    }
 }
 
 machine advance_lexer_slice<'src>(lex: @mutable Lexer<'src>, skip: u64)
@@ -1594,8 +1261,7 @@ machine advance_lexer_slice<'src>(lex: @mutable Lexer<'src>, skip: u64)
 }
 
 machine sum_u16_slice(v: @[u16], idx: u64, acc: u32) -> u32
-    requires idx <= v.length
-    terminates by v.length - idx
+    requires idx <= v.length terminates by v.length - idx
 {
     transition idx == v.length {
         true -> acc,
@@ -1604,8 +1270,7 @@ machine sum_u16_slice(v: @[u16], idx: u64, acc: u32) -> u32
 }
 
 machine sum_item_weights(items: @[Item], idx: u64, acc: u32) -> u32
-    requires idx <= items.length
-    terminates by items.length - idx
+    requires idx <= items.length terminates by items.length - idx
 {
     transition idx == items.length {
         true -> acc,
@@ -1621,10 +1286,7 @@ machine bump_table<'buf>(table: @mutable Table<'buf>, idx: u64, delta: u16, mark
 }
 
 machine test_lexer() crashes? Trap {
-    mutable lex: Lexer = Lexer {
-        source: "abracadabra",
-        pos: 0
-    };
+    mutable lex: Lexer = Lexer { source: "abracadabra", pos: 0 };
     expect(lex.source.length == 11);
     expect(count_alpha_in_lexer(@mutable lex, 0u32) == 5u32);
     advance_lexer_slice(@mutable lex, 4);
@@ -1658,10 +1320,7 @@ machine test_table() crashes? Trap {
     expect(sum_u16_slice(scratch_view, 0, 0u32) == 80u32);
 }
 
-machine main() crashes? Trap {
-    test_lexer();
-    test_table();
-}
+machine main() crashes? Trap { test_lexer(); test_table(); }
 "#;
 
 const INDIRECT_CALLS: &str = r#"
@@ -1670,36 +1329,14 @@ data UnaryOp = machine(value: u64) -> u64 reaches none;
 data WideOp = machine(
     a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64
 ) -> u64 reaches none;
-
-data Counter {
-    total: u64;
-    steps: u64;
-}
-
-data WideResult {
-    lo: u64;
-    mid: u64;
-    hi: u64;
-}
-
+data Counter { total: u64; steps: u64; }
+data WideResult { lo: u64; mid: u64; hi: u64; }
 data MutStep = machine(counter: @mutable Counter, delta: u64) -> WideResult reaches none;
-
-data DispatchBox {
-    op: BinOp;
-    bias: u64;
-}
-
-machine expect(value: bool8) crashes? Trap {
-    transition value {
-        true -> {},
-        false -> { crash Trap; }
-    }
-}
+data DispatchBox { op: BinOp; bias: u64; }
 
 machine add_pair(left: u64, right: u64) -> u64 { left +% right }
 machine mul_pair(left: u64, right: u64) -> u64 { left *% right }
 machine sub_pair(left: u64, right: u64) -> u64 { left -% right }
-
 machine inc_one(value: u64) -> u64 { value +% 1 }
 machine double_val(value: u64) -> u64 { value *% 2 }
 machine add_ten(value: u64) -> u64 { value +% 10 }
@@ -1710,10 +1347,7 @@ machine sum_nine(
     a +% b +% c +% d +% e +% f +% g +% h +% i
 }
 
-machine apply_bin(op: BinOp, a: u64, b: u64) -> u64 {
-    invoke op(a, b)
-}
-
+machine apply_bin(op: BinOp, a: u64, b: u64) -> u64 { invoke op(a, b) }
 machine apply_wide(op: WideOp, base: u64) -> u64 {
     invoke op(base, base +% 1, base +% 2, base +% 3, base +% 4, base +% 5, base +% 6, base +% 7, base +% 8)
 }
@@ -1721,19 +1355,11 @@ machine apply_wide(op: WideOp, base: u64) -> u64 {
 machine bump_and_pack(counter: @mutable Counter, delta: u64) -> WideResult {
     counter.total = counter.total +% delta;
     counter.steps = counter.steps +% 1;
-    WideResult {
-        lo: counter.total,
-        mid: counter.steps,
-        hi: counter.total *% 10 +% counter.steps
-    }
+    WideResult { lo: counter.total, mid: counter.steps, hi: counter.total *% 10 +% counter.steps }
 }
 
 machine select_unary(idx: u64) -> UnaryOp {
-    transition idx {
-        0 -> inc_one,
-        1 -> double_val,
-        _ -> add_ten
-    }
+    transition idx { 0 -> inc_one, 1 -> double_val, _ -> add_ten }
 }
 
 machine main() crashes? Trap {
@@ -1742,10 +1368,7 @@ machine main() crashes? Trap {
     expect(apply_bin(f1, 20, 22) == 42);
     expect(apply_bin(f2, 6, 7) == 42);
 
-    let chosen: BinOp = match apply_bin(f1, 1, 2) == 3 {
-        true -> sub_pair,
-        false -> add_pair
-    };
+    let chosen: BinOp = match apply_bin(f1, 1, 2) == 3 { true -> sub_pair, false -> add_pair };
     let box_val: DispatchBox = DispatchBox { op: chosen, bias: 5 };
     let box_fn: BinOp = box_val.op;
     expect(invoke box_fn(50, 8) +% box_val.bias == 47);
@@ -1753,9 +1376,7 @@ machine main() crashes? Trap {
     let u0: UnaryOp = select_unary(0);
     let u1: UnaryOp = select_unary(1);
     let u2: UnaryOp = select_unary(2);
-    expect(invoke u0(9) == 10);
-    expect(invoke u1(9) == 18);
-    expect(invoke u2(9) == 19);
+    expect(invoke u0(9) == 10 && invoke u1(9) == 18 && invoke u2(9) == 19);
 
     let wide_fn: WideOp = sum_nine;
     expect(apply_wide(wide_fn, 1) == 45);
@@ -1769,57 +1390,31 @@ machine main() crashes? Trap {
 "#;
 
 const ATOMICS_AND_LOCATION: &str = r#"
-use {omega}/language/core/memory/layout.omg;
-
 data Cells {
     b: AtomicBool;
-    u8c: AtomicU8;
-    u16c: AtomicU16;
-    u32c: AtomicU32;
-    u64c: AtomicU64;
-    i8c: AtomicI8;
-    i16c: AtomicI16;
-    i32c: AtomicI32;
-    i64c: AtomicI64;
+    u8c: AtomicU8; u16c: AtomicU16; u32c: AtomicU32; u64c: AtomicU64;
+    i8c: AtomicI8; i16c: AtomicI16; i32c: AtomicI32; i64c: AtomicI64;
 }
 
-machine expect(value: bool8) crashes? Trap {
-    transition value {
-        true -> {},
-        false -> { crash Trap; }
-    }
-}
-
-machine word_alignment(value: @u64) -> u64
-    ensures result == align_of(value)
-{
-    align_of(value)
-}
-
-machine bump_borrowed(cells: @Cells) -> u64 {
-    let before: u64 = cells.u64c.fetch_add(11u64, ReceivePublish);
-    before
-}
+machine word_alignment(value: @u64) -> u64 ensures result == align_of(value) { align_of(value) }
+machine bump_borrowed(cells: @Cells) -> u64 { cells.u64c.fetch_add(11u64, ReceivePublish) }
 
 machine main() crashes? Trap {
     mutable c: Cells;
 
     // Storage location alignment query on borrowed scalar and record.
     let word: u64 = 42u64;
-    expect(word_alignment(@word) >= 8u64);
-    expect(align_of(@c) >= 8u64);
+    expect(word_alignment(@word) >= 8u64 && align_of(@c) >= 8u64);
 
     // AtomicBool: store, swap, compare_exchange, compare_exchange_once (hit + miss), try_exchange_once.
     c.b.store(false, Publish);
-    expect(!c.b.swap(true, ReceivePublish));
-    expect(c.b.load(Receive) == true);
+    expect(!c.b.swap(true, ReceivePublish) && c.b.load(Receive) == true);
 
     let b_cas_hit: bool8 = match c.b.compare_exchange(true, false, GlobalOrder, Receive) {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> true,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> false
     };
-    expect(b_cas_hit);
-    expect(!c.b.load(Receive));
+    expect(b_cas_hit && !c.b.load(Receive));
 
     let b_cas_miss: bool8 = match c.b.compare_exchange(true, true, GlobalOrder, Receive) {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> false,
@@ -1832,8 +1427,7 @@ machine main() crashes? Trap {
         |layout|::AtomicCompareExchangeOnceOutcome::Mismatched { observed } -> false,
         |layout|::AtomicCompareExchangeOnceOutcome::Uncommitted { observed } -> false
     };
-    expect(b_once_hit);
-    expect(c.b.load(Receive) == true);
+    expect(b_once_hit && c.b.load(Receive) == true);
 
     let b_once_miss: bool8 = match c.b.compare_exchange_once(false, false, ReceivePublish, Receive) {
         |layout|::AtomicCompareExchangeOnceOutcome::Exchanged -> false,
@@ -1846,89 +1440,57 @@ machine main() crashes? Trap {
     c.u8c.store(5u8, NoOrdering);
     let u8_p1: u8 = c.u8c.fetch_add(3u8, ReceivePublish);
     let u8_p2: u8 = c.u8c.fetch_and(0x0au8, ReceivePublish);
-    let u8_now: u8 = c.u8c.load(Receive);
-    expect(u8_p1 == 5u8 && u8_p2 == 8u8 && u8_now == 8u8);
+    expect(u8_p1 == 5u8 && u8_p2 == 8u8 && c.u8c.load(Receive) == 8u8);
 
     c.u16c.store(100u16, NoOrdering);
-    let u16_p1: u16 = c.u16c.fetch_or(7u16, ReceivePublish);
-    let u16_now: u16 = c.u16c.load(Receive);
-    expect(u16_p1 == 100u16 && u16_now == 103u16);
+    expect(c.u16c.fetch_or(7u16, ReceivePublish) == 100u16 && c.u16c.load(Receive) == 103u16);
 
     c.u32c.store(40u32, Publish);
-    let u32_p1: u32 = c.u32c.fetch_sub(10u32, ReceivePublish);
-    let u32_now: u32 = c.u32c.load(Receive);
-    expect(u32_p1 == 40u32 && u32_now == 30u32);
+    expect(c.u32c.fetch_sub(10u32, ReceivePublish) == 40u32 && c.u32c.load(Receive) == 30u32);
 
     c.u64c.store(0xffu64, Publish);
     let u64_p1: u64 = c.u64c.fetch_xor(0x0fu64, GlobalOrder);
     let u64_mid: u64 = c.u64c.load(GlobalOrder);
     let u64_borrowed: u64 = bump_borrowed(@c);
-    let u64_after: u64 = c.u64c.load(Receive);
-    expect(u64_p1 == 0xffu64 && u64_mid == 0xf0u64 && u64_borrowed == 0xf0u64 && u64_after == 0xfbu64);
+    expect(u64_p1 == 0xffu64 && u64_mid == 0xf0u64 && u64_borrowed == 0xf0u64 && c.u64c.load(Receive) == 0xfbu64);
 
-    let try_res_1: |layout|::AtomicTryExchangeOnceOutcome<u64> =
-        c.u64c.try_exchange_once(0xfbu64, 777u64, GlobalOrder, Receive);
-    let try_hit: u64 = match try_res_1 {
+    let try_hit: u64 = match c.u64c.try_exchange_once(0xfbu64, 777u64, GlobalOrder, Receive) {
         |layout|::AtomicTryExchangeOnceOutcome::Exchanged { displaced } -> displaced,
         |layout|::AtomicTryExchangeOnceOutcome::Mismatched { proposed } -> 0u64,
         |layout|::AtomicTryExchangeOnceOutcome::Uncommitted { proposed } -> 0u64
     };
-    let u64_after_try_1: u64 = c.u64c.load(Receive);
-    expect(try_hit == 0xfbu64 && u64_after_try_1 == 777u64);
+    expect(try_hit == 0xfbu64 && c.u64c.load(Receive) == 777u64);
 
-    let try_res_2: |layout|::AtomicTryExchangeOnceOutcome<u64> =
-        c.u64c.try_exchange_once(1u64, 888u64, GlobalOrder, Receive);
-    let try_miss: u64 = match try_res_2 {
+    let try_miss: u64 = match c.u64c.try_exchange_once(1u64, 888u64, GlobalOrder, Receive) {
         |layout|::AtomicTryExchangeOnceOutcome::Exchanged { displaced } -> 0u64,
         |layout|::AtomicTryExchangeOnceOutcome::Mismatched { proposed } -> proposed,
         |layout|::AtomicTryExchangeOnceOutcome::Uncommitted { proposed } -> 0u64
     };
-    let u64_after_try_2: u64 = c.u64c.load(Receive);
-    expect(try_miss == 888u64 && u64_after_try_2 == 777u64);
+    expect(try_miss == 888u64 && c.u64c.load(Receive) == 777u64);
 
     // Signed 8/16/32/64 atomics (including negative wrap and sign extension).
     c.i8c.store(10i8, Publish);
-    let i8_p1: i8 = c.i8c.fetch_sub(15i8, ReceivePublish);
-    let i8_now: i8 = c.i8c.load(Receive);
-    expect(i8_p1 == 10i8 && i8_now == -5i8);
-
+    expect(c.i8c.fetch_sub(15i8, ReceivePublish) == 10i8 && c.i8c.load(Receive) == -5i8);
     c.i16c.store(-20i16, Publish);
-    let i16_p1: i16 = c.i16c.fetch_add(25i16, ReceivePublish);
-    let i16_now: i16 = c.i16c.load(Receive);
-    expect(i16_p1 == -20i16 && i16_now == 5i16);
-
+    expect(c.i16c.fetch_add(25i16, ReceivePublish) == -20i16 && c.i16c.load(Receive) == 5i16);
     c.i32c.store(-100i32, Publish);
-    let i32_p1: i32 = c.i32c.swap(250i32, ReceivePublish);
-    let i32_now: i32 = c.i32c.load(Receive);
-    expect(i32_p1 == -100i32 && i32_now == 250i32);
-
+    expect(c.i32c.swap(250i32, ReceivePublish) == -100i32 && c.i32c.load(Receive) == 250i32);
     c.i64c.store(-1000i64, Publish);
-    let i64_p1: i64 = c.i64c.fetch_add(1500i64, GlobalOrder);
-    let i64_now: i64 = c.i64c.load(GlobalOrder);
-    expect(i64_p1 == -1000i64 && i64_now == 500i64);
+    expect(c.i64c.fetch_add(1500i64, GlobalOrder) == -1000i64 && c.i64c.load(GlobalOrder) == 500i64);
 }
 "#;
 
 #[test]
 fn alpha_console_io_and_process_exit_execute_on_alpha() {
-    let build_source = r#"
-use {omega}/build/dependency.omg;
-use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/process/process_exit.omg;
-use main.omg as app;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "alpha_console_io_echo" };
-    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let reach: [BoundaryServiceReference; 3] = [
-        Build::service::<|process_authority|::StandardInput>(builder),
-        Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, system, @reach[..]);
-    Build::bind(builder, alpha_bootstrap::ProgramEntry, |app|::entry_start);
-}
-"#;
+    let build_source = system_services_application_manifest(
+        "alpha_console_io_echo",
+        "|app|::entry_start",
+        &["alpha_bootstrap"],
+        &[],
+        &[],
+        &[],
+        "",
+    );
     let main_source = r#"
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
@@ -1957,32 +1519,8 @@ machine entry_start()
     |process_exit|::ProcessExit::exit_process(42i32);
 }
 "#;
-    let directory = project::stage(
-        "alpha-console-io-echo",
-        &[("build.omg", build_source), ("main.omg", main_source)],
-    );
-    let root = directory.path();
-    let build = project::omega(
-        root,
-        &[
-            "build",
-            "--target",
-            "alpha_bootstrap",
-            "--build-dir",
-            "out",
-            "build.omg",
-        ],
-    );
-    assert!(
-        build.status.success(),
-        "alpha console build failed: {build:?}"
-    );
-    let tape = root.join("out/omega-program.tape");
-    assert!(
-        tape.exists(),
-        "expected emitted Alpha tape at {}",
-        tape.display()
-    );
+    let (_directory, tape) =
+        build_alpha_project_tape("alpha-console-io-echo", &build_source, main_source);
 
     if let Some(seed) = alpha_seed() {
         let run = |input: &[u8]| {
@@ -2038,39 +1576,23 @@ machine main()
 
 #[test]
 fn alpha_abort_crash_and_call_continuation_execute_on_alpha() {
-    let build_source = r#"
-use {omega}/build/dependency.omg;
-use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/process/process_exit.omg;
-use main.omg as app;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "alpha_abort_crash" };
-    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let reach: [BoundaryServiceReference; 3] = [
-        Build::service::<|process_authority|::StandardInput>(builder),
-        Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, system, @reach[..]);
-    Build::bind(builder, alpha_bootstrap::ProgramEntry, |app|::entry_start);
-}
-"#;
+    let build_source = system_services_application_manifest(
+        "alpha_abort_crash",
+        "|app|::entry_start",
+        &["alpha_bootstrap"],
+        &[],
+        &[],
+        &[],
+        "",
+    );
     let main_source = r#"
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
 use {system}/filesystem/filesystem.omg as fs;
 
-machine check_byte(byte: u8)
-    crashes? Abort
-{
-    transition byte == 65u8 {
-        true -> {},
-        false -> {
-            crash Abort;
-        }
-    }
+machine check_byte(byte: u8) crashes? Abort {
+    transition byte == 65u8 { true -> {}, false -> { crash Abort; } }
 }
 
 machine entry_start()
@@ -2088,43 +1610,16 @@ machine entry_start()
                     check_byte(buffer[0u64]);
                     |process_exit|::ProcessExit::exit_process(42i32);
                 },
-                false -> {
-                    crash Abort;
-                }
+                false -> { crash Abort; }
             }
         },
-        |fs|::IoResult::Error { kind as _ } -> {
-            crash Abort;
-        }
+        |fs|::IoResult::Error { kind as _ } -> { crash Abort; }
     };
 }
 "#;
-    let directory = project::stage(
-        "alpha-abort-crash",
-        &[("build.omg", build_source), ("main.omg", main_source)],
-    );
+    let (directory, tape) =
+        build_alpha_project_tape("alpha-abort-crash", &build_source, main_source);
     let root = directory.path();
-    let build = project::omega(
-        root,
-        &[
-            "build",
-            "--target",
-            "alpha_bootstrap",
-            "--build-dir",
-            "out",
-            "build.omg",
-        ],
-    );
-    assert!(
-        build.status.success(),
-        "alpha abort build failed: {build:?}"
-    );
-    let tape = root.join("out/omega-program.tape");
-    assert!(
-        tape.exists(),
-        "expected emitted Alpha tape at {}",
-        tape.display()
-    );
 
     if let Some(seed) = alpha_seed() {
         check_execution(
@@ -2181,19 +1676,20 @@ machine push_range(
     terminates by limit - index {
     transition index == limit {
         true -> true,
-        false ->
-            push_range_advance(slot, index, limit)
+        false -> push_range_advance(slot, index, limit)
     }
 
     machine push_range_advance(slot: @mutable |dynbuf|::DynamicBuffer<u64>, index: u64, limit: u64) -> bool8
     requires index <= limit
     reaches |vm|::OsPageMemory
     terminates by limit - index
-        requires index != limit { let selected_branch: bool8 = |dynbuf|::push_in_place::<u64>(slot, index);
+        requires index != limit {
+        let selected_branch: bool8 = |dynbuf|::push_in_place::<u64>(slot, index);
         transition selected_branch {
-                false -> false,
-                true -> push_range(slot, index + 1u64, limit)
-            } }
+            false -> false,
+            true -> push_range(slot, index + 1u64, limit)
+        }
+    }
 }
 
 machine verify_buffers(
@@ -2260,32 +1756,8 @@ machine entry_start()
     };
 }
 "#;
-    let directory = project::stage(
-        "alpha-vm-dynbuf",
-        &[("build.omg", build_source), ("main.omg", main_source)],
-    );
+    let (directory, tape) = build_alpha_project_tape("alpha-vm-dynbuf", build_source, main_source);
     let root = directory.path();
-    let build = project::omega(
-        root,
-        &[
-            "build",
-            "--target",
-            "alpha_bootstrap",
-            "--build-dir",
-            "out",
-            "build.omg",
-        ],
-    );
-    assert!(
-        build.status.success(),
-        "alpha virtual-memory DynamicBuffer build failed: {build:?}"
-    );
-    let tape = root.join("out/omega-program.tape");
-    assert!(
-        tape.exists(),
-        "expected emitted Alpha tape at {}",
-        tape.display()
-    );
 
     let repository = support::repository_root();
     let reference = alpha_reference_binary(repository);

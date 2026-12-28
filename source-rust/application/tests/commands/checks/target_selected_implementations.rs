@@ -1,95 +1,128 @@
-// Verifies Build-owned target provider selection across single-target runs, missing-row refusals, nested result contracts, and multi-target batch compilation (`wiki/spec/build/provider_selection.md`).
+// Verifies Build-owned target provider selection across single-target runs, missing-row refusals,
+// nested result contracts, and multi-target batch compilation (`wiki/spec/build/provider_selection.md`).
 
-use super::{project, support};
-
+use super::{build_manifest, project, support};
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-fn fixture(relative: &str) -> PathBuf {
-    support::repository_root().join(relative)
+fn fixture_path(relative_path: &str) -> PathBuf {
+    support::repository_root().join(relative_path)
 }
 
-fn omega_run(directory: &Path, extra: &[&str]) -> Output {
-    project::omega(directory, &[&["run"][..], extra, &["build.omg"]].concat())
-}
-
-fn printed(output: &Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+fn run_build_manifest(directory: &Path, extra_arguments: &[&str]) -> Output {
+    project::omega(
+        directory,
+        &[&["run"][..], extra_arguments, &["build.omg"]].concat(),
     )
 }
 
 fn assert_interpreted_and_compiled_return(directory: &Path) {
-    let interpreted = omega_run(directory, &[]);
-    let text = printed(&interpreted);
+    let interpreted = run_build_manifest(directory, &[]);
+    let report = project::combined_output(&interpreted);
     assert!(
         interpreted.status.success() && interpreted.stdout.is_empty(),
-        "{text}"
+        "{report}"
     );
     let compiled = project::build_and_run(directory, &["build.omg"]);
     assert!(compiled.status.success(), "{compiled:?}");
 }
 
+fn compile_targets(
+    project_directory: &Path,
+    output_directory: &Path,
+    targets: &[&str],
+    options: &[&str],
+) -> Output {
+    let mut command = project::omega_command(project_directory);
+    command
+        .args(options)
+        .arg("--timings")
+        .arg("--build-dir")
+        .arg(output_directory);
+    for target_name in targets {
+        command.args(["--target", target_name]);
+    }
+    command
+        .arg("build.omg")
+        .output()
+        .expect("build selected targets")
+}
+
+fn assert_source_phase_count(output: &Output, stage: &str, expected_count: usize) {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let matching_rows: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.contains(" ms  Product (") && line.contains(stage))
+        .collect();
+    assert_eq!(matching_rows.len(), 1, "{stage}: {stderr}");
+    let exact_marker = format!("[n={expected_count}]");
+    let stats_marker = format!("[n={expected_count}]  (");
+    assert!(
+        matching_rows[0].ends_with(&exact_marker) || matching_rows[0].contains(&stats_marker),
+        "{stage}: {stderr}"
+    );
+}
+
+fn assert_source_publications(output: &Output, expected_count: usize) {
+    for stage in [
+        "Psi 06: LoweredProgram -> CheckedProgram",
+        "Psi 07: CheckedPublicationModule -> TerminalProgramProduct",
+    ] {
+        assert_source_phase_count(output, stage, expected_count);
+    }
+}
+
 #[test]
 fn each_target_runs_the_implementation_its_build_row_selects() {
-    let directory = fixture("tests/fixtures/providers/run/target_selected_implementation");
+    let directory = fixture_path("tests/fixtures/providers/run/target_selected_implementation");
     assert_interpreted_and_compiled_return(&directory);
-    for target in [
+    for target_name in [
         "windows_x86_64",
         "linux_x86_64",
         "linux_arm64",
         "macos_arm64",
     ] {
-        let output = omega_run(&directory, &["--target", target]);
-        let text = printed(&output);
-        assert!(output.status.success(), "{target}: {text}");
-        assert!(output.stdout.is_empty(), "{target}: {text}");
+        let output = run_build_manifest(&directory, &["--target", target_name]);
+        let report = project::combined_output(&output);
+        assert!(
+            output.status.success() && output.stdout.is_empty(),
+            "{target_name}: {report}"
+        );
     }
 }
 
 #[test]
 fn a_target_without_a_build_row_has_no_implementation() {
-    let directory = fixture(
-        "source-rust/application/tests/fixtures/build/fail/target_selected_implementation_missing_row",
+    let directory =
+        project::fixture_directory("build/fail/target_selected_implementation_missing_row");
+    // Both requirements share one cause; ask for every diagnostic so the assertions below
+    // check both exact missing selections.
+    let output = run_build_manifest(&directory, &["--verbose", "--target", "windows_x86_64"]);
+    project::assert_output_refused(
+        &output,
+        &[
+            "boundary requirement `TargetConstants::record` has no provider on target `windows_x86_64`: the Build selects none and the target package declares no default",
+            "boundary requirement `TargetConstants::no_follow_flag` has no provider on target `windows_x86_64`: the Build selects none and the target package declares no default",
+        ],
+        "missing windows_x86_64 provider row",
     );
-    let output = omega_run(
-        &directory,
-        // Both requirements share one cause; ask for every diagnostic so the
-        // assertions below check both exact missing selections.
-        &["--verbose", "--target", "windows_x86_64"],
-    );
-    let text = printed(&output);
-    assert!(!output.status.success(), "{text}");
-    for member in ["record", "no_follow_flag"] {
-        let refusal = format!(
-            "boundary requirement `TargetConstants::{member}` has no provider on target \
-             `windows_x86_64`: the Build selects none and the target package declares no default"
-        );
-        assert!(text.contains(&refusal), "{text}");
-    }
 }
 
 #[test]
 fn applied_services_keep_their_separate_selected_implementations() {
-    let directory =
-        fixture("source-rust/application/tests/fixtures/providers/run/applied_boundary_providers");
-    assert_interpreted_and_compiled_return(&directory);
+    assert_interpreted_and_compiled_return(&project::fixture_directory(
+        "providers/run/applied_boundary_providers",
+    ));
 }
 
 #[test]
 fn an_implementation_of_another_service_application_is_refused() {
-    let directory =
-        fixture("source-rust/application/tests/fixtures/providers/fail/applied_boundary_providers");
-    let output = omega_run(&directory, &[]);
-    let text = printed(&output);
-    assert!(!output.status.success(), "{text}");
-    assert!(
-        text.contains(
-            "provider `First` does not satisfy the selected application of `|app|::Service`"
-        ),
-        "{text}"
+    let directory = project::fixture_directory("providers/fail/applied_boundary_providers");
+    let output = run_build_manifest(&directory, &[]);
+    project::assert_output_refused(
+        &output,
+        &["provider `First` does not satisfy the selected application of `|app|::Service`"],
+        "applied boundary provider mismatch",
     );
 }
 
@@ -101,215 +134,163 @@ fn an_implementation_of_another_service_application_is_refused() {
 // fails.
 #[test]
 fn a_selected_implementation_uses_its_nested_machines_results() {
-    let positive = "source-rust/application/tests/fixtures/providers/run/nested_result_summary";
-    let negative = "source-rust/application/tests/fixtures/providers/fail/nested_result_summary";
-    let source =
-        |directory: &str| std::fs::read_to_string(fixture(directory).join("main.omg")).unwrap();
-    let body = |text: &str| text[text.find("boundary trait").unwrap()..].to_owned();
+    let positive_directory = project::fixture_directory("providers/run/nested_result_summary");
+    let negative_directory = project::fixture_directory("providers/fail/nested_result_summary");
+    let trait_tail = |directory: &Path| {
+        let source = std::fs::read_to_string(directory.join("main.omg")).unwrap();
+        source[source.find("boundary trait").unwrap()..].to_owned()
+    };
     assert_eq!(
-        body(&source(positive)).replace(
+        trait_tail(&positive_directory).replace(
             "        machine ok() -> i32 ensures result == 0i32 {\n            0i32\n",
             "        machine ok() -> i32 ensures result == 1i32 {\n            1i32\n",
         ),
-        body(&source(negative))
+        trait_tail(&negative_directory)
     );
-    assert_interpreted_and_compiled_return(&fixture(positive));
-    let output = omega_run(&fixture(negative), &[]);
-    let text = printed(&output);
-    assert!(!output.status.success(), "{text}");
-    assert!(
-        text.contains(
-            "cannot prove ensures contract for exit from Evaluator::evaluate at statement 1: result == 0"
-        ),
-        "{text}"
+    assert_interpreted_and_compiled_return(&positive_directory);
+    let output = run_build_manifest(&negative_directory, &[]);
+    project::assert_output_refused(
+        &output,
+        &[
+            "cannot prove ensures contract for exit from Evaluator::evaluate at statement 1: result == 0",
+        ],
+        "nested result summary refusal",
     );
-}
-
-fn compile_targets(project: &Path, output: &Path, targets: &[&str], options: &[&str]) -> Output {
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_omega"));
-    command
-        .current_dir(project)
-        .args(options)
-        .arg("--timings")
-        .arg("--build-dir")
-        .arg(output);
-    for target in targets {
-        command.args(["--target", target]);
-    }
-    command
-        .arg("build.omg")
-        .output()
-        .expect("build selected targets")
-}
-
-fn assert_source_phase_count(output: &Output, stage: &str, expected: usize) {
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let work: Vec<_> = stderr
-        .lines()
-        .filter(|line| line.contains(" ms  Product (") && line.contains(stage))
-        .collect();
-    assert_eq!(work.len(), 1, "{stage}: {stderr}");
-    let marker = format!("[n={expected}]");
-    let marker_with_stats = format!("[n={expected}]  (");
-    assert!(
-        work[0].ends_with(&marker) || work[0].contains(&marker_with_stats),
-        "{stage}: {stderr}"
-    );
-}
-
-fn assert_one_source_phase(output: &Output, stage: &str) {
-    assert_source_phase_count(output, stage, 1);
-}
-
-fn assert_source_publications(output: &Output, expected: usize) {
-    for stage in [
-        "Psi 06: LoweredProgram -> CheckedProgram",
-        "Psi 07: CheckedPublicationModule -> TerminalProgramProduct",
-    ] {
-        assert_source_phase_count(output, stage, expected);
-    }
-}
-
-fn assert_one_source_publication(output: &Output) {
-    assert_source_publications(output, 1);
 }
 
 #[test]
 fn a_package_without_entries_shares_its_source_check_across_targets() {
-    let project = fixture(
-        "source-rust/application/tests/fixtures/build/pass/product_entry_query_product_scope_alias/helper",
-    );
-    let output = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "checked-package-without-entries",
-        false,
-    )
-    .unwrap();
-    let result = compile_targets(
-        &project,
-        output.path(),
+    let project_directory =
+        project::fixture_directory("build/pass/product_entry_query_product_scope_alias/helper");
+    let scratch_directory = project::stage("checked-package-without-entries", &[]);
+    let output = compile_targets(
+        &project_directory,
+        scratch_directory.path(),
         &["linux_x86_64", "windows_x86_64"],
         &["--check"],
     );
-    let text = printed(&result);
-    assert!(result.status.success(), "{text}");
-    assert_eq!(text.matches("wrote_output=false").count(), 2, "{text}");
-    assert_one_source_phase(&result, "Psi 06: LoweredProgram -> CheckedProgram");
+    let report = project::assert_output_succeeds(&output, "entryless package check");
+    assert_eq!(report.matches("wrote_output=false").count(), 2, "{report}");
+    assert_source_phase_count(&output, "Psi 06: LoweredProgram -> CheckedProgram", 1);
 }
 
 #[test]
 fn a_native_batch_publishes_source_once_and_realizes_each_targets_own_provider() {
-    let project = fixture("tests/fixtures/providers/run/target_selected_implementation");
-    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "native-batch-providers",
-        false,
-    )
-    .unwrap();
+    let project_directory =
+        fixture_path("tests/fixtures/providers/run/target_selected_implementation");
+    let scratch_directory = project::stage("native-batch-providers", &[]);
     let targets = ["linux_x86_64", "windows_x86_64"];
-    let batch = scratch.path().join("batch");
-    let output = compile_targets(&project, &batch, &targets, &["build"]);
-    assert!(output.status.success(), "{}", printed(&output));
-    assert_one_source_publication(&output);
-    for (target, file) in targets.into_iter().zip([
+    let batch_directory = scratch_directory.path().join("batch");
+    let batch_output = compile_targets(&project_directory, &batch_directory, &targets, &["build"]);
+    project::assert_output_succeeds(&batch_output, "native batch build");
+    assert_source_publications(&batch_output, 1);
+
+    for (target_name, binary_name) in targets.into_iter().zip([
         "target_selected_implementation",
         "target_selected_implementation.exe",
     ]) {
-        let single = scratch.path().join(target);
-        let output = compile_targets(&project, &single, &[target], &["build"]);
-        assert!(output.status.success(), "{}", printed(&output));
-        let single = std::fs::read(single.join(file)).unwrap();
-        let batch = std::fs::read(batch.join(target).join(file)).unwrap();
+        let single_directory = scratch_directory.path().join(target_name);
+        let single_output = compile_targets(
+            &project_directory,
+            &single_directory,
+            &[target_name],
+            &["build"],
+        );
+        project::assert_output_succeeds(&single_output, target_name);
+        let single_bytes = std::fs::read(single_directory.join(binary_name)).unwrap();
+        let batch_bytes =
+            std::fs::read(batch_directory.join(target_name).join(binary_name)).unwrap();
         assert!(
-            batch == single,
-            "batch and single-target executables differ for {target}"
+            batch_bytes == single_bytes,
+            "batch and single-target executables differ for {target_name}"
         );
     }
 }
 
 #[test]
 fn a_shared_publication_keeps_target_specific_provider_failures_independent() {
-    let project = fixture(
-        "source-rust/application/tests/fixtures/build/fail/target_selected_implementation_missing_row",
-    );
-    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "native-batch-missing-provider",
-        false,
-    )
-    .unwrap();
+    let project_directory =
+        project::fixture_directory("build/fail/target_selected_implementation_missing_row");
+    let scratch_directory = project::stage("native-batch-missing-provider", &[]);
     let output = compile_targets(
-        &project,
-        scratch.path(),
+        &project_directory,
+        scratch_directory.path(),
         &["linux_x86_64", "windows_x86_64"],
         &["build"],
     );
-    assert_eq!(output.status.code(), Some(1), "{}", printed(&output));
-    assert_one_source_publication(&output);
-    let text = printed(&output);
+    let report = project::combined_output(&output);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert_source_publications(&output, 1);
     assert!(
-        text.contains("has no provider on target `windows_x86_64`"),
-        "{text}"
+        report.contains("has no provider on target `windows_x86_64`"),
+        "{report}"
     );
     assert!(
-        scratch
+        scratch_directory
             .path()
             .join("linux_x86_64/target_selected_implementation_missing_row")
             .is_file(),
-        "{text}"
+        "{report}"
     );
     assert!(
-        !scratch
+        !scratch_directory
             .path()
             .join("windows_x86_64/target_selected_implementation_missing_row.exe")
             .exists(),
-        "{text}"
+        "{report}"
     );
 }
 
 #[test]
 fn a_batch_emits_alpha_and_linux_while_reporting_an_unbound_windows_entry() {
-    let directory = project::stage(
+    let manifest = build_manifest::hosted_application_manifest(
+        "one_native_entry",
+        "|app|::main",
+        &["linux_x86_64", "alpha_bootstrap"],
+        &[],
+        &[],
+        &[],
+        "",
+    );
+    let scratch_directory = project::stage(
         "different-entry-rows",
-        &[
-            ("main.omg", "machine main() {}"),
-            (
-                "build.omg",
-                r#"use main.omg as app;
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "one_native_entry" };
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, alpha_bootstrap::ProgramEntry, |app|::main);
-}"#,
-            ),
-        ],
+        &[("main.omg", "machine main() {}"), ("build.omg", &manifest)],
     );
     for (mode, options) in [("native", &["build"][..]), ("check", &["--check"][..])] {
-        let output_directory = directory.path().join(mode);
-        let result = compile_targets(
-            directory.path(),
+        let output_directory = scratch_directory.path().join(mode);
+        let output = compile_targets(
+            scratch_directory.path(),
             &output_directory,
             &["alpha_bootstrap", "windows_x86_64", "linux_x86_64"],
             options,
         );
-        let text = printed(&result);
-        assert_eq!(result.status.code(), Some(1), "{text}");
+        let report = project::combined_output(&output);
+        assert_eq!(output.status.code(), Some(1), "{report}");
         // Linux and Windows share an x86 feature baseline. Alpha has its own
         // partition even though all three have 64-bit addresses.
-        assert_source_publications(&result, 2);
-        assert!(!text.contains("target alpha_bootstrap failed"), "{text}");
+        assert_source_publications(&output, 2);
+        assert!(
+            !report.contains("target alpha_bootstrap failed"),
+            "{report}"
+        );
         assert_eq!(
             output_directory
                 .join("alpha_bootstrap/omega-program.tape")
                 .is_file(),
             mode == "native",
-            "{text}"
+            "{report}"
         );
-        assert!(text.contains("has no bound required root slot"), "{text}");
-        assert!(!text.contains("target linux_x86_64 failed"), "{text}");
+        assert!(
+            report.contains("has no bound required root slot"),
+            "{report}"
+        );
+        assert!(!report.contains("target linux_x86_64 failed"), "{report}");
         assert_eq!(
             output_directory
                 .join("linux_x86_64/one_native_entry")
                 .is_file(),
             mode == "native",
-            "{text}"
+            "{report}"
         );
     }
 }
@@ -317,12 +298,8 @@ machine build(builder: @mutable BuildPlan) {
 #[test]
 fn a_checked_batch_judges_source_once_and_requires_each_requested_provider_row() {
     let targets = ["linux_x86_64", "windows_x86_64"];
-    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "checked-target-rows",
-        false,
-    )
-    .unwrap();
-    for (case, project, successful) in [
+    let scratch_directory = project::stage("checked-target-rows", &[]);
+    for (case_name, fixture_relative, should_succeed) in [
         (
             "complete",
             "tests/fixtures/providers/run/target_selected_implementation",
@@ -335,65 +312,70 @@ fn a_checked_batch_judges_source_once_and_requires_each_requested_provider_row()
         ),
     ] {
         let output = compile_targets(
-            &fixture(project),
-            &directory.path().join(case),
+            &fixture_path(fixture_relative),
+            &scratch_directory.path().join(case_name),
             &targets,
             &["--check"],
         );
-        let text = printed(&output);
-        assert_eq!(output.status.success(), successful, "{text}");
+        let report = project::combined_output(&output);
+        assert_eq!(output.status.success(), should_succeed, "{report}");
         // `--check` judges all five declared hosted targets across their three
         // CPU-feature partitions (`x86_64`, `linux_arm64`, `macos_arm64`, #13017).
         assert_source_publications(&output, 3);
-        assert!(!text.contains("target linux_x86_64 failed"), "{text}");
+        assert!(!report.contains("target linux_x86_64 failed"), "{report}");
         assert_eq!(
-            text.matches("wrote_output=false").count(),
-            if successful { 2 } else { 1 },
-            "{text}"
+            report.matches("wrote_output=false").count(),
+            if should_succeed { 2 } else { 1 },
+            "{report}"
         );
-        if !successful {
-            assert!(text.contains("target windows_x86_64 failed"), "{text}");
-            assert!(text.contains("boundary requirement `TargetConstants::record` has no provider on target `windows_x86_64`"), "{text}");
+        if !should_succeed {
+            assert!(report.contains("target windows_x86_64 failed"), "{report}");
+            assert!(
+                report.contains(
+                    "boundary requirement `TargetConstants::record` has no provider on target `windows_x86_64`"
+                ),
+                "{report}"
+            );
         }
     }
 }
 
 #[test]
 fn a_checked_batch_reports_shared_source_advisories_once() {
-    let directory = project::stage(
+    let manifest = build_manifest::hosted_application_manifest(
+        "shared_advisories",
+        "|app|::main",
+        &["linux_x86_64", "windows_x86_64"],
+        &[],
+        &[],
+        &[],
+        "",
+    );
+    let scratch_directory = project::stage(
         "checked-batch-shared-advisories",
         &[
             (
                 "main.omg",
-                r#"machine halt() crashes Trap { crash Trap; }
-machine main() crashes Trap {
-    halt();
-    let unused: u8 = 0u8;
-}"#,
+                "machine halt() crashes Trap { crash Trap; }\n\
+machine main() crashes Trap {\n\
+    halt();\n\
+    let unused: u8 = 0u8;\n\
+}",
             ),
-            (
-                "build.omg",
-                r#"use main.omg as app;
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "shared_advisories" };
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-}"#,
-            ),
+            ("build.omg", &manifest),
         ],
     );
     let output = compile_targets(
-        directory.path(),
-        &directory.path().join("out"),
+        scratch_directory.path(),
+        &scratch_directory.path().join("out"),
         &["linux_x86_64", "windows_x86_64"],
         &["--check"],
     );
-    let text = printed(&output);
-    assert!(output.status.success(), "{text}");
-    assert_one_source_publication(&output);
+    let report = project::assert_output_succeeds(&output, "checked batch shared advisories");
+    assert_source_publications(&output, 1);
     assert_eq!(
-        text.matches("warning: unreachable statement").count(),
+        report.matches("warning: unreachable statement").count(),
         1,
-        "{text}"
+        "{report}"
     );
 }

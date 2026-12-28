@@ -1,6 +1,8 @@
 // Verifies domain `AccessPolicy` issuance plans (`Issuance::Only`, `IssuedBy`,
 // `IssuedByAny`), child-domain inheritance, and routed field writes (`wiki/spec/language/domains.md`).
 
+#[path = "../../../support/build_manifest.rs"]
+mod build_manifest;
 #[path = "../../../support/project.rs"]
 mod project;
 #[path = "../../../support/mod.rs"]
@@ -8,35 +10,51 @@ mod support;
 
 mod routed_domain_writes;
 
+const ACCESS_ISSUER_BUILD: &str =
+    include_str!("../../../fixtures/domains/run/access_plan_issuer/build.omg");
+const BUILD_INPUT_ARGS: &[&str] = &[
+    "--build-input",
+    "main.omg",
+    "--build-input",
+    "build.omg",
+    "build.omg",
+];
+
 fn invoke(route: &[&str], directory: &std::path::Path, arguments: &[&str]) -> (bool, String) {
     let output = project::observe(directory, &[route, arguments].concat());
-    let report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    (output.status.success(), report)
+    (output.status.success(), project::combined_output(&output))
+}
+
+fn assert_run_and_build(directory: &std::path::Path, arguments: &[&str]) {
+    for command in ["run", "build"] {
+        let (succeeded, report) = invoke(&[command], directory, arguments);
+        assert!(succeeded, "{command} failed:\n{report}");
+    }
+}
+
+fn write_and_invoke(
+    directory: &std::path::Path,
+    main_source: &str,
+    route: &[&str],
+    arguments: &[&str],
+) -> (bool, String) {
+    project::write(directory, &[("main.omg", main_source)]);
+    invoke(route, directory, arguments)
 }
 
 #[test]
 fn the_machine_a_domain_plan_lists_may_issue_it() {
-    for command in ["run", "build"] {
-        let (succeeded, report) = invoke(
-            &[command],
-            &support::repository_root()
-                .join("source-rust/application/tests/fixtures/domains/run/access_plan_issuer"),
-            &["main.omg"],
-        );
-        assert!(succeeded, "{report}");
-    }
+    assert_run_and_build(
+        &project::fixture_directory("domains/run/access_plan_issuer"),
+        &["main.omg"],
+    );
 }
 
 #[test]
 fn a_machine_the_domain_plan_does_not_list_is_refused() {
     let (succeeded, report) = invoke(
         &["--check"],
-        &support::repository_root()
-            .join("source-rust/application/tests/fixtures/domains/fail/access_plan_other_issuer"),
+        &project::fixture_directory("domains/fail/access_plan_other_issuer"),
         &["main.omg"],
     );
     assert!(!succeeded, "{report}");
@@ -54,10 +72,7 @@ fn an_unrestricted_policy_checks_its_predicates_on_an_unissued_value() {
         "main.omg",
         "build.omg",
     ];
-    for command in ["run", "build"] {
-        let (succeeded, report) = invoke(&[command], &family.join("local"), &arguments);
-        assert!(succeeded, "{report}");
-    }
+    assert_run_and_build(&family.join("local"), &arguments);
     let (succeeded, report) = invoke(&["--check"], &family.join("invalid_local"), &arguments);
     assert!(!succeeded, "{report}");
     assert!(
@@ -104,10 +119,7 @@ machine main() crashes? Trap {
 "#;
     let project = project::stage(
         "scalar-domain-issuers",
-        &[(
-            "build.omg",
-            include_str!("../../../fixtures/domains/run/access_plan_issuer/build.omg"),
-        )],
+        &[("build.omg", ACCESS_ISSUER_BUILD)],
     );
     for (route, allowed) in [
         ("|reflection|::callable(stamp)", true),
@@ -115,19 +127,9 @@ machine main() crashes? Trap {
         ("", false),
     ] {
         let program = source.replace("|reflection|::callable(stamp)", route);
-        std::fs::write(project.path().join("main.omg"), &program).unwrap();
+        project::write(project.path(), &[("main.omg", &program)]);
         for command in ["run", "build"] {
-            let (succeeded, report) = invoke(
-                &[command],
-                project.path(),
-                &[
-                    "--build-input",
-                    "main.omg",
-                    "--build-input",
-                    "build.omg",
-                    "build.omg",
-                ],
-            );
+            let (succeeded, report) = invoke(&[command], project.path(), BUILD_INPUT_ARGS);
             assert_eq!(succeeded, allowed, "{report}");
             if !allowed {
                 assert_denied_cast(&report, &program, "i64::Stamped");
@@ -214,10 +216,7 @@ public StampedProbe satisfies Probe {
         let program = source.replace("PLAN", &plan);
         project::write(project.path(), &[("kit/main/stamps.omg", &program)]);
         if runs {
-            for command in ["run", "build"] {
-                let (succeeded, report) = invoke(&[command], project.path(), &["build.omg"]);
-                assert!(succeeded, "{report}");
-            }
+            assert_run_and_build(project.path(), &["build.omg"]);
         } else {
             let (succeeded, report) = invoke(&["--check"], project.path(), &["build.omg"]);
             assert!(!succeeded, "{report}");
@@ -236,18 +235,10 @@ public StampedProbe satisfies Probe {
 
 #[test]
 fn omitted_issuance_argument_rejects_and_omitted_or_zeroed_plan_admits_nobody() {
-    let build = include_str!("../../../fixtures/domains/run/access_plan_issuer/build.omg");
     let project = project::stage(
         "required-issuance-omitted-and-zeroed",
-        &[("build.omg", build)],
+        &[("build.omg", ACCESS_ISSUER_BUILD)],
     );
-    let arguments = [
-        "--build-input",
-        "main.omg",
-        "--build-input",
-        "build.omg",
-        "build.omg",
-    ];
     let header = r#"use {omega}/language/core/memory/layout.omg as layout;
 use {omega}/language/core/memory/access.omg as plans;
 use {omega}/language/core/types/reflect.omg as reflection;
@@ -267,32 +258,44 @@ machine read_it(ticket: @Ticket in Stamped) -> u64 { ticket.number }
         "{}\nmachine main() {{}}\n",
         header.replace("PLAN_BODY", "|plans|::new_plan(@schema)")
     );
-    std::fs::write(project.path().join("main.omg"), &missing_argument).unwrap();
-    let (succeeded, report) = invoke(&["--check"], project.path(), &arguments);
+    let (succeeded, report) = write_and_invoke(
+        project.path(),
+        &missing_argument,
+        &["--check"],
+        BUILD_INPUT_ARGS,
+    );
     assert!(!succeeded, "missing issuance argument must fail: {report}");
 
     // 2. Record literal omitting `issuance` (`..`) and zero-initialized
     // `mutable plan: AccessPlan;` followed by reader rules both admit no issuer,
     // while existing qualified values still forward through a call.
-    let record_literal = "|layout|::AccessPlan { schema: schema, .. }";
     let zeroed_with_readers = r#"mutable plan: |layout|::AccessPlan;
         plan.schema = schema;
         |plans|::allow_readers(@mutable plan, |reflection|::field(Ticket::number), [|reflection|::callable(read_it)]);
         plan"#;
-    let empty_only = "|plans|::new_plan(@schema, |layout|::Issuance::Only { routes: [] })";
 
     for (label, body) in [
-        ("record-literal-omitting-issuance", record_literal),
+        (
+            "record-literal-omitting-issuance",
+            "|layout|::AccessPlan { schema: schema, .. }",
+        ),
         ("zeroed-plan-with-reader-rules", zeroed_with_readers),
-        ("empty-only-issuance", empty_only),
+        (
+            "empty-only-issuance",
+            "|plans|::new_plan(@schema, |layout|::Issuance::Only { routes: [] })",
+        ),
     ] {
         // Forwarding an existing qualified value compiles and runs cleanly.
         let forwarding_only = format!(
             "{}\nmachine main() {{}}\n",
             header.replace("PLAN_BODY", body)
         );
-        std::fs::write(project.path().join("main.omg"), &forwarding_only).unwrap();
-        let (succeeded, report) = invoke(&["--check"], project.path(), &arguments);
+        let (succeeded, report) = write_and_invoke(
+            project.path(),
+            &forwarding_only,
+            &["--check"],
+            BUILD_INPUT_ARGS,
+        );
         assert!(succeeded, "{label}: forwarding must compile: {report}");
 
         // Trying to cast `as +Stamped` anywhere is refused.
@@ -300,8 +303,8 @@ machine read_it(ticket: @Ticket in Stamped) -> u64 { ticket.number }
             "{}\nmachine stamp() -> Ticket in Stamped {{ (Ticket {{ number: 7u64 }}) as +Stamped }}\nmachine main() {{ let _t: Ticket in Stamped = forward(stamp()); }}\n",
             header.replace("PLAN_BODY", body)
         );
-        std::fs::write(project.path().join("main.omg"), &minting).unwrap();
-        let (succeeded, report) = invoke(&["--check"], project.path(), &arguments);
+        let (succeeded, report) =
+            write_and_invoke(project.path(), &minting, &["--check"], BUILD_INPUT_ARGS);
         assert!(!succeeded, "{label}: minting must be rejected: {report}");
         assert_denied_cast(&report, &minting, "Ticket::Stamped");
     }
@@ -309,18 +312,10 @@ machine read_it(ticket: @Ticket in Stamped) -> u64 { ticket.number }
 
 #[test]
 fn child_domain_of_restricted_parent_stays_restricted_under_unrestricted_child_policy() {
-    let build = include_str!("../../../fixtures/domains/run/access_plan_issuer/build.omg");
     let project = project::stage(
         "restricted-parent-unrestricted-child",
-        &[("build.omg", build)],
+        &[("build.omg", ACCESS_ISSUER_BUILD)],
     );
-    let arguments = [
-        "--build-input",
-        "main.omg",
-        "--build-input",
-        "build.omg",
-        "build.omg",
-    ];
     let base = r#"use {omega}/language/core/memory/layout.omg as layout;
 use {omega}/language/core/memory/access.omg as plans;
 use {omega}/language/core/types/reflect.omg as reflection;
@@ -364,8 +359,8 @@ machine main() crashes? Trap {{
 }}
 "#
     );
-    std::fs::write(project.path().join("main.omg"), &positive).unwrap();
-    let (succeeded, report) = invoke(&["run"], project.path(), &arguments);
+    let (succeeded, report) =
+        write_and_invoke(project.path(), &positive, &["run"], BUILD_INPUT_ARGS);
     assert!(
         succeeded,
         "authorized parent + unrestricted child must run: {report}"
@@ -383,30 +378,22 @@ machine main() {{
 }}
 "#
     );
-    std::fs::write(project.path().join("main.omg"), &negative).unwrap();
-    let (succeeded, report) = invoke(&["--check"], project.path(), &arguments);
+    let (succeeded, report) =
+        write_and_invoke(project.path(), &negative, &["--check"], BUILD_INPUT_ARGS);
     assert!(
-        !succeeded,
-        "child of restricted parent must stay restricted: {report}"
-    );
-    assert!(
-        report.contains("Ticket::Parent")
+        !succeeded
+            && report.contains("Ticket::Parent")
             && report.contains("not one of the domain's establishment routes"),
-        "{report}"
+        "child of restricted parent must stay restricted:\n{report}"
     );
 }
 
 #[test]
 fn issued_by_and_issued_by_any_accept_machines_and_requirements_and_reject_invalid_routes() {
-    let build = include_str!("../../../fixtures/domains/run/access_plan_issuer/build.omg");
-    let project = project::stage("core-issued-by-policies", &[("build.omg", build)]);
-    let arguments = [
-        "--build-input",
-        "main.omg",
-        "--build-input",
-        "build.omg",
-        "build.omg",
-    ];
+    let project = project::stage(
+        "core-issued-by-policies",
+        &[("build.omg", ACCESS_ISSUER_BUILD)],
+    );
 
     // Positive: IssuedBy with machine, IssuedBy with requirement (checked and boundary),
     // IssuedByAny with both machine and requirement descriptors, and IssuedByAny<0, []>
@@ -446,35 +433,25 @@ machine main() crashes? Trap {
     machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
-    std::fs::write(project.path().join("main.omg"), positive).unwrap();
-    for command in ["run", "build"] {
-        let (succeeded, report) = invoke(&[command], project.path(), &arguments);
-        assert!(
-            succeeded,
-            "{command} failed for IssuedBy/IssuedByAny: {report}"
-        );
-    }
+    project::write(project.path(), &[("main.omg", positive)]);
+    assert_run_and_build(project.path(), BUILD_INPUT_ARGS);
 
-    // Negative 1: unauthorized machine calling `as +One` under `IssuedBy` is rejected.
-    let unauthorized_one = r#"use {omega}/language/core/memory/layout.omg as layout;
+    // Negative 1 & 2: unauthorized machines under `IssuedBy` and `IssuedByAny`.
+    for (domain_name, source) in [
+        (
+            "Ticket::One",
+            r#"use {omega}/language/core/memory/layout.omg as layout;
 use {omega}/language/core/types/reflect.omg as reflect;
 data Ticket [copy] { number: u64; }
 domain Ticket::One access |layout|::IssuedBy<|reflect|::callable(mint_one)>;
 machine mint_one() -> Ticket in One { (Ticket { number: 1u64 }) as +One }
 machine rogue() -> Ticket in One { (Ticket { number: 9u64 }) as +One }
 machine main() { let _t: Ticket in One = rogue(); }
-"#;
-    std::fs::write(project.path().join("main.omg"), unauthorized_one).unwrap();
-    let (succeeded, report) = invoke(&["--check"], project.path(), &arguments);
-    assert!(!succeeded, "rogue under IssuedBy must fail: {report}");
-    assert!(
-        report.contains("Ticket::One")
-            && report.contains("not one of the domain's establishment routes"),
-        "{report}"
-    );
-
-    // Negative 2: unauthorized machine under `IssuedByAny<2, [...]>` is rejected.
-    let unauthorized_any = r#"use {omega}/language/core/memory/layout.omg as layout;
+"#,
+        ),
+        (
+            "Ticket::Either",
+            r#"use {omega}/language/core/memory/layout.omg as layout;
 use {omega}/language/core/types/reflect.omg as reflect;
 data Ticket [copy] { number: u64; }
 trait Grants {
@@ -484,15 +461,18 @@ domain Ticket::Either access |layout|::IssuedByAny<2, [|reflect|::callable(mint_
 machine mint_either() -> Ticket in Either { (Ticket { number: 2u64 }) as +Either }
 machine rogue() -> Ticket in Either { (Ticket { number: 9u64 }) as +Either }
 machine main() { let _t: Ticket in Either = rogue(); }
-"#;
-    std::fs::write(project.path().join("main.omg"), unauthorized_any).unwrap();
-    let (succeeded, report) = invoke(&["--check"], project.path(), &arguments);
-    assert!(!succeeded, "rogue under IssuedByAny must fail: {report}");
-    assert!(
-        report.contains("Ticket::Either")
-            && report.contains("not one of the domain's establishment routes"),
-        "{report}"
-    );
+"#,
+        ),
+    ] {
+        let (succeeded, report) =
+            write_and_invoke(project.path(), source, &["--check"], BUILD_INPUT_ARGS);
+        assert!(
+            !succeeded
+                && report.contains(domain_name)
+                && report.contains("not one of the domain's establishment routes"),
+            "rogue under {domain_name} must fail:\n{report}"
+        );
+    }
 
     // Negative 3: invalid routes rejected by existing route validation
     // (non-callable data type, forged CallableInfo literal, mismatched length).
@@ -519,8 +499,8 @@ machine mint() -> Ticket in Bad {{ (Ticket {{ number: 1u64 }}) as +Bad }}
 machine main() {{ let _t: Ticket in Bad = mint(); }}
 "#
         );
-        std::fs::write(project.path().join("main.omg"), &invalid).unwrap();
-        let (succeeded, report) = invoke(&["--check"], project.path(), &arguments);
+        let (succeeded, report) =
+            write_and_invoke(project.path(), &invalid, &["--check"], BUILD_INPUT_ARGS);
         assert!(
             !succeeded,
             "{label}: invalid route must be rejected: {report}"
@@ -568,8 +548,7 @@ machine main() crashes? Trap {
         "@write Cell = dst as -Issued",
         "@write Cell in Other = dst as -Issued +Other",
     );
-    project::write(project.path(), &[("main.omg", &forbidden)]);
-    let (accepted, report) = invoke(&["--check"], project.path(), &arguments);
+    let (accepted, report) = write_and_invoke(project.path(), &forbidden, &["--check"], &arguments);
     assert!(
         !accepted
             && report.contains("this cast adds `Cell::Other`")
@@ -595,10 +574,12 @@ fn a_write_only_reference_field_cannot_issue_its_own_domain() {
     // The archived field control has two independent errors. First keep its
     // unqualified destination. Then match the field to the cast so that the
     // checker can decide whether the writer may establish Reissued.
-    let unauthorized = format!("{program}\ndomain Storage::Reissued access |layout|::IssuedBy<|reflect|::callable(issue)>;\n")
-        .replace("storage as - Issued", "storage as - Issued +Reissued");
-    project::write(project.path(), &[("main.omg", &unauthorized)]);
-    let (accepted, report) = invoke(&["--check"], project.path(), &arguments);
+    let unauthorized = format!(
+        "{program}\ndomain Storage::Reissued access |layout|::IssuedBy<|reflect|::callable(issue)>;\n"
+    )
+    .replace("storage as - Issued", "storage as - Issued +Reissued");
+    let (accepted, report) =
+        write_and_invoke(project.path(), &unauthorized, &["--check"], &arguments);
     assert!(
         !accepted
             && report.contains(
@@ -611,8 +592,7 @@ fn a_write_only_reference_field_cannot_issue_its_own_domain() {
         "storage: @'view write Storage;",
         "storage: @'view write Storage in Reissued;",
     );
-    project::write(project.path(), &[("main.omg", &matched)]);
-    let (accepted, report) = invoke(&["--check"], project.path(), &arguments);
+    let (accepted, report) = write_and_invoke(project.path(), &matched, &["--check"], &arguments);
     assert!(
         !accepted
             && report.contains("this cast adds `Storage::Reissued`")
@@ -624,7 +604,6 @@ fn a_write_only_reference_field_cannot_issue_its_own_domain() {
         "Storage::Reissued access |layout|::IssuedBy<|reflect|::callable(issue)>",
         "Storage::Reissued access |layout|::IssuedBy<|reflect|::callable(write)>",
     );
-    project::write(project.path(), &[("main.omg", &authorized)]);
-    let (runs, report) = invoke(&["run"], project.path(), &arguments);
+    let (runs, report) = write_and_invoke(project.path(), &authorized, &["run"], &arguments);
     assert!(runs, "{report}");
 }
