@@ -6,7 +6,6 @@ use super::{DescriptorLocation, DescriptorPosition, DescriptorSteps};
 use crate::descriptor_results::{FlatIdMap, FlatIdSet};
 use arena::BuildIndexHasher;
 use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::hash::BuildHasher;
 
 pub(super) fn transported_locations(
@@ -521,14 +520,12 @@ impl TransportLocTable {
 struct TransportPosSlot {
     established: LocSet,
     stamp: u32,
-    in_worklist: bool,
 }
 
 impl TransportPosSlot {
     const EMPTY: Self = Self {
         established: LocSet::EMPTY,
         stamp: 0,
-        in_worklist: false,
     };
 }
 
@@ -536,9 +533,10 @@ struct TransportScratch {
     pos_count: usize, // Position count the per-position slots are currently sized for.
     stamp: u32, // Generation counter so reset() clears established sets in O(1) without zeroing the whole Vec.
     loc_table: TransportLocTable,
-    pos_slots: Vec<TransportPosSlot>, // Indexed by position: `(established, stamp, in_worklist)`.
+    pos_slots: Vec<TransportPosSlot>, // Indexed by position: `(established, stamp)`.
     touched: Vec<u32>, // Position indices written in the current stamp so materialization skips untouched positions.
-    worklist: VecDeque<u32>,
+    worklist_words: Box<[u64]>, // RPO-indexed bitset worklist so joins converge in exact reverse postorder.
+    worklist_min_word: usize,   // Lowest word index that may contain a pending RPO bit.
     must_seeds: Vec<u32>, // Positions with multi-predecessor joins or multi-derivation steps that need must-refinement.
     candidates: Vec<DescriptorLocation>, // Reused scratch buffer for derived locations within a single step.
 }
@@ -551,7 +549,8 @@ impl TransportScratch {
             loc_table: TransportLocTable::new(),
             pos_slots: Vec::new(),
             touched: Vec::new(),
-            worklist: VecDeque::new(),
+            worklist_words: Box::new([]),
+            worklist_min_word: 0,
             must_seeds: Vec::new(),
             candidates: Vec::new(),
         }
@@ -562,11 +561,13 @@ impl TransportScratch {
         self.touched.clear();
         self.must_seeds.clear();
         self.candidates.clear();
-        if !self.worklist.is_empty() {
-            for position_index in self.worklist.drain(..) {
-                self.pos_slots[position_index as usize].in_worklist = false;
-            }
+        let word_count = pos_count.div_ceil(64);
+        if self.worklist_words.len() != word_count {
+            self.worklist_words = vec![0u64; word_count].into_boxed_slice();
+        } else if self.worklist_min_word < self.worklist_words.len() {
+            self.worklist_words[self.worklist_min_word..].fill(0);
         }
+        self.worklist_min_word = word_count;
 
         self.stamp = self.stamp.wrapping_add(1);
         if self.stamp == 0 || self.pos_count != pos_count {
@@ -580,6 +581,33 @@ impl TransportScratch {
         }
     }
 
+    #[inline]
+    fn enqueue_pos(&mut self, index: &FlowPredecessors<'_>, position_index: u32) {
+        let rank = index.rpo_rank[position_index as usize] as usize;
+        let word_index = rank >> 6;
+        self.worklist_words[word_index] |= 1u64 << (rank & 63);
+        if word_index < self.worklist_min_word {
+            self.worklist_min_word = word_index;
+        }
+    }
+
+    #[inline]
+    fn pop_min_rpo(&mut self, index: &FlowPredecessors<'_>) -> Option<u32> {
+        let words = &mut *self.worklist_words;
+        let len = words.len();
+        while self.worklist_min_word < len {
+            let word = words[self.worklist_min_word];
+            if word != 0 {
+                let bit = word.trailing_zeros() as usize;
+                words[self.worklist_min_word] = word & (word - 1);
+                let rank = (self.worklist_min_word << 6) | bit;
+                return Some(index.rpo_order[rank]);
+            }
+            self.worklist_min_word += 1;
+        }
+        None
+    }
+
     // Drop buffers that grew past 16k entries so one giant function does not
     // pin megabytes in thread-local scratch for the rest of the thread's life.
     fn release_oversized(&mut self) {
@@ -590,7 +618,8 @@ impl TransportScratch {
             self.stamp = 0;
             self.pos_slots = Vec::new();
             self.touched = Vec::new();
-            self.worklist = VecDeque::new();
+            self.worklist_words = Box::new([]);
+            self.worklist_min_word = 0;
             self.must_seeds = Vec::new();
         }
     }
@@ -951,6 +980,139 @@ fn transport_edge_loc_set(
     })
 }
 
+/// Transports `filtered` across a binding-bearing edge (`edge.effects.is_empty()`)
+/// directly on `LocSet` bitsets without materializing `FlatIdSet`s.
+fn transport_edge_with_bindings_loc_set(
+    edge: &super::DescriptorFlowEdge,
+    loc_table: &mut TransportLocTable,
+    candidates: &mut Vec<DescriptorLocation>,
+    filtered: LocSet,
+    invalidate_containers: bool,
+    may: bool,
+) -> LocSet {
+    let mut transported = transport_edge_loc_set(
+        edge,
+        &loc_table.locs,
+        filtered.clone(),
+        invalidate_containers,
+    );
+    let mut binding_source_mask = 0u64;
+    for binding in &edge.bindings {
+        binding_source_mask |= root_bit(binding.source.observation().root);
+    }
+    if binding_source_mask == 0 {
+        return transported;
+    }
+    let mut any_matching_source = false;
+    filtered.for_each_bit(|id| {
+        if (binding_source_mask & loc_table.loc_meta[id as usize].0) != 0 {
+            any_matching_source = true;
+        }
+    });
+    if !any_matching_source {
+        return transported;
+    }
+    candidates.clear();
+    if invalidate_containers {
+        filtered.for_each_bit(|id| {
+            if (binding_source_mask & loc_table.loc_meta[id as usize].0) == 0 {
+                return;
+            }
+            let location = &loc_table.locs[id as usize];
+            for (source, destination) in edge.derivations() {
+                if let Some(derived) = location.transported(source, destination)
+                    && edge
+                        .bindings
+                        .iter()
+                        .any(|binding| binding.parameter.contains(&derived))
+                {
+                    candidates.push(derived);
+                }
+            }
+        });
+    } else {
+        filtered.for_each_bit(|id| {
+            if (binding_source_mask & loc_table.loc_meta[id as usize].0) == 0 {
+                return;
+            }
+            let location = &loc_table.locs[id as usize];
+            for (source, destination) in edge.authority_derivations() {
+                if let Some(derived) = location.transported(source, destination)
+                    && edge
+                        .bindings
+                        .iter()
+                        .any(|binding| binding.parameter.contains(&derived))
+                {
+                    candidates.push(derived);
+                }
+            }
+        });
+    }
+    if may {
+        for candidate in candidates.drain(..) {
+            let id = loc_table.intern(candidate);
+            transported.insert(id);
+        }
+    } else if !candidates.is_empty() {
+        if candidates.len() > 1 && !candidates.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !candidates.is_sorted() {
+                candidates.sort_unstable();
+            }
+            candidates.dedup();
+        }
+        for candidate in candidates.drain(..) {
+            let mut any_source = false;
+            let mut all_present = true;
+            if invalidate_containers {
+                for (source, destination) in edge.derivations() {
+                    if let Some(reverse_source) = candidate.transported(destination, source) {
+                        any_source = true;
+                        if !loc_table
+                            .lookup(&reverse_source)
+                            .is_some_and(|id| filtered.contains(id))
+                        {
+                            all_present = false;
+                            break;
+                        }
+                    }
+                }
+            } else {
+                for (source, destination) in edge.authority_derivations() {
+                    if let Some(reverse_source) = candidate.transported(destination, source) {
+                        any_source = true;
+                        if !loc_table
+                            .lookup(&reverse_source)
+                            .is_some_and(|id| filtered.contains(id))
+                        {
+                            all_present = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if any_source && all_present {
+                let id = loc_table.intern(candidate);
+                transported.insert(id);
+            }
+        }
+    }
+    if !invalidate_containers {
+        candidates.clear();
+        filtered.for_each_bit(|id| {
+            if (binding_source_mask & loc_table.loc_meta[id as usize].0) == 0 {
+                return;
+            }
+            let location = &loc_table.locs[id as usize];
+            candidates.extend(edge.borrowed_authority(location));
+        });
+        for borrowed in candidates.drain(..) {
+            let id = loc_table.intern(borrowed);
+            transported.insert(id);
+        }
+    }
+    transported
+}
+
 /// Runs the forward `may` transport pass, populating `scratch` and returning
 /// `(desc_id, birth_idx, needs_must_pass, overflow)`.
 fn run_forward_may_pass(
@@ -978,13 +1140,11 @@ fn run_forward_may_pass(
     }
 
     if let Some(birth_index) = birth_idx {
-        scratch.pos_slots[birth_index as usize].in_worklist = true;
-        scratch.worklist.push_back(birth_index);
+        scratch.enqueue_pos(index, birth_index);
     }
     let mut needs_must_pass = false;
 
-    while let Some(pos_idx) = scratch.worklist.pop_front() {
-        scratch.pos_slots[pos_idx as usize].in_worklist = false;
+    while let Some(pos_idx) = scratch.pop_min_rpo(index) {
         let position = index.positions[pos_idx as usize];
         let step = index.steps[pos_idx as usize];
         if step.authority_derivations.len() > 1 {
@@ -1063,11 +1223,8 @@ fn run_forward_may_pass(
                         needs_must_pass = true;
                         scratch.must_seeds.push(target_idx);
                     }
-                    if scratch.established_mut(target_idx).union_with(&kept)
-                        && !scratch.pos_slots[target_idx as usize].in_worklist
-                    {
-                        scratch.pos_slots[target_idx as usize].in_worklist = true;
-                        scratch.worklist.push_back(target_idx);
+                    if scratch.established_mut(target_idx).union_with(&kept) {
+                        scratch.enqueue_pos(index, target_idx);
                     }
                 } else {
                     overflow_entry_mut(&mut overflow, edge.target).union_with(&kept);
@@ -1099,6 +1256,15 @@ fn run_forward_may_pass(
                         filtered,
                         invalidate_containers,
                     )
+                } else if edge.effects.is_empty() {
+                    transport_edge_with_bindings_loc_set(
+                        edge,
+                        &mut scratch.loc_table,
+                        &mut scratch.candidates,
+                        filtered,
+                        invalidate_containers,
+                        true,
+                    )
                 } else {
                     let set = filtered.to_flat_set(&scratch.loc_table.locs);
                     let moved = edge.transport_locations(&set, invalidate_containers, true);
@@ -1121,11 +1287,8 @@ fn run_forward_may_pass(
                     needs_must_pass = true;
                     scratch.must_seeds.push(target_idx);
                 }
-                if scratch.established_mut(target_idx).union_with(&transported)
-                    && !scratch.pos_slots[target_idx as usize].in_worklist
-                {
-                    scratch.pos_slots[target_idx as usize].in_worklist = true;
-                    scratch.worklist.push_back(target_idx);
+                if scratch.established_mut(target_idx).union_with(&transported) {
+                    scratch.enqueue_pos(index, target_idx);
                 }
             } else {
                 overflow_entry_mut(&mut overflow, edge.target).union_with(&transported);
@@ -1146,17 +1309,12 @@ fn run_must_refinement_pass(
 ) {
     for seed_index in 0..scratch.must_seeds.len() {
         let position_index = scratch.must_seeds[seed_index];
-        if Some(position_index) != birth_index
-            && !scratch.established_is_empty(position_index)
-            && !scratch.pos_slots[position_index as usize].in_worklist
-        {
-            scratch.pos_slots[position_index as usize].in_worklist = true;
-            scratch.worklist.push_back(position_index);
+        if Some(position_index) != birth_index && !scratch.established_is_empty(position_index) {
+            scratch.enqueue_pos(index, position_index);
         }
     }
     scratch.must_seeds.clear();
-    while let Some(pos_idx) = scratch.worklist.pop_front() {
-        scratch.pos_slots[pos_idx as usize].in_worklist = false;
+    while let Some(pos_idx) = scratch.pop_min_rpo(index) {
         let position = index.positions[pos_idx as usize];
         let predecessors = index.pred_edges_for(pos_idx as usize);
         let any_empty_pred = predecessors.is_empty()
@@ -1233,6 +1391,15 @@ fn run_must_refinement_pass(
                             filtered,
                             invalidate_containers,
                         )
+                    } else if edge.effects.is_empty() {
+                        transport_edge_with_bindings_loc_set(
+                            edge,
+                            &mut scratch.loc_table,
+                            &mut scratch.candidates,
+                            filtered,
+                            invalidate_containers,
+                            false,
+                        )
                     } else {
                         let set = filtered.to_flat_set(&scratch.loc_table.locs);
                         let moved = edge.transport_locations(&set, invalidate_containers, false);
@@ -1262,10 +1429,8 @@ fn run_must_refinement_pass(
                 if target_idx != u32::MAX
                     && Some(target_idx) != birth_index
                     && !scratch.established_is_empty(target_idx)
-                    && !scratch.pos_slots[target_idx as usize].in_worklist
                 {
-                    scratch.pos_slots[target_idx as usize].in_worklist = true;
-                    scratch.worklist.push_back(target_idx);
+                    scratch.enqueue_pos(index, target_idx);
                 }
             }
         }

@@ -80,6 +80,15 @@ impl<'s> MachineAffine<'s> {
         self
     }
 
+    pub(super) fn shared_dispositions(&self) -> Option<&'s permissions::SharedDispositions> {
+        self.analyses.map(|analyses| analyses.shared_dispositions())
+    }
+
+    pub(super) fn domain_allows_whole_restoration(&self) -> Option<&'s [bool]> {
+        self.analyses
+            .map(|analyses| analyses.domain_allows_whole_restoration())
+    }
+
     pub fn with_nominal_calls(
         mut self,
         rows: &'s [terminal_psi::generic_calls::NominalCallType],

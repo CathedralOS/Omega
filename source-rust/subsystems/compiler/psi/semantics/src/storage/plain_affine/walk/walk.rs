@@ -43,8 +43,23 @@ pub(super) struct Walked {
 /// or operation authority needs more than membership to restore the owner.
 fn whole_memberships_allow_restoration(
     module: Option<&terminal_psi::TerminalModule>,
+    cached: Option<&[bool]>,
     domains: &[semantic_vocabulary::StructuralDomainId],
 ) -> bool {
+    if domains.is_empty() {
+        return true;
+    }
+    if let Some(table) = cached
+        && !table.is_empty()
+    {
+        return domains.iter().all(|id| {
+            usize::try_from(id.get() - 1)
+                .ok()
+                .and_then(|slot| table.get(slot))
+                .copied()
+                .unwrap_or(false)
+        });
+    }
     let simple = |row: &terminal_psi::StructuralDomainDeclaration| {
         row.content_projection.is_none()
             && !row
@@ -197,6 +212,7 @@ pub(super) fn walk(
         }
         Ok(())
     };
+    let whole_restoration_domains = walks.and_then(MachineAffine::domain_allows_whole_restoration);
     // Block parameters can keep a producer's stricter multiplicity (e.g. an affine shared
     // reference while it owns its loan); every arrival must pass it whole
     // (`validate_carried_permissions`).
@@ -207,7 +223,11 @@ pub(super) fn walk(
     {
         if parameter.access != StructuralAccess::Owned
             || parameter.multiplicity == terminal_psi::StructuralMultiplicity::Linear
-            || !whole_memberships_allow_restoration(module, &parameter.qualifications)
+            || !whole_memberships_allow_restoration(
+                module,
+                whole_restoration_domains,
+                &parameter.qualifications,
+            )
             || !parameter.projected_qualifications.is_empty()
             || !parameter.additional_input_qualifications.is_empty()
         {
@@ -353,7 +373,11 @@ pub(super) fn walk(
                 }
             }
             if result.multiplicity == terminal_psi::StructuralMultiplicity::Linear
-                || !whole_memberships_allow_restoration(module, &result.qualifications)
+                || !whole_memberships_allow_restoration(
+                    module,
+                    whole_restoration_domains,
+                    &result.qualifications,
+                )
                 || !result.projected_qualifications.is_empty()
                 || !result.claims.is_empty()
                 || !result.additional_input_qualifications.is_empty()
@@ -602,13 +626,40 @@ pub(super) fn walk(
             last_unavailable: None,
         }));
     }
-    // Precompute cleanup flags for affine types sparsely before walking blocks.
-    let mut dispositions = permissions::DispositionTable::default();
-    for root in roots.iter_mut().flatten().filter(|root| root.affine) {
-        prepare_disposition_sparse(types, module, root.structural_type, &mut dispositions)?;
-        root.lexical_cleanup &=
-            dispositions.contains_nominal_cleanup(index(root.structural_type.get())?);
-    }
+    // Precompute cleanup flags for affine types sparsely before walking blocks,
+    // borrowing the module's shared disposition cache whenever all roots are acyclic.
+    let dispositions = if let Some(shared) = walks.and_then(MachineAffine::shared_dispositions) {
+        let mut all_acyclic = true;
+        for root in roots.iter().flatten().filter(|root| root.affine) {
+            if !shared.ensure_acyclic(types, module, root.structural_type)? {
+                all_acyclic = false;
+                break;
+            }
+        }
+        if all_acyclic {
+            for root in roots.iter_mut().flatten().filter(|root| root.affine) {
+                root.lexical_cleanup &=
+                    shared.contains_nominal_cleanup(index(root.structural_type.get())?);
+            }
+            permissions::DispositionTable::Shared(shared)
+        } else {
+            let mut local = permissions::DispositionTable::default();
+            for root in roots.iter_mut().flatten().filter(|root| root.affine) {
+                prepare_disposition_sparse(types, module, root.structural_type, &mut local)?;
+                root.lexical_cleanup &=
+                    local.contains_nominal_cleanup(index(root.structural_type.get())?);
+            }
+            local
+        }
+    } else {
+        let mut local = permissions::DispositionTable::default();
+        for root in roots.iter_mut().flatten().filter(|root| root.affine) {
+            prepare_disposition_sparse(types, module, root.structural_type, &mut local)?;
+            root.lexical_cleanup &=
+                local.contains_nominal_cleanup(index(root.structural_type.get())?);
+        }
+        local
+    };
     // Validate every successor edge's access and types before the copyable-storage fast path.
     for block in &machine.blocks {
         for (edge, target, arguments) in block.terminator.successor_edge_transfers() {
@@ -744,13 +795,16 @@ pub(super) fn walk(
             None,
         )
     };
-    let mut graphed_machines: Vec<_> = reference_graph
-        .machine_ids()
-        .filter(|id| *id != machine.id)
-        .collect();
-    if !graphed_machines.is_sorted() {
-        graphed_machines.sort_unstable();
-    }
+    let graphed_machines: Vec<_> = {
+        let mut machines: Vec<_> = reference_graph
+            .machine_ids()
+            .filter(|id| *id != machine.id)
+            .collect();
+        if !machines.is_sorted() {
+            machines.sort_unstable();
+        }
+        machines
+    };
     if keeps_borrowed_storage {
         let references = references.as_mut().ok_or(Error::malformed(
             "reference backing lost its storage analysis",

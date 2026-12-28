@@ -32,25 +32,39 @@ pub struct ClaimLocation {
     pub path: Vec<Path>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct LiveClaimSlot {
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LiveClaim {
     place_slot: u32,
     claim_slot: u32,
+    location: Arc<ClaimLocation>,
 }
 
 // Slots come from the declared claim and place rosters, never from the largest
-// supplied identity. Live `(place_slot, claim_slot)` pairs are kept in one flat
-// sorted table so cloning a claim frontier copies a single contiguous buffer.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+// supplied identity. Currently live claims are stored in one compact table
+// sorted by `(place_slot, claim_slot)` so frontier cloning, dropping, and
+// join equality scale with the live claim count (`O(K_live)`) rather than the
+// total declared claim roster (`O(C_declared)`).
+#[derive(Clone, Debug, Default)]
 pub(super) struct ClaimsState {
     claim_ids: Arc<[ClaimId]>, // Sorted unique declared ClaimIds for this machine; defines dense claim slots.
     place_ids: Arc<[PlaceId]>, // Sorted unique declared PlaceIds for this machine; defines dense place slots.
-    claims: Vec<Option<Arc<ClaimLocation>>>, // Indexed by claim slot; `Some` iff that claim is currently live in local storage.
-    place_claims: Vec<LiveClaimSlot>, // Sorted `(place_slot, claim_slot)` pairs mirroring live entries in `claims`.
+    live: Vec<LiveClaim>, // Sorted by `(place_slot, claim_slot)`; only live claims reside here.
     /// Array fields vacated at a runtime index. Their claims retired with the
     /// take; the store that closes the vacancy re-issues them.
     windows: Vec<(PlaceId, Vec<Path>)>,
 }
+
+impl PartialEq for ClaimsState {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.live == other.live
+            && self.windows == other.windows
+            && (Arc::ptr_eq(&self.claim_ids, &other.claim_ids) || self.claim_ids == other.claim_ids)
+            && (Arc::ptr_eq(&self.place_ids, &other.place_ids) || self.place_ids == other.place_ids)
+    }
+}
+
+impl Eq for ClaimsState {}
 
 fn sort_dedup_if_needed<T: Ord>(items: &mut Vec<T>) {
     if items.len() > 1 && !items.windows(2).all(|pair| pair[0] < pair[1]) {
@@ -145,8 +159,35 @@ impl<K: Copy + Ord> BindingTable<K> {
         self.entries[position].1 = Some((start, len));
     }
 
-    fn keys(&self) -> impl Iterator<Item = K> + '_ {
-        self.entries.iter().map(|&(key, _)| key)
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn set_or_insert(&mut self, key: K, rows: &[Binding]) {
+        if rows.is_empty() {
+            if let Some(position) = self.position(key) {
+                self.entries[position].1 = Some((0, 0));
+            }
+            return;
+        }
+        let start = u32::try_from(self.bindings.len()).expect("claim binding pool exceeds u32");
+        let len = u32::try_from(rows.len()).expect("claim binding slice exceeds u32");
+        self.bindings.extend_from_slice(rows);
+        let range = Some((start, len));
+        if self.entries.is_empty() || self.entries[self.entries.len() - 1].0 < key {
+            self.entries.push((key, range));
+            return;
+        }
+        match self
+            .entries
+            .binary_search_by_key(&key, |&(candidate, _)| candidate)
+        {
+            Ok(position) => self.entries[position].1 = range,
+            Err(insert_index) => {
+                self.entries.push((key, range));
+                self.entries[insert_index..].rotate_right(1);
+            }
+        }
     }
 
     fn all_bindings(&self) -> &[Binding] {
@@ -511,7 +552,6 @@ mod claims_plan_table_tests {
         let mut state = ClaimsState {
             claim_ids: Arc::from([identity]),
             place_ids: Arc::from([from, to]),
-            claims: vec![None],
             ..Default::default()
         };
         let mut plan = ClaimsPlan::default();
@@ -562,10 +602,9 @@ mod claims_plan_table_tests {
         let mut state = ClaimsState {
             claim_ids: (1..=64).map(claim).chain([claim(256), sparse]).collect(),
             place_ids: Arc::from([place]),
-            claims: vec![None; 66],
             ..Default::default()
         };
-        let mut words = Box::default();
+        let mut words = Arc::default();
         let installed = [claim(1), claim(64), claim(256), sparse];
         state
             .check_resident_claims([].into_iter(), &mut words)
@@ -626,5 +665,137 @@ mod claims_plan_table_tests {
             let id = ClaimId::new(100_000 + offset * 13).expect("nonzero claim");
             assert!(!seen.insert(id));
         }
+    }
+
+    #[test]
+    fn sparse_claims_state_relocate_partial_take_equality_and_rejections() {
+        let claim = |raw| ClaimId::new(raw).expect("nonzero claim");
+        let place = |raw| PlaceId::new(raw).expect("nonzero place");
+        let field = |raw| Path::Field(terminal_psi::TerminalIdentityIndex(raw));
+
+        let mut state = ClaimsState {
+            claim_ids: Arc::from([claim(1), claim(2), claim(3), claim(4)]),
+            place_ids: Arc::from([place(1), place(2), place(3)]),
+            ..Default::default()
+        };
+        // Place lower ClaimId in higher PlaceId to verify frontier sorting by ClaimId.
+        state
+            .put(ClaimLocation {
+                identity: claim(3),
+                place: place(1),
+                path: vec![field(1)],
+            })
+            .unwrap();
+        state
+            .put(ClaimLocation {
+                identity: claim(4),
+                place: place(1),
+                path: vec![field(2)],
+            })
+            .unwrap();
+        state
+            .put(ClaimLocation {
+                identity: claim(1),
+                place: place(2),
+                path: Vec::new(),
+            })
+            .unwrap();
+
+        // Duplicate live identity and overlapping path fail closed.
+        assert!(
+            state
+                .put(ClaimLocation {
+                    identity: claim(1),
+                    place: place(3),
+                    path: Vec::new(),
+                })
+                .is_err()
+        );
+        assert!(
+            state
+                .put(ClaimLocation {
+                    identity: claim(2),
+                    place: place(1),
+                    path: vec![field(1), field(9)],
+                })
+                .is_err()
+        );
+        // Undeclared identity and place fail closed.
+        assert!(
+            state
+                .put(ClaimLocation {
+                    identity: claim(99),
+                    place: place(3),
+                    path: Vec::new(),
+                })
+                .is_err()
+        );
+        assert!(
+            state
+                .put(ClaimLocation {
+                    identity: claim(2),
+                    place: place(99),
+                    path: Vec::new(),
+                })
+                .is_err()
+        );
+
+        // Frontier records live claims in ascending ClaimId order regardless of place slots.
+        let site = InvocationSite::Operation(OperationId::new(7).expect("nonzero op"));
+        let mut plan = ClaimsPlan::default();
+        plan.record_frontier(site, &state);
+        let frontier_ids: Vec<ClaimId> = plan
+            .call_frontier(site)
+            .expect("frontier present")
+            .iter()
+            .map(|entry| entry.identity)
+            .collect();
+        assert_eq!(frontier_ids, vec![claim(1), claim(3), claim(4)]);
+
+        // PartialEq holds for both pointer-equal and separately-allocated identical rosters.
+        let mut distinct_roster = state.clone();
+        distinct_roster.claim_ids = Arc::from([claim(1), claim(2), claim(3), claim(4)]);
+        distinct_roster.place_ids = Arc::from([place(1), place(2), place(3)]);
+        assert_eq!(state, distinct_roster);
+
+        // Partial take_at preserves remaining claims and exact order.
+        let moved = state.take_at(place(1), |loc| loc.path == [field(1)]);
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].identity, claim(3));
+        assert_ne!(state, distinct_roster);
+        let remaining_at_1: Vec<ClaimId> = state.at(place(1)).map(|loc| loc.identity).collect();
+        assert_eq!(remaining_at_1, vec![claim(4)]);
+
+        // Split-claim relocation fails closed without mutating state.
+        let before_split = state.clone();
+        assert!(
+            state
+                .relocate_from(
+                    &StructuralArgument {
+                        place: place(2),
+                        path: vec![field(5)],
+                        access: StructuralAccess::Owned,
+                    },
+                    place(3),
+                    &[],
+                )
+                .is_err()
+        );
+        assert_eq!(state, before_split);
+
+        // Whole relocation updates place and preserves ClaimId identity.
+        state
+            .relocate_from(
+                &StructuralArgument::whole(place(2), StructuralAccess::Owned),
+                place(3),
+                &[field(8)],
+            )
+            .unwrap();
+        assert!(!state.has_claims_at(place(2)));
+        let moved_to_3: Vec<(ClaimId, Vec<Path>)> = state
+            .at(place(3))
+            .map(|loc| (loc.identity, loc.path.clone()))
+            .collect();
+        assert_eq!(moved_to_3, vec![(claim(1), vec![field(8)])]);
     }
 }

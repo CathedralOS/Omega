@@ -1652,7 +1652,17 @@ impl<'a> DescriptorDataflow<'a> {
         }
     }
 
-    fn classify_direct_inline_location(
+    /// Exact direct classification for locations routed through
+    /// `append_storage_write_targets` (never `append_view_or_storage_write_targets`).
+    ///
+    /// Matches `resolve_storage_branch` + `infer_write_frame`:
+    /// 1. Whole independent storage (`Local`, owned `Parameter`, owned `Arrival`
+    ///    with empty path) always resolves to itself regardless of `root_type`
+    ///    and contributes no caller-visible write.
+    /// 2. Any non-descriptor, non-Reference root with no `Referent` crossing has
+    ///    `aliases_backing == false` in `resolve_storage_branch` for `Local`,
+    ///    any `Parameter`, and owned `Arrival`, regardless of endpoint type.
+    fn classify_direct_storage_location(
         &self,
         machine: &DescriptorMachine,
         location: &DescriptorLocation,
@@ -1667,6 +1677,22 @@ impl<'a> DescriptorDataflow<'a> {
         let place = machine.unique_place(location.root)?;
         let root_type = *machine.place_types.get(&location.root)?;
         let root_decl = self.type_index.find(root_type)?;
+        if location.path.is_empty() && place.definition.has_independent_storage() {
+            return match place.definition {
+                DescriptorDefinition::Local
+                | DescriptorDefinition::Parameter {
+                    access: StructuralAccess::Owned,
+                    ..
+                }
+                | DescriptorDefinition::Arrival {
+                    access: StructuralAccess::Owned,
+                } => Some(None),
+                DescriptorDefinition::Literal => None,
+                DescriptorDefinition::Parameter { .. } | DescriptorDefinition::Arrival { .. } => {
+                    unreachable!("only owned parameters and arrivals have independent storage")
+                }
+            };
+        }
         if self.is_descriptor(root_type)
             || matches!(
                 root_decl.shape,
@@ -1682,6 +1708,78 @@ impl<'a> DescriptorDataflow<'a> {
         {
             return None;
         }
+        if !location.path.is_empty()
+            && self
+                .type_index
+                .descriptor_location_type(root_type, &location.path)
+                .is_none()
+        {
+            return None;
+        }
+        match place.definition {
+            DescriptorDefinition::Local => Some(None),
+            DescriptorDefinition::Parameter {
+                access: StructuralAccess::Owned,
+                ..
+            }
+            | DescriptorDefinition::Arrival {
+                access: StructuralAccess::Owned,
+            } => self
+                .inline_layout(machine, &DescriptorContentsQuery::from_location(location))
+                .is_some_and(|layout| layout.is_inline())
+                .then_some(None),
+            DescriptorDefinition::Parameter {
+                access:
+                    StructuralAccess::MutableBorrow
+                    | StructuralAccess::WriteOnlyBorrow
+                    | StructuralAccess::SharedBorrow,
+                ..
+            } => Some(Some(location.clone())),
+            DescriptorDefinition::Literal | DescriptorDefinition::Arrival { .. } => None,
+        }
+    }
+
+    /// Direct classification for locations routed through
+    /// `append_view_or_storage_write_targets` (call actuals). Fails closed when
+    /// the endpoint is an `ElementView` or a borrowed `ByteSequence` descriptor
+    /// because those dereference through their backing origins.
+    fn classify_direct_call_actual_location(
+        &self,
+        machine: &DescriptorMachine,
+        location: &DescriptorLocation,
+    ) -> Option<Option<DescriptorLocation>> {
+        if location.path.contains(&DescriptorPathSegment::Referent) {
+            return None;
+        }
+        let root_type = *machine.place_types.get(&location.root)?;
+        let endpoint = self
+            .type_index
+            .descriptor_location_type(root_type, &location.path)?;
+        let endpoint_decl = self.type_index.find(endpoint)?;
+        if matches!(endpoint_decl.shape, StructuralTypeShape::ElementView { .. })
+            || (matches!(endpoint_decl.shape, StructuralTypeShape::ByteSequence(_))
+                && self.is_descriptor(endpoint))
+        {
+            return None;
+        }
+        self.classify_direct_storage_location(machine, location)
+    }
+
+    /// Direct classification for `payload_invalidations` and `contents_transfers`
+    /// prefixes. When the write would land in caller-visible storage, reject
+    /// descriptor/view endpoints that could match `query_is_access_view_provider`
+    /// and be skipped in `write_targets`.
+    fn classify_direct_query_location(
+        &self,
+        machine: &DescriptorMachine,
+        location: &DescriptorLocation,
+    ) -> Option<Option<DescriptorLocation>> {
+        let classified = self.classify_direct_storage_location(machine, location)?;
+        let Some(target) = classified else {
+            // Both `query_is_access_view_provider == true` and `false` yield zero writes.
+            return Some(None);
+        };
+        let root_type = *machine.place_types.get(&location.root)?;
         let endpoint = self
             .type_index
             .descriptor_location_type(root_type, &location.path)?;
@@ -1692,31 +1790,16 @@ impl<'a> DescriptorDataflow<'a> {
                 StructuralTypeShape::Reference { .. }
                     | StructuralTypeShape::ElementView { .. }
                     | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::Record {
+                        storage: terminal_psi::StructuralRecordStorage::AccessView(_)
+                            | terminal_psi::StructuralRecordStorage::Accessor(_),
+                        ..
+                    }
             )
         {
             return None;
         }
-        if !self
-            .inline_layout(machine, &DescriptorContentsQuery::from_location(location))
-            .is_some_and(|layout| layout.is_inline())
-        {
-            return None;
-        }
-        match place.definition {
-            DescriptorDefinition::Local
-            | DescriptorDefinition::Parameter {
-                access: StructuralAccess::Owned,
-                ..
-            }
-            | DescriptorDefinition::Arrival {
-                access: StructuralAccess::Owned,
-            } => Some(None),
-            DescriptorDefinition::Parameter {
-                access: StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow,
-                ..
-            } => Some(Some(location.clone())),
-            _ => None,
-        }
+        Some(Some(target))
     }
 
     fn validate_query_no_err(
@@ -2177,7 +2260,7 @@ impl<'a> DescriptorDataflow<'a> {
                 return None;
             }
         }
-        if let Some(target) = self.classify_direct_inline_location(machine, &prefix)? {
+        if let Some(target) = self.classify_direct_query_location(machine, &prefix)? {
             frame.push(StorageWriteTarget::Storage(target));
             if position != machine.entry {
                 *non_entry_write = true;
@@ -2215,26 +2298,7 @@ impl<'a> DescriptorDataflow<'a> {
                 return None;
             }
             for definition in &step.definitions {
-                if machine
-                    .unique_place(definition.root)
-                    .is_some_and(|place| matches!(place.definition, DescriptorDefinition::Local))
-                    && definition
-                        .path
-                        .iter()
-                        .all(Self::is_inline_static_local_segment)
-                    && (definition.path.is_empty()
-                        || machine
-                            .place_types
-                            .get(&definition.root)
-                            .is_some_and(|&ty| {
-                                self.type_index
-                                    .descriptor_location_type(ty, &definition.path)
-                                    .is_some()
-                            }))
-                {
-                    continue;
-                }
-                if let Some(target) = self.classify_direct_inline_location(machine, definition)? {
+                if let Some(target) = self.classify_direct_storage_location(machine, definition)? {
                     frame.push(StorageWriteTarget::Storage(target));
                     if position != machine.entry {
                         non_entry_write = true;
@@ -2336,7 +2400,7 @@ impl<'a> DescriptorDataflow<'a> {
                                         let actual =
                                             self.actual_slot(call, formal_position, &[])?;
                                         if let Some(target) =
-                                            self.classify_direct_inline_location(machine, &actual)?
+                                            self.classify_direct_storage_location(machine, &actual)?
                                         {
                                             frame.push(StorageWriteTarget::Storage(target));
                                             if position != machine.entry {
@@ -2348,8 +2412,32 @@ impl<'a> DescriptorDataflow<'a> {
                                 }
                             }
                             StructuralAccess::Owned => {
-                                if !plain_owned_shape_indexed(&self.type_index, structural_type) {
-                                    return None;
+                                if plain_owned_shape_indexed(&self.type_index, structural_type) {
+                                    continue;
+                                }
+                                let declaration = self.type_index.find(structural_type)?;
+                                match &declaration.shape {
+                                    StructuralTypeShape::ByteSequence(
+                                        terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                            access: Some(StructuralAccess::SharedBorrow),
+                                        }
+                                        | terminal_psi::ByteSequenceCarrier::BoundedView {
+                                            access: Some(StructuralAccess::SharedBorrow),
+                                            ..
+                                        },
+                                    ) => continue,
+                                    StructuralTypeShape::ElementView {
+                                        element,
+                                        access: Some(StructuralAccess::SharedBorrow),
+                                    } if crate::shared_mutation_indexed(
+                                        &self.type_index,
+                                        *element,
+                                        &[],
+                                    ) == crate::SharedMutation::None =>
+                                    {
+                                        continue;
+                                    }
+                                    _ => return None,
                                 }
                             }
                             StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => {
@@ -2358,7 +2446,7 @@ impl<'a> DescriptorDataflow<'a> {
                                 }
                                 let actual = self.actual_slot(call, formal_position, &[])?;
                                 if let Some(target) =
-                                    self.classify_direct_inline_location(machine, &actual)?
+                                    self.classify_direct_storage_location(machine, &actual)?
                                 {
                                     frame.push(StorageWriteTarget::Storage(target));
                                     if position != machine.entry {
@@ -2406,7 +2494,9 @@ impl<'a> DescriptorDataflow<'a> {
                     ) {
                         return None;
                     }
-                    if let Some(target) = self.classify_direct_inline_location(machine, &actual)? {
+                    if let Some(target) =
+                        self.classify_direct_call_actual_location(machine, &actual)?
+                    {
                         frame.push(StorageWriteTarget::Storage(target));
                         if position != machine.entry {
                             non_entry_write = true;
@@ -2442,58 +2532,46 @@ impl<'a> DescriptorDataflow<'a> {
                                     })
                             })
                         });
-                let mut tested_roots = Vec::new();
-                let mut case_subjects_safe = strictly_acyclic
-                    && machine.case_constructors.is_empty()
-                    && machine.zeroed_case_roots.is_empty();
-                if case_subjects_safe {
-                    for predicates in machine.case_successors.values() {
-                        let mut position_root = None;
-                        for (predicate, _) in predicates {
-                            let crate::descriptor_lifetimes::DescriptorFlowSource::Location(loc) =
-                                &predicate.subject
-                            else {
-                                case_subjects_safe = false;
-                                break;
-                            };
-                            if !matches!(
-                                machine
-                                    .unique_place(loc.root)
-                                    .map(|place| &place.definition),
-                                Some(DescriptorDefinition::Parameter {
-                                    access: StructuralAccess::SharedBorrow
-                                        | StructuralAccess::Owned,
-                                    ..
-                                })
-                            ) {
-                                case_subjects_safe = false;
-                                break;
-                            }
-                            match position_root {
-                                None => position_root = Some(loc.root),
-                                Some(existing) if existing == loc.root => {}
-                                Some(_) => {
-                                    case_subjects_safe = false;
-                                    break;
-                                }
-                            }
-                        }
-                        if !case_subjects_safe {
-                            break;
-                        }
-                        let Some(root) = position_root else {
-                            case_subjects_safe = false;
-                            break;
-                        };
-                        if tested_roots.contains(&root) {
-                            case_subjects_safe = false;
-                            break;
-                        }
-                        tested_roots.push(root);
-                    }
+                if !strictly_acyclic
+                    || !machine.case_constructors.is_empty()
+                    || !machine.zeroed_case_roots.is_empty()
+                {
+                    return None;
                 }
-                if case_subjects_safe {
-                    let root_written = tested_roots.iter().any(|&root| {
+                let mut tested_roots = Vec::new();
+                for predicates in machine.case_successors.values() {
+                    let mut position_root = None;
+                    for (predicate, _) in predicates {
+                        let crate::descriptor_lifetimes::DescriptorFlowSource::Location(loc) =
+                            &predicate.subject
+                        else {
+                            return None;
+                        };
+                        if !matches!(
+                            machine
+                                .unique_place(loc.root)
+                                .map(|place| &place.definition),
+                            Some(DescriptorDefinition::Parameter {
+                                access: StructuralAccess::SharedBorrow | StructuralAccess::Owned,
+                                ..
+                            })
+                        ) {
+                            return None;
+                        }
+                        match position_root {
+                            None => position_root = Some(loc.root),
+                            Some(existing) if existing == loc.root => {}
+                            Some(_) => return None,
+                        }
+                    }
+                    let root = position_root?;
+                    if tested_roots.contains(&root) {
+                        return None;
+                    }
+                    tested_roots.push(root);
+                }
+                let root_written =
+                    tested_roots.iter().any(|&root| {
                         frame.iter().any(|target| match target {
                             StorageWriteTarget::Storage(written) => written.root == root,
                             StorageWriteTarget::NativeAddress(_)
@@ -2525,9 +2603,7 @@ impl<'a> DescriptorDataflow<'a> {
                                     ))
                         })
                     });
-                    case_subjects_safe = !root_written;
-                }
-                if !case_subjects_safe {
+                if root_written {
                     return None;
                 }
             }
@@ -4179,6 +4255,285 @@ mod slice12_write_frame_tests {
                 None,
                 "expected fallback for {:?}",
                 machine.id
+            );
+        }
+    }
+
+    #[test]
+    fn widened_direct_storage_write_frame_matches_full_inference_across_descriptors_and_unknown_contents()
+     {
+        use crate::descriptor_lifetimes::{DescriptorFlowEdge, DescriptorFlowStep};
+        use semantic_vocabulary::{BlockId, StructuralFieldId, StructuralTypeId};
+        use terminal_psi::{
+            BindingRelevance, ByteSequenceCarrier, StructuralFieldDeclaration, StructuralFieldType,
+            StructuralMultiplicity, StructuralRecordStorage, StructuralTypeDeclaration,
+            TerminalIdentityIndex,
+        };
+
+        let plain_record_id = StructuralTypeId::new(1).unwrap();
+        let bytes_type_id = StructuralTypeId::new(2).unwrap();
+        let view_type_id = StructuralTypeId::new(3).unwrap();
+        let ref_type_id = StructuralTypeId::new(4).unwrap();
+        let wrapper_record_id = StructuralTypeId::new(5).unwrap();
+        let field_id = StructuralFieldId::new(1).unwrap();
+        let make_decl = |id, shape| StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id,
+            identity: TerminalIdentityIndex::ABSENT,
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Affine,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+        let types = [
+            make_decl(
+                plain_record_id,
+                StructuralTypeShape::Record {
+                    fields: Vec::new(),
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+            make_decl(
+                bytes_type_id,
+                StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                    access: Some(StructuralAccess::SharedBorrow),
+                }),
+            ),
+            make_decl(
+                view_type_id,
+                StructuralTypeShape::ElementView {
+                    element: plain_record_id,
+                    access: Some(StructuralAccess::MutableBorrow),
+                },
+            ),
+            make_decl(
+                ref_type_id,
+                StructuralTypeShape::Reference {
+                    referent: plain_record_id,
+                    access: StructuralAccess::MutableBorrow,
+                },
+            ),
+            make_decl(
+                wrapper_record_id,
+                StructuralTypeShape::Record {
+                    fields: vec![StructuralFieldDeclaration {
+                        declaration_identity: Default::default(),
+                        inline_carrier: None,
+                        id: field_id,
+                        identity: TerminalIdentityIndex(7),
+                        relevance: BindingRelevance::Relevant,
+                        field_type: StructuralFieldType::Structural(bytes_type_id),
+                        storage: None,
+                    }],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+        ];
+
+        let make_machine =
+            |id, places: Vec<DescriptorPlace>, place_types: Vec<(PlaceId, StructuralTypeId)>| {
+                let entry = (BlockId::new(1).unwrap(), 0);
+                let mut place_type_map = crate::descriptors::descriptor_results::FlatIdMap::new();
+                for (place, structural_type) in place_types {
+                    place_type_map.insert(place, structural_type);
+                }
+                DescriptorMachine {
+                    id,
+                    returns: None,
+                    places,
+                    place_types: place_type_map,
+                    entry,
+                    flow: Default::default(),
+                    case_constructors: Default::default(),
+                    zeroed_case_roots: Default::default(),
+                    case_successors: Default::default(),
+                    originations: Default::default(),
+                    projections: Default::default(),
+                    contents_queries: Default::default(),
+                    contents_transfers: Default::default(),
+                    payload_producers: Default::default(),
+                    payload_entry_predicates: None,
+                    unsigned_index_literals: Vec::new(),
+                    payload_scalar_definitions: Default::default(),
+                    payload_scalar_postconditions: Default::default(),
+                    payload_scalar_parameters:
+                        crate::descriptors::descriptor_results::FlatIdMap::new(),
+                    scalar_payload_reads: Default::default(),
+                    payload_edge_predicates: Default::default(),
+                    payload_scalar_bindings: Default::default(),
+                    scalar_payload_writes: Default::default(),
+                    payload_invalidations: Default::default(),
+                    private_storage: Default::default(),
+                    unresolved_contents_writes: Default::default(),
+                    indexed_call_storage: Default::default(),
+                    storage_derivations: Default::default(),
+                    calls: Default::default(),
+                    normal_exits: vec![entry],
+                }
+            };
+        let make_step = |definitions: Vec<DescriptorLocation>| DescriptorFlowStep {
+            definitions,
+            successors: Vec::<DescriptorFlowEdge>::new(),
+            ..Default::default()
+        };
+
+        let place = PlaceId::new(1).unwrap();
+
+        // 1. Whole owned ByteSequence parameter definition produces no caller-visible write.
+        let mut owned_bytes_param = make_machine(
+            MachineId::new(1).unwrap(),
+            vec![DescriptorPlace {
+                producer: None,
+                place,
+                definition: DescriptorDefinition::Parameter {
+                    position: 0,
+                    structural_type: bytes_type_id,
+                    access: StructuralAccess::Owned,
+                },
+            }],
+            vec![(place, bytes_type_id)],
+        );
+        owned_bytes_param.flow.insert(
+            owned_bytes_param.entry,
+            make_step(vec![DescriptorLocation::whole(place)]),
+        );
+
+        // 2. MutableBorrow record writing a ByteSequence field resolves directly to that field.
+        let field_loc = DescriptorLocation {
+            root: place,
+            path: vec![DescriptorPathSegment::Field(field_id)],
+        };
+        let mut mut_record_desc_field = make_machine(
+            MachineId::new(2).unwrap(),
+            vec![DescriptorPlace {
+                producer: None,
+                place,
+                definition: DescriptorDefinition::Parameter {
+                    position: 0,
+                    structural_type: wrapper_record_id,
+                    access: StructuralAccess::MutableBorrow,
+                },
+            }],
+            vec![(place, wrapper_record_id)],
+        );
+        mut_record_desc_field.flow.insert(
+            mut_record_desc_field.entry,
+            make_step(vec![field_loc.clone()]),
+        );
+
+        // 3. Negative: UnknownContents packet paths must fail closed to full inference.
+        let unknown_contents_loc = DescriptorLocation {
+            root: place,
+            path: vec![
+                DescriptorPathSegment::Field(field_id),
+                DescriptorPathSegment::UnknownContents,
+            ],
+        };
+        let mut local_unknown_contents = make_machine(
+            MachineId::new(3).unwrap(),
+            vec![DescriptorPlace {
+                producer: None,
+                place,
+                definition: DescriptorDefinition::Local,
+            }],
+            vec![(place, wrapper_record_id)],
+        );
+        local_unknown_contents.flow.insert(
+            local_unknown_contents.entry,
+            make_step(vec![unknown_contents_loc.clone()]),
+        );
+
+        // 4. Whole owned Arrival of ElementView produces no caller-visible write.
+        let mut owned_view_arrival = make_machine(
+            MachineId::new(4).unwrap(),
+            vec![DescriptorPlace {
+                producer: None,
+                place,
+                definition: DescriptorDefinition::Arrival {
+                    access: StructuralAccess::Owned,
+                },
+            }],
+            vec![(place, view_type_id)],
+        );
+        owned_view_arrival.flow.insert(
+            owned_view_arrival.entry,
+            make_step(vec![DescriptorLocation::whole(place)]),
+        );
+
+        // 5. Negative: borrowed arrival must fail closed to full inference.
+        let mut borrowed_arrival = make_machine(
+            MachineId::new(5).unwrap(),
+            vec![DescriptorPlace {
+                producer: None,
+                place,
+                definition: DescriptorDefinition::Arrival {
+                    access: StructuralAccess::MutableBorrow,
+                },
+            }],
+            vec![(place, plain_record_id)],
+        );
+        borrowed_arrival.flow.insert(
+            borrowed_arrival.entry,
+            make_step(vec![DescriptorLocation::whole(place)]),
+        );
+
+        // 6. Whole owned Reference parameter definition produces no caller-visible write.
+        let mut owned_ref_param = make_machine(
+            MachineId::new(6).unwrap(),
+            vec![DescriptorPlace {
+                producer: None,
+                place,
+                definition: DescriptorDefinition::Parameter {
+                    position: 0,
+                    structural_type: ref_type_id,
+                    access: StructuralAccess::Owned,
+                },
+            }],
+            vec![(place, ref_type_id)],
+        );
+        owned_ref_param.flow.insert(
+            owned_ref_param.entry,
+            make_step(vec![DescriptorLocation::whole(place)]),
+        );
+
+        let graph = [
+            owned_bytes_param,
+            mut_record_desc_field,
+            local_unknown_contents,
+            owned_view_arrival,
+            borrowed_arrival,
+            owned_ref_param,
+        ];
+        let mut dataflow = DescriptorDataflow::new(&types, &graph);
+
+        for (index, expected) in [
+            (0, Some(Vec::new())),
+            (1, Some(vec![StorageWriteTarget::Storage(field_loc)])),
+            (3, Some(Vec::new())),
+            (5, Some(Vec::new())),
+        ] {
+            let machine = &graph[index];
+            let fast = dataflow.try_direct_storage_write_frame(machine, usize::MAX, 0);
+            let full = dataflow.infer_write_frame(machine.id).unwrap();
+            assert_eq!(fast, expected, "direct mismatch for {:?}", machine.id);
+            assert_eq!(
+                fast, full,
+                "direct vs full parity mismatch for {:?}",
+                machine.id
+            );
+        }
+        for fallback_index in [2, 4] {
+            assert_eq!(
+                dataflow.try_direct_storage_write_frame(&graph[fallback_index], usize::MAX, 0),
+                None,
+                "expected fallback for {:?}",
+                graph[fallback_index].id
             );
         }
     }

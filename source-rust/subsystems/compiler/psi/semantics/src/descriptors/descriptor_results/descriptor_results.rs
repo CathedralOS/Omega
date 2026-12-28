@@ -586,6 +586,43 @@ impl<K: Ord, V> FlatIdMap<K, V> {
         self.0.iter().map(|(key, _)| key)
     }
 
+    /// Linear-time two-pointer merge of two sorted maps, combining colliding
+    /// values with `combine` without binary searches or index-shifting inserts.
+    pub(crate) fn merge_with(&mut self, other: Self, mut combine: impl FnMut(&mut V, V)) {
+        if other.0.is_empty() {
+            return;
+        }
+        if self.0.is_empty() {
+            self.0 = other.0;
+            return;
+        }
+        if self.0.last().expect("non-empty").0 < other.0.first().expect("non-empty").0 {
+            self.0.extend(other.0);
+            return;
+        }
+        let left = std::mem::take(&mut self.0);
+        let mut merged = Vec::with_capacity(left.len() + other.0.len());
+        let mut left_iter = left.into_iter().peekable();
+        let mut right_iter = other.0.into_iter().peekable();
+        while let (Some((left_key, _)), Some((right_key, _))) =
+            (left_iter.peek(), right_iter.peek())
+        {
+            match left_key.cmp(right_key) {
+                std::cmp::Ordering::Less => merged.push(left_iter.next().expect("peeked")),
+                std::cmp::Ordering::Greater => merged.push(right_iter.next().expect("peeked")),
+                std::cmp::Ordering::Equal => {
+                    let (key, mut left_value) = left_iter.next().expect("peeked");
+                    let (_, right_value) = right_iter.next().expect("peeked");
+                    combine(&mut left_value, right_value);
+                    merged.push((key, left_value));
+                }
+            }
+        }
+        merged.extend(left_iter);
+        merged.extend(right_iter);
+        self.0 = merged;
+    }
+
     pub fn values(&self) -> impl Iterator<Item = &V> {
         self.0.iter().map(|(_, value)| value)
     }
@@ -764,6 +801,38 @@ impl<T: Ord> FlatIdSet<T> {
 
     pub fn iter(&self) -> std::slice::Iter<'_, T> {
         self.0.iter()
+    }
+
+    /// Linear-time two-pointer union of two sorted unique sets.
+    pub(crate) fn merge_sorted(&mut self, other: Self) {
+        if other.0.is_empty() {
+            return;
+        }
+        if self.0.is_empty() {
+            self.0 = other.0;
+            return;
+        }
+        if self.0.last().expect("non-empty") < other.0.first().expect("non-empty") {
+            self.0.extend(other.0);
+            return;
+        }
+        let left = std::mem::take(&mut self.0);
+        let mut merged = Vec::with_capacity(left.len() + other.0.len());
+        let mut left_iter = left.into_iter().peekable();
+        let mut right_iter = other.0.into_iter().peekable();
+        while let (Some(left_item), Some(right_item)) = (left_iter.peek(), right_iter.peek()) {
+            match left_item.cmp(right_item) {
+                std::cmp::Ordering::Less => merged.push(left_iter.next().expect("peeked")),
+                std::cmp::Ordering::Greater => merged.push(right_iter.next().expect("peeked")),
+                std::cmp::Ordering::Equal => {
+                    merged.push(left_iter.next().expect("peeked"));
+                    let _ = right_iter.next();
+                }
+            }
+        }
+        merged.extend(left_iter);
+        merged.extend(right_iter);
+        self.0 = merged;
     }
 }
 

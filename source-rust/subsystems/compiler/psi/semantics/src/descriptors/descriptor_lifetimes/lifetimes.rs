@@ -24,6 +24,7 @@ pub(crate) struct ReturnedLoanOrigin {
     pub source: usize,
 }
 
+#[derive(Clone)]
 pub struct DescriptorLifetime {
     pub(crate) returned_origin: Option<std::sync::Arc<ReturnedLoanOrigin>>,
     /// At this formation the previous dynamic occurrence, when present,
@@ -369,6 +370,68 @@ fn build_pred_edges_csr<'a>(
     (pred_edge_offsets, pred_edges)
 }
 
+/// Computes an iterative reverse-postorder numbering over `0..node_count`,
+/// seeding entry nodes (zero predecessors) first so DAGs and reducible loops
+/// converge in minimal sweeps.
+fn build_rpo_order(
+    node_count: usize,
+    edge_target_offsets: &[u32],
+    edge_targets: &[u32],
+    pred_edge_offsets: &[u32],
+) -> (Vec<u32>, Vec<u32>) {
+    if node_count == 0 {
+        return (Vec::new(), Vec::new());
+    }
+    let mut visited = vec![false; node_count];
+    let mut postorder = Vec::with_capacity(node_count);
+    let mut stack: Vec<(u32, u32)> = Vec::new();
+    let visit_root = |root: usize,
+                      visited: &mut [bool],
+                      postorder: &mut Vec<u32>,
+                      stack: &mut Vec<(u32, u32)>| {
+        if visited[root] {
+            return;
+        }
+        visited[root] = true;
+        stack.push((root as u32, edge_target_offsets[root]));
+        while let Some((node, cursor)) = stack.last_mut() {
+            let node_index = *node as usize;
+            let end = edge_target_offsets[node_index + 1];
+            let mut pushed = false;
+            while *cursor < end {
+                let target = edge_targets[*cursor as usize];
+                *cursor += 1;
+                if target != u32::MAX && !visited[target as usize] {
+                    visited[target as usize] = true;
+                    stack.push((target, edge_target_offsets[target as usize]));
+                    pushed = true;
+                    break;
+                }
+            }
+            if !pushed {
+                let (finished, _) = stack.pop().expect("stack non-empty");
+                postorder.push(finished);
+            }
+        }
+    };
+    for node in 0..node_count {
+        if pred_edge_offsets[node] == pred_edge_offsets[node + 1] {
+            visit_root(node, &mut visited, &mut postorder, &mut stack);
+        }
+    }
+    for node in 0..node_count {
+        if !visited[node] {
+            visit_root(node, &mut visited, &mut postorder, &mut stack);
+        }
+    }
+    postorder.reverse();
+    let mut rpo_rank = vec![0u32; node_count];
+    for (rank, &pos_idx) in postorder.iter().enumerate() {
+        rpo_rank[pos_idx as usize] = rank as u32;
+    }
+    (postorder, rpo_rank)
+}
+
 pub struct FlowPredecessors<'a> {
     pub(super) positions: std::sync::Arc<[DescriptorPosition]>, // Strictly ascending positions; dense index `0..positions.len()` keys every parallel array.
     pub(super) steps: std::sync::Arc<[&'a DescriptorFlowStep]>, // Flow step at each dense position index.
@@ -379,6 +442,8 @@ pub struct FlowPredecessors<'a> {
     edge_targets: std::sync::Arc<[u32]>, // Dense target index per successor edge, or `u32::MAX` if target is absent from `positions`.
     pred_edge_offsets: std::sync::Arc<[u32]>, // CSR offsets (`len == positions.len() + 1`) into `pred_edges`.
     pred_edges: std::sync::Arc<[(u32, &'a DescriptorFlowEdge)]>, // Incoming `(src_idx, edge)` pairs grouped by target position.
+    pub(super) rpo_order: std::sync::Arc<[u32]>, // Reverse-postorder sequence: `rpo_rank -> pos_idx`.
+    pub(super) rpo_rank: std::sync::Arc<[u32]>,  // Inverse map: `pos_idx -> rpo_rank`.
 }
 
 impl<'a> FlowPredecessors<'a> {
@@ -416,6 +481,12 @@ impl<'a> FlowPredecessors<'a> {
         }
         let (pred_edge_offsets, pred_edges) =
             build_pred_edges_csr(&steps, &edge_target_offsets, &edge_targets);
+        let (rpo_order, rpo_rank) = build_rpo_order(
+            count,
+            &edge_target_offsets,
+            &edge_targets,
+            &pred_edge_offsets,
+        );
         Self {
             positions: std::sync::Arc::from(positions),
             steps: std::sync::Arc::from(steps),
@@ -426,6 +497,8 @@ impl<'a> FlowPredecessors<'a> {
             edge_targets: std::sync::Arc::from(edge_targets),
             pred_edge_offsets: std::sync::Arc::from(pred_edge_offsets),
             pred_edges: std::sync::Arc::from(pred_edges),
+            rpo_order: std::sync::Arc::from(rpo_order),
+            rpo_rank: std::sync::Arc::from(rpo_rank),
         }
     }
 
@@ -1045,6 +1118,12 @@ fn returns_with_previous_authority(
         }
         let (pred_edge_offsets, pred_edges) =
             build_pred_edges_csr(&step_refs, &edge_target_offsets, &edge_targets);
+        let (rpo_order, rpo_rank) = build_rpo_order(
+            positions.len(),
+            &edge_target_offsets,
+            &edge_targets,
+            &pred_edge_offsets,
+        );
         FlowPredecessors {
             positions: std::sync::Arc::from(positions),
             steps: std::sync::Arc::from(step_refs),
@@ -1055,6 +1134,8 @@ fn returns_with_previous_authority(
             edge_targets: std::sync::Arc::from(edge_targets),
             pred_edge_offsets: std::sync::Arc::from(pred_edge_offsets),
             pred_edges: std::sync::Arc::from(pred_edges),
+            rpo_order: std::sync::Arc::from(rpo_order),
+            rpo_rank: std::sync::Arc::from(rpo_rank),
         }
     } else {
         build_unindexed_reachable_predecessors(steps, birth)?
@@ -1158,6 +1239,12 @@ fn build_unindexed_reachable_predecessors<'a>(
     }
     let (pred_edge_offsets, pred_edges) =
         build_pred_edges_csr(&step_refs, &edge_target_offsets, &edge_targets);
+    let (rpo_order, rpo_rank) = build_rpo_order(
+        positions.len(),
+        &edge_target_offsets,
+        &edge_targets,
+        &pred_edge_offsets,
+    );
     Some(FlowPredecessors {
         positions: std::sync::Arc::from(positions),
         steps: std::sync::Arc::from(step_refs),
@@ -1168,6 +1255,8 @@ fn build_unindexed_reachable_predecessors<'a>(
         edge_targets: std::sync::Arc::from(edge_targets),
         pred_edge_offsets: std::sync::Arc::from(pred_edge_offsets),
         pred_edges: std::sync::Arc::from(pred_edges),
+        rpo_order: std::sync::Arc::from(rpo_order),
+        rpo_rank: std::sync::Arc::from(rpo_rank),
     })
 }
 

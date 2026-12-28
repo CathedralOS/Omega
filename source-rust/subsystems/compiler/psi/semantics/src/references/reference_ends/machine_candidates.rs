@@ -403,15 +403,116 @@ pub(super) fn machine_candidates(
             }
         }
     }
+    // Collect candidate dead locations first: `dependencies` and `live` are
+    // strictly per-position filters/orderers over `dead_locations`, so if no
+    // position has any dead location we can skip all parent-home ancestry and
+    // liveness work completely.
+    let mut has_overflow_dead = false;
+    for lifetime in lifetimes.iter() {
+        for (&at, locations) in &lifetime.authorized {
+            if locations.is_empty() || lifetime.live.contains(&at) {
+                continue;
+            }
+            if let Some(pos_idx) = predecessors.position_index(at) {
+                scratch.dead_or_dep.mark(pos_idx);
+                any_dead_or_dep = true;
+            } else {
+                has_overflow_dead = true;
+            }
+            for loc in locations {
+                dead_locations.push((at, loc.clone()));
+            }
+        }
+    }
+    for lifetime in compact_lifetimes.iter() {
+        let mut live_cursor = 0usize;
+        let live_pos = &lifetime.live_pos;
+        for &(pos_idx, ref set) in &lifetime.authorized.by_pos {
+            while live_cursor < live_pos.len() && live_pos[live_cursor] < pos_idx {
+                live_cursor += 1;
+            }
+            if live_cursor < live_pos.len() && live_pos[live_cursor] == pos_idx {
+                continue;
+            }
+            let at = positions[pos_idx as usize];
+            let before_len = dead_locations.len();
+            set.for_each_bit(|id| {
+                dead_locations.push((at, lifetime.authorized.locs[id as usize].clone()));
+            });
+            if dead_locations.len() > before_len {
+                scratch.dead_or_dep.mark(pos_idx);
+                any_dead_or_dep = true;
+            }
+        }
+        for &(at, ref set) in &lifetime.authorized.overflow {
+            let before_len = dead_locations.len();
+            set.for_each_bit(|id| {
+                dead_locations.push((at, lifetime.authorized.locs[id as usize].clone()));
+            });
+            if dead_locations.len() > before_len {
+                has_overflow_dead = true;
+            }
+        }
+    }
+    for sym in &symmetry_lifetimes {
+        let mut live_cursor = 0usize;
+        let live_pos = &sym.rep.live_pos;
+        for &(pos_idx, ref set) in &sym.rep.authorized.by_pos {
+            while live_cursor < live_pos.len() && live_pos[live_cursor] < pos_idx {
+                live_cursor += 1;
+            }
+            if live_cursor < live_pos.len() && live_pos[live_cursor] == pos_idx {
+                continue;
+            }
+            let at = positions[pos_idx as usize];
+            let before_len = dead_locations.len();
+            set.for_each_bit(|id| {
+                let loc = &sym.rep.authorized.locs[id as usize];
+                sym.expansion
+                    .for_each_expanded(loc, |expanded| dead_locations.push((at, expanded)));
+                dead_locations.push((at, loc.clone()));
+            });
+            if dead_locations.len() > before_len {
+                scratch.dead_or_dep.mark(pos_idx);
+                any_dead_or_dep = true;
+            }
+        }
+        for &(at, ref set) in &sym.rep.authorized.overflow {
+            let before_len = dead_locations.len();
+            set.for_each_bit(|id| {
+                let loc = &sym.rep.authorized.locs[id as usize];
+                sym.expansion.for_each_expanded(loc, |expanded| {
+                    dead_locations.push((at, expanded));
+                });
+                dead_locations.push((at, loc.clone()));
+            });
+            if dead_locations.len() > before_len {
+                has_overflow_dead = true;
+            }
+        }
+    }
+    if dead_locations.is_empty() {
+        return Ok(Candidates::new());
+    }
+    let dead_or_dep = &scratch.dead_or_dep;
+    let dead_pos_active = |at: DescriptorPosition| -> bool {
+        predecessors
+            .position_index(at)
+            .map_or(has_overflow_dead, |idx| dead_or_dep.is_marked(idx))
+    };
     // A derived reference or call result can outlive its parent's direct uses,
     // including across a branch join where the child only survives via a block
-    // parameter. Order the child before every surviving home of the parent loan.
+    // parameter. Order the child before every surviving home of the parent loan
+    // at positions that actually have dead-location release candidates.
     if !retained_inputs.is_empty() {
         let mut windows_at = Vec::new();
         if shared_windows.len() > 1 {
             for (birth, input, index) in shared_windows.iter() {
                 let loan = &lifetimes[*index];
                 for (&at, names) in &loan.authorized {
+                    if !dead_pos_active(at) {
+                        continue;
+                    }
                     for name in names {
                         let direct = dependencies.get(at, &predecessors).map_or(0, Vec::len);
                         windows_at.push((
@@ -571,6 +672,7 @@ pub(super) fn machine_candidates(
                         Some(ParentHomes::FlatMap(&parent.surviving)),
                         &mut *dependencies,
                         &mut *live,
+                        dead_pos_active,
                     );
                     // A child may survive the intermediate descriptor. Where
                     // that descriptor no longer has a home, there is no slot to
@@ -663,6 +765,7 @@ pub(super) fn machine_candidates(
                                 parent_surv,
                                 dependencies,
                                 live,
+                                dead_pos_active,
                             );
                         }
                     }
@@ -744,6 +847,7 @@ pub(super) fn machine_candidates(
                                 surv_map.as_deref().map(ParentHomes::Flat),
                                 &mut *dependencies,
                                 &mut *live,
+                                dead_pos_active,
                             );
                         }
                         let authorities = auth_at_pos.get_or_insert_with(|| {
@@ -770,6 +874,7 @@ pub(super) fn machine_candidates(
                                         Some(ParentHomes::Flat(mapped_surv)),
                                         &mut *dependencies,
                                         &mut *live,
+                                        dead_pos_active,
                                     );
                                 },
                             );
@@ -857,109 +962,24 @@ pub(super) fn machine_candidates(
             });
         }
     }
-    let mut deferred_live_retained: Vec<(DescriptorPosition, FlatIdSet<DescriptorLocation>)> =
-        Vec::new();
+    sort_dedup_if_needed(dead_locations);
     for lifetime in lifetimes.drain(..) {
         for (at, locations) in lifetime.authorized {
-            if locations.is_empty() {
+            if locations.is_empty() || !lifetime.live.contains(&at) {
                 continue;
             }
-            if lifetime.live.contains(&at) {
-                deferred_live_retained.push((at, locations));
-            } else {
-                if let Some(pos_idx) = predecessors.position_index(at) {
-                    scratch.dead_or_dep.mark(pos_idx);
-                    any_dead_or_dep = true;
-                }
-                for loc in locations {
-                    dead_locations.push((at, loc));
-                }
+            let active = predecessors.position_index(at).map_or_else(
+                || {
+                    has_overflow_dead
+                        && dead_locations
+                            .binary_search_by_key(&at, |(position, _)| *position)
+                            .is_ok()
+                },
+                |position_index| dead_or_dep.is_marked(position_index),
+            );
+            if active {
+                live.entry_mut(at, &predecessors).extend(locations);
             }
-        }
-    }
-    for lifetime in compact_lifetimes.iter() {
-        let mut live_cursor = 0usize;
-        let live_pos = &lifetime.live_pos;
-        for &(pos_idx, ref set) in &lifetime.authorized.by_pos {
-            while live_cursor < live_pos.len() && live_pos[live_cursor] < pos_idx {
-                live_cursor += 1;
-            }
-            if live_cursor < live_pos.len() && live_pos[live_cursor] == pos_idx {
-                continue;
-            }
-            let at = positions[pos_idx as usize];
-            let before_len = dead_locations.len();
-            set.for_each_bit(|id| {
-                dead_locations.push((at, lifetime.authorized.locs[id as usize].clone()));
-            });
-            if dead_locations.len() > before_len {
-                scratch.dead_or_dep.mark(pos_idx);
-                any_dead_or_dep = true;
-            }
-        }
-        for &(at, ref set) in &lifetime.authorized.overflow {
-            set.for_each_bit(|id| {
-                dead_locations.push((at, lifetime.authorized.locs[id as usize].clone()));
-            });
-        }
-    }
-    for sym in &symmetry_lifetimes {
-        let mut live_cursor = 0usize;
-        let live_pos = &sym.rep.live_pos;
-        for &(pos_idx, ref set) in &sym.rep.authorized.by_pos {
-            while live_cursor < live_pos.len() && live_pos[live_cursor] < pos_idx {
-                live_cursor += 1;
-            }
-            if live_cursor < live_pos.len() && live_pos[live_cursor] == pos_idx {
-                continue;
-            }
-            let at = positions[pos_idx as usize];
-            let before_len = dead_locations.len();
-            set.for_each_bit(|id| {
-                let loc = &sym.rep.authorized.locs[id as usize];
-                sym.expansion
-                    .for_each_expanded(loc, |expanded| dead_locations.push((at, expanded)));
-                dead_locations.push((at, loc.clone()));
-            });
-            if dead_locations.len() > before_len {
-                scratch.dead_or_dep.mark(pos_idx);
-                any_dead_or_dep = true;
-            }
-        }
-        for &(at, ref set) in &sym.rep.authorized.overflow {
-            set.for_each_bit(|id| {
-                let loc = &sym.rep.authorized.locs[id as usize];
-                sym.expansion.for_each_expanded(loc, |expanded| {
-                    dead_locations.push((at, expanded));
-                });
-                dead_locations.push((at, loc.clone()));
-            });
-        }
-    }
-    if dead_locations.is_empty() {
-        return Ok(Candidates::new());
-    }
-    sort_dedup_if_needed(dead_locations);
-    for (position_index, dep_bucket) in dependencies.by_pos[..positions.len()].iter().enumerate() {
-        if !dep_bucket.is_empty() {
-            scratch.dead_or_dep.mark(position_index as u32);
-            any_dead_or_dep = true;
-        }
-    }
-    for (at, locations) in deferred_live_retained {
-        let active = predecessors.position_index(at).map_or_else(
-            || {
-                dead_locations
-                    .binary_search_by_key(&at, |(position, _)| *position)
-                    .is_ok()
-                    || dependencies
-                        .get(at, &predecessors)
-                        .is_some_and(|deps| !deps.is_empty())
-            },
-            |position_index| scratch.dead_or_dep.is_marked(position_index),
-        );
-        if active {
-            live.entry_mut(at, &predecessors).extend(locations);
         }
     }
     if any_dead_or_dep {
@@ -970,7 +990,7 @@ pub(super) fn machine_candidates(
             let mut live_cursor = 0usize;
             let live_pos = &lifetime.live_pos;
             for &(pos_idx, ref set) in &lifetime.authorized.by_pos {
-                if !scratch.dead_or_dep.is_marked(pos_idx) {
+                if !dead_or_dep.is_marked(pos_idx) {
                     continue;
                 }
                 while live_cursor < live_pos.len() && live_pos[live_cursor] < pos_idx {
@@ -991,7 +1011,7 @@ pub(super) fn machine_candidates(
             let mut live_cursor = 0usize;
             let live_pos = &sym.rep.live_pos;
             for &(pos_idx, ref set) in &sym.rep.authorized.by_pos {
-                if !scratch.dead_or_dep.is_marked(pos_idx) {
+                if !dead_or_dep.is_marked(pos_idx) {
                     continue;
                 }
                 while live_cursor < live_pos.len() && live_pos[live_cursor] < pos_idx {
@@ -1010,11 +1030,15 @@ pub(super) fn machine_candidates(
             }
         }
     }
-    for bucket in &mut live.by_pos[..positions.len()] {
-        sort_dedup_if_needed(bucket);
+    for (position, bucket) in live.by_pos[..positions.len()].iter_mut().enumerate() {
+        if dead_or_dep.is_marked(position as u32) {
+            sort_dedup_if_needed(bucket);
+        }
     }
-    for (_, bucket) in live.iter_overflow_mut() {
-        sort_dedup_if_needed(bucket);
+    if has_overflow_dead {
+        for (_, bucket) in live.iter_overflow_mut() {
+            sort_dedup_if_needed(bucket);
+        }
     }
     // A parent descriptor backs every child, even when the parent has no
     // direct observation left. Closing only its own use interval would erase
@@ -1024,15 +1048,17 @@ pub(super) fn machine_candidates(
         .iter_mut()
         .enumerate()
     {
-        if !edges.is_empty() {
+        if dead_or_dep.is_marked(position as u32) && !edges.is_empty() {
             sort_dedup_if_needed(edges);
             live_parents.propagate(edges, &mut live.by_pos[position]);
         }
     }
-    for (position, edges) in dependencies.iter_overflow_mut() {
-        if !edges.is_empty() {
-            sort_dedup_if_needed(edges);
-            live_parents.propagate(edges, live.entry_mut(position, &predecessors));
+    if has_overflow_dead {
+        for (position, edges) in dependencies.iter_overflow_mut() {
+            if !edges.is_empty() {
+                sort_dedup_if_needed(edges);
+                live_parents.propagate(edges, live.entry_mut(position, &predecessors));
+            }
         }
     }
     let mut resolved_segments_by_type: StructuralTypeTable<ResolvedSegmentTable> =

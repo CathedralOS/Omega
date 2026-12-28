@@ -688,8 +688,9 @@ fn unreadable_frame_override_invalidates_all_of_its_callers() {
     let mut replacements = vec![false; module.machines.len()];
     replacements[missing] = true;
     let analyses = ModuleAnalyses::new(&module).unwrap();
+    let override_cache = WriteFrameOverrideCache::new(module.machines.len());
     let hybrid = analyses
-        .hybrid_write_frame_rows(&[root], &replacements, &|error| {
+        .hybrid_write_frame_rows(&[root], &replacements, &override_cache, &|error| {
             assert_eq!(error.machine(), id(CALLS_MISSING));
             Ok(())
         })
@@ -767,8 +768,9 @@ fn last_hybrid_root_is_prepared_even_when_its_edges_are_cached() {
     analyses.evict_descriptor_rows();
     let mut replacements = vec![false; module.machines.len()];
     replacements[module.machine_position(id(SELECTING)).unwrap()] = true;
+    let override_cache = WriteFrameOverrideCache::new(module.machines.len());
     let hybrid = analyses
-        .hybrid_write_frame_rows(&[root], &replacements, &|_| {
+        .hybrid_write_frame_rows(&[root], &replacements, &override_cache, &|_| {
             panic!("all reachable rows are readable")
         })
         .unwrap();

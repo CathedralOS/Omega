@@ -4116,7 +4116,7 @@ fn affine_type_parameter_allows_template_discard_while_linear_type_parameter_ref
     ));
 }
 
-fn prepared_dispositions(types: &[StructuralTypeDeclaration]) -> permissions::DispositionTable {
+fn prepared_dispositions(types: &[StructuralTypeDeclaration]) -> permissions::DispositionTable<'_> {
     let mut rows = vec![None; types.len()];
     prepare_disposition(
         types,

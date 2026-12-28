@@ -136,7 +136,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 "stable completion receipts differ from exact replacement custody",
             ));
         }
-        if settled {
+        if settled && !receipts.is_empty() {
             self.plan.record_completion_receipts(site, receipts);
         }
         self.record_result(operation, state)
@@ -316,7 +316,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 }
             }
         }
-        if settled {
+        if settled && !receipts.is_empty() {
             self.plan
                 .record_completion_receipts(InvocationSite::Operation(operation.id), receipts);
         }
