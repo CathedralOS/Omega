@@ -36,28 +36,32 @@ machine lend_integer(
             let base: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, source - 1);
             let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, type_id);
             match {
-                // A query needs the path into the original home. Materializing
-                // a scalar here would give it the address of a copy.
+                // A query or field/element loan needs the path into the original
+                // home. Materializing a scalar here would give it a copy's address.
                 source == slot && base.type_id == type_id && |place_uses|::observes_place(program, source - 1) && |arenas_mod|::value_places_at(arenas, source - 1).id != 0 -> {
                     let place: |projection|::Place = |arenas_mod|::value_places_at(arenas, source - 1);
+                    let scalar_storage_id: u64 = |canonical_publish|::scalar_storage_type(@mutable workspace.input, carrier, false, 0);
                     match {
-                        place.access == |declaration|::ACCESS_WRITE_ONLY_BORROW || access == |declaration|::ACCESS_WRITE_ONLY_BORROW -> invalid,
-                        access == |declaration|::ACCESS_MUTABLE_BORROW && place.access == |declaration|::ACCESS_SHARED_BORROW -> invalid,
+                        !permits_scalar_borrow(place.access, access) -> invalid,
+                        scalar_storage_id == 0u64 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                         _ -> {
                             |arenas_mod|::set_value_places(arenas, slot, place);
+                            |arenas_mod|::set_value_place_storage(arenas, slot, scalar_storage_id);
                             |arenas_mod|::set_value_place_access(arenas, slot, access);
                             state
                         }
                     }
                 },
-                base.op == |lowered_ir|::OP_INDEX_READ && source == slot && base.type_id == type_id && access == |declaration|::ACCESS_MUTABLE_BORROW -> {
+                base.op == |lowered_ir|::OP_INDEX_READ && source == slot && base.type_id == type_id -> {
                     let indexed: |projection|::Place = |arenas_mod|::value_places_at(arenas, source - 1);
-                    let storage: u64 = |canonical_publish|::scalar_storage_type(@mutable workspace.input, carrier, false, 0);
+                    let scalar_storage_id: u64 = |canonical_publish|::scalar_storage_type(@mutable workspace.input, carrier, false, 0);
                     match {
-                        indexed.id == 0 || indexed.access != access || indexed.seg_count != 1 || storage == 0 -> invalid,
+                        indexed.id == 0 || indexed.seg_count == 0u32 || !permits_scalar_borrow(indexed.access, access) -> invalid,
+                        scalar_storage_id == 0u64 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                         _ -> {
                             |arenas_mod|::set_value_places(arenas, slot, indexed);
-                            |arenas_mod|::set_value_place_storage(arenas, slot, storage);
+                            |arenas_mod|::set_value_place_storage(arenas, slot, scalar_storage_id);
+                            |arenas_mod|::set_value_place_access(arenas, slot, access);
                             state
                         }
                     }
@@ -67,6 +71,20 @@ machine lend_integer(
         }
     };
     outcome
+
+    machine permits_scalar_borrow(
+        source_access: u8,
+        requested_access: u8
+    ) -> bool8 {
+        transition requested_access {
+            |declaration|::ACCESS_SHARED_BORROW ->
+                source_access == |declaration|::ACCESS_OWNED || source_access == |declaration|::ACCESS_SHARED_BORROW || source_access == |declaration|::ACCESS_MUTABLE_BORROW,
+            |declaration|::ACCESS_MUTABLE_BORROW -> source_access == |declaration|::ACCESS_OWNED || source_access == |declaration|::ACCESS_MUTABLE_BORROW,
+            |declaration|::ACCESS_WRITE_ONLY_BORROW ->
+                source_access == |declaration|::ACCESS_OWNED || source_access == |declaration|::ACCESS_MUTABLE_BORROW || source_access == |declaration|::ACCESS_WRITE_ONLY_BORROW,
+            _ -> false
+        }
+    }
 }
 
 // A location query and a loan both need the actual storage backing the

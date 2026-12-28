@@ -18,7 +18,11 @@ use applied_storage.omg as applications;
 use production/storage_types.omg as storage;
 use production/values/scalar_views.omg;
 use production/machines/machine_results.omg;
+use production/machines/boolean_edges.omg;
+use production/machines/call_arguments.omg;
 use production/values/collection_views.omg;
+use production/values/returned_borrow.omg;
+use production/values/structural_joins.omg;
 use {wire}/numerics/intrinsics.omg as ni;
 use production/publication/places/indexed_access.omg;
 use production/publication/places/atomic_access.omg;
@@ -1853,5 +1857,97 @@ public machine bucket1_bucket2_stored_views_and_capacity()
     |arenas_mod|::release(move arenas);
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+// Positive and fail-closed negative twins for Stage 07 Bucket 3 & Bucket 4 fixes:
+// 1. boolean_edges::plan dynamically grows a wave-mode 1-block layout and rejects out-of-range slices.
+// 2. call_arguments::owned_argument admits moved affine types owning a linear claim and rejects unmoved ones.
+// 3. returned_borrow::is_referent_place accepts SEG_REFERENT and rejects projected SEG_FIELD paths.
+// 4. structural_joins::borrowed_scalar_reference accepts @/@mutable/@write scalar references and rejects non-scalars.
+public machine test_bucket3_and_bucket4_twins()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+
+    // 1. boolean_edges::plan wave-mode dynamic growth past block_capacity = 1.
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredBlock>(@mutable program.blocks, 4u64));
+    match program.blocks.length >= 4u64 {
+        true -> {
+            let blocks: @mutable [|lowered_program|::LoweredBlock] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::LoweredBlock>(@mutable program.blocks);
+            blocks[0] = |lowered_program|::LoweredBlock {
+                terminator_kind: |lowered_program|::TERM_BRANCH,
+                term_target_true: 2u32,
+                term_target_false: 3u32,
+                ..
+            };
+            blocks[1] = |lowered_program|::LoweredBlock {
+                terminator_kind: |lowered_program|::TERM_JUMP,
+                term_target_true: 4u32,
+                ..
+            };
+            blocks[2] = |lowered_program|::LoweredBlock {
+                terminator_kind: |lowered_program|::TERM_JUMP,
+                term_target_true: 4u32,
+                ..
+            };
+            blocks[3] = |lowered_program|::LoweredBlock { terminator_kind: |lowered_program|::TERM_RETURN, .. };
+            program.block_count = 4u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    match |boolean_edges|::create(1u64) {
+        |boolean_edges|::LayoutCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |boolean_edges|::LayoutCreateOutcome::Ok { layout as created_layout } -> {
+            mutable layout: |boolean_edges|::Layout = move created_layout;
+            check(|boolean_edges|::plan(@program, 0u64, 4u64, @mutable layout) == 4u64);
+            check(|boolean_edges|::block_id(@layout, 1u64) != 0u64 && |boolean_edges|::block_id(@layout, 4u64) != 0u64);
+            // Negative twin: out-of-range block slice fails closed.
+            check(|boolean_edges|::plan(@program, 2u64, 4u64, @mutable layout) == 0u64);
+            |boolean_edges|::release(move layout);
+        }
+    };
+
+    // 2. call_arguments::owned_argument: moved affine owns_linear_claim admitted; unmoved fails closed.
+    let affine_claim_spec: |codec|::PublishedStructuralTypeSpec = |codec|::PublishedStructuralTypeSpec {
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        owns_linear_claim: true,
+        ..
+    };
+    check(|call_arguments|::owned_argument(affine_claim_spec, true));
+    check(!|call_arguments|::owned_argument(affine_claim_spec, false));
+
+    // 3. returned_borrow::is_referent_place distinguishes SEG_REFERENT from projected SEG_FIELD paths.
+    workspace.input.path_segs[0] = |codec|::PublishedPathSeg { tag: |decl_tags|::SEG_REFERENT, .. };
+    workspace.input.path_segs[1] = |codec|::PublishedPathSeg { tag: |decl_tags|::SEG_FIELD, u64_a: 1u64, .. };
+    workspace.input.path_seg_count = 2u64;
+    let referent_place: |projection|::Place = |projection|::Place { id: 1u64, first_seg: 0u32, seg_count: 1u32, .. };
+    let projected_field_place: |projection|::Place = |projection|::Place { id: 1u64, first_seg: 1u32, seg_count: 1u32, .. };
+    check(|returned_borrow|::is_referent_place(referent_place, @workspace.input));
+    check(!|returned_borrow|::is_referent_place(projected_field_place, @workspace.input));
+
+    // 4. structural_joins::borrowed_scalar_reference supports @/@mutable/@write scalar refs and rejects non-scalars.
+    types.pool.count = 32u32;
+    seed_pool_type(@mutable types, |typed_table|::TYPE_I64, |typed_table|::TY_KIND_INT, 1u32, 64u32);
+    seed_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_REFERENCE, |typed_table|::TYPE_I64, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(@mutable types, 21u32, |typed_table|::TY_KIND_REFERENCE, |typed_table|::TYPE_I64, |typed_table|::REF_ACCESS_MUTABLE);
+    seed_pool_type(@mutable types, 22u32, |typed_table|::TY_KIND_REFERENCE, |typed_table|::TYPE_I64, |typed_table|::REF_ACCESS_WRITE_ONLY);
+    seed_pool_type(@mutable types, 23u32, |typed_table|::TY_KIND_DATA, 1u32, 0u32);
+    seed_pool_type(@mutable types, 24u32, |typed_table|::TY_KIND_REFERENCE, 23u32, |typed_table|::REF_ACCESS_MUTABLE);
+    check(|structural_joins|::borrowed_scalar_reference(@types, 20u32));
+    check(|structural_joins|::borrowed_scalar_reference(@types, 21u32));
+    check(|structural_joins|::borrowed_scalar_reference(@types, 22u32));
+    check(!|structural_joins|::borrowed_scalar_reference(@types, |typed_table|::TYPE_I64));
+    check(!|structural_joins|::borrowed_scalar_reference(@types, 24u32));
+
+    |lowered_program|::lowered_program_release(move program);
     |typed_table|::lowered_types_release(move types);
 }

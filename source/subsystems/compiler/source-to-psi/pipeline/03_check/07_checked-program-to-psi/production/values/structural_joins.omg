@@ -22,6 +22,15 @@ public machine exclusive_integer(
         && |storage|::fixed_integer(typed, target)
 }
 
+public machine borrowed_scalar_reference(
+    typed: @|types|::LoweredTypes,
+    ty: u32
+) -> bool8 {
+    let target: u32 = |types|::type_data_a(@typed.pool, ty);
+    |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE && |storage|::borrow_access(|types|::type_data_b(@typed.pool, ty)) != 0u8
+        && |storage|::scalar_referent(typed, target)
+}
+
 public machine parameter(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
@@ -32,24 +41,24 @@ public machine parameter(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> |projection|::Place {
     let invalid: |projection|::Place = |projection|::Place { .. };
-    let exclusive: bool8 = exclusive_integer(typed, ty);
-    let storage_type: u32 = match exclusive {
+    let scalar_reference: bool8 = borrowed_scalar_reference(typed, ty);
+    let reference_access: u8 = match scalar_reference {
+        true -> |storage|::borrow_access(|types|::type_data_b(@typed.pool, ty)),
+        false -> |tags|::ACCESS_OWNED
+    };
+    let storage_type: u32 = match scalar_reference {
         true -> |types|::type_data_a(@typed.pool, ty),
         false -> ty
     };
-    let outcome: |projection|::Place = match |storage|::declare(resolved, typed, program, storage_type, exclusive, map, input) {
+    let outcome: |projection|::Place = match |storage|::declare(resolved, typed, program, storage_type, scalar_reference, map, input) {
         |storage|::Declaration::Ready { id } -> {
             match {
                 id == 0 || id > input.structural_type_count || id > input.structural_types.length -> invalid,
-                !eligible(input.structural_types[id - 1], exclusive) -> invalid,
-                _ ->
-                    |projection|::Place {
+                !eligible(input.structural_types[id - 1], scalar_reference) -> invalid,
+                _ -> |projection|::Place {
                         id: |codec|::push_block_place(input, block_id),
                         storage: id,
-                        access: match exclusive {
-                            true -> |tags|::ACCESS_MUTABLE_BORROW,
-                            false -> |tags|::ACCESS_OWNED
-                        },
+                        access: reference_access,
                         ..
                     }
             }
@@ -211,16 +220,21 @@ public machine argument(
             let destination: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, target -1);
             let instruction_start_index: u64 = destination.inst_start as u64;
             let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, source - 1);
-            let exclusive: bool8 = exclusive_integer(typed, instruction.type_id as u32);
+            let scalar_reference: bool8 = borrowed_scalar_reference(typed, instruction.type_id as u32);
+            let expected_reference_access: u8 = match scalar_reference {
+                true -> |storage|::borrow_access(|types|::type_data_b(@typed.pool, instruction.type_id as u32)),
+                false -> |tags|::ACCESS_OWNED
+            };
+            let valid_scalar_ref_producer: bool8 = instruction.op == |lowered_program|::OP_BORROW || instruction.op == |lowered_program|::OP_LOAD_LOCAL
+                || instruction.op == |lowered_program|::OP_PARAM || instruction.op == |lowered_program|::OP_CAST || instruction.op == |lowered_program|::OP_BLOCK_PARAM;
             let key: u64 = (instruction.type_id as u64) -| 1;
             match {
                 destination.inst_count == 0 || instruction_start_index >= program.insts.length || |lowered_program|::insts_at(program, instruction_start_index).op != |lowered_program|::OP_BLOCK_PARAM ->
                     false,
                 |lowered_program|::insts_at(program, instruction_start_index).type_id != |lowered_program|::insts_at(program, source - 1).type_id -> false,
                 value.id == 0 || value.storage == 0 -> false,
-                exclusive && (instruction.op != |lowered_program|::OP_BORROW || instruction.arg_b != |types|::REF_ACCESS_MUTABLE || value.access != |tags|::ACCESS_MUTABLE_BORROW) ->
-                    false,
-                !exclusive && (key >= map.ids.length || |storage|::id_at(map, key) != value.storage || |projection|::whole(value) == 0 || value.access != |tags|::ACCESS_OWNED) ->
+                scalar_reference && (!valid_scalar_ref_producer || value.access != expected_reference_access) -> false,
+                !scalar_reference && (key >= map.ids.length || |storage|::id_at(map, key) != value.storage || |projection|::whole(value) == 0 || value.access != |tags|::ACCESS_OWNED) ->
                     false,
                 _ -> {
                     let path_start: u64 = |index_evidence|::operand(input, value.first_seg, value.seg_count);

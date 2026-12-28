@@ -437,18 +437,39 @@ public machine lend(
                 _ -> {
                     let base: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, root);
                     let local: u64 = base.arg_a as u64;
+                    let rvalue_root: bool8 = base.op == |lowered_program|::OP_CALL || base.op == |lowered_program|::OP_BOUNDARY_CALL || base.op == |lowered_program|::OP_INDIRECT_CALL
+                        || base.op == |lowered_program|::OP_CASE_INIT || base.op == |lowered_program|::OP_STRUCT_INIT || base.op == |lowered_program|::OP_ARRAY_INIT
+                        || base.op == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL || base.op == |lowered_program|::OP_BLOCK_PARAM || base.op == |lowered_program|::OP_FIELD_READ
+                        || base.op == |lowered_program|::OP_INDEX_READ || base.op == |lowered_program|::OP_DEREF || base.op == |lowered_program|::OP_CAST;
                     match {
                         place == 0 -> invalid,
-                        // An immediately borrowed constructor already owns a
-                        // whole place. Its operands are not local indices.
-                        base.op == |lowered_program|::OP_ARRAY_INIT || base.op == |lowered_program|::OP_STRUCT_INIT || base.op == |lowered_program|::OP_CASE_INIT -> {
-                            let storage: u64 = values[root].storage;
+                        rvalue_root -> {
+                            let root_storage: u64 = values[root].storage;
+                            let root_access: u8 = values[root].access;
+                            let access_ok: bool8 = match access {
+                                |tags|::ACCESS_SHARED_BORROW ->
+                                    root_access == |tags|::ACCESS_OWNED || root_access == |tags|::ACCESS_SHARED_BORROW || root_access == |tags|::ACCESS_MUTABLE_BORROW,
+                                |tags|::ACCESS_MUTABLE_BORROW -> root_access == |tags|::ACCESS_OWNED || root_access == |tags|::ACCESS_MUTABLE_BORROW,
+                                |tags|::ACCESS_WRITE_ONLY_BORROW ->
+                                    root_access == |tags|::ACCESS_OWNED || root_access == |tags|::ACCESS_MUTABLE_BORROW || root_access == |tags|::ACCESS_WRITE_ONLY_BORROW,
+                                _ -> false
+                            };
                             match {
-                                count != 0 || root != slot -| 1 || access != |tags|::ACCESS_SHARED_BORROW -> invalid,
-                                values[root].access != |tags|::ACCESS_OWNED || storage != loan_storage_id -> invalid,
-                                storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> invalid,
-                                input.structural_types[storage - 1].multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> invalid,
-                                _ -> Place { id: place, storage: storage, access: access, .. }
+                                !access_ok -> invalid,
+                                count == 0 && root_storage != loan_storage_id -> invalid,
+                                loan_storage_id == 0 || loan_storage_id > input.structural_type_count || loan_storage_id > input.structural_types.length ->
+                                    invalid,
+                                !retain_path(@path, input, count) -> invalid,
+                                _ ->
+                                    Place {
+                                        id: place,
+                                        storage: loan_storage_id,
+                                        access: access,
+                                        resident_source: values[root].resident_source,
+                                        first_seg: first as u32,
+                                        seg_count: count as u32,
+                                        ..
+                                    }
                             }
                         },
                         base.op != |lowered_program|::OP_LOAD_LOCAL && base.op != |lowered_program|::OP_PARAM -> invalid,

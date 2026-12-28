@@ -57,18 +57,28 @@ public machine establish(
 
 // The consuming call, read or store retires the returned loan. Boundary
 // registrations have block scope and keep their original resident source.
-public machine temporary(
-    op: u8,
+public machine is_referent_place(
     place: |projection|::Place,
     input: @|codec|::CanonicalPublishInput
 ) -> bool8 {
     let first: u64 = place.first_seg as u64;
     let outcome: bool8 = match {
-        place.resident_source != 0 -> false,
-        (op != |lowered_program|::OP_CALL && op != |lowered_program|::OP_LOAD_LOCAL) || place.seg_count != 1 -> false,
-        !writable(place.access) && place.access != |tags|::ACCESS_SHARED_BORROW -> false,
-        first >= input.path_seg_count || first >= input.path_segs.length -> false,
+        place.seg_count != 1 || first >= input.path_seg_count || first >= input.path_segs.length -> false,
         _ -> input.path_segs[first].tag == |tags|::SEG_REFERENT
+    };
+    outcome
+}
+
+public machine temporary(
+    op: u8,
+    place: |projection|::Place,
+    input: @|codec|::CanonicalPublishInput
+) -> bool8 {
+    let outcome: bool8 = match {
+        place.resident_source != 0 -> false,
+        op != |lowered_program|::OP_CALL && op != |lowered_program|::OP_LOAD_LOCAL -> false,
+        !writable(place.access) && place.access != |tags|::ACCESS_SHARED_BORROW -> false,
+        _ -> is_referent_place(place, input)
     };
     outcome
 }
