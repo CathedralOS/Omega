@@ -14,6 +14,7 @@ use super::emit_rows::{
 };
 use super::placement;
 use super::rewrites::{self, KnownFlagOutcome};
+use super::wide::WideOp;
 use register_model::{RegisterClassId, RegisterOperandAccess, RegisterUnitId};
 use selected_instructions::{
     SelectedInstruction, SelectedInstructionKind, SelectedInstructionProvenance, VirtualRegister,
@@ -52,6 +53,8 @@ impl Default for RegionVregSlot {
 #[derive(Clone, Copy)]
 struct RegionClassSlot {
     schedule_position: u32,
+    // The first occurrence's right operand can become a folded x86 memory source.
+    original_right_class: u32,
     primary_root: Option<(VirtualRegisterId, usize)>,
     checked_operand: Option<(VirtualRegisterId, usize)>,
 }
@@ -60,6 +63,7 @@ impl Default for RegionClassSlot {
     fn default() -> Self {
         Self {
             schedule_position: NO_REGION_POS,
+            original_right_class: NO_REGION_POS,
             primary_root: None,
             checked_operand: None,
         }
@@ -237,6 +241,7 @@ pub(super) struct RegionContext<'a> {
     pub(super) entry_ranges: &'a [Option<operation_evidence::value_ranges::ValueRange>],
     pub(super) entry_range_lanes: Option<&'a [super::egraph::VectorLaneWidth]>,
     pub(super) is_vec128: &'a [bool],
+    pub(super) is_vec256: &'a [bool],
     pub(super) emit_rows: &'a EmitRows<'a>,
     pub(super) model: &'a TargetCostModel,
     pub(super) gpr64_class: RegisterClassId,
@@ -260,6 +265,7 @@ impl RegionScratch {
             entry_ranges,
             entry_range_lanes,
             is_vec128,
+            is_vec256,
             emit_rows,
             model,
             gpr64_class,
@@ -269,6 +275,20 @@ impl RegionScratch {
         }
         scratch.reset_touched();
 
+        let bank = |register: VirtualRegisterId| {
+            if is_vec256[register.0 as usize] {
+                RegFileClass::Vec256
+            } else if is_vec128[register.0 as usize] {
+                RegFileClass::Vec128
+            } else {
+                RegFileClass::Gpr
+            }
+        };
+        let register_class = |bank| match bank {
+            RegFileClass::Gpr => Some(gpr64_class),
+            RegFileClass::Vec128 => emit_rows.vec128_class,
+            RegFileClass::Vec256 => emit_rows.vec256_class,
+        };
         // Count uses internal to this region so we know which defs are live-out.
         for inst in region {
             let destination = inst.operands[inst.operands.len() - 1].virtual_register;
@@ -346,6 +366,14 @@ impl RegionScratch {
         let result = (|| -> Option<(Vec<SelectedInstruction>, i64)> {
             let register_to_class = &mut scratch.vregs;
 
+            // Treat GPR broadcast sources as inputs to the SIMD schedule,
+            // never as scalar materializations to hoist into it.
+            let vector_region = model.prices_simd()
+                && region.iter().all(|instruction| {
+                    instruction.operands.last().is_some_and(|destination| {
+                        bank(destination.virtual_register) != RegFileClass::Gpr
+                    })
+                });
             let get_or_external = |graph: &mut AeGraph,
                                    register_to_class: &mut [RegionVregSlot],
                                    register: VirtualRegisterId|
@@ -356,18 +384,21 @@ impl RegionScratch {
                         register_to_class[register_index].register_to_class,
                     ));
                 }
-                let leaf = if is_vec128[register_index] {
-                    ENode::ExternalVec(register)
-                } else {
-                    ENode::External(register)
+                let leaf = match bank(register) {
+                    RegFileClass::Gpr => ENode::External(register),
+                    RegFileClass::Vec128 => ENode::ExternalVec(register),
+                    RegFileClass::Vec256 => ENode::ExternalVec256(register),
                 };
                 let class = graph.add(leaf);
-                if !is_vec128[register_index]
+                if !vector_region
+                    && bank(register) == RegFileClass::Gpr
                     && let Some(value) = known_consts[register_index]
                 {
                     graph.add_equivalent(class, ENode::Const(value));
                 }
-                if let Some(range) = entry_ranges[register_index] {
+                if (!vector_region || is_vec128[register_index])
+                    && let Some(range) = entry_ranges[register_index]
+                {
                     let lane = entry_range_lanes
                         .and_then(|lanes| lanes.get(register_index).copied())
                         .unwrap_or(super::egraph::VectorLaneWidth::Any);
@@ -382,15 +413,6 @@ impl RegionScratch {
             // currently in the region).
             let mut baseline_cycles: u32 = 0;
             let mut checked_arithmetic = Vec::new();
-            // Price regions made entirely of untied Vec128 rows. Destructive
-            // SSE operands and wider registers remain graph boundaries.
-            let vector_region = model.prices_simd()
-                && region.iter().all(|instruction| {
-                    instruction.operands.last().is_some_and(|destination| {
-                        is_vec128[destination.virtual_register.0 as usize]
-                    })
-                });
-
             for (original_position, inst) in region.iter().enumerate() {
                 let destination = inst.operands[inst.operands.len() - 1].virtual_register;
                 #[allow(clippy::wildcard_enum_match_arm)]
@@ -905,14 +927,34 @@ impl RegionScratch {
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(node));
                 graph.add(node)
             }
-            _ => return None,
+            kind => {
+                let operation = WideOp::from_kind(kind)?;
+                let mut children = [EClassId(0); 3];
+                for (child, operand) in children.iter_mut().zip(&inst.operands[..operation.arity()]) {
+                    *child = get_or_external(&mut graph, register_to_class, operand.virtual_register);
+                }
+                if operation == WideOp::Copy {
+                    baseline_cycles = baseline_cycles.saturating_add(model.table.simd.copy.latency);
+                    children[0]
+                } else {
+                    let node = ENode::Wide(operation, children);
+                    baseline_cycles = baseline_cycles.saturating_add(model.node_latency(node));
+                    graph.add(node)
+                }
+            }
         };
                 // A single-definition word can first acquire a bound inside this
                 // region. Refine its result class even when a bit-for-bit copy reuses
                 // an existing class. Extensions have their own class, so their bounds
                 // never transfer back to an unnormalized input. Packed facts bound lanes.
                 let destination_index = destination.0 as usize;
-                if vector_region && inst.kind != SelectedInstructionKind::PackedCopy128Reg {
+                if vector_region
+                    && !matches!(
+                        inst.kind,
+                        SelectedInstructionKind::PackedCopy128Reg
+                            | SelectedInstructionKind::PackedCopy256Reg
+                    )
+                {
                     // Before saturation each vector producer has exactly one form.
                     // Reuse its target price instead of decoding the selected row again.
                     let [original] = graph.class_nodes(class) else {
@@ -922,7 +964,7 @@ impl RegionScratch {
                         .simd_costs
                         .push(model.node_cost(graph.node(*original)));
                 }
-                if !is_vec128[destination_index]
+                if bank(destination) == RegFileClass::Gpr
                     && let Some(range) = entry_ranges[destination_index]
                 {
                     graph.refine_value_range(class, range);
@@ -1027,7 +1069,28 @@ impl RegionScratch {
             if schedule.len() >= NO_REGION_POS as usize {
                 return None;
             }
+            let class_count = graph.class_count();
+            let classes = &mut classes_slot;
+            classes.clear();
+            classes.resize(class_count, RegionClassSlot::default());
             for (original_position, inst) in region.iter().enumerate() {
+                // Hash-cons both operand orders, but preserve the selected order
+                // for emission. Only the right source can fold a reload on x86.
+                if model.wide_region
+                    && WideOp::from_kind(inst.kind).is_some_and(WideOp::is_commutative)
+                {
+                    let class_of = |index: usize| {
+                        let register = inst.operands[index].virtual_register;
+                        scratch
+                            .vreg_class_at(register.0 as usize)
+                            .map(|class| graph.find_const(class))
+                    };
+                    let result = class_of(2)?;
+                    let slot = &mut classes[result.0 as usize];
+                    if slot.original_right_class == NO_REGION_POS {
+                        slot.original_right_class = class_of(1)?.0;
+                    }
+                }
                 for operand in &inst.operands {
                     if operand.access == RegisterOperandAccess::Def {
                         continue;
@@ -1051,10 +1114,6 @@ impl RegionScratch {
             if let Some(capture) = capture.as_deref_mut() {
                 capture.record(&graph, model, &dp, schedule, emit_rows, scratch);
             }
-            let class_count = graph.class_count();
-            let classes = &mut classes_slot;
-            classes.clear();
-            classes.resize(class_count, RegionClassSlot::default());
             for (schedule_index, &class) in schedule.iter().enumerate() {
                 let root = graph.find_const(class);
                 classes[root.0 as usize].schedule_position = schedule_index as u32;
@@ -1064,8 +1123,9 @@ impl RegionScratch {
                 for &child in &children[..child_count] {
                     let child_root = graph.find_const(child);
                     if let Some(child_cost) = dp.class_cost(&graph, child_root)
-                        && let ENode::External(register) | ENode::ExternalVec(register) =
-                            graph.node(child_cost.best_node)
+                        && let ENode::External(register)
+                        | ENode::ExternalVec(register)
+                        | ENode::ExternalVec256(register) = graph.node(child_cost.best_node)
                         && (register.0 as usize) < virtual_register_capacity
                     {
                         scratch.vregs[register.0 as usize].new_last_external_use =
@@ -1077,8 +1137,9 @@ impl RegionScratch {
                 let root_class =
                     graph.find_const(scratch.vreg_class_at(destination_register.0 as usize)?);
                 let cost = dp.class_cost(&graph, root_class)?;
-                if let ENode::External(register) | ENode::ExternalVec(register) =
-                    graph.node(cost.best_node)
+                if let ENode::External(register)
+                | ENode::ExternalVec(register)
+                | ENode::ExternalVec256(register) = graph.node(cost.best_node)
                     && (register.0 as usize) < virtual_register_capacity
                 {
                     scratch.vregs[register.0 as usize].new_last_external_use =
@@ -1094,14 +1155,10 @@ impl RegionScratch {
                 let root_class =
                     graph.find_const(scratch.vreg_class_at(destination_register.0 as usize)?);
                 let cost = dp.class_cost(&graph, root_class)?;
-                if let ENode::External(source) | ENode::ExternalVec(source) =
-                    graph.node(cost.best_node)
+                if let ENode::External(source)
+                | ENode::ExternalVec(source)
+                | ENode::ExternalVec256(source) = graph.node(cost.best_node)
                 {
-                    if is_vec128[destination_register.0 as usize]
-                        && emit_rows.vec.copy_128.is_none()
-                    {
-                        return None;
-                    }
                     if source != destination_register {
                         external_copies.push((source, destination_register, original_position));
                     }
@@ -1124,11 +1181,6 @@ impl RegionScratch {
                     classes[root_class.0 as usize].primary_root =
                         Some((destination_register, original_position));
                 } else {
-                    if is_vec128[destination_register.0 as usize]
-                        && emit_rows.vec.copy_128.is_none()
-                    {
-                        return None;
-                    }
                     internal_outputs.push((root_class, destination_register, original_position));
                 }
             }
@@ -1225,7 +1277,10 @@ impl RegionScratch {
                     .as_ref()
                     .and_then(|plan| plan.replacement(&graph, class))
                     .unwrap_or(best);
-                if matches!(emitted_node, ENode::External(_) | ENode::ExternalVec(_)) {
+                if matches!(
+                    emitted_node,
+                    ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_)
+                ) {
                     continue;
                 }
                 let operation = model.node_cost(emitted_node);
@@ -1298,7 +1353,10 @@ impl RegionScratch {
                     .as_ref()
                     .and_then(|plan| plan.replacement(&graph, root))
                     .unwrap_or(best);
-                if let ENode::External(source) | ENode::ExternalVec(source) = node {
+                if let ENode::External(source)
+                | ENode::ExternalVec(source)
+                | ENode::ExternalVec256(source) = node
+                {
                     let register = direct
                         .as_ref()
                         .and_then(|plan| plan.inputs[root.0 as usize])
@@ -1321,14 +1379,13 @@ impl RegionScratch {
             // A region can mix scalar and SIMD outputs. Charge each actual copy
             // in its own register bank, including temporary saves and late copies.
             let mut copy_cycles = 0u32;
-            let mut build_copy = |vector: bool, source, destination, id, provenance| {
-                if vector {
-                    copy_cycles = copy_cycles.saturating_add(model.table.simd.copy.latency);
-                    emit_rows.build_vec_copy(source, destination, id, provenance)
-                } else {
+            let mut build_copy = |bank, source, destination, id, provenance| {
+                if bank == RegFileClass::Gpr {
                     copy_cycles = copy_cycles.saturating_add(1);
-                    Some(emit_rows.build_copy(source, destination, id, provenance))
+                    return Some(emit_rows.build_copy(source, destination, id, provenance));
                 }
+                copy_cycles = copy_cycles.saturating_add(model.table.simd.copy.latency);
+                emit_rows.build_vector_copy(bank, source, destination, id, provenance)
             };
 
             // Pricing the emitted rows includes deferred copies, rematerialized
@@ -1372,7 +1429,10 @@ impl RegionScratch {
                     .as_ref()
                     .and_then(|placement| placement.replacement(&graph, root))
                     .unwrap_or_else(|| graph.node(cost.best_node));
-                if let ENode::External(source) | ENode::ExternalVec(source) = node {
+                if let ENode::External(source)
+                | ENode::ExternalVec(source)
+                | ENode::ExternalVec256(source) = node
+                {
                     let register = class_vreg[root.0 as usize].unwrap_or(source);
                     class_vreg[root.0 as usize] = Some(register);
                     if direct
@@ -1380,21 +1440,22 @@ impl RegionScratch {
                         .is_some_and(|placement| placement.deferred[root.0 as usize])
                     {
                         let id = alloc_inst_id(&mut proposed_instruction);
-                        let vector = is_vec128[register.0 as usize];
-                        let register_class = if vector {
-                            emit_rows.vec128_class?
-                        } else {
-                            gpr64_class
-                        };
+                        let source_bank = bank(register);
                         let temporary = alloc_scratch_vreg(
                             &mut proposed_register,
-                            register_class,
-                            vector,
+                            register_class(source_bank)?,
+                            source_bank,
                             id,
                             &mut proposed_registers,
                         );
                         let provenance = SelectedInstructionProvenance::default();
-                        emitted.push(build_copy(vector, register, temporary, id, provenance)?);
+                        emitted.push(build_copy(
+                            source_bank,
+                            register,
+                            temporary,
+                            id,
+                            provenance,
+                        )?);
                         class_vreg[root.0 as usize] = Some(temporary);
                     } else if let Some((destination, position)) = classes[root.0 as usize]
                         .primary_root
@@ -1404,7 +1465,7 @@ impl RegionScratch {
                         let original = &region[position];
                         let provenance = original.provenance.clone();
                         emitted.push(build_copy(
-                            is_vec128[destination.0 as usize],
+                            bank(destination),
                             register,
                             destination,
                             original.id,
@@ -1439,22 +1500,13 @@ impl RegionScratch {
                         )
                     } else {
                         let id = alloc_inst_id(&mut proposed_instruction);
-                        let register = match node.reg_class() {
-                            RegFileClass::Gpr => alloc_scratch_vreg(
-                                &mut proposed_register,
-                                gpr64_class,
-                                false,
-                                id,
-                                &mut proposed_registers,
-                            ),
-                            RegFileClass::Vec128 => alloc_scratch_vreg(
-                                &mut proposed_register,
-                                emit_rows.vec128_class?,
-                                true,
-                                id,
-                                &mut proposed_registers,
-                            ),
-                        };
+                        let register = alloc_scratch_vreg(
+                            &mut proposed_register,
+                            register_class(node.reg_class())?,
+                            node.reg_class(),
+                            id,
+                            &mut proposed_registers,
+                        );
                         (register, id, SelectedInstructionProvenance::default(), None)
                     };
 
@@ -1495,6 +1547,14 @@ impl RegionScratch {
                             }
                         }
                     }
+                }
+                let mut node = node;
+                if let ENode::Wide(operation, children) = &mut node
+                    && operation.is_commutative()
+                    && classes[root.0 as usize].original_right_class
+                        == graph.find_const(children[0]).0
+                {
+                    children.swap(0, 1);
                 }
                 let mut matched_checked_uses: u8 = 0;
                 let mut inst = emit_rows.build_instruction(
@@ -1566,7 +1626,7 @@ impl RegionScratch {
                 emitted.push(inst);
             }
 
-            // Emit CopyI64 for any live-out root that simplified to an external vreg
+            // Emit a width-matched copy for any live-out root that simplified to an external vreg
             // or shares its canonical e-class with another live-out root.
             // Emit copies reading external vregs first (using a scratch if an external
             // vreg is copied to multiple live-out roots or an earlier live-out copy
@@ -1583,25 +1643,16 @@ impl RegionScratch {
                     && actual_source.is_none()
                 {
                     let id = alloc_inst_id(&mut proposed_instruction);
-                    let scratch = if is_vec128[destination_register.0 as usize] {
-                        alloc_scratch_vreg(
-                            &mut proposed_register,
-                            emit_rows.vec128_class?,
-                            true,
-                            id,
-                            &mut proposed_registers,
-                        )
-                    } else {
-                        alloc_scratch_vreg(
-                            &mut proposed_register,
-                            gpr64_class,
-                            false,
-                            id,
-                            &mut proposed_registers,
-                        )
-                    };
+                    let destination_bank = bank(destination_register);
+                    let scratch = alloc_scratch_vreg(
+                        &mut proposed_register,
+                        register_class(destination_bank)?,
+                        destination_bank,
+                        id,
+                        &mut proposed_registers,
+                    );
                     emitted.push(build_copy(
-                        is_vec128[destination_register.0 as usize],
+                        bank(destination_register),
                         source_register,
                         scratch,
                         id,
@@ -1620,7 +1671,7 @@ impl RegionScratch {
                 let original = &region[original_position];
                 let provenance = original.provenance.clone();
                 emitted.push(build_copy(
-                    is_vec128[destination_register.0 as usize],
+                    bank(destination_register),
                     resolved_source,
                     destination_register,
                     original.id,
@@ -1721,7 +1772,7 @@ impl RegionScratch {
                 let original = &region[original_position];
                 let provenance = original.provenance.clone();
                 emitted.push(build_copy(
-                    is_vec128[destination_register.0 as usize],
+                    bank(destination_register),
                     source_register,
                     destination_register,
                     original.id,
@@ -1741,6 +1792,7 @@ impl RegionScratch {
             debug_assert_eq!(emitted.len(), total_new_insts);
             // Use real placements on both sides. The schedule before placement
             // cannot account for all copies or their additional live ranges.
+            let mut reduced_vector_peak = false;
             let bottleneck = if vector_region {
                 let needed = virtual_register_capacity.max(proposed_register as usize);
                 if scratch.peak_remaining_uses.len() < needed {
@@ -1757,14 +1809,17 @@ impl RegionScratch {
                         &mut scratch.peak_remaining_uses,
                     )
                 };
-                score(&emitted, proposed)?.cmp(&score(region, original)?)
+                let (new_score, new_peak) = score(&emitted, proposed)?;
+                let (old_score, old_peak) = score(region, original)?;
+                reduced_vector_peak = new_peak < old_peak;
+                new_score.cmp(&old_score)
             } else if model.arch == Architecture::X86_64
                 && scratch.touched_vregs.len() + proposed_registers.len()
                     > usize::from(model.target_reg_budget)
                 && scratch
                     .touched_vregs
                     .iter()
-                    .all(|&register| !is_vec128[register as usize])
+                    .all(|&register| bank(VirtualRegisterId(register)) == RegFileClass::Gpr)
             {
                 let needed = virtual_register_capacity.max(proposed_register as usize);
                 if scratch.peak_remaining_uses.len() < needed {
@@ -1788,6 +1843,11 @@ impl RegionScratch {
                 }
                 if total_new_insts != region.len() {
                     return total_new_insts < region.len();
+                }
+                if model.wide_region {
+                    // Include live inputs and actual copies. An apparent reduction
+                    // in internal temporaries alone can disrupt folded reloads.
+                    return reduced_vector_peak;
                 }
                 if !preserved.is_empty() || direct.is_some() || direct_copies > 0 {
                     return false;
@@ -1906,7 +1966,7 @@ fn schedule_peak_live_regs(
         if let Some(cost) = dp.class_cost(graph, class)
             && !matches!(
                 graph.node(cost.best_node),
-                ENode::External(_) | ENode::ExternalVec(_)
+                ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_)
             )
         {
             is_computed[graph.find_const(class).0 as usize] = true;

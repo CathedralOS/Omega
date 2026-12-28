@@ -1,7 +1,7 @@
 // We measure the real machine-code encoding length (in bytes) of a single
 // `ENode`, `SelectedInstruction`, or instruction sequence for x86-64 and
 // AArch64. `Encoding` assigns each distinct virtual register a fresh low
-// physical register from its bank (`rax`/`rcx`/`rdx`/`rbx` or `xmm0`..`xmm3`
+// physical register from its bank (`rax`/`rcx`/`rdx`/`rbx`, `xmm0`..`xmm3` or `ymm0`..`ymm3`
 // on x86-64; `x0`..`x3` or `q0`..`q3` on AArch64) while preserving repeated
 // source operands so alias-sensitive encodings pick the right form, looks up
 // the unique baseline alternative in the ISA machine-effect catalog
@@ -83,6 +83,7 @@ struct BaselineByteCostContext {
     effects: std::sync::Arc<selected_instructions::PreparedMachineEffectCatalog>,
     gpr_views: [Option<RegisterViewId>; 4],
     vec_views: [Option<RegisterViewId>; 4],
+    wide_views: [Option<RegisterViewId>; 4],
 }
 
 fn baseline_byte_cost_context(arch: Architecture) -> Option<&'static BaselineByteCostContext> {
@@ -92,11 +93,14 @@ fn baseline_byte_cost_context(arch: Architecture) -> Option<&'static BaselineByt
         let effects = prepared_machine_effect_catalog(target, environment.constraints()).ok()?;
         let gpr_views = gpr_names.map(|name| model.view_named(name).map(|view| view.id));
         let vec_views = vec_names.map(|name| model.view_named(name).map(|view| view.id));
+        let wide_views =
+            ["ymm0", "ymm1", "ymm2", "ymm3"].map(|name| model.view_named(name).map(|view| view.id));
         Some(BaselineByteCostContext {
             environment,
             effects,
             gpr_views,
             vec_views,
+            wide_views,
         })
     };
     match arch {
@@ -143,10 +147,14 @@ impl Encoding {
         for (index, (class, position)) in self.bindings.into_iter().flatten().enumerate() {
             let slot = usize::from(position);
             let class = physical.model().class(class)?;
-            let view = [context.gpr_views[slot], context.vec_views[slot]]
-                .into_iter()
-                .flatten()
-                .find(|view| class.views.contains(view))?;
+            let view = [
+                context.gpr_views[slot],
+                context.vec_views[slot],
+                context.wide_views[slot],
+            ]
+            .into_iter()
+            .flatten()
+            .find(|view| class.views.contains(view))?;
             views[index] = view;
             count = index + 1;
         }
@@ -650,7 +658,10 @@ impl RegionPrices {
         rows: &EmitRows<'_>,
         node: ENode,
     ) -> Option<u32> {
-        if matches!(node, ENode::External(_) | ENode::ExternalVec(_)) {
+        if matches!(
+            node,
+            ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_)
+        ) {
             return Some(0);
         }
         let row = rows.build_instruction(
@@ -907,6 +918,31 @@ mod tests {
     fn packed_zero_uses_a_vector_register() {
         let packed = selected(NativeTarget::macos_arm64(), ENode::VecZero);
         assert_eq!(encoded_bytes(Architecture::Aarch64, &packed), Some(4));
+    }
+
+    #[test]
+    fn avx2_prices_bind_low_ymm_views_and_preserve_input_widths() {
+        use crate::aegraph::wide::WideOp;
+
+        let target = NativeTarget::linux_x64();
+        for (operation, expected) in [
+            (WideOp::Zero, 4),
+            (WideOp::Copy, 4),
+            (WideOp::AddI16x16, 4),
+            (WideOp::SllI32x8 { count: 7 }, 5),
+            (WideOp::SplatF32x8, 5),
+            (WideOp::Broadcast { lane_bytes: 1 }, 10),
+        ] {
+            let row = selected(
+                target,
+                ENode::Wide(operation, [EClassId(0), EClassId(1), EClassId(2)]),
+            );
+            assert_eq!(
+                encoded_bytes(target.architecture, &row),
+                Some(expected),
+                "{operation:?}"
+            );
+        }
     }
 
     #[test]

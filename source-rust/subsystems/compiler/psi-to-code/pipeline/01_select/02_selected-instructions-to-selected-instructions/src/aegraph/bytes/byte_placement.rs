@@ -3,15 +3,25 @@
 
 use super::byte_oracle::{Choice, Graph, Solution, search, verify};
 
-/// Trace names distinguish raw vector inputs and vector-producing operations.
+// Distinguish widths within a class, but both views occupy the same bank.
+fn result_class(choice: &Choice) -> super::RegFileClass {
+    if choice.name.starts_with("vector256~") || choice.name.starts_with("Wide(") {
+        super::RegFileClass::Vec256
+    } else if choice.name.starts_with("vector~") || choice.name.starts_with("Vec") {
+        super::RegFileClass::Vec128
+    } else {
+        super::RegFileClass::Gpr
+    }
+}
+
 pub(super) fn vector_result(choice: &Choice) -> bool {
-    choice.name.starts_with("vector~") || choice.name.starts_with("Vec")
+    result_class(choice) != super::RegFileClass::Gpr
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct CopyBytes {
     pub scalar: u32, // Encoded byte cost of one scalar register-to-register copy; must be non-zero.
-    pub vector: Option<u32>, // Encoded byte cost of one 128-bit vector copy, if the target bank is known.
+    pub vector: Option<u32>, // Distinct low XMM and YMM copies both take four bytes.
 }
 
 impl CopyBytes {
@@ -71,15 +81,21 @@ impl Lifetimes {
         let mut limits = Vec::with_capacity(total_choices);
         let mut vectors = 0u128;
         for (class, choices) in graph.classes.iter().enumerate() {
-            let vector = choices.first().is_some_and(vector_result);
-            if choices.iter().any(|choice| vector_result(choice) != vector) {
+            let register_class = result_class(choices.first()?);
+            if choices
+                .iter()
+                .any(|choice| result_class(choice) != register_class)
+            {
                 return None;
             }
-            if vector {
+            if register_class != super::RegFileClass::Gpr {
                 vectors |= 1 << class;
             }
             for choice in choices {
-                if choice.name.starts_with("input~") || choice.name.starts_with("vector~") {
+                if choice.name.starts_with("input~")
+                    || choice.name.starts_with("vector~")
+                    || choice.name.starts_with("vector256~")
+                {
                     let limit = fields.next()?.parse::<usize>().ok()?;
                     if limit > graph.roots.len() || !choice.children.is_empty() {
                         return None;

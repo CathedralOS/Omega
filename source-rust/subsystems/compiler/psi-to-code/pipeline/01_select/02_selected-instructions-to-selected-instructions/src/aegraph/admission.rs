@@ -1,9 +1,11 @@
-// Decide whether a selected instruction is a pure, single-def 64-bit scalar or 128-bit vector op eligible for `aegraph` region construction rather than a region barrier.
+// Decide whether a selected instruction is a pure, single-def 64-bit scalar or packed register op eligible for `aegraph` region construction rather than a region barrier.
 
 use super::emit_rows::{EmitRows, integer_value_to_u64};
+use super::wide::WideOp;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{SelectedInstruction, SelectedInstructionId, SelectedInstructionKind};
 use semantic_vocabulary::IntegerValue;
+use target::{X86FeatureSet, X86TargetFeature};
 
 /// Fast read-only pre-check matching the exact superset of instruction kinds
 /// accepted by `admits_instruction_kind` (both vector and scalar) so candidate-free
@@ -11,6 +13,9 @@ use semantic_vocabulary::IntegerValue;
 // Subset pre-filter over the 600+ variant ISA `SelectedInstructionKind` catalog matching `admits_instruction_kind`.
 #[allow(clippy::wildcard_enum_match_arm)]
 pub(crate) fn might_be_pure_aegraph_kind(kind: SelectedInstructionKind) -> bool {
+    if WideOp::from_kind(kind).is_some() {
+        return true;
+    }
     matches!(
         kind,
         SelectedInstructionKind::PackedMaterializeZero
@@ -83,12 +88,14 @@ pub(crate) fn might_be_pure_aegraph_kind(kind: SelectedInstructionKind) -> bool 
 }
 
 /// Returns `true` iff `inst` is a pure, side-effect-free, non-trapping 64-bit
-/// scalar or 128-bit vector operation eligible for `AeGraph` construction.
+/// scalar or packed register operation eligible for `AeGraph` construction.
 pub(super) fn is_pure_aegraph_inst(
     instruction: &SelectedInstruction,
     def_count: &[u32],
     is_gpr64: &[bool],
     is_vec128: &[bool],
+    is_vec256: &[bool],
+    features: X86FeatureSet,
     is_edge_transfer_argument: &[bool],
     mem_inst_ids: &[SelectedInstructionId],
     protected_foreign_ops: &[semantic_vocabulary::OperationId],
@@ -124,10 +131,41 @@ pub(super) fn is_pure_aegraph_inst(
         return false;
     }
 
-    let expect_vec = is_vec128[destination_index];
-    if !admits_instruction_kind(instruction, operand_count, expect_vec, emit_rows) {
+    if emit_rows.arch == target::Architecture::X86_64
+        && matches!(
+            instruction.kind,
+            SelectedInstructionKind::PackedFmaF32x4Reg | SelectedInstructionKind::PackedFmaF64x2Reg
+        )
+        && !features.contains(X86TargetFeature::Fma3)
+    {
         return false;
     }
+    let expect_vec = is_vec128[destination_index];
+    let wide_row = if let Some(operation) = WideOp::from_kind(instruction.kind) {
+        if emit_rows.arch != target::Architecture::X86_64
+            || !features.contains(X86TargetFeature::Avx2)
+            || (operation.requires_fma() && !features.contains(X86TargetFeature::Fma3))
+        {
+            return false;
+        }
+        let Some((key, row)) = emit_rows.wide.row(operation) else {
+            return false;
+        };
+        if instruction.constraint != key
+            || operand_count != row.operands.len()
+            || instruction.clobbers != row.clobbers
+        {
+            return false;
+        }
+        Some(row)
+    } else {
+        if is_vec256[destination_index]
+            || !admits_instruction_kind(instruction, operand_count, expect_vec, emit_rows)
+        {
+            return false;
+        }
+        None
+    };
 
     if (!mem_inst_ids.is_empty() && mem_inst_ids.binary_search(&instruction.id).is_ok())
         || (!protected_foreign_ops.is_empty()
@@ -144,7 +182,26 @@ pub(super) fn is_pure_aegraph_inst(
         if register_index >= def_count.len() {
             return false;
         }
-        if expect_vec {
+        if let Some(row) = wide_row {
+            // Widening and broadcast rows explicitly name their XMM or GPR
+            // sources. Check the actual vreg as well as the selected operand.
+            let expected = &row.operands[operand_index];
+            let actual_class = if is_vec256[register_index] {
+                emit_rows.vec256_class
+            } else if is_vec128[register_index] {
+                emit_rows.vec128_class
+            } else if is_gpr64[register_index] {
+                Some(emit_rows.mat_row.operands[0].class)
+            } else {
+                None
+            };
+            if actual_class != Some(expected.class)
+                || operand.class != expected.class
+                || operand.operand != expected.operand
+            {
+                return false;
+            }
+        } else if expect_vec {
             if !is_vec128[register_index] {
                 return false;
             }
@@ -438,6 +495,8 @@ mod tests {
             &def_count,
             &is_gpr64,
             &is_vec128,
+            &[false; 3],
+            X86FeatureSet::EMPTY,
             &edge_argument,
             &[],
             &[],
@@ -449,6 +508,8 @@ mod tests {
             &def_count,
             &is_gpr64,
             &is_vec128,
+            &[false; 3],
+            X86FeatureSet::EMPTY,
             &edge_argument,
             &[SelectedInstructionId(7)],
             &[],
@@ -460,6 +521,8 @@ mod tests {
             &def_count,
             &is_gpr64,
             &is_vec128,
+            &[false; 3],
+            X86FeatureSet::EMPTY,
             &[false, false, true],
             &[],
             &[],
@@ -473,6 +536,8 @@ mod tests {
             &def_count,
             &is_gpr64,
             &is_vec128,
+            &[false; 3],
+            X86FeatureSet::EMPTY,
             &edge_argument,
             &[],
             &[foreign_op],
@@ -486,6 +551,8 @@ mod tests {
             &def_count,
             &is_gpr64,
             &is_vec128,
+            &[false; 3],
+            X86FeatureSet::EMPTY,
             &edge_argument,
             &[],
             &[],
@@ -499,6 +566,8 @@ mod tests {
             &def_count,
             &is_gpr64,
             &is_vec128,
+            &[false; 3],
+            X86FeatureSet::EMPTY,
             &edge_argument,
             &[],
             &[],
@@ -524,6 +593,8 @@ mod tests {
             &def_count,
             &is_gpr64,
             &is_vec128,
+            &[false; 3],
+            X86FeatureSet::EMPTY,
             &edge_argument,
             &[],
             &[],
@@ -555,6 +626,8 @@ mod tests {
             &def_count,
             &is_gpr64,
             &is_vec128,
+            &[false; 3],
+            X86FeatureSet::EMPTY,
             &edge_argument,
             &[],
             &[],
@@ -567,6 +640,8 @@ mod tests {
                 &def_count,
                 &is_gpr64,
                 &is_vec128,
+                &[false; 3],
+                X86FeatureSet::EMPTY,
                 &edge_argument,
                 &[],
                 &[],
@@ -641,6 +716,8 @@ mod tests {
             &def_count,
             &is_gpr64,
             &is_vec128,
+            &[false; 3],
+            X86FeatureSet::EMPTY,
             &edge_argument,
             &[],
             &[],
@@ -651,6 +728,8 @@ mod tests {
             &def_count,
             &is_gpr64,
             &is_vec128,
+            &[false; 3],
+            X86FeatureSet::EMPTY,
             &edge_argument,
             &[],
             &[],
@@ -661,6 +740,8 @@ mod tests {
             &def_count,
             &is_gpr64,
             &is_vec128,
+            &[false; 3],
+            X86FeatureSet::EMPTY,
             &edge_argument,
             &[],
             &[],
@@ -671,6 +752,8 @@ mod tests {
             &def_count,
             &is_gpr64,
             &is_vec128,
+            &[false; 3],
+            X86FeatureSet::EMPTY,
             &edge_argument,
             &[],
             &[],

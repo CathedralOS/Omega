@@ -2,7 +2,7 @@
 // optimizer over pure basic-block expression DAGs. We run on virtual-register
 // selected instructions — after target ISA selection and before physical
 // register allocation — on AArch64 and x86-64. Each basic block is partitioned
-// into maximal pure, side-effect-free, non-trapping 64-bit scalar expression
+// into maximal pure, side-effect-free, non-trapping scalar and packed expression
 // regions separated by barriers; with `SelectedRegionLookback`, we also try
 // folding the preceding region's final pure producer into its consumers across
 // independent loads and address ops (`analysis/visibility.rs`) without pulling
@@ -100,6 +100,10 @@ mod truncation_tests;
 mod visibility;
 #[path = "analysis/vreg_ranges.rs"]
 mod vreg_ranges;
+mod wide;
+#[cfg(test)]
+#[path = "tests/wide_tests.rs"]
+mod wide_tests;
 
 pub(crate) use self::body::{AeGraphBodyScratch, AeGraphTarget};
 pub(crate) use self::emit_rows::EmitRows;

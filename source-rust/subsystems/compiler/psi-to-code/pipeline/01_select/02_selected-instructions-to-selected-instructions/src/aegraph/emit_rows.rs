@@ -4,6 +4,7 @@
 use super::egraph::{self, AeGraph, EClassId, ENode};
 use super::liveness::row_safe_for_live_units;
 use super::rewrites::{KnownFlagOutcome, TargetRewriteCaps};
+use super::wide::{WideOp, WideRows};
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{
     RegisterClassId, RegisterConstraintKey, RegisterInstructionConstraint, RegisterUnitId,
@@ -72,6 +73,8 @@ pub(super) const fn materialize_boolean_kind(
 pub(crate) struct EmitRows<'env> {
     pub(super) arch: Architecture,
     pub(super) vec128_class: Option<RegisterClassId>,
+    pub(super) vec256_class: Option<RegisterClassId>,
+    pub(super) wide: WideRows<'env>,
     pub(super) mat_key: RegisterConstraintKey,
     pub(super) mat_row: &'env RegisterInstructionConstraint,
     pub(super) copy_key: RegisterConstraintKey,
@@ -191,9 +194,17 @@ impl<'env> EmitRows<'env> {
             .copy_128
             .map(|(_, row)| row.operands[0].class)
             .or_else(|| vec.zero.map(|(_, row)| row.operands[0].class));
+        let wide = WideRows::resolve(env, keys);
+        let vec256_class = wide.class().filter(|&class| {
+            arch == Architecture::X86_64
+                && Some(class) != vec128_class
+                && class != mat_row.operands[0].class
+        });
         Some(Self {
             arch,
             vec128_class,
+            vec256_class,
+            wide,
             mat_key: keys.materialize_i64,
             mat_row,
             copy_key: keys.copy_i64,
@@ -274,6 +285,10 @@ impl<'env> EmitRows<'env> {
                     .vec
                     .narrow_i16x8_u8x8
                     .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
+            has_wide_zero: self
+                .wide
+                .row(WideOp::Zero)
+                .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
             has_vec_zero: self
                 .vec
                 .zero
@@ -308,7 +323,7 @@ impl<'env> EmitRows<'env> {
 
     pub(super) fn can_emit_node(&self, node: ENode, live_units: &[RegisterUnitId]) -> bool {
         let row = match node {
-            ENode::External(_) | ENode::ExternalVec(_) => return true,
+            ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_) => return true,
             ENode::Const(_) => self.mat_row,
             ENode::Add(_, _) => self.add_row,
             ENode::Sub(_, _) | ENode::And(_, _) | ENode::Or(_, _) | ENode::Xor(_, _) => {
@@ -409,6 +424,10 @@ impl<'env> EmitRows<'env> {
                     None => return false,
                 }
             }
+            ENode::Wide(operation, _) => match self.wide.row(operation) {
+                Some((_, row)) => row,
+                None => return false,
+            },
             ENode::VecZero => match self.vec.zero {
                 Some((_, row)) => row,
                 None => return false,
@@ -582,6 +601,7 @@ impl<'env> EmitRows<'env> {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn build_vec_copy(
         &self,
         source: VirtualRegisterId,
@@ -589,10 +609,37 @@ impl<'env> EmitRows<'env> {
         id: SelectedInstructionId,
         provenance: SelectedInstructionProvenance,
     ) -> Option<SelectedInstruction> {
-        let (key, row) = self.vec.copy_128?;
+        self.build_vector_copy(
+            egraph::RegFileClass::Vec128,
+            source,
+            destination,
+            id,
+            provenance,
+        )
+    }
+
+    pub(super) fn build_vector_copy(
+        &self,
+        bank: egraph::RegFileClass,
+        source: VirtualRegisterId,
+        destination: VirtualRegisterId,
+        id: SelectedInstructionId,
+        provenance: SelectedInstructionProvenance,
+    ) -> Option<SelectedInstruction> {
+        let (kind, (key, row)) = match bank {
+            egraph::RegFileClass::Vec128 => (
+                SelectedInstructionKind::PackedCopy128Reg,
+                self.vec.copy_128?,
+            ),
+            egraph::RegFileClass::Vec256 => (
+                SelectedInstructionKind::PackedCopy256Reg,
+                self.wide.row(WideOp::Copy)?,
+            ),
+            egraph::RegFileClass::Gpr => return None,
+        };
         Some(SelectedInstruction {
             id,
-            kind: SelectedInstructionKind::PackedCopy128Reg,
+            kind,
             constraint: key,
             operands: make_operands(row, &[source, destination]).into(),
             implicit_uses: row.implicit_uses.as_slice().into(),
@@ -627,7 +674,7 @@ impl<'env> EmitRows<'env> {
         };
 
         Some(match node {
-            ENode::External(_) | ENode::ExternalVec(_) => return None,
+            ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_) => return None,
             ENode::Const(value) => make(
                 SelectedInstructionKind::MaterializeI64 {
                     value: IntegerValue::Unsigned(u128::from(value)),
@@ -826,6 +873,14 @@ impl<'env> EmitRows<'env> {
                 let (key, row) = self.materialize_boolean_key?;
                 let kind = materialize_boolean_kind(cond)?;
                 make(kind, key, row, &[destination])
+            }
+            ENode::Wide(operation, children) => {
+                let (key, row) = self.wide.row(operation)?;
+                let mut registers = [destination; 4];
+                for index in 0..operation.arity() {
+                    registers[index] = resolve(children[index])?;
+                }
+                make(operation.kind(), key, row, &registers[..=operation.arity()])
             }
             ENode::VecZero => {
                 let (key, row) = self.vec.zero?;
@@ -1145,7 +1200,7 @@ impl<'env> EmitRows<'env> {
 // `aegraph` only admits untied, non-fixed-view, non-early-clobber rows so
 // extracted nodes can be freely scheduled without introducing physical-register
 // constraints before RA.
-fn is_untied(row: &RegisterInstructionConstraint, arity: usize) -> bool {
+pub(super) fn is_untied(row: &RegisterInstructionConstraint, arity: usize) -> bool {
     arity >= 1
         && row.operands.len() == arity
         && row.operands.iter().all(|operand| {
@@ -1265,13 +1320,17 @@ pub(super) fn alloc_inst_id(next_inst_id: &mut u32) -> SelectedInstructionId {
 pub(super) fn alloc_scratch_vreg(
     next_vreg_id: &mut u32,
     class: RegisterClassId,
-    is_vec128: bool,
+    bank: egraph::RegFileClass,
     defining_instruction: SelectedInstructionId,
     out: &mut Vec<VirtualRegister>,
 ) -> VirtualRegisterId {
     let id = VirtualRegisterId(*next_vreg_id);
     *next_vreg_id = next_vreg_id.saturating_add(1);
-    let bits = if is_vec128 { 128 } else { 64 };
+    let bits = match bank {
+        egraph::RegFileClass::Gpr => 64,
+        egraph::RegFileClass::Vec128 => 128,
+        egraph::RegFileClass::Vec256 => 256,
+    };
     let scalar_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).unwrap());
     out.push(VirtualRegister {
         id,

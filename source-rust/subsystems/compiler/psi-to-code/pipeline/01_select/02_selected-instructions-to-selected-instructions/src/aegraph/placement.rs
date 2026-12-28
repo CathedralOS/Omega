@@ -293,10 +293,16 @@ pub(super) fn schedule_with_policy(
         }
         *slot = index as u8;
         let node = graph.node(dp.class_cost(graph, class)?.best_node);
-        if matches!(node.reg_class(), super::RegFileClass::Vec128) {
+        if matches!(
+            node.reg_class(),
+            super::RegFileClass::Vec128 | super::RegFileClass::Vec256
+        ) {
             vectors |= 1 << index;
         }
-        if let ENode::External(source) | ENode::ExternalVec(source) = node {
+        if let ENode::External(source)
+        | ENode::ExternalVec(source)
+        | ENode::ExternalVec256(source) = node
+        {
             let (mut last_use, literal) = input(class, source)?;
             let mut home = source;
             if matches!(node, ENode::External(_)) {
@@ -454,7 +460,10 @@ pub(super) fn schedule_with_policy(
             for &alternative in graph.class_nodes(class) {
                 let node = graph.node(alternative);
                 if alternative == original
-                    || matches!(node, ENode::External(_) | ENode::ExternalVec(_))
+                    || matches!(
+                        node,
+                        ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_)
+                    )
                     || node.reg_class() != graph.node(original).reg_class()
                 {
                     continue;
@@ -482,7 +491,12 @@ pub(super) fn schedule_with_policy(
                         };
                         let selected = graph.node(cost.best_node);
                         if order.len() == SLOTS
-                            || matches!(selected, ENode::External(_) | ENode::ExternalVec(_))
+                            || matches!(
+                                selected,
+                                ENode::External(_)
+                                    | ENode::ExternalVec(_)
+                                    | ENode::ExternalVec256(_)
+                            )
                             || price(selected).is_none()
                         {
                             break;
@@ -1039,6 +1053,7 @@ mod tests {
                         entry_ranges: &[None; 8],
                         entry_range_lanes: None,
                         is_vec128: &[false; 8],
+                        is_vec256: &[false; 8],
                         emit_rows: &rows,
                         model: &TargetCostModel::for_architecture(target.architecture),
                         gpr64_class: register_class,
@@ -1146,6 +1161,7 @@ mod tests {
                             ],
                             entry_range_lanes: None,
                             is_vec128: &[false; 5],
+                            is_vec256: &[false; 5],
                             emit_rows: &rows,
                             model: &TargetCostModel::for_architecture(target.architecture),
                             gpr64_class: register_class,
@@ -1234,6 +1250,7 @@ mod tests {
                             entry_ranges: &[None; 5],
                             entry_range_lanes: None,
                             is_vec128: &[false; 5],
+                            is_vec256: &[false; 5],
                             emit_rows: &rows,
                             model: &TargetCostModel::for_architecture(target.architecture),
                             gpr64_class: register_class,
@@ -1322,6 +1339,7 @@ mod tests {
                             entry_ranges: &[None; 7],
                             entry_range_lanes: None,
                             is_vec128: &[false; 7],
+                            is_vec256: &[false; 7],
                             emit_rows: &rows,
                             model: &TargetCostModel::for_architecture(target.architecture),
                             gpr64_class: register_class,
@@ -1685,6 +1703,7 @@ mod tests {
                     entry_ranges: &[None; 5],
                     entry_range_lanes: None,
                     is_vec128: &[false; 5],
+                    is_vec256: &[false; 5],
                     emit_rows: &rows,
                     model: &TargetCostModel::for_architecture(target.architecture),
                     gpr64_class: register_class,

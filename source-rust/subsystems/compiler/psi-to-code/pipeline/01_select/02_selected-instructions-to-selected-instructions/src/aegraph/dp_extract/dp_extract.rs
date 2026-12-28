@@ -1,5 +1,5 @@
 // Bottom-up Sethi-Ullman register-pressure-aware DP extractor over `AeGraph`.
-// We run in topological order over canonical e-classes, tracking GPR and Vec128
+// We run in topological order over canonical e-classes, tracking GPR and vector
 // register-file pressure independently via the generalized Ershov recurrence
 // (`1` for leaves, `r_a` for unary, `max(r_a, r_b)` or `r_a + 1` for binary,
 // and `max_i (r_i + i)` over descending distinct child needs for k-ary nodes)
@@ -130,9 +130,9 @@ pub(crate) struct TargetCostModel {
     pub(crate) target_reg_budget: u16,
     /// Penalty in cycles per GPR exceeding `target_reg_budget`.
     pub(crate) spill_penalty_per_reg: u32,
-    /// Available 128-bit vector register budget before spills occur
-    /// for short forms at the extraction block.
+    /// XMM and YMM views share one physical vector register budget.
     pub(crate) target_vec_reg_budget: u16,
+    pub(super) wide_region: bool,
     /// Penalty in cycles per vector register exceeding `target_vec_reg_budget`.
     pub(crate) vec_spill_penalty_per_reg: u32,
     /// Per-ISA calibrated latency and reciprocal-throughput table.
@@ -179,6 +179,7 @@ impl TargetCostModel {
             target_reg_budget: registers.gpr,
             spill_penalty_per_reg: registers.gpr_spill_cycles,
             target_vec_reg_budget: registers.vector,
+            wide_region: false,
             vec_spill_penalty_per_reg: registers.vector_spill_cycles,
             table,
         }
@@ -192,7 +193,18 @@ impl TargetCostModel {
         let budget = machine.register_budget_at_block(block, &self.table.simd, true, false);
         self.target_reg_budget = budget.gpr;
         self.target_vec_reg_budget = budget.vector;
-        self.table.simd.registers = budget;
+        // Keep the tuning budget in the profile. The physical model can expose
+        // more registers than the effective YMM budget, especially with EVEX.
+        self
+    }
+
+    pub(super) fn for_wide_region(mut self) -> Self {
+        self.wide_region = true;
+        self.target_vec_reg_budget = self
+            .target_vec_reg_budget
+            .min(self.table.simd.registers.vector);
+        // Match SimdProfile::loop_registers(true) for a YMM spill and reload.
+        self.vec_spill_penalty_per_reg = self.vec_spill_penalty_per_reg.saturating_add(1);
         self
     }
 
@@ -207,7 +219,10 @@ impl TargetCostModel {
         let table = &self.table;
         let simd = &table.simd;
         match node {
-            ENode::External(_) | ENode::ExternalVec(_) => OpCost::new(0, 0),
+            ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_) => {
+                OpCost::new(0, 0)
+            }
+            ENode::Wide(operation, _) => simd.instruction_entry(operation.kind()).op_cost(),
             ENode::Const(value) => {
                 let latency = self.const_materialize_cost(value);
                 OpCost::new(latency, (latency as u16).saturating_mul(2))
@@ -279,7 +294,10 @@ impl TargetCostModel {
     pub(crate) const fn node_scheduling_class(node: ENode) -> InstructionSchedulingClass {
         use InstructionSchedulingClass as Class;
         match node {
-            ENode::External(_) | ENode::ExternalVec(_) => Class::ZeroIdiom,
+            ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_) => {
+                Class::ZeroIdiom
+            }
+            ENode::Wide(operation, _) => operation.kind().scheduling_class(),
             ENode::Const(_) => Class::ScalarMove,
             ENode::Add(_, _)
             | ENode::Sub(_, _)
@@ -332,7 +350,10 @@ impl TargetCostModel {
     /// Unified `ScheduleEntry` (latency, throughput, uops, execution port mask) for `node`.
     #[inline]
     pub(crate) const fn node_schedule_entry(&self, node: ENode) -> ScheduleEntry {
-        if matches!(node, ENode::External(_) | ENode::ExternalVec(_)) {
+        if matches!(
+            node,
+            ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_)
+        ) {
             return ScheduleEntry::ZERO;
         }
         let class = Self::node_scheduling_class(node);
@@ -628,7 +649,11 @@ impl DpExtraction {
         if prices.is_empty()
             && let Some(report) = route.take()
         {
-            *report = Err("unknown_price");
+            *report = Err(if simd::vector_roots(eg, &tree, model, roots) {
+                "simd_bottleneck"
+            } else {
+                "unknown_price"
+            });
         }
         let class_count = eg.class_count();
         let mut reachable_buf = vec![false; class_count];
@@ -948,7 +973,11 @@ impl DpExtraction {
                     u64::from(prices[node_id.0 as usize])
                 };
                 let op_cost = model.node_cost(node);
-                let vector = model.prices_simd() && node.reg_class() == RegFileClass::Vec128;
+                let vector = model.prices_simd()
+                    && matches!(
+                        node.reg_class(),
+                        RegFileClass::Vec128 | RegFileClass::Vec256
+                    );
                 let mut cycle_cost = op_cost.latency;
                 let mut literal_reads = 0u8;
                 let mut throughput_quarter_cycles =
@@ -995,7 +1024,7 @@ impl DpExtraction {
                         let gpr = sethi_ullman_regs(&mut child_gpr_regs[..uniq_len]);
                         (gpr, max_child_vec, gpr)
                     }
-                    RegFileClass::Vec128 => {
+                    RegFileClass::Vec128 | RegFileClass::Vec256 => {
                         let vec = sethi_ullman_regs(&mut child_vec_regs[..uniq_len]);
                         (max_child_gpr, vec, vec)
                     }
@@ -1136,7 +1165,7 @@ impl DpExtraction {
                 let needed =
                     self.costs[canonical_child.0 as usize].map_or(1, |cost| match parent_class {
                         RegFileClass::Gpr => cost.gpr_regs_needed,
-                        RegFileClass::Vec128 => cost.vec_regs_needed,
+                        RegFileClass::Vec128 | RegFileClass::Vec256 => cost.vec_regs_needed,
                     });
                 ordered[count] = (canonical_child, needed);
                 count += 1;
@@ -1261,7 +1290,10 @@ pub(crate) fn sethi_ullman_regs(child_regs: &mut [u16]) -> u16 {
 #[inline]
 const fn node_tie_rank(node: ENode) -> u8 {
     match node {
-        ENode::External(_) | ENode::ExternalVec(_) => 0,
+        ENode::External(_) | ENode::ExternalVec(_) | ENode::ExternalVec256(_) => 0,
+        ENode::Wide(super::wide::WideOp::Zero, _) => 1,
+        ENode::Wide(super::wide::WideOp::FmaF32x8, _) => 2,
+        ENode::Wide(..) => 4,
         ENode::Const(_) | ENode::VecZero => 1,
         ENode::AddShiftedLeft { .. }
         | ENode::ShiftedAlu { .. }
