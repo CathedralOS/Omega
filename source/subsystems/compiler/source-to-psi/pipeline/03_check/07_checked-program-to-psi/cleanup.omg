@@ -548,8 +548,8 @@ public machine is_affine_discardable_type(
         false -> {
             let spec: |codec|::PublishedStructuralTypeSpec = input.structural_types[type_id - 1u64];
             spec.id == type_id && spec.multiplicity == |tags|::MULTIPLICITY_AFFINE && (spec.shape_tag == |types|::TAG_RECORD_PACKED || spec.shape_tag == |types|::TAG_SUM
-                || spec.shape_tag == |types|::TAG_FIXED_ARRAY || spec.shape_tag == |types|::TAG_ELEMENT_VIEW || spec.shape_tag == |types|::TAG_BYTE_SEQUENCE)
-                && !spec.owns_linear_claim && spec.no_code_affine_cleanup && spec.descriptor_cleanup
+                || spec.shape_tag == |types|::TAG_FIXED_ARRAY || spec.shape_tag == |types|::TAG_ELEMENT_VIEW || spec.shape_tag == |types|::TAG_BYTE_SEQUENCE
+                || spec.shape_tag == |types|::TAG_ATOMIC_CELL) && !spec.owns_linear_claim && spec.no_code_affine_cleanup && spec.descriptor_cleanup
         }
     };
     outcome
@@ -2837,7 +2837,7 @@ machine discard_root(
         _ -> {
             let tracked_affine_shape: bool8 = published_structural_type_specification.shape_tag == |types|::TAG_RECORD_PACKED || published_structural_type_specification.shape_tag == |types|::TAG_SUM
                 || published_structural_type_specification.shape_tag == |types|::TAG_FIXED_ARRAY || published_structural_type_specification.shape_tag == |types|::TAG_ELEMENT_VIEW
-                || published_structural_type_specification.shape_tag == |types|::TAG_BYTE_SEQUENCE;
+                || published_structural_type_specification.shape_tag == |types|::TAG_BYTE_SEQUENCE || published_structural_type_specification.shape_tag == |types|::TAG_ATOMIC_CELL;
             match {
                 !tracked_affine_shape -> true,
                 (!exact_discardable && !allow_deferred_linear) || entry_position >= input.cleanup_actions.length -> false,
@@ -3045,6 +3045,8 @@ machine can_complement_place(
                                 type_id != 0 && type_id <= input.structural_type_count && type_id <= input.structural_types.length,
                             |fields|::FieldType::ByteSequence { .. } ->
                                 field.inline_carrier != 0 && field.inline_carrier <= input.structural_type_count && field.inline_carrier <= input.structural_types.length,
+                            |fields|::FieldType::Atomic { .. } ->
+                                field.inline_carrier != 0 && field.inline_carrier <= input.structural_type_count && field.inline_carrier <= input.structural_types.length,
                             _ -> false
                         }
                 };
@@ -3081,6 +3083,7 @@ machine siblings(
                         |fields|::FieldType::Scalar { .. } -> true,
                         |fields|::FieldType::Structural { type_id } -> |codec|::push_residual(input, moved, field.id, type_id),
                         |fields|::FieldType::ByteSequence { .. } -> |codec|::push_residual(input, moved, field.id, field.inline_carrier),
+                        |fields|::FieldType::Atomic { .. } -> |codec|::push_residual(input, moved, field.id, field.inline_carrier),
                         _ -> false
                     }
             };

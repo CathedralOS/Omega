@@ -23,6 +23,9 @@ use production/machines/call_arguments.omg;
 use production/values/collection_views.omg;
 use production/values/returned_borrow.omg;
 use production/values/structural_joins.omg;
+use production/stored_views.omg as views;
+use production/values/scalar_contracts.omg as contracts;
+use production/machines/machine_order.omg as order;
 use {wire}/numerics/intrinsics.omg as ni;
 use production/publication/places/indexed_access.omg;
 use production/publication/places/atomic_access.omg;
@@ -1948,6 +1951,109 @@ public machine test_bucket3_and_bucket4_twins()
     check(!|structural_joins|::borrowed_scalar_reference(@types, |typed_table|::TYPE_I64));
     check(!|structural_joins|::borrowed_scalar_reference(@types, 24u32));
 
+    |lowered_program|::lowered_program_release(move program);
+    |typed_table|::lowered_types_release(move types);
+}
+
+public machine wave7_same_reference_view_and_unwired_bool_guard_contract_twins()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+    |lowered_program|::init_lowered_program(@mutable program);
+
+    // 1. same_reference_view ignores lifetime binders while preserving carrier and access.
+    seed_pool_type(@mutable types, 40u32, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U8, 0u32);
+    seed_pool_type(@mutable types, 41u32, |typed_table|::TY_KIND_REFERENCE, 40u32, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(@mutable types, 42u32, |typed_table|::TY_KIND_REFERENCE, 40u32, |typed_table|::REF_ACCESS_SHARED);
+    let lifetime_binders: @mutable [u32] = |typed_table|::pool_data_c_mut_slice(@mutable types.pool);
+    match 41u64 < lifetime_binders.length {
+        true -> {
+            lifetime_binders[41u64] = 7u32;
+        },
+        false -> {}
+    };
+    seed_pool_type(@mutable types, 43u32, |typed_table|::TY_KIND_REFERENCE, 40u32, |typed_table|::REF_ACCESS_MUTABLE);
+    seed_pool_type(@mutable types, 44u32, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U32, 0u32);
+    seed_pool_type(@mutable types, 45u32, |typed_table|::TY_KIND_REFERENCE, 44u32, |typed_table|::REF_ACCESS_SHARED);
+    types.pool.count = 46u32;
+
+    check(|views|::same_reference_view(@types.pool, 41u32, 42u32));
+    check(!|views|::same_reference_view(@types.pool, 41u32, 43u32));
+    check(!|views|::same_reference_view(@types.pool, 41u32, 45u32));
+
+    // 2. scalar_contracts::emit admits Stage-06-proved ResultBoolGuard (e.g. `ensures result == 0 || result == 1`)
+    //    under ScalarGuarantee::Other + EntryRange::Unrestricted and fails closed when no table proves it.
+    let machine_slot: u64 = 0u64;
+    check(|lowered_program|::set_guarantee(@mutable program, machine_slot, |lowered_program|::ScalarGuarantee::Other));
+    check(|lowered_program|::set_result_range(@mutable program, machine_slot, |lowered_program|::EntryRange::Unrestricted));
+    verdict.checked_machine_count = 1u32;
+    verdict.unproved_obligations = 0u64;
+    workspace.input.machines[0] = |codec|::PublishedMachineSpec { id: 1u64, .. };
+    workspace.input.machine_count = 1u64;
+    mutable numbering: |order|::Numbering;
+    numbering.first = 0u64;
+    numbering.base = 0u64;
+
+    // Negative twin: without a Stage-06-proved unwired postcondition row, multi-block Unrestricted fails closed.
+    let refused_contract: |contracts|::EmittedContract = |contracts|::emit(
+        numbering,
+        @program,
+        @verdict,
+        machine_slot,
+        0u64,
+        0u64,
+        @arenas,
+        1u64,
+        |scalar_body|::signed_type(32u16),
+        0u8,
+        false,
+        0u64,
+        2u64,
+        0u64,
+        @mutable workspace.input
+    );
+    check(!refused_contract.ok);
+
+    // Positive: attaching a ResultBoolGuard const-set row (`result == 0 || result == 1`) publishes cleanly.
+    mutable guard_row: |lowered_program|::ResultBoolGuard = |lowered_program|::ResultBoolGuard {
+        owner: machine_slot,
+        carrier: |typed_table|::TYPE_I32,
+        row_kind: |lowered_program|::RBG_KIND_CONST_SET,
+        const_set_count: 2u8,
+        ..
+    };
+    guard_row.const_set_values[0] = 0u64;
+    guard_row.const_set_values[1] = 1u64;
+    check(|lowered_program|::set_result_bool_guards_at(@mutable program, 0u64, guard_row));
+    program.result_bool_guard_count = 1u64;
+    let accepted_contract: |contracts|::EmittedContract = |contracts|::emit(
+        numbering,
+        @program,
+        @verdict,
+        machine_slot,
+        0u64,
+        0u64,
+        @arenas,
+        1u64,
+        |scalar_body|::signed_type(32u16),
+        0u8,
+        false,
+        0u64,
+        2u64,
+        0u64,
+        @mutable workspace.input
+    );
+    check(accepted_contract.ok && accepted_contract.ensure_count == 0u32);
+
+    |arenas_mod|::release(move arenas);
+    |cverdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
     |typed_table|::lowered_types_release(move types);
 }

@@ -2012,7 +2012,7 @@ public machine unchanged_subject(
         _ -> {
             let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, subject_id - 1);
             match {
-                row.op == |lowered_program|::OP_FIELD_READ && row.imm_u64 == 0 && row.arg_a < subject -> unchanged_subject(program, history, row.arg_a),
+                row.op == |lowered_program|::OP_FIELD_READ && row.arg_a < subject -> unchanged_subject(program, history, row.arg_a),
                 _ -> row.op == |lowered_program|::OP_LOAD_LOCAL || row.op == |lowered_program|::OP_PARAM
             }
         }

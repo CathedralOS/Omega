@@ -333,8 +333,7 @@ public machine transfer(
     let root: u64 = path.root;
     let invalid: Place = Place { .. };
     let outcome: Place = match {
-        !valid || (path.count != 1 && !(path.count == 2 && path.segments[1].tag == |tags|::SEG_CASE)) || root >= values.length || root >= program.insts.length || slot >= program.insts.length ->
-            invalid,
+        !valid || path.count == 0u64 || path.count > 16u64 || root >= values.length || root >= program.insts.length || slot >= program.insts.length -> invalid,
         _ -> {
             let parent: Place = values[root];
             let base: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, root);

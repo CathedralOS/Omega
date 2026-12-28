@@ -3175,10 +3175,204 @@ machine compare_with_dominators(
                     op_v,
                     source_operand
                 );
-                zero_below || (ordering.less && !ordering.equal && !ordering.greater)
+                zero_below || (ordering.less && !ordering.equal && !ordering.greater) || field_ensures_strictly_below_rank(
+                    workspace,
+                    program,
+                    facts,
+                    verdict,
+                    block_slot,
+                    rank_local,
+                    carrier,
+                    unsigned_rank,
+                    range,
+                    val
+                )
             }
         };
         outcome
+
+        machine field_ensures_strictly_below_rank(
+            workspace: @|check_workspace|::MachineCheckWorkspace,
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|types|::LoweredTypes,
+            verdict: @|checked|::CheckedProgramVerdict,
+            block_slot: u64,
+            rank_local: u32,
+            carrier: u32,
+            unsigned_rank: bool8,
+            value_range: |checked|::Interval,
+            candidate_value: u32
+        ) -> bool8
+            requires block_slot < workspace.dominators.length
+        {
+            let non_negative: bool8 = unsigned_rank || (value_range.known && value_range.minimum >= 0i128);
+            let unwrapped_field: u32 = |branch_bounds|::unique_immutable_init(program, candidate_value);
+            let field_id: u64 = match unwrapped_field != 0u32 {
+                true -> unwrapped_field as u64,
+                false -> candidate_value as u64
+            };
+            let outcome: bool8 = match !non_negative || field_id == 0u64 || field_id > program.insts.length || field_id >(program.inst_count as u64) {
+                true -> false,
+                false -> {
+                    let field_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, field_id - 1u64);
+                    match field_instruction.op == |lowered_program|::OP_FIELD_READ && field_instruction.imm_u64 == 0u64 && field_instruction.type_id == carrier {
+                        false -> false,
+                        true -> {
+                            let record_value: u32 = field_instruction.arg_a;
+                            let field_offset: u32 = field_instruction.arg_b;
+                            let unwrapped_record: u32 = |branch_bounds|::unique_immutable_init(program, record_value);
+                            let call_id: u64 = match unwrapped_record != 0u32 {
+                                true -> unwrapped_record as u64,
+                                false -> record_value as u64
+                            };
+                            match call_id == 0u64 || call_id > program.insts.length || call_id >(program.inst_count as u64) {
+                                true -> false,
+                                false -> {
+                                    let call_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, call_id - 1u64);
+                                    let callee_id: u32 = match call_instruction.op == |lowered_program|::OP_CALL {
+                                        true -> |lowered_program|::find_machine_by_spec(program, call_instruction.arg_a),
+                                        false -> 0u32
+                                    };
+                                    let callee_slot: u64 = (callee_id as u64) -| 1u64;
+                                    match callee_id == 0u32 || callee_slot >= program.machines.length || callee_slot >= (program.machine_count as u64)
+                                            || |lowered_program|::residual_ensures_at(program, callee_slot) {
+                                        true -> false,
+                                        false -> {
+                                            let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_slot);
+                                            let bound_limit: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
+                                                true -> program.ensures_field_bound_count,
+                                                false -> program.ensures_field_bounds.length
+                                            };
+                                            scan_ensures_field_strict_below(
+                                                workspace,
+                                                program,
+                                                facts,
+                                                verdict,
+                                                block_slot,
+                                                rank_local,
+                                                carrier,
+                                                callee_slot,
+                                                callee,
+                                                call_instruction,
+                                                record_value,
+                                                field_offset,
+                                                0u64,
+                                                bound_limit
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine scan_ensures_field_strict_below(
+            workspace: @|check_workspace|::MachineCheckWorkspace,
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|types|::LoweredTypes,
+            verdict: @|checked|::CheckedProgramVerdict,
+            block_slot: u64,
+            rank_local: u32,
+            carrier: u32,
+            callee_slot: u64,
+            callee: |lowered_program|::LoweredMachine,
+            call_instruction: |lowered_program|::LoweredInst,
+            record_value: u32,
+            field_offset: u32,
+            bound_index: u64,
+            bound_limit: u64
+        ) -> bool8
+            requires block_slot < workspace.dominators.length && bound_index <= bound_limit && bound_limit <= program.ensures_field_bounds.length
+            terminates by bound_limit - bound_index
+        {
+            let outcome: bool8 = match bound_index >= bound_limit {
+                true -> false,
+                false -> {
+                    let bound_row: |lowered_program|::EnsuresFieldBound = |lowered_program|::ensures_field_bounds_at(program, bound_index);
+                    let block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_slot);
+                    let guard_holds: bool8 = bound_row.guard_variant == 0u32 && (bound_row.guard_field == 0u32 || (bound_row.guard_field != |lowered_program|::GUARD_RESULT_BOOL
+                        && |record_limits|::bool_field_branch_holds(
+                        program,
+                        |check_workspace|::branches_slice(workspace),
+                        @block_dominators.positive,
+                        @block_dominators.negative,
+                        record_value,
+                        bound_row.guard_field,
+                        true
+                    )));
+                    let shape_matches: bool8 = guard_holds && !bound_row.is_length && bound_row.byte_domain_mask == 0u8 && bound_row.owner == callee_slot
+                        && bound_row.param_local == 0u32 && bound_row.prefix_depth == 1u64 && bound_row.prefix_offsets[0] == field_offset && !bound_row.has_index
+                        && bound_row.suffix_depth == 0u64 && bound_row.upper && !bound_row.lower && bound_row.strict && bound_row.endpoint == 0u64
+                        && bound_row.result_peer == 0u32 && !bound_row.value_param_is_length && bound_row.value_param != 0u32;
+                    let parameter_slot: u64 = (bound_row.value_param as u64) -| 1u64;
+                    let parameter_start: u64 = callee.param_start as u64;
+                    let parameter_offset: u64 = parameter_slot -| parameter_start;
+                    let argument_position: u64 = (call_instruction.arg_b as u64) +| parameter_offset;
+                    let bound_matches_rank: bool8 = match shape_matches && parameter_slot >= parameter_start && parameter_offset < (callee.param_count as u64)
+                            && parameter_offset < call_instruction.imm_u64 && argument_position < (program.arg_count as u64) && argument_position < program.args.length {
+                        false -> false,
+                        true -> {
+                            let bound_argument: u32 = |lowered_program|::args_at(program, argument_position);
+                            let argument_slot: u64 = (bound_argument as u64) -| 1u64;
+                            match bound_argument == 0u32 || argument_slot >= program.insts.length || |lowered_program|::insts_at(program, argument_slot).type_id != carrier {
+                                true -> false,
+                                false -> {
+                                    let exact_rank_local: bool8 = |branch_bounds|::stable_local(program, bound_argument) == rank_local;
+                                    match exact_rank_local {
+                                        true -> true,
+                                        false -> {
+                                            let rank_operand: |branch_bounds|::Operand = |branch_bounds|::Operand { local: rank_local, .. };
+                                            let argument_operand: |branch_bounds|::Operand = |branch_bounds|::affine_operand(
+                                                program,
+                                                facts,
+                                                verdict,
+                                                bound_argument
+                                            );
+                                            let argument_order: |branch_bounds|::Order = |branch_bounds|::relative_in_program(
+                                                program,
+                                                facts,
+                                                verdict,
+                                                |check_workspace|::branches_slice(workspace),
+                                                @block_dominators.positive,
+                                                @block_dominators.negative,
+                                                argument_operand,
+                                                rank_operand
+                                            );
+                                            !argument_order.greater && (argument_order.less || argument_order.equal)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    match bound_matches_rank {
+                        true -> true,
+                        false ->
+                            scan_ensures_field_strict_below(
+                                workspace,
+                                program,
+                                facts,
+                                verdict,
+                                block_slot,
+                                rank_local,
+                                carrier,
+                                callee_slot,
+                                callee,
+                                call_instruction,
+                                record_value,
+                                field_offset,
+                                bound_index + 1u64,
+                                bound_limit
+                            )
+                    }
+                }
+            };
+            outcome
+        }
     }
 
     machine value_strictly_below_rank(

@@ -4585,10 +4585,19 @@ public machine push_collection_view_projected(
             let view: PublishedStructuralTypeSpec = input.structural_types[storage - 1];
             let shared_view: bool8 = view.has_target_access && view.target_access == |sfield|::TAG_ACCESS_SHARED_BORROW && view.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED;
             let mutable_view: bool8 = view.has_target_access && view.target_access == |sfield|::TAG_ACCESS_MUTABLE_BORROW && view.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE;
+            let fixed_array_source: bool8 = base.shape_tag == |stype|::TAG_FIXED_ARRAY && base.target_type != 0u64;
+            let shared_reborrow_byte_source: bool8 = shared_view && !mutable_view && seg_count == 0u32 && base.shape_tag == |stype|::TAG_BYTE_SEQUENCE
+                && valid_borrowed_byte_view(base);
+            let shared_reborrow_element_source: bool8 = shared_view && !mutable_view && seg_count == 0u32 && base.shape_tag == |stype|::TAG_ELEMENT_VIEW
+                && base.target_type != 0u64;
+            let element_type: u64 = match {
+                base.id != array || view.id != storage || (!shared_view && !mutable_view) -> 0u64,
+                fixed_array_source || shared_reborrow_element_source -> base.target_type,
+                shared_reborrow_byte_source -> scalar_storage_type(input, |scalar|::unsigned_type(8u16), false, 0u64),
+                _ -> 0u64
+            };
             match {
-                base.id != array || base.shape_tag != |stype|::TAG_FIXED_ARRAY || base.target_type == 0 -> 0,
-                view.id != storage || !matches_view_element(input, view, base.target_type) -> 0,
-                !shared_view && !mutable_view -> 0,
+                element_type == 0u64 || !matches_view_element(input, view, element_type) -> 0,
                 _ -> {
                     let destination: u64 = input.structural_place_count +| 1;
                     let op_tag: u8 = match mutable_view {
@@ -4611,7 +4620,7 @@ public machine push_collection_view_projected(
                                 ..
                             };
                             input.struct_arg_count = first + 1;
-                            input.struct_ops[item].id_b = base.target_type;
+                            input.struct_ops[item].id_b = element_type;
                             input.struct_ops[item].sub_tag = |structural_operation_encode|::ELEMENT_VIEW_REGION_WHOLE_COLLECTION;
                             id
                         }
@@ -4737,7 +4746,7 @@ public machine push_byte_literal(
     outcome
 }
 
-machine shared_byte_view(
+public machine shared_byte_view(
     spec: PublishedStructuralTypeSpec
 ) -> bool8 {
     spec.shape_tag == |stype|::TAG_BYTE_SEQUENCE && spec.has_target_access && spec.target_access == |sfield|::TAG_ACCESS_SHARED_BORROW
