@@ -1251,21 +1251,62 @@ machine emit_inspected_program_with_ad(
             match lowered.ok {
                 false -> failed_bridge(lowered.error_code, lowered.error_site, profile),
                 true ->
-                    |driver|::run_canonical_native_pipeline(
-                        input,
-                        admitted_types,
-                        admitted_bindings,
-                        admitted_arguments,
-                        admitted_evidence_index,
-                        admitted_evidence_rows,
-                        admitted_functions,
-                        admitted_blocks,
-                        admitted_operations,
-                        profile,
-                        optimizations,
-                        pipeline,
-                        output
-                    )
+                    match |pcc_gate|::profile_requires_native_pcc(profile) {
+                        false ->
+                            |driver|::run_canonical_native_pipeline(
+                                input,
+                                admitted_types,
+                                admitted_bindings,
+                                admitted_arguments,
+                                admitted_evidence_index,
+                                admitted_evidence_rows,
+                                admitted_functions,
+                                admitted_blocks,
+                                admitted_operations,
+                                profile,
+                                optimizations,
+                                pipeline,
+                                output
+                            ),
+                        true ->
+                            match |pcc_psi|::extract_psi_index_from_verified_tables(program, machines, parameters, operations, block_rows, block_parameters) {
+                                |pcc_psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } ->
+                                    |driver|::CanonicalNativeResult {
+                                        admitted: false,
+                                        failed_stage: |driver|::STAGE_EMIT,
+                                        status_code: |driver|::EMIT_REFUSAL_NATIVE_PCC,
+                                        refusal_site: 2u64,
+                                        entry_machine_id: input.entry_machine_id,
+                                        machine_count: input.function_count,
+                                        target_profile: profile,
+                                        ..
+                                    },
+                                |pcc_psi|::PsiExtractOutcome::Ok { index as checked_psi } -> {
+                                    mutable empty_text: [u8; 0];
+                                    mutable empty_wit: [u8; 0];
+                                    let pcc_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline_with_checked_psi(
+                                        input,
+                                        admitted_types,
+                                        admitted_bindings,
+                                        admitted_arguments,
+                                        admitted_evidence_index,
+                                        admitted_evidence_rows,
+                                        admitted_functions,
+                                        admitted_blocks,
+                                        admitted_operations,
+                                        profile,
+                                        optimizations,
+                                        pipeline,
+                                        output,
+                                        @checked_psi,
+                                        @mutable empty_text[..],
+                                        @mutable empty_wit[..]
+                                    );
+                                    |pcc_psi|::psi_index_release(move checked_psi);
+                                    pcc_res
+                                }
+                            }
+                    }
             }
         }
     };

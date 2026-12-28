@@ -494,6 +494,7 @@ machine write_operation(
     row.operation_kind = operation_kind;
     row.psi_machine = source_operation.psi_machine;
     row.psi_operation = source_operation.psi_operation;
+    row.psi_result_value = source_operation.psi_result_value;
     row.obligation = source_operation.obligation;
     row.result_value_id = source_operation.result_value_id;
     row.result_scalar_type = source_operation.result_scalar_type;
@@ -556,6 +557,7 @@ machine write_plain_operation(
     row.operation_kind = operation_kind;
     row.psi_machine = source_operation.psi_machine;
     row.psi_operation = source_operation.psi_operation;
+    row.psi_result_value = source_operation.psi_result_value;
     row.obligation = source_operation.obligation;
     row.result_value_id = source_operation.result_value_id;
     row.result_scalar_type = source_operation.result_scalar_type;

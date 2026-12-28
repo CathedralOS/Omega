@@ -3511,6 +3511,7 @@ machine select_single_operation_no_inline(
         && b_use_counts.length >= MAX_TRACKED_VREGS
 {
     let operation: @|abstract_ir|::AbstractOperationEntry = @operations[operation_index];
+    let pcc_inst_start: u64 = output_selected.instruction_count;
     let operation_kind: u8 = operation.operation_kind;
     let immediate_arch: u8 = to_imm_fold_arch(target_arch);
     let projection: u32 = match valid_integer_operands(operation) {
@@ -3925,6 +3926,10 @@ machine select_single_operation_no_inline(
                 |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP,
                 operation_index
             )
+    };
+    match outcome == |selected_ir|::SELECT_OK {
+        true -> stamp_selected_operation_provenance(selected_instructions, pcc_inst_start, output_selected.instruction_count, state.machine_id, operation),
+        false -> {}
     };
     outcome
 }
@@ -4813,6 +4818,7 @@ machine remap_frame_op(
         literal: raw_operation.literal,
         psi_machine: mapped_psi_machine,
         psi_operation: raw_operation.psi_operation,
+        psi_result_value: 0u32,
         obligation: raw_operation.obligation,
         result_value_id: mapped_res,
         left_value_id: mapped_left,
@@ -7814,7 +7820,6 @@ machine select_block_operations_loop(
     let outcome: u32 = match operation_cursor < operation_end {
         true -> {
             let current_operation: @|abstract_ir|::AbstractOperationEntry = @operations[operation_cursor];
-            let pcc_inst_start: u64 = output_selected.instruction_count;
             let empty_origins: [|inline_prov|::InlinedOperationOrigin; 0] = [];
             let gplan: |acyclic_inline|::GuardBranchInlinePlan = match current_operation.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
                 false -> |acyclic_inline|::skipped_guard_plan(),
@@ -7915,17 +7920,7 @@ machine select_block_operations_loop(
             };
             match status != |selected_ir|::SELECT_OK {
                 true -> status,
-                false -> {
-                    let pcc_inlined_call: bool8 = gplan.eligible && gplan.blocks_start <= blocks.length && gplan.blocks_start <= terminators.length
-                        && gplan.blocks_len <= blocks.length - gplan.blocks_start && gplan.blocks_len <= terminators.length - gplan.blocks_start;
-                    stamp_selected_operation_provenance(
-                        selected_instructions,
-                        pcc_inst_start,
-                        output_selected.instruction_count,
-                        state.machine_id,
-                        current_operation,
-                        pcc_inlined_call
-                    );
+                false ->
                     select_block_operations_loop(
                         record_rows,
                         target_arch,
@@ -7964,7 +7959,6 @@ machine select_block_operations_loop(
                         b_count_block,
                         b_use_counts
                     )
-                }
             }
         },
         false -> |selected_ir|::SELECT_OK
@@ -11349,31 +11343,26 @@ machine stamp_selected_operation_provenance(
     inst_start: u64,
     inst_end: u64,
     enclosing_machine_id: u64,
-    source_op: @|abstract_ir|::AbstractOperationEntry,
-    was_inlined_call: bool8
+    source_op: @|abstract_ir|::AbstractOperationEntry
 )
     reaches none
 {
     match inst_start < inst_end && inst_end <= selected_instructions.length {
         false -> {},
         true -> {
-            let owner_u64: u64 = match {
-                was_inlined_call -> source_op.call_target_id,
-                source_op.psi_machine != 0u64 -> source_op.psi_machine,
-                _ -> enclosing_machine_id
+            let owner_u64: u64 = match source_op.psi_machine != 0u64 {
+                true -> source_op.psi_machine,
+                false -> enclosing_machine_id
             };
-            let is_local: bool8 = !was_inlined_call && owner_u64 == enclosing_machine_id;
+            let is_local: bool8 = owner_u64 == enclosing_machine_id;
             let owner_u32: u32 = clamp_provenance_u32(owner_u64);
             let op_u32: u32 = match is_local {
                 true -> clamp_provenance_u32(source_op.psi_operation),
                 false -> 0u32
             };
-            let obl_u32: u32 = match was_inlined_call {
-                true -> 0u32,
-                false -> clamp_provenance_u32(source_op.obligation)
-            };
+            let obl_u32: u32 = clamp_provenance_u32(source_op.obligation);
             let res_u32: u32 = match is_local {
-                true -> clamp_provenance_u32(source_op.result_value_id),
+                true -> source_op.psi_result_value,
                 false -> 0u32
             };
             let last_dest_slot: u64 = find_last_dest_slot(selected_instructions, inst_start, inst_end);
