@@ -38,7 +38,7 @@ machine lend_integer(
             match {
                 // A query or field/element loan needs the path into the original
                 // home. Materializing a scalar here would give it a copy's address.
-                source == slot && base.type_id == type_id && |place_uses|::observes_place(program, source - 1) && |arenas_mod|::value_places_at(arenas, source - 1).id != 0 -> {
+                source == slot && |typed_table|::runtime_carrier(typed, base.type_id as u32) == |typed_table|::runtime_carrier(typed, type_id) && |place_uses|::observes_place(program, source - 1) && |arenas_mod|::value_places_at(arenas, source - 1).id != 0 -> {
                     let place: |projection|::Place = |arenas_mod|::value_places_at(arenas, source - 1);
                     let scalar_storage_id: u64 = |canonical_publish|::scalar_storage_type(@mutable workspace.input, carrier, false, 0);
                     match {
@@ -52,7 +52,7 @@ machine lend_integer(
                         }
                     }
                 },
-                base.op == |lowered_ir|::OP_INDEX_READ && source == slot && base.type_id == type_id -> {
+                base.op == |lowered_ir|::OP_INDEX_READ && source == slot && |typed_table|::runtime_carrier(typed, base.type_id as u32) == |typed_table|::runtime_carrier(typed, type_id) -> {
                     let indexed: |projection|::Place = |arenas_mod|::value_places_at(arenas, source - 1);
                     let scalar_storage_id: u64 = |canonical_publish|::scalar_storage_type(@mutable workspace.input, carrier, false, 0);
                     match {

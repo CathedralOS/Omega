@@ -109,21 +109,42 @@ machine intern_boundary(
         first > |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER || count > |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER - first -> false,
         used > input.boundary_service_ids.length || ceiling > used || reach > used - ceiling || entries > used || total_count > used - entries -> false,
         _ -> {
+            let pool: @[u8] = @input.name_pool[..input.name_len];
             let requirement: @[u8] = @input.name_pool[start..start + size];
             let output: @[u8] = @input.name_pool[result..result + length];
-            let types: bool8 = formals(@input.name_pool[..input.name_len], @input.boundary_parameter_types[first..first + count], scratch, first, 0);
-            let state: u32 = entry(@input.name_pool[..input.name_len], scratch, row, spec.kind == |acall|::BOUNDARY_REQUIREMENT_MACHINE, text_a, text_b);
-            let semantic: u32 = match row.toolchain {
-                true -> toolchain_declaration(@input.name_pool[..input.name_len], scratch, row, requirement, text_a),
-                false -> coordinate(scratch, "side_table::boundary::", requirement, "", text_a)
+            let operands_valid: bool8 = match row.has_specialization {
+                false -> row.operands.count == 0u64,
+                true ->
+                    row.operands.count > 0u64 && row.operands.first <= input.interfaces.calling.operand_count && row.operands.count <= input.interfaces.calling.operand_count - row.operands.first
+                        && !|machine_decl|::is_zero_digest(@row.specialization_commitment)
             };
+            let types: bool8 = formals(pool, @input.boundary_parameter_types[first..first + count], scratch, first, 0);
+            let state: u32 = entry(pool, scratch, row, spec.kind == |acall|::BOUNDARY_REQUIREMENT_MACHINE, text_a, text_b);
+            let template_nominal_id: u32 = match row.has_specialization {
+                true -> intern_span(pool, scratch, row.template_nominal),
+                false -> 0u32
+            };
+            let template_callable_id: u32 = match row.has_specialization {
+                true -> intern_span(pool, scratch, row.template_callable),
+                false -> 0u32
+            };
+            let template_semantic_id: u32 = match row.has_specialization {
+                true -> intern_span(pool, scratch, row.template_semantic),
+                false -> 0u32
+            };
+            let semantic: u32 = match {
+                row.has_specialization -> intern_span(pool, scratch, row.closed_semantic),
+                row.toolchain -> toolchain_declaration(pool, scratch, row, requirement, text_a),
+                _ -> coordinate(scratch, "side_table::boundary::", requirement, "", text_a)
+            };
+            let specialization_ids_ok: bool8 = !row.has_specialization || (template_nominal_id != 0u32 && template_callable_id != 0u32 && template_semantic_id != 0u32);
             let result_id: u32 = |identity_table|::intern_identity(scratch, output);
             mutable enc: |digest|::DomainDigestEncoder;
             |boundary_contract|::begin(@mutable enc, requirement, output, spec.unconditional_termination);
             let services: bool8 = service_names(input, scratch, @input.boundary_service_ids[ceiling..ceiling + reach], false, @mutable enc, 0);
             |digest|::dde_byte(@mutable enc, 255);
             match {
-                !types || state == 0 || semantic == 0 || result_id == 0 || !services -> false,
+                !operands_valid || !specialization_ids_ok || !types || state == 0 || semantic == 0 || result_id == 0 || !services -> false,
                 !service_names(input, scratch, @input.boundary_service_ids[entries..entries + total_count], true, @mutable enc, 0) -> false,
                 _ -> {
                     scratch.boundary_sources[slot].present = true;
@@ -150,7 +171,20 @@ machine intern_boundary(
                     };
                     scratch.boundary_sources[slot].source.published_may_suspend = row.may_suspend;
                     scratch.boundary_sources[slot].source.published_may_block = row.may_block;
-                    scratch.boundary_sources[slot].source.has_specialization = false;
+                    scratch.boundary_sources[slot].source.has_specialization = row.has_specialization;
+                    scratch.boundary_sources[slot].source.specialization = match row.has_specialization {
+                        false -> |machine_decl|::CheckedMachineSpecialization { .. },
+                        true ->
+                            |machine_decl|::CheckedMachineSpecialization {
+                                template: template_nominal_id,
+                                template_entry: template_nominal_id,
+                                template_callable: template_callable_id,
+                                template_semantic_declaration: template_semantic_id,
+                                commitment: row.specialization_commitment,
+                                has_capture: false,
+                                ..
+                            }
+                    };
                     scratch.boundary_sources[slot].source.crypto_round = |machine_decl|::CRYPTO_ROUND_NONE;
                     scratch.checked_boundaries[at] = slot;
                     scratch.calls.boundary_declarations[slot] = input.machine_count +| at +| 1;

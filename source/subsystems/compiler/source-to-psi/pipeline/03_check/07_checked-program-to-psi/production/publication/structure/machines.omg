@@ -570,6 +570,7 @@ machine translate_machines(
                                         exit_boundary_id: 0u64,
                                         exit_arg_val: 0u64,
                                         forwarded_return: 0,
+                                        transferred_view: 0u32,
                                         machine_id: machine_id,
                                         next_obligation_id: |scalar_contracts|::first_body_obligation(
                                             |lowered_ir|::guarantee_at(program, machine_slot),

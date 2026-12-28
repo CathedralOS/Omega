@@ -1368,6 +1368,57 @@ public machine encode_boundary_machine_minimal(
     )
 }
 
+public machine encode_boundary_header_before_method_args(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    header: @BoundaryMachineMinimalWire,
+    declaration: @BoundarySource,
+    parameter_types: @[u32],
+    parameter_order_count: u64,
+    method_argument_count: u64
+) -> u8 {
+    |ac_wire|::encode_boundary_header_before_method_args(writer, buffer, header, declaration, parameter_types, parameter_order_count, method_argument_count)
+}
+
+public machine encode_boundary_method_argument(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    tag: u8,
+    identity: u32
+) -> u8 {
+    |ac_wire|::encode_boundary_method_argument(writer, buffer, tag, identity)
+}
+
+public machine encode_boundary_after_method_args(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    header: @BoundaryMachineMinimalWire,
+    declaration: @BoundarySource,
+    parameter_order: @[u8],
+    scalar_parameters: @[|places|::ScalarTypeWire],
+    structural_parameters: @[BoundaryStructuralParamWire],
+    requires: @[BoundaryDomainReqWire],
+    scalar_requires_bytes: @[u8],
+    fixed_service_reach: @[u64],
+    published_service_ceiling: @[u64],
+    published_synchronous_entries: @[u64]
+) -> u8 {
+    |ac_wire|::encode_boundary_after_method_args(
+        writer,
+        buffer,
+        header,
+        declaration,
+        parameter_order,
+        scalar_parameters,
+        structural_parameters,
+        requires,
+        scalar_requires_bytes,
+        fixed_service_reach,
+        published_service_ceiling,
+        published_synchronous_entries
+    )
+}
+
 public machine encode_boundary_machine_with_scalar_requires(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],

@@ -63,21 +63,38 @@ machine declare(
         _ -> {
             let service: |canon|::PublishedServiceSpec = input.services[owner];
             let application: |text|::ByteSpan = |text|::ByteSpan { start: service.name_start, len: service.name_len };
-            let id: u64 = signature_id(@input.name_pool[..input.name_len], row.source.requirement, application);
+            let requirement_span: |text|::ByteSpan = match row.source.has_specialization {
+                true -> row.source.template_callable,
+                false -> row.source.requirement
+            };
+            let op_range: |policies|::Range = row.source.operands;
+            let ops_valid: bool8 = input.interfaces.calling.operand_count <= input.interfaces.calling.operands.length && op_range.first <= input.interfaces.calling.operand_count
+                && op_range.count <= input.interfaces.calling.operand_count - op_range.first;
+            let id: u64 = match ops_valid {
+                true ->
+                    signature_id(
+                        @input.name_pool[..input.name_len],
+                        requirement_span,
+                        application,
+                        @input.interfaces.calling.operands[op_range.first..op_range.first + op_range.count]
+                    ),
+                false -> 0u64
+            };
             let result: u64 = match row.result.tag {
                 |tags|::CALL_RESULT_SCALAR -> |canon|::boundary_scalar_storage(input, row.result.scalar_type, 0),
                 |tags|::CALL_RESULT_STRUCTURAL -> row.result.structural_type,
                 _ -> 0
             };
             match {
-                service.id != row.owning_service || id == 0 || (result == 0 && row.result.tag != |tags|::CALL_RESULT_UNIT) -> false,
+                !ops_valid || service.id != row.owning_service || id == 0 || (result == 0 && row.result.tag != |tags|::CALL_RESULT_UNIT) -> false,
                 |policies|::contains_abi(@input.interfaces.calling.abis[..slot], id, 0) -> false,
                 !arguments(input, row, first, 0, 0, 0) -> false,
                 _ -> {
                     input.interfaces.calling.abis[slot] = |policies|::Abi {
                         id: id,
-                        requirement: row.source.requirement,
+                        requirement: requirement_span,
                         application: application,
+                        operands: op_range,
                         physical_owner: |calling|::CALLING_OWNER_TOP_LEVEL_REQUIREMENT,
                         default_eligible: true,
                         parameters: |policies|::Range { first: first, count: count },
@@ -99,20 +116,19 @@ machine declare(
 machine signature_id(
     pool: @[u8],
     requirement: |text|::ByteSpan,
-    application: |text|::ByteSpan
+    application: |text|::ByteSpan,
+    operands: @[|identity|::CallingStaticOperandView]
 ) -> u64 {
     let outcome: u64 = match {
         requirement.len == 0 || requirement.start > pool.length || requirement.len > pool.length - requirement.start -> 0,
         application.len == 0 || application.start > pool.length || application.len > pool.length - application.start -> 0,
-        _ -> {
-            let operands: [|identity|::CallingStaticOperandView; 0] = [];
+        _ ->
             |identity|::calling_signature_id_for_application(
                 @pool[requirement.start..requirement.start + requirement.len],
                 @pool[application.start..application.start + application.len],
-                @operands[..],
+                operands,
                 pool
             )
-        }
     };
     outcome
 }

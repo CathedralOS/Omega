@@ -761,13 +761,24 @@ machine emit_place(
                                 },
                                 false -> {}
                             };
-                            |arenas_mod|::set_value_place_resident_source(arenas, slot, (slot +| 1) as u32);
+                            let transferred_view: bool8 = (slot +| 1u64) == (state.transferred_view as u64);
+                            match !transferred_view {
+                                true -> {
+                                    |arenas_mod|::set_value_place_resident_source(arenas, slot, (slot +| 1) as u32);
+                                },
+                                false -> {}
+                            };
                             mutable next: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
                                 state,
                                 |block_state|::increment_u64_clamped(state.next_op_id),
                                 state.next_value_id
                             );
-                            next.pending_views = state.pending_views +| 1;
+                            match !transferred_view {
+                                true -> {
+                                    next.pending_views = state.pending_views +| 1;
+                                },
+                                false -> {}
+                            };
                             next
                         }
                     }

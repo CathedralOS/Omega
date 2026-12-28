@@ -336,6 +336,150 @@ public machine encode_boundary_machine_minimal(
     )
 }
 
+public machine encode_boundary_header_before_method_args(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    header: @|cat_root|::BoundaryMachineMinimalWire,
+    declaration: @|cat_root|::BoundarySource,
+    parameter_types: @[u32],
+    parameter_order_count: u64,
+    method_argument_count: u64
+) -> u8 {
+    let outcome: u8 = match {
+        header.role > |cat_root|::BOUNDARY_ROLE_CONTRACT_EVIDENCE -> |codec|::CODEC_ERR_INVALID_TAG,
+        header.requirement_kind > |cat_root|::BOUNDARY_REQUIREMENT_OPERATOR -> |codec|::CODEC_ERR_INVALID_TAG,
+        header.completion > |cat_root|::BOUNDARY_COMPLETION_PROCESS_EXIT -> |codec|::CODEC_ERR_INVALID_TAG,
+        !declaration.present && method_argument_count != 0u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        declaration.present && parameter_types.length != parameter_order_count -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        declaration.present && (header.role != |cat_root|::BOUNDARY_ROLE_CALLABLE || header.owner != declaration.source.machine || header.identity != declaration.source.callable) ->
+            |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        declaration.present && (declaration.source.parameter_count != parameter_types.length || declaration.source.has_specialization != (method_argument_count != 0u64)) ->
+            |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ -> {
+            let boundary_id_write_status: u8 = |wire|::write_id(writer, buffer, header.boundary_id);
+            match {
+                boundary_id_write_status != |codec|::CODEC_OK -> boundary_id_write_status,
+                !declaration.present -> |wire|::write_bool(writer, buffer, false),
+                _ -> {
+                    let marker: u8 = |wire|::write_bool(writer, buffer, true);
+                    let service: u8 = match marker == |codec|::CODEC_OK {
+                        true -> |wire|::write_bytes(writer, buffer, @declaration.service_declaration[..]),
+                        false -> marker
+                    };
+                    match service == |codec|::CODEC_OK {
+                        false -> service,
+                        true -> {
+                            let encoded: |declarations|::EncodeResult = |declarations|::encode_machine_declaration(
+                                buffer,
+                                writer.offset,
+                                @declaration.source,
+                                parameter_types
+                            );
+                            match encoded.status == |declarations|::CALLABLE_OK {
+                                false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                true -> {
+                                    writer.offset = encoded.next_offset;
+                                    |wire|::write_len(writer, buffer, method_argument_count)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine encode_boundary_method_argument(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    tag: u8,
+    identity: u32
+) -> u8 {
+    let outcome: u8 = match (tag == 0u8 || tag == 1u8) && identity != 0u32 {
+        false -> |codec|::CODEC_ERR_INVALID_TAG,
+        true -> {
+            let tag_status: u8 = |wire|::write_u8(writer, buffer, tag);
+            match tag_status == |codec|::CODEC_OK {
+                true -> |wire|::write_u32(writer, buffer, identity),
+                false -> tag_status
+            }
+        }
+    };
+    outcome
+}
+
+public machine encode_boundary_after_method_args(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    header: @|cat_root|::BoundaryMachineMinimalWire,
+    declaration: @|cat_root|::BoundarySource,
+    parameter_order: @[u8],
+    scalar_parameters: @[|places|::ScalarTypeWire],
+    structural_parameters: @[|cat_root|::BoundaryStructuralParamWire],
+    requires: @[|cat_root|::BoundaryDomainReqWire],
+    scalar_requires_bytes: @[u8],
+    fixed_service_reach: @[u64],
+    published_service_ceiling: @[u64],
+    published_synchronous_entries: @[u64]
+) -> u8 {
+    let exec_status: u8 = match declaration.present {
+        false -> |codec|::CODEC_OK,
+        true -> {
+            let exec_write: u8 = |execution|::write(writer, buffer, declaration.execution);
+            match exec_write == |codec|::CODEC_OK {
+                true -> |wire|::write_bool(writer, buffer, false),
+                false -> exec_write
+            }
+        }
+    };
+    let bool_write_status: u8 = match exec_status == |codec|::CODEC_OK {
+        true -> encode_numeric_intrinsic(writer, buffer, declaration),
+        false -> exec_status
+    };
+    let identity_write_status: u8 = match bool_write_status == |codec|::CODEC_OK {
+        true -> |wire|::write_u32(writer, buffer, header.identity),
+        false -> bool_write_status
+    };
+    let owner_write_status: u8 = match identity_write_status == |codec|::CODEC_OK {
+        true -> |wire|::write_u32(writer, buffer, header.owner),
+        false -> identity_write_status
+    };
+    let header_tail_status: u8 = match owner_write_status == |codec|::CODEC_OK {
+        true -> encode_boundary_header_tail(writer, buffer, header),
+        false -> owner_write_status
+    };
+    let boundary_signature_write_status: u8 = match header_tail_status == |codec|::CODEC_OK {
+        true ->
+            encode_boundary_signature(
+                writer,
+                buffer,
+                parameter_order,
+                scalar_parameters,
+                structural_parameters,
+                header.result,
+                declaration.numeric_intrinsic.some
+            ),
+        false -> header_tail_status
+    };
+    transition boundary_signature_write_status == |codec|::CODEC_OK {
+        true ->
+            encode_boundary_contracts_and_reach(
+                writer,
+                buffer,
+                requires,
+                scalar_requires_bytes,
+                declaration.numeric_intrinsic,
+                fixed_service_reach,
+                header,
+                published_service_ceiling,
+                published_synchronous_entries
+            ),
+        false -> boundary_signature_write_status
+    }
+}
+
 public machine encode_boundary_machine_with_scalar_requires(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
@@ -352,92 +496,30 @@ public machine encode_boundary_machine_with_scalar_requires(
     published_synchronous_entries: @[u64]
 ) -> u8 {
     let start_offset: u64 = writer.offset;
-    let parameter_types_write_status: u8 = match declaration.present && parameter_types.length != parameter_order.length {
-        true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        false -> encode_boundary_header(writer, buffer, header, declaration, parameter_types)
-    };
-    let boundary_signature_write_status: u8 = match parameter_types_write_status == |codec|::CODEC_OK {
+    let prefix_status: u8 = encode_boundary_header_before_method_args(writer, buffer, header, declaration, parameter_types, parameter_order.length, 0u64);
+    let tail_status: u8 = match prefix_status == |codec|::CODEC_OK {
         true ->
-            encode_boundary_signature(
+            encode_boundary_after_method_args(
                 writer,
                 buffer,
+                header,
+                declaration,
                 parameter_order,
                 scalar_parameters,
                 structural_parameters,
-                header.result,
-                declaration.numeric_intrinsic.some
-            ),
-        false -> parameter_types_write_status
-    };
-    let published_synchronous_entries_write_status: u8 = match boundary_signature_write_status == |codec|::CODEC_OK {
-        true ->
-            encode_boundary_contracts_and_reach(
-                writer,
-                buffer,
                 requires,
                 scalar_requires_bytes,
-                declaration.numeric_intrinsic,
                 fixed_service_reach,
-                header,
                 published_service_ceiling,
                 published_synchronous_entries
             ),
-        false -> boundary_signature_write_status
+        false -> prefix_status
     };
-    let outcome: u8 = match published_synchronous_entries_write_status == |codec|::CODEC_OK {
+    let outcome: u8 = match tail_status == |codec|::CODEC_OK {
         true -> |codec|::CODEC_OK,
         false -> {
             writer.offset = start_offset;
-            published_synchronous_entries_write_status
-        }
-    };
-    outcome
-}
-
-machine encode_boundary_declaration(
-    writer: @mutable |wire|::WireWriter,
-    buffer: @mutable [u8],
-    header: @|cat_root|::BoundaryMachineMinimalWire,
-    declaration: @|cat_root|::BoundarySource,
-    parameter_types: @[u32]
-) -> u8 {
-    let outcome: u8 = match {
-        !declaration.present -> |wire|::write_bool(writer, buffer, false),
-        header.role != |cat_root|::BOUNDARY_ROLE_CALLABLE || header.owner != declaration.source.machine || header.identity != declaration.source.callable ->
-            |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        declaration.source.parameter_count != parameter_types.length || declaration.source.has_specialization -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        _ -> {
-            let marker: u8 = |wire|::write_bool(writer, buffer, true);
-            let service: u8 = match marker == |codec|::CODEC_OK {
-                true -> |wire|::write_bytes(writer, buffer, @declaration.service_declaration[..]),
-                false -> marker
-            };
-            match service == |codec|::CODEC_OK {
-                false -> service,
-                true -> {
-                    let encoded: |declarations|::EncodeResult = |declarations|::encode_machine_declaration(
-                        buffer,
-                        writer.offset,
-                        @declaration.source,
-                        parameter_types
-                    );
-                    match encoded.status == |declarations|::CALLABLE_OK {
-                        false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                        true -> {
-                            writer.offset = encoded.next_offset;
-                            let arguments: u8 = |wire|::write_len(writer, buffer, 0);
-                            let exec_status: u8 = match arguments == |codec|::CODEC_OK {
-                                true -> |execution|::write(writer, buffer, declaration.execution),
-                                false -> arguments
-                            };
-                            match exec_status == |codec|::CODEC_OK {
-                                true -> |wire|::write_bool(writer, buffer, false),
-                                false -> exec_status
-                            }
-                        }
-                    }
-                }
-            }
+            tail_status
         }
     };
     outcome
@@ -463,44 +545,6 @@ machine encode_numeric_intrinsic(
                         false -> marker
                     }
                 }
-            }
-        }
-    };
-    outcome
-}
-
-machine encode_boundary_header(
-    writer: @mutable |wire|::WireWriter,
-    buffer: @mutable [u8],
-    header: @|cat_root|::BoundaryMachineMinimalWire,
-    declaration: @|cat_root|::BoundarySource,
-    parameter_types: @[u32]
-) -> u8 {
-    let outcome: u8 = match {
-        header.role > |cat_root|::BOUNDARY_ROLE_CONTRACT_EVIDENCE -> |codec|::CODEC_ERR_INVALID_TAG,
-        header.requirement_kind > |cat_root|::BOUNDARY_REQUIREMENT_OPERATOR -> |codec|::CODEC_ERR_INVALID_TAG,
-        header.completion > |cat_root|::BOUNDARY_COMPLETION_PROCESS_EXIT -> |codec|::CODEC_ERR_INVALID_TAG,
-        _ -> {
-            let boundary_id_write_status: u8 = |wire|::write_id(writer, buffer, header.boundary_id);
-            let parameter_types_write_status: u8 = match boundary_id_write_status == |codec|::CODEC_OK {
-                true -> encode_boundary_declaration(writer, buffer, header, declaration, parameter_types),
-                false -> boundary_id_write_status
-            };
-            let bool_write_status: u8 = match parameter_types_write_status == |codec|::CODEC_OK {
-                true -> encode_numeric_intrinsic(writer, buffer, declaration),
-                false -> parameter_types_write_status
-            };
-            let identity_write_status: u8 = match bool_write_status == |codec|::CODEC_OK {
-                true -> |wire|::write_u32(writer, buffer, header.identity),
-                false -> bool_write_status
-            };
-            let owner_write_status: u8 = match identity_write_status == |codec|::CODEC_OK {
-                true -> |wire|::write_u32(writer, buffer, header.owner),
-                false -> identity_write_status
-            };
-            match owner_write_status == |codec|::CODEC_OK {
-                true -> encode_boundary_header_tail(writer, buffer, header),
-                false -> owner_write_status
             }
         }
     };

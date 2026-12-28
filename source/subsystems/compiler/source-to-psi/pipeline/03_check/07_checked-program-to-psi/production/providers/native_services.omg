@@ -19,6 +19,9 @@ data Roster [linear] {
     spans: |dyn|::DynamicBuffer<|surface|::TextSpan>;
     writer: |bytes|::WriteResult;
     owner: |surface|::TextSpan;
+    owner_simple: |surface|::TextSpan;
+    package_key: [u8; 32];
+    canonical_service: bool8;
 }
 
 machine attach(
@@ -85,9 +88,17 @@ machine publish(
                         _ -> {
                             let call: |types|::BoundaryApplication = |types|::boundary_application_at(typed, app - 1);
                             let owner: u32 = |types|::boundary_owner_at(typed, (call.symbol as u64) -| 1);
+                            let canonical: bool8 = trait_has_generic_member(
+                                resolved,
+                                typed,
+                                owner,
+                                |symbols|::first_child_symbol(resolved, owner),
+                                resolved.symbol_count
+                            );
                             match {
-                                call.symbol == 0 || owner == 0 || call.receiver != 0 || call.member_arguments != |types|::TYPE_NONE -> false,
-                                !begin(resolved, owner, boundary.source.package_key, input, text, roster) -> false,
+                                call.symbol == 0 || owner == 0 || call.receiver != 0 -> false,
+                                call.member_arguments != |types|::TYPE_NONE && !canonical -> false,
+                                !begin(resolved, owner, boundary.source.package_key, canonical, input, text, roster) -> false,
                                 !members(resolved, typed, owner, applications, @bindings[index..], service_id, input, text, roster, |symbols|::first_child_symbol(resolved, owner), resolved.symbol_count) ->
                                     false,
                                 !seal(input, @text[..], roster, id, service_id, @bindings[index..]) -> false,
@@ -102,27 +113,65 @@ machine publish(
     outcome
 }
 
+machine trait_has_generic_member(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    owner: u32,
+    member: u32,
+    remaining: u32
+) -> bool8
+    terminates by remaining
+{
+    let slot: u64 = (member as u64) -| 1u64;
+    let outcome: bool8 = match {
+        member == 0u32 || remaining == 0u32 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length -> false,
+        |symbols|::symbol_kind_at(resolved, slot) == |symbols|::KIND_STATE && |types|::boundary_owner_at(typed, slot) == owner && |symbols|::parameter_count_at(resolved, slot) != 0u32 ->
+            true,
+        _ -> trait_has_generic_member(resolved, typed, owner, |symbols|::next_sibling_symbol(resolved, member), remaining - 1u32)
+    };
+    outcome
+}
+
 machine begin(
     resolved: @|symbols|::Publication,
     owner: u32,
     package: [u8; 32],
+    canonical: bool8,
     input: @mutable |codec|::CanonicalPublishInput,
     text: @mutable [u8],
     roster: @mutable Roster
 ) -> bool8 {
     |dyn|::clear::<|surface|::NativeMethod>(@mutable roster.methods);
     |dyn|::clear::<|surface|::TextSpan>(@mutable roster.spans);
+    roster.canonical_service = canonical;
+    roster.package_key = package;
     let saved: u64 = input.name_len;
     let path: |storage|::Name = |storage|::push_declaration_path(resolved, owner, input);
     let outcome: bool8 = match {
         !path.product_path || path.len == 0 || path.start > input.name_pool.length || path.len > input.name_pool.length - path.start -> false,
         _ -> {
-            roster.writer = |boundary_identity|::write_service_path(text, @package, @input.name_pool[path.start..path.start + path.len]);
+            let owner_ok: bool8 = match canonical {
+                false -> {
+                    roster.writer = |boundary_identity|::write_service_path(text, @package, @input.name_pool[path.start..path.start + path.len]);
+                    roster.owner = |surface|::TextSpan { start: 0, len: roster.writer.next_pos };
+                    roster.owner_simple = |surface|::TextSpan { .. };
+                    roster.writer.ok
+                },
+                true -> {
+                    let formatted_len: u64 = |boundary_identity|::format_service_identity(
+                        @package,
+                        @input.name_pool[path.start..path.start + path.len],
+                        text,
+                        0u64
+                    );
+                    roster.owner = |surface|::TextSpan { start: 0u64, len: formatted_len };
+                    roster.writer = |bytes|::WriteResult { ok: formatted_len > 0u64, next_pos: formatted_len };
+                    roster.owner_simple = append(text, @mutable roster.writer, |selected|::name(resolved, owner));
+                    roster.writer.ok && roster.owner_simple.len > 0u64
+                }
+            };
             input.name_len = saved;
-            let name: |surface|::TextSpan = |surface|::TextSpan { start: 0, len: roster.writer.next_pos };
-            // The qualified declaration already contains its package.
-            roster.owner = name;
-            roster.writer.ok
+            owner_ok
         }
     };
     outcome
@@ -207,17 +256,59 @@ machine method(
             match {
                 limit > names.length || limit > typed.boundary_types.count || width > start || start > text.length || width > text.length - start -> false,
                 _ -> {
-                    // The receiver is the prefix of every requirement.
-                    let tail: u64 = start + width;
-                    copy(text, start, width, 0);
-                    roster.writer.next_pos = tail;
-                    _ = append(text, @mutable roster.writer, "::");
-                    let name: |surface|::TextSpan = append(text, @mutable roster.writer, |selected|::name(resolved, member));
-                    let req: |surface|::TextSpan = |surface|::TextSpan { start: start, len: roster.writer.next_pos -| start };
+                    let member_bytes: @[u8] = |selected|::name(resolved, member);
+                    mutable name: |surface|::TextSpan;
+                    mutable raw_path: |surface|::TextSpan;
+                    mutable req: |surface|::TextSpan;
+                    match roster.canonical_service {
+                        false -> {
+                            // The receiver is the prefix of every requirement.
+                            let tail: u64 = start + width;
+                            copy(text, start, width, 0);
+                            roster.writer.next_pos = tail;
+                            _ = append(text, @mutable roster.writer, "::");
+                            name = append(text, @mutable roster.writer, member_bytes);
+                            req = |surface|::TextSpan { start: start, len: roster.writer.next_pos -| start };
+                            raw_path = req;
+                        },
+                        true -> {
+                            let simple_start: u64 = roster.owner_simple.start;
+                            let simple_len: u64 = roster.owner_simple.len;
+                            let raw_start: u64 = roster.writer.next_pos;
+                            match simple_len > 0u64 && simple_start <= raw_start && raw_start <= text.length && simple_len <= text.length - raw_start
+                                    && simple_len <= raw_start - simple_start {
+                                false -> {
+                                    roster.writer.ok = false;
+                                },
+                                true -> {
+                                    copy_from(text, simple_start, raw_start, simple_len, 0u64);
+                                    roster.writer.next_pos = raw_start + simple_len;
+                                    _ = append(text, @mutable roster.writer, "::");
+                                    name = append(text, @mutable roster.writer, member_bytes);
+                                    let raw_len: u64 = roster.writer.next_pos -| raw_start;
+                                    raw_path = |surface|::TextSpan { start: raw_start, len: raw_len };
+                                    let req_start: u64 = roster.writer.next_pos;
+                                    let req_len: u64 = match roster.writer.ok && raw_len > 0u64 && raw_start <= text.length && raw_len <= text.length - raw_start {
+                                        true -> |boundary_identity|::format_canonical_requirement(@roster.package_key, text, raw_start, raw_len, req_start),
+                                        false -> 0u64
+                                    };
+                                    match req_len > 0u64 && req_start <= text.length && req_len <= text.length - req_start {
+                                        true -> {
+                                            req = |surface|::TextSpan { start: req_start, len: req_len };
+                                            roster.writer.next_pos = req_start + req_len;
+                                        },
+                                        false -> {
+                                            roster.writer.ok = false;
+                                        }
+                                    };
+                                }
+                            };
+                        }
+                    };
                     let output: |surface|::TextSpan = append(text, @mutable roster.writer, |selected|::declared(@typed.boundary_types, result));
                     let offset: u64 = roster.spans.length;
                     match {
-                        !roster.writer.ok || name.len == 0 || (result.start != result.end && output.len == 0) -> false,
+                        !roster.writer.ok || name.len == 0 || req.len == 0 || (result.start != result.end && output.len == 0) -> false,
                         !operands(@typed.boundary_types, names, text, roster, pos, limit) -> false,
                         _ -> {
                             let waiting: |types|::WaitingContract = |types|::waiting_at(typed, slot);
@@ -237,10 +328,22 @@ machine method(
                                 |surface|::NativeDeclaration::Ready { method as row, span_count } -> {
                                     |dyn|::truncate::<|surface|::TextSpan>(@mutable roster.spans, span_count);
                                     let spans: @[|surface|::TextSpan] = |dyn|::as_slice::<|surface|::TextSpan>(@roster.spans);
-                                    retain(typed, member, applications, bindings, service_id, input, @text[..], spans, row, 0) && |dyn|::push_in_place::<|surface|::NativeMethod>(
-                                        @mutable roster.methods,
-                                        row
-                                    )
+                                    retain(
+                                        typed,
+                                        member,
+                                        applications,
+                                        bindings,
+                                        service_id,
+                                        roster.canonical_service,
+                                        @roster.package_key,
+                                        roster.owner,
+                                        raw_path,
+                                        input,
+                                        @text[..],
+                                        spans,
+                                        row,
+                                        0
+                                    ) && |dyn|::push_in_place::<|surface|::NativeMethod>(@mutable roster.methods, row)
                                 }
                             }
                         }
@@ -264,6 +367,25 @@ machine method(
             true -> {
                 bytes[at + index] = bytes[index];
                 copy(bytes, at, width, index + 1)
+            },
+            false -> {}
+        };
+    }
+
+    machine copy_from(
+        bytes: @mutable [u8],
+        src: u64,
+        dst: u64,
+        width: u64,
+        index: u64
+    )
+        requires src <= dst && dst <= bytes.length && width <= bytes.length - dst && width <= dst - src && index <= width
+        terminates by width - index
+    {
+        match index < width {
+            true -> {
+                bytes[dst + index] = bytes[src + index];
+                copy_from(bytes, src, dst, width, index + 1u64)
             },
             false -> {}
         };
@@ -302,6 +424,10 @@ machine retain(
     applications: @[u32],
     bindings: @[|native|::Published],
     service_id: u64,
+    canonical_service: bool8,
+    package_key: @[u8; 32],
+    owner_span: |surface|::TextSpan,
+    raw_path_span: |surface|::TextSpan,
     input: @mutable |codec|::CanonicalPublishInput,
     text: @[u8],
     spans: @[|surface|::TextSpan],
@@ -319,9 +445,25 @@ machine retain(
             let slot: u64 = id -| 1;
             match {
                 id == 0 || id > applications.length || id > input.boundary_machine_count || id > input.boundary_machines.length -> false,
-                !(binding.provider in |native|::Provider::Intrinsic) && input.boundary_machines[slot].owning_service == service_id && !join(typed, member, applications[slot] as u64, input, text, spans, row, slot) ->
+                !(binding.provider in |native|::Provider::Intrinsic) && input.boundary_machines[slot].owning_service == service_id && !join(typed, member, applications[slot] as u64, canonical_service, package_key, owner_span, raw_path_span, input, text, spans, row, slot) ->
                     false,
-                _ -> retain(typed, member, applications, bindings, service_id, input, text, spans, row, index + 1)
+                _ ->
+                    retain(
+                        typed,
+                        member,
+                        applications,
+                        bindings,
+                        service_id,
+                        canonical_service,
+                        package_key,
+                        owner_span,
+                        raw_path_span,
+                        input,
+                        text,
+                        spans,
+                        row,
+                        index + 1
+                    )
             }
         }
     };
@@ -331,6 +473,10 @@ machine retain(
         typed: @|types|::LoweredTypes,
         member: u32,
         app: u64,
+        canonical_service: bool8,
+        package_key: @[u8; 32],
+        owner_span: |surface|::TextSpan,
+        raw_path_span: |surface|::TextSpan,
         input: @mutable |codec|::CanonicalPublishInput,
         text: @[u8],
         spans: @[|surface|::TextSpan],
@@ -345,8 +491,22 @@ machine retain(
                 let call: |types|::BoundaryApplication = |types|::boundary_application_at(typed, app - 1);
                 match {
                     call.symbol != member -> true,
-                    call.receiver != 0 || call.member_arguments != |types|::TYPE_NONE || input.boundary_machines[slot].source.present -> false,
-                    _ -> |surface|::retain_native_source(input, text, spans, row, slot + 1)
+                    call.receiver != 0 || input.boundary_machines[slot].source.present -> false,
+                    !|surface|::retain_native_source(input, text, spans, row, slot + 1) -> false,
+                    call.member_arguments == |types|::TYPE_NONE -> true,
+                    !canonical_service -> false,
+                    owner_span.len == 0u64 || owner_span.start > text.length || owner_span.len > text.length - owner_span.start -> false,
+                    raw_path_span.len == 0u64 || raw_path_span.start > text.length || raw_path_span.len > text.length - raw_path_span.start -> false,
+                    _ ->
+                        |boundary_identity|::attach_native_specialization(
+                            typed,
+                            call.member_arguments,
+                            package_key,
+                            @text[owner_span.start..owner_span.start + owner_span.len],
+                            @text[raw_path_span.start..raw_path_span.start + raw_path_span.len],
+                            slot,
+                            input
+                        )
                 }
             }
         };
@@ -363,15 +523,29 @@ machine seal(
     bindings: @[|native|::Published]
 ) -> bool8 {
     let spans: @[|surface|::TextSpan] = |dyn|::as_slice::<|surface|::TextSpan>(@roster.spans);
-    let result: |surface|::NativePublication = |surface|::publish_native(
-        input,
-        boundary,
-        service_id,
-        roster.owner,
-        text,
-        spans,
-        |dyn|::as_mut_slice::<|surface|::NativeMethod>(@mutable roster.methods)
-    );
+    let result: |surface|::NativePublication = match roster.canonical_service {
+        false ->
+            |surface|::publish_native(
+                input,
+                boundary,
+                service_id,
+                roster.owner,
+                text,
+                spans,
+                |dyn|::as_mut_slice::<|surface|::NativeMethod>(@mutable roster.methods)
+            ),
+        true ->
+            |surface|::publish_native_with_package(
+                input,
+                boundary,
+                service_id,
+                roster.owner,
+                roster.package_key,
+                text,
+                spans,
+                |dyn|::as_mut_slice::<|surface|::NativeMethod>(@mutable roster.methods)
+            )
+    };
     transition result {
         |surface|::NativePublication::Invalid -> false,
         |surface|::NativePublication::Published { commitment } -> commit(input, commitment, service_id, bindings, 0)

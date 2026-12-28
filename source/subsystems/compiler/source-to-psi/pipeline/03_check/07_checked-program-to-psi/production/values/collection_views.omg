@@ -51,7 +51,7 @@ public machine scalar_slice(
     // one used by a bool8 array. Keep wider Boolean storage distinct.
     let scalar_element: bool8 = |storage|::is_fixed_storage_scalar(pool, element);
     let supported_access: bool8 = |storage|::borrow_access(access) != 0;
-    |types|::type_kind(pool, ty) == |types|::TY_KIND_REFERENCE && supported_access && |types|::type_data_c(pool, ty) == 0 && |types|::type_kind(pool, slice) == |types|::TY_KIND_SLICE
+    |types|::type_kind(pool, ty) == |types|::TY_KIND_REFERENCE && supported_access && |types|::type_kind(pool, slice) == |types|::TY_KIND_SLICE
         && |views|::byte_view_access(pool, ty) == 0 && scalar_element
 }
 
@@ -107,7 +107,7 @@ public machine declared_element(
     let storage: u64 = source.storage;
     let outcome: u64 = match {
         |types|::type_kind(pool, ty) != |types|::TY_KIND_REFERENCE -> 0,
-        expected_access == 0u8 || |types|::type_data_c(pool, ty) != 0 -> 0,
+        expected_access == 0u8 -> 0,
         |types|::type_kind(pool, slice) != |types|::TY_KIND_SLICE || (!|projection|::nominal(pool, element) && !scalar_slice(pool, ty)) -> 0,
         |projection|::whole(source) == 0 || source.access != expected_access -> 0,
         storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> 0,
@@ -272,7 +272,7 @@ machine establish_with_window(
         entry_slot >= program.insts.length || entry_slot >= places.length -> false,
         !allow_window && (instruction.arg_b != 0 || instruction.imm_u64 != 0) -> false,
         |types|::type_kind(@typed.pool, instruction.type_id as u32) != |types|::TY_KIND_REFERENCE -> false,
-        (access_kind != |types|::REF_ACCESS_SHARED && !mutable_view) || |types|::type_data_c(@typed.pool, instruction.type_id as u32) != 0 -> false,
+        (access_kind != |types|::REF_ACCESS_SHARED && !mutable_view) -> false,
         |types|::type_kind(@typed.pool, slice) != |types|::TY_KIND_SLICE -> false,
         _ -> {
             let source_inst_type: u32 = |lowered_program|::insts_at(program, entry_slot).type_id as u32;

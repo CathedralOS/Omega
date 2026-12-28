@@ -103,6 +103,7 @@ const SPAN_FIELDS: u8 = 28u8;
 const SPAN_STATEMENTS: u8 = 29u8;
 const SPAN_BLOCK: u8 = 30u8;
 const WORK_PREPARED_AGGREGATE: u8 = 31u8;
+const WORK_DECOMPOSE: u8 = 32u8;
 
 machine nested_suspend(
     expressions: @|exprs|::ExpressionTable,
@@ -6948,7 +6949,32 @@ machine expand_local(
 ) {
     match {
         statement.arena_index == 0 -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-        local.role == |semantics|::ROLE_RECORD_PATTERN -> {},
+        local.role == |semantics|::ROLE_RECORD_PATTERN -> {
+            match local.initial_value.arena_index != 0u32 {
+                false -> {},
+                true -> {
+                    let subject_type: u32 = get_expr_type(typed, local.initial_value);
+                    let subject_instance: u32 = instance_type(resolved, typed, prepared, @mutable values.substitutions, subject_type, program);
+                    let subject_carrier: u32 = |policies|::lower_type(typed, subject_instance).carrier;
+                    let subject_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, subject_carrier);
+                    let subject_owner: u32 = match subject_kind == |typed_syntax_side_table|::TY_KIND_DATA || subject_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE {
+                        true -> |typed_syntax_side_table|::type_data_a(@typed.pool, subject_carrier),
+                        false -> 0u32
+                    };
+                    let is_linear_record: bool8 = subject_owner > 0u32 && (subject_owner as u64) <= resolved.multiplicity.length && !|typed_syntax_side_table|::is_erased_data_type(
+                        typed,
+                        subject_carrier
+                    ) && |resolved_syntax_side_table|::multiplicity_get(resolved, (subject_owner - 1u32) as u64) == |semantics|::MULTIPLICITY_LINEAR;
+                    match is_linear_record {
+                        false -> {},
+                        true -> {
+                            push_work_ext(stack, WORK_DECOMPOSE, local.initial_value, |relocation|::PageHandle { .. }, 0u32, subject_carrier, program);
+                            push_work(stack, WORK_EXPR_EXPAND, local.initial_value, 0u32, program);
+                        }
+                    };
+                }
+            };
+        },
         _ -> {
             let symbol: u32 = |resolved_syntax_side_table|::local_symbol(resolved, (statement.arena_index - 1) as u64);
             let symbol_type: u32 = get_sym_type(typed, symbol);
@@ -7545,6 +7571,16 @@ machine drain_lower_worklist(
                 },
                 work.kind == WORK_ASSEMBLY_FINISH -> {
                     finish_authored_assembly(tables, block_id, work.handle, val_map, program);
+                    block_id
+                },
+                work.kind == WORK_DECOMPOSE -> {
+                    let val_id: u32 = get_expr_val(val_map, work.handle);
+                    match val_id != |lowered_program|::VALUE_NONE {
+                        true -> {
+                            _ = |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_DECOMPOSE, work.aux_u32, val_id, 0u32, 0u64);
+                        },
+                        false -> {}
+                    };
                     block_id
                 },
                 work.kind == WORK_STORE_LOCAL -> {

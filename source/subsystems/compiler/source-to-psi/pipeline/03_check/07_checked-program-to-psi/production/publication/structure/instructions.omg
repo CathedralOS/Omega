@@ -97,6 +97,7 @@ machine apply_next_state(
     state.exit_boundary_id = next.exit_boundary_id;
     state.exit_arg_val = next.exit_arg_val;
     state.forwarded_return = next.forwarded_return;
+    state.transferred_view = next.transferred_view;
     state.machine_id = next.machine_id;
     state.next_obligation_id = next.next_obligation_id;
     state.error_code = next.error_code;
@@ -536,6 +537,32 @@ machine emit_one_inst(
         },
         |lowered_ir|::OP_UPGRADE_MUTABILITY -> {
             state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_OP;
+        },
+        |lowered_ir|::OP_DECOMPOSE -> {
+            let type_id: u32 = original.type_id as u32;
+            match |typed_table|::is_erased_data_type(typed, type_id) {
+                true -> {},
+                false -> {
+                    let source: u64 = original.arg_a as u64;
+                    match source == 0u64 || source > instruction_slot || original.arg_b != 0u32 || original.imm_u64 != 0u64 {
+                        true -> {
+                            state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
+                        },
+                        false -> {
+                            let place: |projection|::Place = |arenas_mod|::value_places_at(arenas, source - 1u64);
+                            match place.id == 0u64 || place.access != |declaration|::ACCESS_OWNED || place.seg_count != 0u8 {
+                                true -> {
+                                    state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
+                                },
+                                false -> {
+                                    workspace.value_places_dirty = true;
+                                    |arenas_mod|::set_value_places(arenas, instruction_slot, place);
+                                }
+                            };
+                        }
+                    };
+                }
+            };
         },
         |lowered_ir|::OP_AUTHORED_ASSEMBLY -> {
             // Arbitrary authored assembly graphs have no single Psi OperationKind
@@ -1131,7 +1158,7 @@ machine emit_block_param(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 )
-    requires offset < inst_count
+    requires offset < inst_count && inst_slot <= 2147483647u64
 {
     let type_id: u32 = instruction.type_id as u32;
     let is_exclusive_scalar: bool8 = |joins|::exclusive_integer(typed, type_id);
@@ -1152,12 +1179,21 @@ machine emit_block_param(
                 place.id == 0u64 -> {
                     state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE;
                 },
-                is_exclusive_scalar && place.access == |declaration|::ACCESS_MUTABLE_BORROW && !|crash_routes|::has_loan_consumer(typed, program, inst_slot, inst_count - offset) -> {
+                is_exclusive_scalar && place.access == |declaration|::ACCESS_MUTABLE_BORROW && !|crash_routes|::has_loan_consumer(typed, program, inst_slot, inst_count - offset) && !|crash_routes|::block_tail_crash_free(program, inst_slot +| 1u64, (inst_count - offset) - 1u64) -> {
                     state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
                 },
                 _ -> {
+                    let pending_slice_join: bool8 = is_slice_view && place.access == |declaration|::ACCESS_MUTABLE_BORROW && (inst_slot +| 1u64) != (state.transferred_view as u64);
+                    mutable placed: |projection|::Place = place;
+                    match pending_slice_join {
+                        true -> {
+                            placed.resident_source = (inst_slot +| 1u64) as u32;
+                            state.pending_views = state.pending_views +| 1u64;
+                        },
+                        false -> {}
+                    };
                     workspace.value_places_dirty = true;
-                    |arenas_mod|::set_value_places(arenas, inst_slot, place);
+                    |arenas_mod|::set_value_places(arenas, inst_slot, placed);
                     state.has_structural_join = true;
                 }
             }
@@ -1769,7 +1805,7 @@ machine emit_machine_call(
                                 |projection|::Place {
                                     id: emitted.place,
                                     storage: result_shape.storage,
-                                    access: match result_shape.access != 0u8 {
+                                    access: match result_shape.access != 0u8 && !(forwarded && result_shape.referent != 0u64) {
                                         true -> result_shape.access,
                                         false -> |declaration|::ACCESS_OWNED
                                     },

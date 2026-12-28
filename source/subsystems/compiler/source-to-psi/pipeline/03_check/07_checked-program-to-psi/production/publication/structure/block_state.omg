@@ -10,6 +10,7 @@ public data MachineBlockState [copy] {
     entry_block: bool8;
     caller_may_block: bool8;
     forwarded_return: u32;
+    transferred_view: u32;
     machine_id: u64;
     next_obligation_id: u64;
     first_op: u64;

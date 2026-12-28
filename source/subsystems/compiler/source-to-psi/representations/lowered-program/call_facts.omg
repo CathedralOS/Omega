@@ -213,7 +213,7 @@ machine classify(
             next.read = initial.read && (read || row.op == |lowered_program|::OP_INDEX_READ);
             next.projection = initial.projection && (read || row.op == |lowered_program|::OP_BORROW);
             next.inputs = initial.inputs && (slot + 1 == end || input);
-            let barrier: bool8 = row.op < |lowered_program|::OP_CONST_UINT || row.op > |lowered_program|::OP_UPGRADE_MUTABILITY || row.op == |lowered_program|::OP_FIELD_WRITE
+            let barrier: bool8 = row.op < |lowered_program|::OP_CONST_UINT || row.op > |lowered_program|::OP_DECOMPOSE || row.op == |lowered_program|::OP_FIELD_WRITE
                 || row.op == |lowered_program|::OP_CALL || row.op == |lowered_program|::OP_BOUNDARY_CALL || row.op == |lowered_program|::OP_INDIRECT_CALL
                 || row.op == |lowered_program|::OP_ATOMIC_OP;
             next.replacement = initial.replacement && !barrier;
@@ -475,7 +475,7 @@ machine preserves_direct_field(
                     0u64,
                     row.imm_u64
                 );
-                let bad: bool8 = row.op < |lowered_program|::OP_CONST_UINT || row.op > |lowered_program|::OP_UPGRADE_MUTABILITY || (row.op == |lowered_program|::OP_STORE_LOCAL
+                let bad: bool8 = row.op < |lowered_program|::OP_CONST_UINT || row.op > |lowered_program|::OP_DECOMPOSE || (row.op == |lowered_program|::OP_STORE_LOCAL
                     && row.arg_a == formal_local) || (row.op == |lowered_program|::OP_FIELD_WRITE && row.imm_u64 == leaf_off) || row.op == |lowered_program|::OP_INDIRECT_CALL
                     || row.op == |lowered_program|::OP_ATOMIC_OP || call_bad;
                 match bad {

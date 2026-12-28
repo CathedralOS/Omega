@@ -394,6 +394,7 @@ machine classify_ssa_use_shape(
         |lowered_program|::OP_CAST -> SsaUseShape::ArgA,
         |lowered_program|::OP_BORROW -> SsaUseShape::ArgA,
         |lowered_program|::OP_UPGRADE_MUTABILITY -> SsaUseShape::ArgA,
+        |lowered_program|::OP_DECOMPOSE -> SsaUseShape::ArgA,
         |lowered_program|::OP_COLLECTION_LENGTH -> SsaUseShape::ArgA,
         |lowered_program|::OP_STORAGE_ALIGNMENT -> SsaUseShape::ArgA,
         |lowered_program|::OP_STORAGE_ADDRESS -> SsaUseShape::ArgA,
