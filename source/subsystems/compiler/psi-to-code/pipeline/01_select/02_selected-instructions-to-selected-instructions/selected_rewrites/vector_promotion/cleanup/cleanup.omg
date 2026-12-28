@@ -1099,3 +1099,275 @@ public machine is_provenance_transfer_host(
     };
     outcome
 }
+
+// =========================================================================
+// Dense recycled DCE tables & L1-first `removal_kind` (`#29792` `dce_and_copy_prop.rs`)
+// Replaces `StampMap<usize>` tables (`use_counts`, `vreg_single_block`,
+// `register_positions`, `vreg_to_prot_slot`) with dense recycled `@mutable [u32]`
+// slices and rejects live/no-def instructions via L1 array hits before touching
+// origin, obligation, or foreign-call protection tables.
+// =========================================================================
+
+public const DENSE_NO_REG_POS: u32 = 4294967295u32;
+public const DENSE_NO_PROT_SLOT: u32 = 4294967295u32;
+public const DENSE_UNSEEN_BLOCK: u32 = 4294967294u32;
+public const DENSE_MULTI_BLOCK: u32 = 4294967295u32;
+
+public data DenseRetireResult [copy] {
+    valid: bool8;
+    became_dead: bool8;
+}
+
+public data DceRemovalKind [copy] {
+    case Keep;
+    case DeadScalarRegister;
+    case DeadVectorRegister;
+    case DeadLoad;
+}
+
+public data DceRegisterPurity [copy] {
+    case Impure;
+    case PureScalar;
+    case PureVector;
+    case RemovableLoad;
+}
+
+public data StructuralBindingRow [copy] {
+    is_edge_transfer_continuation: bool8;
+    is_unused_transport: bool8;
+}
+
+public data StructuralBindingScan [copy] {
+    has_any_structural_binding: bool8;
+    may_have_et_binding: bool8;
+}
+
+public machine reset_dense_u32_table(
+    table: @mutable [u32],
+    count: u64,
+    fill_value: u32
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match count <= table.length {
+        false -> false,
+        true -> {
+            fill_loop(table, count, fill_value, 0u64);
+            true
+        }
+    };
+    outcome
+
+    machine fill_loop(
+        buffer: @mutable [u32],
+        limit_count: u64,
+        value: u32,
+        slot_index: u64
+    )
+        requires limit_count <= buffer.length && slot_index <= limit_count
+        reaches none
+        terminates by limit_count - slot_index
+    {
+        match slot_index < limit_count {
+            false -> {},
+            true -> {
+                buffer[slot_index] = value;
+                fill_loop(buffer, limit_count, value, slot_index + 1u64)
+            }
+        };
+    }
+}
+
+public machine record_vreg_block_dense(
+    vreg_single_block: @mutable [u32],
+    vreg_id: u32,
+    block_index: u32
+) -> bool8
+    reaches none
+{
+    let slot: u64 = vreg_id as u64;
+    let outcome: bool8 = match slot < vreg_single_block.length && block_index < DENSE_UNSEEN_BLOCK {
+        false -> false,
+        true -> {
+            let existing: u32 = vreg_single_block[slot];
+            let next_block: u32 = match {
+                existing == DENSE_UNSEEN_BLOCK -> block_index,
+                existing == block_index -> existing,
+                _ -> DENSE_MULTI_BLOCK
+            };
+            vreg_single_block[slot] = next_block;
+            true
+        }
+    };
+    outcome
+}
+
+public machine is_vreg_local_to_block_dense(
+    vreg_single_block: @[u32],
+    vreg_id: u32,
+    block_index: u32
+) -> bool8
+    reaches none
+{
+    let slot: u64 = vreg_id as u64;
+    block_index < DENSE_UNSEEN_BLOCK && slot < vreg_single_block.length && vreg_single_block[slot] == block_index
+}
+
+// Mirrors `dce_and_copy_prop.rs::retire_read` on dense `use_counts: @mutable [u32]`:
+// fails closed (`valid: false`) if `vreg_id` is out of bounds or already zero.
+public machine retire_vreg_read_dense(
+    use_counts: @mutable [u32],
+    vreg_id: u32
+) -> DenseRetireResult
+    reaches none
+{
+    let slot: u64 = vreg_id as u64;
+    let outcome: DenseRetireResult = match slot < use_counts.length {
+        false -> DenseRetireResult { valid: false, became_dead: false },
+        true -> {
+            let current: u32 = use_counts[slot];
+            match current == 0u32 {
+                true -> DenseRetireResult { valid: false, became_dead: false },
+                false -> {
+                    let remaining: u32 = current - 1u32;
+                    use_counts[slot] = remaining;
+                    DenseRetireResult { valid: true, became_dead: remaining == 0u32 }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `dce_and_copy_prop.rs::forward_read` on dense `use_counts: @mutable [u32]`.
+public machine forward_vreg_read_dense(
+    use_counts: @mutable [u32],
+    old_vreg: u32,
+    replacement_vreg: u32
+) -> bool8
+    reaches none
+{
+    let old_slot: u64 = old_vreg as u64;
+    let replacement_slot: u64 = replacement_vreg as u64;
+    let outcome: bool8 = match old_slot < use_counts.length && replacement_slot < use_counts.length {
+        false -> false,
+        true -> {
+            let old_count: u32 = use_counts[old_slot];
+            let replacement_count: u32 = use_counts[replacement_slot];
+            match {
+                old_count == 0u32 -> false,
+                old_slot == replacement_slot -> true,
+                replacement_count == 4294967295u32 -> false,
+                _ -> {
+                    use_counts[old_slot] = old_count - 1u32;
+                    use_counts[replacement_slot] = replacement_count + 1u32;
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `#29792` reordered `dce_and_copy_prop.rs::removal_kind`:
+// checks L1 dense `use_counts` across `defined_vregs` and rejects live or
+// no-definition instructions FIRST before probing origin, obligation, or
+// protected-foreign tables. Fails closed (`Keep`) on any out-of-bounds register.
+public machine classify_dce_removal_l1_first(
+    instruction_id: u32,
+    defined_vregs: @[u32],
+    use_counts: @[u32],
+    purity: DceRegisterPurity,
+    origin_protected: bool8,
+    obligation_read_protected: bool8,
+    instruction_operations: @[u64],
+    protected_foreign_ops: @[u64]
+) -> DceRemovalKind
+    reaches none
+{
+    let outcome: DceRemovalKind = match defined_vregs.length == 0u64 {
+        true -> DceRemovalKind::Keep,
+        false -> {
+            let all_defs_dead: bool8 = all_defined_vregs_dead(defined_vregs, use_counts, 0u64);
+            match all_defs_dead {
+                false -> DceRemovalKind::Keep,
+                true ->
+                    match origin_protected || obligation_read_protected || has_protected_foreign_op(
+                            instruction_operations,
+                            instruction_operations.length,
+                            protected_foreign_ops,
+                            protected_foreign_ops.length
+                        ) {
+                        true -> DceRemovalKind::Keep,
+                        false ->
+                            match purity {
+                                DceRegisterPurity::Impure -> DceRemovalKind::Keep,
+                                DceRegisterPurity::PureScalar -> DceRemovalKind::DeadScalarRegister,
+                                DceRegisterPurity::PureVector -> DceRemovalKind::DeadVectorRegister,
+                                DceRegisterPurity::RemovableLoad -> DceRemovalKind::DeadLoad
+                            }
+                    }
+            }
+        }
+    };
+    let _unused_id: u32 = instruction_id;
+    outcome
+
+    machine all_defined_vregs_dead(
+        defs: @[u32],
+        counts: @[u32],
+        def_index: u64
+    ) -> bool8
+        requires def_index <= defs.length
+        reaches none
+        terminates by defs.length - def_index
+    {
+        let outcome: bool8 = match def_index < defs.length {
+            false -> true,
+            true -> {
+                let slot: u64 = defs[def_index] as u64;
+                match slot < counts.length && counts[slot] == 0u32 {
+                    true -> all_defined_vregs_dead(defs, counts, def_index + 1u64),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Mirrors `#29792` `has_any_structural_binding` + `may_have_et_binding` scan
+// gating `need_escaped_rebuild` in `dce_and_copy_prop.rs`.
+public machine scan_structural_binding_presence(
+    bindings: @[StructuralBindingRow]
+) -> StructuralBindingScan
+    reaches none
+{
+    let has_any: bool8 = bindings.length > 0u64;
+    let may_have_et: bool8 = scan_et(bindings, 0u64);
+    StructuralBindingScan {
+        has_any_structural_binding: has_any,
+        may_have_et_binding: may_have_et
+    }
+
+    machine scan_et(
+        rows: @[StructuralBindingRow],
+        row_index: u64
+    ) -> bool8
+        requires row_index <= rows.length
+        reaches none
+        terminates by rows.length - row_index
+    {
+        let outcome: bool8 = match row_index < rows.length {
+            false -> false,
+            true -> {
+                let row: StructuralBindingRow = rows[row_index];
+                match row.is_edge_transfer_continuation && !row.is_unused_transport {
+                    true -> true,
+                    false -> scan_et(rows, row_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}

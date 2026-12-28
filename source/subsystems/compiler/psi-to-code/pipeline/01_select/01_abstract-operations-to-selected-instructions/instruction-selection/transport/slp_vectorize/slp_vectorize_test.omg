@@ -558,3 +558,114 @@ public machine test_slp_implicit_unit_set_slices_beyond_legacy_cap()
     header.overflow_count = 41u64;
     require_true(|slp_vectorize|::slp_implicit_unit_set_contains_slice(@header, @overflow_units[..], 500u32));
 }
+
+public machine test_slp_window_scales_beyond_legacy_128_cap()
+    satisfies SlpVectorizeTests::run
+    crashes? Trap
+{
+    // Build a contiguous 140-instruction SLP tree (> legacy MAX_WINDOW_LEN = 128!) by
+    // chaining 64 paired u64x2 loads and 64 paired XOR reductions across 2 lanes:
+    //   - 130 instructions total in the closed window [0..130) + 2 stores at [130..132).
+    // Even simpler: 64-instruction prefix of unrelated nops at [0..64), followed by a
+    // 144-instruction closed 8-lane i16x8 tree where each lane chains 8 adds -> 144 > 128!
+    // Using a 2-lane u64x2 binary tree of depth 6:
+    //   2 lanes * (16 loads + 15 xors) = 62 -> depth 7 gives 2 * (32 loads + 31 xors) = 126 + 2 = 128;
+    //   4 lanes * (16 loads + 15 xors) = 124; 8 lanes (i16x8, width=2, 8 lanes) of depth 4:
+    //   8 lanes * (9 loads + 8 adds) = 136 contiguous window instructions + 8 stores = 144 rows!
+    // With a 140-slot caller `used` slice, `find_slp_candidate` accepts all 136 window rows (> 128).
+    // With a 128-slot caller `used` slice, the earliest loads fall outside the caller window and fail closed.
+    mutable rows: [|slp_vectorize|::SlpInstructionRow; 144];
+    mutable occurrences: [u32; 256];
+    occurrences[0u64] = 80u32;
+    build_i16x8_chain_lanes(@mutable rows[..], @mutable occurrences[..], 0u64);
+    mutable used_140: [bool8; 140];
+    mutable tree_pool: [|slp_vectorize|::SlpTreeNode; 256];
+    mutable packs: [|slp_vectorize|::SlpPackStep; 64];
+    mutable frames: [|slp_vectorize|::TraceFrame; 64];
+    mutable worklist: [|slp_vectorize|::MatchPair; 128];
+    mutable checkpoints: [|slp_vectorize|::CommutativeCheckpoint; 64];
+
+    let wide_match: |slp_vectorize|::SlpCandidateResult = |slp_vectorize|::find_slp_candidate(
+        @rows[..],
+        136u64,
+        @occurrences[..],
+        @mutable used_140[..],
+        @mutable tree_pool[..],
+        @mutable packs[..],
+        @mutable frames[..],
+        @mutable worklist[..],
+        @mutable checkpoints[..]
+    );
+    require_true(wide_match.matched && wide_match.window_start == 0u64 && wide_match.window_end == 144u64 && wide_match.pack_count == 18u64);
+
+    // Negative twin: 128-slot caller window truncates earliest loads and fails closed cleanly.
+    let legacy_128_miss: |slp_vectorize|::SlpCandidateResult = |slp_vectorize|::find_slp_candidate(
+        @rows[..],
+        136u64,
+        @occurrences[..],
+        @mutable used_140[0u64..128u64],
+        @mutable tree_pool[..],
+        @mutable packs[..],
+        @mutable frames[..],
+        @mutable worklist[..],
+        @mutable checkpoints[..]
+    );
+    require_true(!legacy_128_miss.matched);
+
+    // Each lane emits 9 loads (offsets 16*k + 2*lane for k=0..8) and 8 adds (total 17 rows/lane).
+    // 8 lanes * 17 rows = 136 window rows (> 128), followed by 8 stores at rows[136..144].
+    machine build_i16x8_chain_lanes(
+        rows_out: @mutable [|slp_vectorize|::SlpInstructionRow],
+        occ: @mutable [u32],
+        lane: u64
+    )
+        requires rows_out.length == 144u64 && occ.length == 256u64 && lane <= 8u64
+        terminates by 8u64 - lane
+    {
+        match lane < 8u64 {
+            false -> {},
+            true -> {
+                let row_base: u64 = lane * 17u64;
+                let reg_base: u64 = 1u64 + lane * 17u64;
+                let lane_off: u32 = (lane * 2u64) as u32;
+                // Step 0: load initial accumulator into reg_base.
+                rows_out[row_base] = make_load(row_base as u32, 2u32, lane_off, 0u32, reg_base as u32);
+                occ[reg_base] = 2u32;
+                build_lane_steps(rows_out, occ, row_base, reg_base, lane_off, 0u64);
+                let final_reg: u32 = (reg_base + 16u64) as u32;
+                rows_out[136u64 + lane] = make_store((136u64 + lane) as u32, 2u32, 160u32 + lane_off, 0u32, final_reg);
+                build_i16x8_chain_lanes(rows_out, occ, lane + 1u64)
+            }
+        };
+    }
+
+    machine build_lane_steps(
+        rows_out: @mutable [|slp_vectorize|::SlpInstructionRow],
+        occ: @mutable [u32],
+        row_base: u64,
+        reg_base: u64,
+        lane_off: u32,
+        step: u64
+    )
+        requires rows_out.length == 144u64 && occ.length == 256u64
+        requires row_base <= 119u64 && reg_base >= 1u64 && reg_base <= 120u64 && lane_off <= 14u32 && step <= 8u64
+        terminates by 8u64 - step
+    {
+        match step < 8u64 {
+            false -> {},
+            true -> {
+                let load_row: u64 = row_base + 1u64 + step * 2u64;
+                let add_row: u64 = load_row + 1u64;
+                let prev_reg: u32 = (reg_base + step * 2u64) as u32;
+                let load_reg: u64 = reg_base + 1u64 + step * 2u64;
+                let sum_reg: u64 = load_reg + 1u64;
+                let src_off: u32 = (((step + 1u64) * 16u64) as u32) + lane_off;
+                rows_out[load_row] = make_load(load_row as u32, 2u32, src_off, 0u32, load_reg as u32);
+                rows_out[add_row] = make_binop(add_row as u32, |slp_vectorize|::INSN_WRAP_ADD_I64, prev_reg, load_reg as u32, sum_reg as u32);
+                occ[load_reg] = 2u32;
+                occ[sum_reg] = 2u32;
+                build_lane_steps(rows_out, occ, row_base, reg_base, lane_off, step + 1u64)
+            }
+        };
+    }
+}

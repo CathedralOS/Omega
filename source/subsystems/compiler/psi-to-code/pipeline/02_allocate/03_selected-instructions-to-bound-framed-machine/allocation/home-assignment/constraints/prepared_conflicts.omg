@@ -1200,3 +1200,322 @@ public machine propagate_singleton_domains_csr_worklist(
         outcome
     }
 }
+
+// =========================================================================
+// Precomputed `self_conflict_masks[8]` and L1 `affine_bits` conflict filtering
+// Mirrors `#29792` (`prepared_conflicts.rs` & `bitmask.rs`):
+//   1. `precompute_self_conflict_masks`: extracts per-pair-mask view self-conflict
+//      bitmasks `[u64; 8]` so self-conflict checks become a single O(1) bitwise `&`
+//      instead of looping over every set bit in `candidate_mask`.
+//   2. `build_affine_domain_bitset` + `filter_conflict_rows_by_affine_bits`:
+//      precomputes a compact 1-bit-per-domain L1 mask in O(V) and filters CSR
+//      conflict rows in place order without touching `PreparedAffinities` CSR
+//      offsets on every conflict edge.
+// =========================================================================
+
+public machine precompute_self_conflict_masks(
+    view_count: u64,
+    conflict_masks_flat: @[u64],
+    self_conflict_masks: @mutable [u64]
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match view_count <= 64u64 && self_conflict_masks.length >= 8u64 && conflict_masks_flat.length >= view_count * 8u64 {
+        false -> false,
+        true -> {
+            zero_masks_8(self_conflict_masks, 0u64);
+            fill_views(view_count, conflict_masks_flat, self_conflict_masks, 0u64);
+            true
+        }
+    };
+    outcome
+
+    machine zero_masks_8(
+        masks: @mutable [u64],
+        pair_index: u64
+    )
+        requires masks.length >= 8u64 && pair_index <= 8u64
+        reaches none
+        terminates by 8u64 - pair_index
+    {
+        match pair_index < 8u64 {
+            false -> {},
+            true -> {
+                masks[pair_index] = 0u64;
+                zero_masks_8(masks, pair_index + 1u64)
+            }
+        };
+    }
+
+    machine fill_pair_masks(
+        view_index: u64,
+        view_base: u64,
+        flat: @[u64],
+        out_masks: @mutable [u64],
+        pair_mask: u64
+    )
+        requires view_index < 64u64 && out_masks.length >= 8u64 && pair_mask <= 8u64
+        reaches none
+        terminates by 8u64 - pair_mask
+    {
+        match pair_mask < 8u64 {
+            false -> {},
+            true -> {
+                let flat_index: u64 = view_base +| pair_mask;
+                let view_bit: u64 = BIT64[view_index];
+                match flat_index < flat.length && (flat[flat_index] & view_bit) != 0u64 {
+                    true -> {
+                        out_masks[pair_mask] = out_masks[pair_mask] | view_bit;
+                    },
+                    false -> {}
+                };
+                fill_pair_masks(view_index, view_base, flat, out_masks, pair_mask + 1u64)
+            }
+        };
+    }
+
+    machine fill_views(
+        total_views: u64,
+        flat: @[u64],
+        out_masks: @mutable [u64],
+        view_index: u64
+    )
+        requires total_views <= 64u64 && view_index <= total_views && out_masks.length >= 8u64 && flat.length >= total_views * 8u64
+        reaches none
+        terminates by total_views - view_index
+    {
+        match view_index < total_views {
+            false -> {},
+            true -> {
+                fill_pair_masks(view_index, view_index * 8u64, flat, out_masks, 1u64);
+                fill_views(total_views, flat, out_masks, view_index + 1u64)
+            }
+        };
+    }
+}
+
+public machine query_self_conflict_mask(
+    self_conflict_masks: @[u64],
+    pair: DomainPair
+) -> u64
+    reaches none
+{
+    let mask_index: u64 = domain_pair_to_mask(pair) as u64;
+    transition mask_index < self_conflict_masks.length {
+        true -> self_conflict_masks[mask_index],
+        false -> 18446744073709551615u64
+    }
+}
+
+// Mirrors `#29792` `bitmask.rs`: replaces `iter_ones()` self-conflict loop with
+// a single bitwise `&` against `self_conflict_masks[pair_mask]`.
+public machine has_view_self_conflict(
+    candidate_mask: u64,
+    self_conflict_masks: @[u64],
+    pair: DomainPair
+) -> bool8
+    reaches none
+{
+    (candidate_mask & query_self_conflict_mask(self_conflict_masks, pair)) != 0u64
+}
+
+public data AffineFilterResult [copy] {
+    ok: bool8;
+    entry_count: u64;
+}
+
+// Builds a compact L1 1-bit-per-domain mask (`affine_bits`) from CSR affinity
+// offsets (`affinity_offsets[d] < affinity_offsets[d + 1]`).
+public machine build_affine_domain_bitset(
+    domain_count: u64,
+    affinity_offsets: @[u32],
+    affine_bits: @mutable [u64]
+) -> bool8
+    reaches none
+{
+    let required_words: u64 = match domain_count == 0u64 {
+        true -> 0u64,
+        false -> ((domain_count - 1u64) >> 6u64) + 1u64
+    };
+    let outcome: bool8 = match affinity_offsets.length > domain_count && required_words <= affine_bits.length {
+        false -> false,
+        true -> {
+            clear_words(affine_bits, required_words, 0u64);
+            mark_affine(domain_count, affinity_offsets, affine_bits, 0u64);
+            true
+        }
+    };
+    outcome
+
+    machine clear_words(
+        words: @mutable [u64],
+        word_count: u64,
+        word_index: u64
+    )
+        requires word_count <= words.length && word_index <= word_count
+        reaches none
+        terminates by word_count - word_index
+    {
+        match word_index < word_count {
+            false -> {},
+            true -> {
+                words[word_index] = 0u64;
+                clear_words(words, word_count, word_index + 1u64)
+            }
+        };
+    }
+
+    machine mark_affine(
+        total_domains: u64,
+        offsets: @[u32],
+        words: @mutable [u64],
+        domain_index: u64
+    )
+        requires total_domains < offsets.length && domain_index <= total_domains
+        reaches none
+        terminates by total_domains - domain_index
+    {
+        match domain_index < total_domains {
+            false -> {},
+            true -> {
+                let word_index: u64 = domain_index >> 6u64;
+                match offsets[domain_index] < offsets[domain_index + 1u64] && word_index < words.length {
+                    true -> {
+                        let bit_index: u64 = domain_index & 63u64;
+                        words[word_index] = words[word_index] | BIT64[bit_index];
+                    },
+                    false -> {}
+                };
+                mark_affine(total_domains, offsets, words, domain_index + 1u64)
+            }
+        };
+    }
+}
+
+// Filters CSR conflict rows into `affinity_entries` using the precomputed L1
+// `affine_bits` mask (mirrors `#29792` `PreparedConflicts::reset`).
+public machine filter_conflict_rows_by_affine_bits(
+    domain_count: u64,
+    conflict_offsets: @[u32],
+    conflict_row_ends: @[u32],
+    conflict_entries: @[u32],
+    affine_bits: @[u64],
+    affinity_row_starts: @mutable [u32],
+    affinity_row_ends: @mutable [u32],
+    affinity_entries: @mutable [u32]
+) -> AffineFilterResult
+    reaches none
+{
+    let outcome: AffineFilterResult = match conflict_offsets.length > domain_count && conflict_row_ends.length >= domain_count && affinity_row_starts.length >= domain_count
+            && affinity_row_ends.length >= domain_count {
+        false -> AffineFilterResult { ok: false, entry_count: 0u64 },
+        true ->
+            filter_domains(
+                domain_count,
+                conflict_offsets,
+                conflict_row_ends,
+                conflict_entries,
+                affine_bits,
+                affinity_row_starts,
+                affinity_row_ends,
+                affinity_entries,
+                0u64,
+                0u64
+            )
+    };
+    outcome
+
+    machine filter_one_row(
+        entries: @[u32],
+        cursor: u64,
+        end_pos: u64,
+        bits: @[u64],
+        out_entries: @mutable [u32],
+        written: u64
+    ) -> AffineFilterResult
+        requires end_pos <= entries.length && cursor <= end_pos && written <= out_entries.length
+        ensures result.entry_count <= out_entries.length
+        reaches none
+        terminates by end_pos - cursor
+    {
+        let outcome: AffineFilterResult = match cursor < end_pos {
+            false -> AffineFilterResult { ok: true, entry_count: written },
+            true -> {
+                let packed: u32 = entries[cursor];
+                let neighbor_domain: u64 = neighbor_id(packed) as u64;
+                let word_index: u64 = neighbor_domain >> 6u64;
+                let bit_index: u64 = neighbor_domain & 63u64;
+                match word_index < bits.length {
+                    false -> AffineFilterResult { ok: false, entry_count: written },
+                    true ->
+                        match (bits[word_index] & BIT64[bit_index]) != 0u64 {
+                            true ->
+                                match written < out_entries.length {
+                                    false -> AffineFilterResult { ok: false, entry_count: written },
+                                    true -> {
+                                        out_entries[written] = packed;
+                                        filter_one_row(entries, cursor + 1u64, end_pos, bits, out_entries, written + 1u64)
+                                    }
+                                },
+                            false -> filter_one_row(entries, cursor + 1u64, end_pos, bits, out_entries, written)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine filter_domains(
+        total_domains: u64,
+        offsets: @[u32],
+        ends: @[u32],
+        entries: @[u32],
+        bits: @[u64],
+        out_starts: @mutable [u32],
+        out_ends: @mutable [u32],
+        out_entries: @mutable [u32],
+        domain_index: u64,
+        written: u64
+    ) -> AffineFilterResult
+        requires total_domains < offsets.length && total_domains <= ends.length
+        requires total_domains <= out_starts.length && total_domains <= out_ends.length
+        requires domain_index <= total_domains && written <= out_entries.length
+        ensures result.entry_count <= out_entries.length
+        reaches none
+        terminates by total_domains - domain_index
+    {
+        let outcome: AffineFilterResult = match domain_index < total_domains {
+            false -> AffineFilterResult { ok: true, entry_count: written },
+            true -> {
+                let row_start: u64 = offsets[domain_index] as u64;
+                let row_end: u64 = ends[domain_index] as u64;
+                match row_start <= row_end && row_end <= entries.length && written <= 4294967295u64 {
+                    false -> AffineFilterResult { ok: false, entry_count: written },
+                    true -> {
+                        out_starts[domain_index] = written as u32;
+                        let step: AffineFilterResult = filter_one_row(entries, row_start, row_end, bits, out_entries, written);
+                        match step.ok && step.entry_count <= 4294967295u64 {
+                            false -> AffineFilterResult { ok: false, entry_count: step.entry_count },
+                            true -> {
+                                out_ends[domain_index] = step.entry_count as u32;
+                                filter_domains(
+                                    total_domains,
+                                    offsets,
+                                    ends,
+                                    entries,
+                                    bits,
+                                    out_starts,
+                                    out_ends,
+                                    out_entries,
+                                    domain_index + 1u64,
+                                    step.entry_count
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}

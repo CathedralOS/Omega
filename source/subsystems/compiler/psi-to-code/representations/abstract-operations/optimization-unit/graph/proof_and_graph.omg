@@ -26,8 +26,6 @@ public const UNOPT_OK: u8 = 0u8;
 public const UNOPT_UNCONSUMED_PSI_PHASE: u8 = 1u8;
 public const UNOPT_DETACHED_FROM_PLAN: u8 = 2u8;
 
-public const MAX_FACTS: u64 = 64u64;
-
 public data AcceptedObligationFactRecord [copy] {
     identity: [u8; 32];
     psi: |function_identity|::TerminalPsiIdentity;
@@ -914,8 +912,7 @@ machine descend_path_loop(
     requires state <= path.length
     terminates by path.length - state
 {
-    let outcome: DescentResult = match
-    state < path.length {
+    let outcome: DescentResult = match state < path.length {
         true -> {
             let segment: PathSegment = path[state];
             match position_kind == POS_TYPE {
@@ -982,13 +979,13 @@ machine descend_path_loop(
                         false -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
                     }
             }
-        }, false -> DescentResult {
-            found: true,
-            pos_kind: position_kind,
-            id_or_case_idx: current_id
-        }
-    }
-    ;
+        },
+        false -> DescentResult {
+                found: true,
+                pos_kind: position_kind,
+                id_or_case_idx: current_id
+            }
+    };
     outcome
 }
 

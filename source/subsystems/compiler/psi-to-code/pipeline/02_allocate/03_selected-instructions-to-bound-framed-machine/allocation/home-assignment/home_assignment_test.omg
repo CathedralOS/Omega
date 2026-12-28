@@ -5038,3 +5038,83 @@ public machine test_unbounded_400_domain_singleton_csr_propagation()
         };
     }
 }
+
+public machine test_self_conflict_masks_and_l1_affine_bits_filtering()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    // 1. Precompute physical conflict tables + self_conflict_masks for 3 views:
+    //    view 0: read u0, write u0 (self-conflicts on interferes / left_defines / right_defines)
+    //    view 1: read u1, write u1
+    //    view 2: read u2, write 0 (read-only view: interferes on read/read is false, never self-conflicts on writes!)
+    let views: [|prepared_conflicts|::ViewUnitMasks; 3] = [
+        |prepared_conflicts|::ViewUnitMasks { read_units: 1u64, write_units: 1u64 },
+        |prepared_conflicts|::ViewUnitMasks { read_units: 2u64, write_units: 2u64 },
+        |prepared_conflicts|::ViewUnitMasks { read_units: 4u64, write_units: 0u64 }
+    ];
+    mutable any_conflict: [u64; 3];
+    mutable flat_masks: [u64; 24];
+    |prepared_conflicts|::precompute_physical_conflict_tables(@views[..], @mutable any_conflict[..], @mutable flat_masks[..]);
+    mutable self_masks: [u64; 8];
+    require_ok(|home_assignment|::ha_precompute_self_conflict_masks(3u64, @flat_masks[..], @mutable self_masks[..]));
+
+    let pair_interferes: |prepared_conflicts|::DomainPair = |prepared_conflicts|::domain_pair_from_mask(|prepared_conflicts|::MASK_INTERFERES);
+    let pair_left_def: |prepared_conflicts|::DomainPair = |prepared_conflicts|::domain_pair_from_mask(|prepared_conflicts|::MASK_LEFT_DEFINES);
+    // Views 0 and 1 self-conflict on interferes and left_defines; read-only view 2 does NOT self-conflict on left_defines.
+    require_ok(|home_assignment|::ha_has_view_self_conflict(1u64, @self_masks[..], pair_interferes));
+    require_ok(|home_assignment|::ha_has_view_self_conflict(2u64, @self_masks[..], pair_left_def));
+    require_ok(!|home_assignment|::ha_has_view_self_conflict(4u64, @self_masks[..], pair_left_def));
+    // Negative twin: undersized self_conflict_masks slice fails closed.
+    require_ok(!|home_assignment|::ha_precompute_self_conflict_masks(3u64, @flat_masks[..], @mutable self_masks[0u64..4u64]));
+
+    // 2. L1 `affine_bits` prefilter over a 4-domain CSR conflict graph:
+    //    Domains with non-empty affinities: {1, 3} (domains 0, 2 have empty affinities).
+    //    Domain 0 conflicts with [1, 2, 3] -> filtered row must keep [1, 3] in exact order.
+    let affinity_offsets: [u32; 5] = [0u32, 0u32, 2u32, 2u32, 3u32];
+    mutable affine_bits: [u64; 1];
+    require_ok(|home_assignment|::ha_build_affine_domain_bitset(4u64, @affinity_offsets[..], @mutable affine_bits[..]));
+    require_ok(affine_bits[0u64] == 10u64);
+
+    let conflict_offsets: [u32; 5] = [0u32, 3u32, 4u32, 5u32, 6u32];
+    let conflict_row_ends: [u32; 4] = [3u32, 4u32, 5u32, 6u32];
+    let conflict_entries: [u32; 6] = [
+        |prepared_conflicts|::pack_neighbor(1u32, pair_interferes),
+        |prepared_conflicts|::pack_neighbor(2u32, pair_interferes),
+        |prepared_conflicts|::pack_neighbor(3u32, pair_left_def),
+        |prepared_conflicts|::pack_neighbor(0u32, pair_interferes),
+        |prepared_conflicts|::pack_neighbor(0u32, pair_interferes),
+        |prepared_conflicts|::pack_neighbor(0u32, pair_interferes)
+    ];
+    mutable aff_starts: [u32; 4];
+    mutable aff_ends: [u32; 4];
+    mutable aff_entries: [u32; 6];
+    let filtered: |prepared_conflicts|::AffineFilterResult = |home_assignment|::ha_filter_conflict_rows_by_affine_bits(
+        4u64,
+        @conflict_offsets[..],
+        @conflict_row_ends[..],
+        @conflict_entries[..],
+        @affine_bits[..],
+        @mutable aff_starts[..],
+        @mutable aff_ends[..],
+        @mutable aff_entries[..]
+    );
+    require_ok(filtered.ok && filtered.entry_count == 2u64);
+    require_ok(aff_starts[0u64] == 0u32 && aff_ends[0u64] == 2u32);
+    require_ok(|prepared_conflicts|::neighbor_id(aff_entries[0u64]) == 1u32);
+    require_ok(|prepared_conflicts|::neighbor_id(aff_entries[1u64]) == 3u32);
+    require_ok(|prepared_conflicts|::neighbor_rel_mask(aff_entries[1u64]) == |prepared_conflicts|::MASK_LEFT_DEFINES);
+    require_ok(aff_starts[1u64] == 2u32 && aff_ends[1u64] == 2u32);
+
+    // Negative twin: undersized output slice fails closed (`ok == false`).
+    let overflowed: |prepared_conflicts|::AffineFilterResult = |home_assignment|::ha_filter_conflict_rows_by_affine_bits(
+        4u64,
+        @conflict_offsets[..],
+        @conflict_row_ends[..],
+        @conflict_entries[..],
+        @affine_bits[..],
+        @mutable aff_starts[..],
+        @mutable aff_ends[..],
+        @mutable aff_entries[0u64..1u64]
+    );
+    require_ok(!overflowed.ok);
+}

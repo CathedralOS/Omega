@@ -197,7 +197,7 @@ machine alloc_stage_buffers(
         false -> symbol_capacity
     };
     let outcome: AlphaStageBuffersOutcome = match |page_slab|::alloc_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |
-    proof|::AcceptedObligationFactRecord, u8>(|abstract_ir|::MAX_BATCH_FUNCTIONS, |abstract_ir|::MAX_BATCH_BLOCKS, |abstract_ir|::MAX_BATCH_BLOCKS, |abstract_ir|::MAX_BATCH_OPERATIONS, |abstract_ir|::MAX_BATCH_ARGUMENTS, |abstract_ir|::MAX_BATCH_BINDINGS, |abstract_ir|::MAX_BATCH_FACTS, BATCH_TYPE_POOL_BYTES) {
+    proof|::AcceptedObligationFactRecord, u8>(|selected_ir|::MAX_SELECTED_FUNCTIONS, |selected_ir|::MAX_SELECTED_BLOCKS, |selected_ir|::MAX_SELECTED_BLOCKS, |selected_ir|::MAX_SELECTED_INSTRUCTIONS, 16384u64, 16384u64, |selected_ir|::MAX_SELECTED_INSTRUCTIONS, BATCH_TYPE_POOL_BYTES) {
         |page_slab|::PageHetero8Outcome::Failed -> AlphaStageBuffersOutcome::Failed, |page_slab|::PageHetero8Outcome::Ok { slab as batch_slab } -> match |page_slab|::alloc_hetero8::<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(
                 |selected_ir|::MAX_SELECTED_FUNCTIONS,
                 |selected_ir|::MAX_SELECTED_BLOCKS,
@@ -483,7 +483,12 @@ public machine compile_psiart_v4_to_alpha_with_bufs(
                                 @input_blocks[..],
                                 @input_operations[..],
                                 0u64,
-                                total
+                                total,
+                                batch_functions.length,
+                                batch_blocks.length,
+                                batch_operations.length,
+                                batch_bindings.length,
+                                batch_arguments.length
                             );
                             let symbol_count: u64 = match total == 0u64 {
                                 true -> 1u64,
@@ -622,7 +627,12 @@ machine compile_admitted(
         input_blocks,
         input_operations,
         0u64,
-        total
+        total,
+        |selected_ir|::MAX_SELECTED_FUNCTIONS,
+        |selected_ir|::MAX_SELECTED_BLOCKS,
+        |selected_ir|::MAX_SELECTED_INSTRUCTIONS,
+        16384u64,
+        16384u64
     );
     let selected_outcome: AlphaNativeResult = match alloc_stage_buffers(total) {
         AlphaStageBuffersOutcome::Failed -> failed_alpha(STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
@@ -770,13 +780,12 @@ machine add_bounded(
     current: u64,
     delta: u64,
     ceiling: u64
-) -> u64
-    requires ceiling <= 1048576u64
-{
-    transition delta <= ceiling && current <= ceiling - delta {
+) -> u64 {
+    let outcome: u64 = match delta <= ceiling && current <= ceiling - delta {
         true -> current + delta,
-        false -> ceiling + 1u64
-    }
+        false -> ceiling +| 1u64
+    };
+    outcome
 }
 
 machine batch_end(
@@ -790,12 +799,45 @@ machine batch_end(
     ad_blks: @[|abstract_ir|::AdmittedBlockInput],
     ad_ops: @[|abstract_ir|::AdmittedOpInput],
     first: u64,
-    total: u64
+    total: u64,
+    batch_functions_capacity: u64,
+    batch_blocks_capacity: u64,
+    batch_operations_capacity: u64,
+    batch_bindings_capacity: u64,
+    batch_arguments_capacity: u64
 ) -> u64
     requires first <= total
     ensures result <= total
 {
-    pack_next(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, first, first, total, 0u64, 0u64, 0u64, 0u64, 0u64)
+    let max_functions: u64 = batch_functions_capacity;
+    let max_blocks: u64 = batch_blocks_capacity;
+    let max_operations: u64 = batch_operations_capacity;
+    let max_bindings: u64 = batch_bindings_capacity;
+    let max_arguments: u64 = batch_arguments_capacity;
+    pack_next(
+        input,
+        ad_types,
+        ad_bindings,
+        ad_args,
+        ad_ev_idx,
+        ad_ev_rows,
+        ad_fns,
+        ad_blks,
+        ad_ops,
+        first,
+        first,
+        total,
+        max_functions,
+        max_blocks,
+        max_operations,
+        max_bindings,
+        max_arguments,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    )
 
     machine pack_next(
         source: @|abstract_ir|::AdmittedNativeInputProgram,
@@ -810,6 +852,11 @@ machine batch_end(
         start: u64,
         cursor: u64,
         limit: u64,
+        max_functions: u64,
+        max_blocks: u64,
+        max_operations: u64,
+        max_bindings: u64,
+        max_arguments: u64,
         used_blocks: u64,
         used_operations: u64,
         used_bindings: u64,
@@ -820,11 +867,6 @@ machine batch_end(
         ensures result <= limit
         terminates by limit - cursor
     {
-        let max_functions: u64 = |abstract_ir|::MAX_BATCH_FUNCTIONS;
-        let max_blocks: u64 = |abstract_ir|::MAX_BATCH_BLOCKS;
-        let max_operations: u64 = |abstract_ir|::MAX_BATCH_OPERATIONS;
-        let max_bindings: u64 = |abstract_ir|::MAX_BATCH_BINDINGS;
-        let max_arguments: u64 = |abstract_ir|::MAX_BATCH_ARGUMENTS;
         let outcome: u64 = match cursor < limit && function_count < max_functions && cursor < admitted_functions.length {
             false -> cursor,
             true -> {
@@ -843,6 +885,9 @@ machine batch_end(
                     function_start,
                     function_blocks,
                     0u64,
+                    max_operations,
+                    max_bindings,
+                    max_arguments,
                     AlphaBatchUsage { .. }
                 );
                 let fits_blocks: bool8 = function_blocks <= max_blocks && used_blocks <= max_blocks - function_blocks;
@@ -864,6 +909,11 @@ machine batch_end(
                             start,
                             cursor + 1u64,
                             limit,
+                            max_functions,
+                            max_blocks,
+                            max_operations,
+                            max_bindings,
+                            max_arguments,
                             used_blocks +| function_blocks,
                             used_operations +| usage.ops,
                             used_bindings +| usage.bindings,
@@ -894,12 +944,12 @@ machine batch_end(
         operation_base: u64,
         operation_length: u64,
         offset: u64,
+        max_arguments: u64,
         accumulator: u64
     ) -> u64
         requires offset <= operation_length
         terminates by operation_length - offset
     {
-        let max_arguments: u64 = |abstract_ir|::MAX_BATCH_ARGUMENTS;
         let outcome: u64 = match offset < operation_length && operation_base < admitted_operations.length && offset < admitted_operations.length - operation_base {
             false -> accumulator,
             true -> {
@@ -920,6 +970,7 @@ machine batch_end(
                             operation_base,
                             operation_length,
                             offset + 1u64,
+                            max_arguments,
                             next_acc
                         )
                 }
@@ -941,14 +992,14 @@ machine batch_end(
         block_base: u64,
         block_length: u64,
         offset: u64,
+        max_operations: u64,
+        max_bindings: u64,
+        max_arguments: u64,
         accumulator: AlphaBatchUsage
     ) -> AlphaBatchUsage
         requires offset <= block_length
         terminates by block_length - offset
     {
-        let max_operations: u64 = |abstract_ir|::MAX_BATCH_OPERATIONS;
-        let max_bindings: u64 = |abstract_ir|::MAX_BATCH_BINDINGS;
-        let max_arguments: u64 = |abstract_ir|::MAX_BATCH_ARGUMENTS;
         let outcome: AlphaBatchUsage = match accumulator.overflow || offset >= block_length || block_base >= admitted_blocks.length || offset >= admitted_blocks.length - block_base {
             true -> accumulator,
             false -> {
@@ -976,6 +1027,7 @@ machine batch_end(
                             operation_base,
                             operation_length,
                             0u64,
+                            max_arguments,
                             returned_arguments
                         )
                 };
@@ -993,6 +1045,9 @@ machine batch_end(
                     block_base,
                     block_length,
                     offset + 1u64,
+                    max_operations,
+                    max_bindings,
+                    max_arguments,
                     AlphaBatchUsage {
                         ops: next_operations,
                         bindings: next_bindings,
@@ -1483,7 +1538,12 @@ machine compile_alpha_batches(
                                 admitted_blocks,
                                 admitted_operations,
                                 limit,
-                                total
+                                total,
+                                bt_functions.length,
+                                bt_blocks.length,
+                                bt_operations.length,
+                                bt_bindings.length,
+                                bt_arguments.length
                             );
                             match next > limit && remaining > 0u64 {
                                 true ->

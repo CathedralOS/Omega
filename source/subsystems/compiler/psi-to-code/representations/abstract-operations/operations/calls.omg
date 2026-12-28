@@ -54,9 +54,6 @@ public data StructuralArgSpan [copy] {
     access: u8;
 }
 
-// Flat pool ceiling for scalar parameter and structural-return field tags.
-public const MAX_SCALAR_TYPES: u64 = 65536u64;
-
 public data ScalarTypeSpan [copy] {
     start: u32;
     count: u32;
