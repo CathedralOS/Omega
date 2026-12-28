@@ -6917,3 +6917,219 @@ public machine test_alpha_entry_and_line_span_source_twins()
         }
     };
 }
+
+public trait DeferredLowerBatchTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_stage05_fails_closed_on_demanded_or_outstanding_deferred_bodies()
+    satisfies DeferredLowerBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "use lib.omg as lib; machine main() -> u32 { |lib|::used() }public machine used() -> u32 { 7u32 } public machine unused() -> u32 { 9u32 }";
+    let files: [|custody|::SourceFile; 2] = [
+        |custody|::SourceFile {
+            source_id: |source_text|::SourceId { index: 0 },
+            source: |custody|::TextSpan { start: 0, len: 59 },
+            ..
+        },
+        |custody|::SourceFile {
+            source_id: |source_text|::SourceId { index: 1 },
+            origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+            source: |custody|::TextSpan { start: 59, len: bytes.length - 59 },
+            ..
+        }
+    ];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            run_stage05_deferred_case(bytes, @files[..], @all, @imports[..], @mutable pages);
+            |packed|::block_release(move pages);
+        }
+    };
+
+    machine run_stage05_deferred_case(
+        bytes: @[u8],
+        files: @[|custody|::SourceFile],
+        all: @|sources|::SourceSelection,
+        imports: @[|sources|::SourceImportBinding],
+        pages: @mutable |packed|::Block
+    )
+        requires bytes.length >= 59 && files.length >= 1
+        reaches |vmem|::OsPageMemory
+        crashes? Trap
+    {
+        match |syntax|::parsed_text_create() {
+            |syntax|::ParsedTextCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |syntax|::ParsedTextCreateOutcome::Ok { parsed as entry_init } -> {
+                mutable entry_page: |syntax|::ParsedText = move entry_init;
+                mutable first: |resolve_batch|::ResolvedPage;
+                mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+                match |side|::resolved_syntax_side_table_create() {
+                    |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                        |syntax|::parsed_text_release(move entry_page);
+                        crash Trap;
+                    },
+                    |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                        mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+                        check(|batch|::parse_selected(files, bytes, all, 7, pages) in |batch|::BatchResult::Complete);
+                        check(|packed|::read(|packed|::view(pages), 0, @mutable entry_page));
+                        check(|resolve_batch|::resolve_imported_with_entry(
+                            @bytes[..59],
+                            files[0],
+                            @entry_page.roots,
+                            bytes,
+                            |packed|::tail(|packed|::view(pages)),
+                            |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Installed, .. },
+                            imports,
+                            @mutable first,
+                            @mutable bindings[..],
+                            @mutable symbols
+                        ) in |resolve_batch|::ModuleResult::Complete);
+                        let used_sym: u32 = |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 0);
+                        let unused_sym: u32 = |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 1);
+                        check(used_sym > 0 && !|side|::body_deferred(@symbols, used_sym));
+                        check(unused_sym != |side|::SYMBOL_NONE && |side|::body_deferred(@symbols, unused_sym));
+                        match |types|::typed_syntax_side_table_create() {
+                            |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                                crash Trap;
+                            },
+                            |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                                mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
+                                match |type_batch|::create_batch() {
+                                    |type_batch|::BatchAllocation::Failed -> {
+                                        crash Trap;
+                                    },
+                                    |type_batch|::BatchAllocation::Ready { storage as typed_batch_init } -> {
+                                        mutable typed_batch: |type_batch|::TypedBatch = move typed_batch_init;
+                                        check(|type_batch|::type_with_entry(
+                                            @bytes[..59],
+                                            @entry_page.roots,
+                                            @first,
+                                            bytes,
+                                            |packed|::tail(|packed|::view(pages)),
+                                            @bindings[..],
+                                            @mutable symbols,
+                                            @mutable typed,
+                                            @mutable typed_batch
+                                        ) in |type_batch|::ModuleResult::Complete);
+                                        match |prep|::prepared_syntax_side_table_create() {
+                                            |prep|::PreparedCreateOutcome::Failed -> {
+                                                crash Trap;
+                                            },
+                                            |prep|::PreparedCreateOutcome::Ok { prepared as facts_init } -> {
+                                                mutable facts: |prep|::PreparedSyntaxSideTable = move facts_init;
+                                                match |prepare|::create_batch() {
+                                                    |prepare|::BatchAllocation::Failed -> {
+                                                        crash Trap;
+                                                    },
+                                                    |prepare|::BatchAllocation::Ready { storage as prep_batch_init } -> {
+                                                        mutable prep_batch: |prepare|::PreparedBatch = move prep_batch_init;
+                                                        check(|prepare|::prepare_with_entry(
+                                                            @entry_page.roots,
+                                                            @first,
+                                                            |packed|::tail(|packed|::view(pages)),
+                                                            @bindings[..],
+                                                            @typed_batch,
+                                                            @mutable symbols,
+                                                            @mutable typed,
+                                                            @mutable facts,
+                                                            @mutable prep_batch
+                                                        ) in |prepare|::ModuleResult::Complete);
+                                                        match |lowered_program|::lowered_program_create() {
+                                                            |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+                                                                crash Trap;
+                                                            },
+                                                            |lowered_program|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+                                                                mutable program: |lowered_program|::LoweredProgram = move prog_init;
+                                                                // Positive twin: clean deferred batch lowers main + used, skips unused.
+                                                                check(|lower|::lower_with_entry(
+                                                                    @bytes[..59],
+                                                                    @entry_page,
+                                                                    @first,
+                                                                    bytes,
+                                                                    |packed|::tail(|packed|::view(pages)),
+                                                                    @bindings[..],
+                                                                    @typed_batch,
+                                                                    @prep_batch,
+                                                                    @mutable symbols,
+                                                                    @mutable typed,
+                                                                    @mutable facts,
+                                                                    @mutable program
+                                                                ) in |lower|::ModuleResult::Complete);
+                                                                check(program.machine_count == 2);
+
+                                                                // Negative twin A: outstanding_bodies > 0 fails closed before lowering.
+                                                                symbols.outstanding_bodies = 1;
+                                                                check(|lower|::lower_with_entry(
+                                                                    @bytes[..59],
+                                                                    @entry_page,
+                                                                    @first,
+                                                                    bytes,
+                                                                    |packed|::tail(|packed|::view(pages)),
+                                                                    @bindings[..],
+                                                                    @typed_batch,
+                                                                    @prep_batch,
+                                                                    @mutable symbols,
+                                                                    @mutable typed,
+                                                                    @mutable facts,
+                                                                    @mutable program
+                                                                ) in |lower|::ModuleResult::PreparationFailed);
+                                                                symbols.outstanding_bodies = 0;
+
+                                                                // Negative twin B: demanded/prepared symbol still marked deferred fails closed.
+                                                                check(used_sym > 0);
+                                                                |side|::machine_bodies_set(
+                                                                    @mutable symbols,
+                                                                    (used_sym - 1) as u64,
+                                                                    |side|::MachineBody::Deferred
+                                                                );
+                                                                let refused_res: |lower|::ModuleResult = |lower|::lower_with_entry(
+                                                                    @bytes[..59],
+                                                                    @entry_page,
+                                                                    @first,
+                                                                    bytes,
+                                                                    |packed|::tail(|packed|::view(pages)),
+                                                                    @bindings[..],
+                                                                    @typed_batch,
+                                                                    @prep_batch,
+                                                                    @mutable symbols,
+                                                                    @mutable typed,
+                                                                    @mutable facts,
+                                                                    @mutable program
+                                                                );
+                                                                check(refused_res in |lower|::ModuleResult::Refused);
+                                                                check(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
+                                                                check(program.refusal.related_symbol == used_sym);
+
+                                                                |lowered_program|::lowered_program_release(move program);
+                                                            }
+                                                        };
+                                                        |prepare|::release_batch(move prep_batch);
+                                                    }
+                                                };
+                                                |prep|::prepared_syntax_side_table_release(move facts);
+                                            }
+                                        };
+                                        |type_batch|::release_batch(move typed_batch);
+                                    }
+                                };
+                                |types|::typed_syntax_side_table_release(move typed);
+                            }
+                        };
+                        |side|::resolved_syntax_side_table_release(move symbols);
+                    }
+                };
+                |syntax|::parsed_text_release(move entry_page);
+            }
+        };
+    }
+}

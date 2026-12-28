@@ -8155,6 +8155,8 @@ machine lower_single_machine(
     let count: u64 = prepared.specs.count as u64;
     match {
         !|lowered_program|::is_ok(program) -> {},
+        |resolved_syntax_side_table|::body_deferred(resolved, machine_sym) ->
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym),
         is_proof_only_inductive_machine(resolved, typed, machine_sym) -> {},
         // Check the declaration even if this generic has no applications.
         // An installed header is available to its own intrinsic reader. It
@@ -9358,53 +9360,58 @@ public machine lower_planned_instance(
         false -> {
             let owner: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, slot);
             let body: |lowered_program|::BodySummary = |lowered_program|::machine_meta_at(program, slot).body;
-            let locals: u32 = program.local_count;
-            let blocks: u32 = program.block_count;
-            let literals: u64 = program.literal_count;
-            let first: u64 = program.inst_count as u64;
-            let arguments: u64 = program.arg_count as u64;
-            program.local_count = owner.local_start;
-            program.block_count = owner.block_start;
-            program.literal_count = body.first_literal;
-            match body.location.owner in |lowered_program|::BodyOwner::Prelude {
-                true -> |prelude_lower|::ensure_prelude_stub(resolved, typed, prepared, owner.spec_id, program),
-                false ->
-                    match |dynamic_buffer|::allocate::<|order|::Obligation>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed ->
-                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, owner.sym_id),
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-                            mutable stack: LowerWorkStack = lower_work_stack_create(move buffer);
-                            lower_instance(
-                                @tables.spellings,
-                                decoded,
-                                tables,
-                                resolved,
-                                typed,
-                                prepared,
-                                parameters,
-                                clauses,
-                                declaration,
-                                owner.sym_id,
-                                owner.spec_id,
-                                values,
-                                @mutable stack,
-                                program
-                            );
-                            lower_work_stack_release(move stack);
-                        }
-                    }
+            match !(body.location.owner in |lowered_program|::BodyOwner::Prelude) && |resolved_syntax_side_table|::body_deferred(resolved, owner.sym_id) {
+                true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner.sym_id),
+                false -> {
+                    let locals: u32 = program.local_count;
+                    let blocks: u32 = program.block_count;
+                    let literals: u64 = program.literal_count;
+                    let first: u64 = program.inst_count as u64;
+                    let arguments: u64 = program.arg_count as u64;
+                    program.local_count = owner.local_start;
+                    program.block_count = owner.block_start;
+                    program.literal_count = body.first_literal;
+                    match body.location.owner in |lowered_program|::BodyOwner::Prelude {
+                        true -> |prelude_lower|::ensure_prelude_stub(resolved, typed, prepared, owner.spec_id, program),
+                        false ->
+                            match |dynamic_buffer|::allocate::<|order|::Obligation>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed ->
+                                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, owner.sym_id),
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                                    mutable stack: LowerWorkStack = lower_work_stack_create(move buffer);
+                                    lower_instance(
+                                        @tables.spellings,
+                                        decoded,
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        parameters,
+                                        clauses,
+                                        declaration,
+                                        owner.sym_id,
+                                        owner.spec_id,
+                                        values,
+                                        @mutable stack,
+                                        program
+                                    );
+                                    lower_work_stack_release(move stack);
+                                }
+                            }
+                    };
+                    match (program.local_count as u64) == (owner.local_start as u64) + (owner.local_count as u64) && (program.block_count as u64) == (owner.block_start as u64) + (owner.block_count as u64)
+                            && program.literal_count == body.literal_limit && (program.inst_count as u64) == first + (body.instructions as u64)
+                            && (program.arg_count as u64) == arguments + (body.arguments as u64) && program.wave_cursor < program.wave_end {
+                        true -> {
+                            program.wave_cursor = program.wave_cursor + 1;
+                        },
+                        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner.sym_id)
+                    };
+                    program.local_count = locals;
+                    program.block_count = blocks;
+                    program.literal_count = literals;
+                }
             };
-            match (program.local_count as u64) == (owner.local_start as u64) + (owner.local_count as u64) && (program.block_count as u64) == (owner.block_start as u64) + (owner.block_count as u64)
-                    && program.literal_count == body.literal_limit && (program.inst_count as u64) == first + (body.instructions as u64) && (program.arg_count as u64) == arguments + (body.arguments as u64)
-                    && program.wave_cursor < program.wave_end {
-                true -> {
-                    program.wave_cursor = program.wave_cursor + 1;
-                },
-                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner.sym_id)
-            };
-            program.local_count = locals;
-            program.block_count = blocks;
-            program.literal_count = literals;
         }
     };
 }
@@ -9467,58 +9474,64 @@ public machine lower_machine_with_core(
     val_map: @mutable ExprValueMap,
     program: @mutable |lowered_program|::LoweredProgram
 ) {
-    let source: @|spelling_pool|::StringPool = @tables.spellings;
-    // A call-free root still establishes the prelude schemas. The edge
-    // cursor alone cannot distinguish that root from the next one.
-    let first_root: bool8 = program.machine_count == 0;
-    let first_site: u64 = match program.summarizing {
-        true -> program.service_edges.length,
-        false -> program.inst_count as u64
-    };
-    match |dynamic_buffer|::allocate::<|order|::Obligation>(0u64) {
-        |dynamic_buffer|::CreateOutcome::Failed -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, machine_sym),
-        |dynamic_buffer|::CreateOutcome::Ok { buffer } if is_proof_only_inductive_machine(resolved, typed, machine_sym) ->
-            |dynamic_buffer|::release::<|order|::Obligation>(move buffer),
-        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-            mutable work_stack: LowerWorkStack = lower_work_stack_create(move buffer);
-            lower_single_machine(
-                core,
-                source,
-                decoded,
-                tables,
-                resolved,
-                typed,
-                prepared,
-                parameters,
-                clauses,
-                declaration,
-                machine_sym,
-                val_map,
-                @mutable work_stack,
-                program
-            );
-            // A refused root can leave siblings waiting. They end with it.
-            val_map.nested.len = 0;
-            enqueue_nested_lower(tables, resolved, declaration.nested_machines, machine_sym, @mutable val_map.nested, program);
-            drain_nested(
-                core,
-                source,
-                decoded,
-                tables,
-                resolved,
-                typed,
-                prepared,
-                parameters,
-                clauses,
-                val_map,
-                @mutable work_stack,
-                program,
-                tables.nested_machines.items.length
-            );
-            lower_work_stack_release(move work_stack);
+    match |resolved_syntax_side_table|::body_deferred(resolved, machine_sym) {
+        true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym),
+        false -> {
+            let source: @|spelling_pool|::StringPool = @tables.spellings;
+            // A call-free root still establishes the prelude schemas. The edge
+            // cursor alone cannot distinguish that root from the next one.
+            let first_root: bool8 = program.machine_count == 0;
+            let first_site: u64 = match program.summarizing {
+                true -> program.service_edges.length,
+                false -> program.inst_count as u64
+            };
+            match |dynamic_buffer|::allocate::<|order|::Obligation>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed ->
+                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, machine_sym),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } if is_proof_only_inductive_machine(resolved, typed, machine_sym) ->
+                    |dynamic_buffer|::release::<|order|::Obligation>(move buffer),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                    mutable work_stack: LowerWorkStack = lower_work_stack_create(move buffer);
+                    lower_single_machine(
+                        core,
+                        source,
+                        decoded,
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        parameters,
+                        clauses,
+                        declaration,
+                        machine_sym,
+                        val_map,
+                        @mutable work_stack,
+                        program
+                    );
+                    // A refused root can leave siblings waiting. They end with it.
+                    val_map.nested.len = 0;
+                    enqueue_nested_lower(tables, resolved, declaration.nested_machines, machine_sym, @mutable val_map.nested, program);
+                    drain_nested(
+                        core,
+                        source,
+                        decoded,
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        parameters,
+                        clauses,
+                        val_map,
+                        @mutable work_stack,
+                        program,
+                        tables.nested_machines.items.length
+                    );
+                    lower_work_stack_release(move work_stack);
+                }
+            };
+            |prelude_lower|::ensure_called_prelude_machines(resolved, typed, prepared, first_root, first_site, program);
         }
     };
-    |prelude_lower|::ensure_called_prelude_machines(resolved, typed, prepared, first_root, first_site, program);
 
     machine drain_nested(
         core: CoreRankings,

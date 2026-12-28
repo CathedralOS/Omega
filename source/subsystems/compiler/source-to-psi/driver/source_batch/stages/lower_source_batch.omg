@@ -407,7 +407,11 @@ machine emit(
                         |parser|::Root::Machine { declaration } -> {
                             let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_MACHINE);
                             match {
-                                |resolved_syntax_side_table|::body_deferred(resolved, symbol) -> {},
+                                |resolved_syntax_side_table|::body_deferred(resolved, symbol) ->
+                                    match deferred_body_was_demanded(resolved, prepared, symbol, declaration.boundary) {
+                                        true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
+                                        false -> {}
+                                    },
                                 !|prepared_syntax_side_table|::body_prepared(resolved, prepared, symbol) -> {},
                                 is_compile_time_access_plan_machine(resolved, typed, symbol) -> {},
                                 symbol == |resolved_syntax_side_table|::SYMBOL_NONE ->
@@ -798,7 +802,13 @@ machine emit(
                 );
                 let declaration: |machine_decl|::Machine = |machine_decl|::mach_items_get(@roots.signatures, slot);
                 match {
-                    declaration.bodyless || |resolved_syntax_side_table|::body_deferred(resolved, member) || !|prepared_syntax_side_table|::body_prepared(resolved, prepared, member) -> {},
+                    declaration.bodyless -> {},
+                    |resolved_syntax_side_table|::body_deferred(resolved, member) ->
+                        match deferred_body_was_demanded(resolved, prepared, member, declaration.boundary) {
+                            true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
+                            false -> {}
+                        },
+                    !|prepared_syntax_side_table|::body_prepared(resolved, prepared, member) -> {},
                     member == |resolved_syntax_side_table|::SYMBOL_NONE ->
                         |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
                     _ -> {
@@ -866,7 +876,12 @@ machine emit(
                                     false -> |resolved_syntax_side_table|::SYMBOL_NONE
                                 };
                                 match {
-                                    |resolved_syntax_side_table|::body_deferred(resolved, member_symbol) -> {},
+                                    |resolved_syntax_side_table|::body_deferred(resolved, member_symbol) ->
+                                        match deferred_body_was_demanded(resolved, prepared, member_symbol, member_decl.boundary) {
+                                            true ->
+                                                |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member_symbol),
+                                            false -> {}
+                                        },
                                     !|prepared_syntax_side_table|::body_prepared(resolved, prepared, member_symbol) -> {},
                                     |resolved_syntax_side_table|::is_compile_time_policy_plan(resolved, trait_symbol, member_symbol) -> {},
                                     member_symbol == |resolved_syntax_side_table|::SYMBOL_NONE ->
@@ -923,6 +938,25 @@ machine emit(
             }
         };
     }
+}
+
+// A still-deferred symbol may only be skipped in Stage 05 if it was never
+// requested in Stage 02, never demanded/prepared in Stage 04, and remains
+// call-demanded (or is an unreferenced boundary header). Any other state means
+// a demanded body slipped past Stage 02 completion and must fail closed.
+machine deferred_body_was_demanded(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    symbol: u32,
+    is_boundary: bool8
+) -> bool8 {
+    let symbol_id: u64 = symbol as u64;
+    let still_requested: bool8 = symbol_id > 0 && symbol_id <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::machine_bodies_get(
+        resolved,
+        symbol_id - 1
+    ) in |resolved_syntax_side_table|::MachineBody::Requested;
+    let prepared_demanded: bool8 = symbol_id > 0 && symbol_id <= prepared.bodies.length && !(|prepared_syntax_side_table|::bodies_get(prepared, symbol_id - 1) in |prepared_syntax_side_table|::BodyDemand::Unselected);
+    still_requested || prepared_demanded || (!is_boundary && !|prepared_syntax_side_table|::needs_call(resolved, symbol))
 }
 
 public data PolicyProgram [linear] {
@@ -1008,50 +1042,58 @@ public machine lower_policy(
     reaches |vmem|::OsPageMemory
 {
     |stage05|::begin_prepared_program(resolved, typed, @body.facts, @mutable body.program);
+    match resolved.outstanding_bodies > 0 {
+        true -> |lowered_program|::record_refusal(@mutable body.program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        false -> {}
+    };
     body.entry = $entry;
     body.provider_length = source.length;
     body.helper_length = helper_source.length;
     body.program.summarizing = true;
-    let complete: bool8 = match |stage05|::expr_value_map_create() {
-        |stage05|::ExprValueMapCreateOutcome::Failed -> false,
-        |stage05|::ExprValueMapCreateOutcome::Ok { values as created_values } -> {
-            mutable values: |stage05|::ExprValueMap = move created_values;
-            let record_page: |prepare|::PreparedPage = |prepare|::page_at(facts, 2);
-            let layouts: ModuleResult = lower_records(
-                vocabulary,
-                records,
-                record_types,
-                @record_page,
-                resolved,
-                typed,
-                @mutable body.facts,
-                @mutable values,
-                @mutable body.program
-            );
-            let ready: bool8 = visit_policy_pages(
-                layouts,
-                source,
-                helper_source,
-                parsed,
-                provider,
-                helpers,
-                imported,
-                types,
-                facts,
-                resolved,
-                typed,
-                @mutable values,
-                body
-            );
-            |stage05|::expr_value_map_release(move values);
-            match ready {
-                false -> false,
-                true -> {
-                    |stage05|::finish_callable_projection(resolved, typed, @mutable body.program);
-                    |lowered_program|::is_ok(@body.program)
+    let complete: bool8 = match !|lowered_program|::is_ok(@body.program) {
+        true -> false,
+        false ->
+            match |stage05|::expr_value_map_create() {
+                |stage05|::ExprValueMapCreateOutcome::Failed -> false,
+                |stage05|::ExprValueMapCreateOutcome::Ok { values as created_values } -> {
+                    mutable values: |stage05|::ExprValueMap = move created_values;
+                    let record_page: |prepare|::PreparedPage = |prepare|::page_at(facts, 2);
+                    let layouts: ModuleResult = lower_records(
+                        vocabulary,
+                        records,
+                        record_types,
+                        @record_page,
+                        resolved,
+                        typed,
+                        @mutable body.facts,
+                        @mutable values,
+                        @mutable body.program
+                    );
+                    let ready: bool8 = visit_policy_pages(
+                        layouts,
+                        source,
+                        helper_source,
+                        parsed,
+                        provider,
+                        helpers,
+                        imported,
+                        types,
+                        facts,
+                        resolved,
+                        typed,
+                        @mutable values,
+                        body
+                    );
+                    |stage05|::expr_value_map_release(move values);
+                    match ready {
+                        false -> false,
+                        true -> {
+                            |stage05|::finish_callable_projection(resolved, typed, @mutable body.program);
+                            |lowered_program|::is_ok(@body.program)
+                        }
+                    }
                 }
             }
-        }
     };
     body.program.summarizing = false;
     body.program.summarized = complete;
@@ -1251,7 +1293,7 @@ public machine summarize_prepared_file(
     let direct: [u32; 0] = [];
     let used: u64 = parsed.tokens.decoded_byte_len;
     let decoded: @[u8] = |tokens|::stream_decoded_bytes(@parsed.tokens);
-    match parsed.roots.count <= parsed.roots.items.length && used <= decoded.length {
+    match resolved.outstanding_bodies == 0 && parsed.roots.count <= parsed.roots.items.length && used <= decoded.length {
         false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true ->
             match |stage05|::expr_value_map_create() {
@@ -1344,7 +1386,7 @@ public machine lower_file_records(
     let direct: [u32; 0] = [];
     let used: u64 = parsed.tokens.decoded_byte_len;
     let decoded: @[u8] = |tokens|::stream_decoded_bytes(@parsed.tokens);
-    match parsed.roots.count <= parsed.roots.items.length && used <= decoded.length {
+    match resolved.outstanding_bodies == 0 && parsed.roots.count <= parsed.roots.items.length && used <= decoded.length {
         false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true ->
             match |stage05|::expr_value_map_create() {
@@ -1376,27 +1418,25 @@ public machine lower_single_machine(
 ) {
     let used: u64 = parsed.tokens.decoded_byte_len;
     let decoded: @[u8] = |tokens|::stream_decoded_bytes(@parsed.tokens);
-    match used <= decoded.length {
-        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
-        true ->
-            match !|prepared_syntax_side_table|::body_prepared(resolved, prepared, symbol) {
-                true -> {},
-                false ->
-                    |stage05|::lower_machine_with_core(
-                        |stage05|::CoreRankings { implicit: true, qualified: false },
-                        @decoded[..used],
-                        @parsed.roots.tables,
-                        resolved,
-                        typed,
-                        prepared,
-                        @parsed.roots.parameters,
-                        @parsed.roots.clauses,
-                        declaration,
-                        symbol,
-                        values,
-                        program
-                    )
-            }
+    match {
+        used > decoded.length || |resolved_syntax_side_table|::body_deferred(resolved, symbol) ->
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
+        !|prepared_syntax_side_table|::body_prepared(resolved, prepared, symbol) -> {},
+        _ ->
+            |stage05|::lower_machine_with_core(
+                |stage05|::CoreRankings { implicit: true, qualified: false },
+                @decoded[..used],
+                @parsed.roots.tables,
+                resolved,
+                typed,
+                prepared,
+                @parsed.roots.parameters,
+                @parsed.roots.clauses,
+                declaration,
+                symbol,
+                values,
+                program
+            )
     };
 }
 
@@ -1854,7 +1894,7 @@ machine lower_active_pages(
     scratch: @mutable |syntax|::ParsedText
 ) -> ModuleResult {
     let outcome: ModuleResult = match {
-        !|resolved_syntax_side_table|::is_ok(resolved) || !|typed_syntax_side_table|::is_ok(typed) || !|prepared_syntax_side_table|::is_ok(prepared) ->
+        !|resolved_syntax_side_table|::is_ok(resolved) || !|typed_syntax_side_table|::is_ok(typed) || !|prepared_syntax_side_table|::is_ok(prepared) || resolved.outstanding_bodies > 0 ->
             ModuleResult::PreparationFailed,
         |packed|::length(additional) != bindings.length || pages.ranges.length == 0 || facts.ranges.length == 0 -> ModuleResult::Capacity,
         !|typing|::save_page(typed, prior) -> ModuleResult::Capacity,

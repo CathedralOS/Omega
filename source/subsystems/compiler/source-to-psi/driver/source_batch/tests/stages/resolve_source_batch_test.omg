@@ -2761,3 +2761,349 @@ public machine test_sparse_import_targets_keep_distinct_scopes()
         }
     };
 }
+
+public trait DeferredResolveBatchTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_deferred_nested_machines_and_multipage_completion()
+    satisfies DeferredResolveBatchTests::run
+    crashes? Trap
+{
+    let entry_src: @[u8] = "use mid.omg as mid; machine main() -> u32 { |mid|::entry_helper() }";
+    let unused_page: @[u8] = "trait UnusedTrait { machine run() -> u32; } public UnusedProvider satisfies UnusedTrait { machine run() -> u32 { 1u32 } } public machine unused_root() -> u32 { nested_unused() machine nested_unused() -> u32 { 2u32 } }";
+    let mid_page: @[u8] = "use leaf.omg as leaf; public machine entry_helper() -> u32 { nested_helper() machine nested_helper() -> u32 { |leaf|::leaf_fn() } } public machine dead_sibling() -> u32 { nested_dead() machine nested_dead() -> u32 { 3u32 } }";
+    let leaf_page: @[u8] = "public machine leaf_fn() -> u32 { nested_leaf() machine nested_leaf() -> u32 { 4u32 } } public machine unused_leaf() -> u32 { 5u32 }";
+    mutable storage: [u8; 1024];
+    let len0: u64 = entry_src.length;
+    let len1: u64 = unused_page.length;
+    let len2: u64 = mid_page.length;
+    let len3: u64 = leaf_page.length;
+    let off1: u64 = len0;
+    let off2: u64 = off1 + len1;
+    let off3: u64 = off2 + len2;
+    let total: u64 = off3 + len3;
+    check(total <= storage.length);
+    check(|slice|::copy_bytes_range(entry_src, @mutable storage[..], 0, 0, len0));
+    check(|slice|::copy_bytes_range(unused_page, @mutable storage[..], 0, off1, len1));
+    check(|slice|::copy_bytes_range(mid_page, @mutable storage[..], 0, off2, len2));
+    check(|slice|::copy_bytes_range(leaf_page, @mutable storage[..], 0, off3, len3));
+    let bytes: @[u8] = @storage[..total];
+    let files: [|custody|::SourceFile; 4] = [
+        file(0, 0, len0),
+        |custody|::SourceFile {
+            source_id: |source_text|::SourceId { index: 1 },
+            origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+            source: |custody|::TextSpan { start: off1, len: len1 },
+            ..
+        },
+        |custody|::SourceFile {
+            source_id: |source_text|::SourceId { index: 2 },
+            origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+            source: |custody|::TextSpan { start: off2, len: len2 },
+            ..
+        },
+        |custody|::SourceFile {
+            source_id: |source_text|::SourceId { index: 3 },
+            origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+            source: |custody|::TextSpan { start: off3, len: len3 },
+            ..
+        }
+    ];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let imports: [|sources|::SourceImportBinding; 2] = [
+        |sources|::SourceImportBinding {
+            importer_source_id: 0,
+            import_ordinal: 0,
+            declaration_source_id: 2
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 2,
+            import_ordinal: 0,
+            declaration_source_id: 3
+        }
+    ];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            run_nested_case(entry_src, bytes, @files[..], @all, @imports[..], @mutable pages);
+            |packed|::block_release(move pages);
+        }
+    };
+
+    machine run_nested_case(
+        entry_src: @[u8],
+        bytes: @[u8],
+        files: @[|custody|::SourceFile],
+        all: @|sources|::SourceSelection,
+        imports: @[|sources|::SourceImportBinding],
+        pages: @mutable |packed|::Block
+    )
+        requires files.length >= 1
+        crashes? Trap
+    {
+        match |syntax|::parsed_text_create() {
+            |syntax|::ParsedTextCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |syntax|::ParsedTextCreateOutcome::Ok { parsed as entry_init } -> {
+                mutable pages_entry: |syntax|::ParsedText = move entry_init;
+                mutable first: |resolve_batch|::ResolvedPage;
+                mutable bindings: [|resolve_batch|::ResolvedPage; 3];
+                match |side|::resolved_syntax_side_table_create() {
+                    |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                        |syntax|::parsed_text_release(move pages_entry);
+                        crash Trap;
+                    },
+                    |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                        mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+                        check(|batch|::parse_selected(files, bytes, all, 7, pages) in |batch|::BatchResult::Complete);
+                        check(|packed|::read(|packed|::view(pages), 0, @mutable pages_entry));
+                        check(|resolve_batch|::resolve_imported_with_entry(
+                            entry_src,
+                            files[0],
+                            @pages_entry.roots,
+                            bytes,
+                            |packed|::tail(|packed|::view(pages)),
+                            |sources|::SourceRoots {
+                                private_count: 1,
+                                deferred_bodies: |sources|::DeferredBodies::Installed,
+                                ..
+                            },
+                            imports,
+                            @mutable first,
+                            @mutable bindings[..],
+                            @mutable symbols
+                        ) in |resolve_batch|::ModuleResult::Complete);
+                        check(symbols.outstanding_bodies == 0);
+
+                        // Page 1 (unreferenced private page): root, nested machine, and conformance member stay deferred.
+                        let unused_provider: u32 = |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 1);
+                        let unused_provider_run: u32 = |side|::find_child_by_name_and_kind(
+                            @symbols,
+                            unused_provider,
+                            |side|::lookup_name_id(@symbols.names, "run"),
+                            |side|::KIND_MACHINE
+                        );
+                        let unused_root_sym: u32 = |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 2);
+                        let nested_unused_sym: u32 = |side|::find_child_by_name_and_kind(
+                            @symbols,
+                            unused_root_sym,
+                            |side|::lookup_name_id(@symbols.names, "nested_unused"),
+                            |side|::KIND_STATE
+                        );
+                        check(unused_provider_run != |side|::SYMBOL_NONE && |side|::body_deferred(@symbols, unused_provider_run));
+                        check(unused_root_sym != |side|::SYMBOL_NONE && |side|::body_deferred(@symbols, unused_root_sym));
+                        check(nested_unused_sym != |side|::SYMBOL_NONE && |side|::body_deferred(@symbols, nested_unused_sym));
+
+                        // Page 2 (called): entry_helper and nested_helper wake; dead_sibling and nested_dead stay deferred.
+                        let helper_sym: u32 = |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 1);
+                        let nested_helper_sym: u32 = |side|::find_child_by_name_and_kind(
+                            @symbols,
+                            helper_sym,
+                            |side|::lookup_name_id(@symbols.names, "nested_helper"),
+                            |side|::KIND_STATE
+                        );
+                        let dead_sym: u32 = |resolve_batch|::symbol_at(@symbols, bindings[1].root_syms, 2);
+                        let nested_dead_sym: u32 = |side|::find_child_by_name_and_kind(
+                            @symbols,
+                            dead_sym,
+                            |side|::lookup_name_id(@symbols.names, "nested_dead"),
+                            |side|::KIND_STATE
+                        );
+                        check(!|side|::body_deferred(@symbols, helper_sym));
+                        check(nested_helper_sym != |side|::SYMBOL_NONE && !|side|::body_deferred(@symbols, nested_helper_sym));
+                        check(|side|::body_deferred(@symbols, dead_sym));
+                        check(nested_dead_sym != |side|::SYMBOL_NONE && |side|::body_deferred(@symbols, nested_dead_sym));
+
+                        // Page 3 (transitive wave-2 wake): leaf_fn and nested_leaf wake; unused_leaf stays deferred.
+                        let leaf_sym: u32 = |resolve_batch|::symbol_at(@symbols, bindings[2].root_syms, 0);
+                        let nested_leaf_sym: u32 = |side|::find_child_by_name_and_kind(
+                            @symbols,
+                            leaf_sym,
+                            |side|::lookup_name_id(@symbols.names, "nested_leaf"),
+                            |side|::KIND_STATE
+                        );
+                        let unused_leaf_sym: u32 = |resolve_batch|::symbol_at(@symbols, bindings[2].root_syms, 1);
+                        check(!|side|::body_deferred(@symbols, leaf_sym));
+                        check(nested_leaf_sym != |side|::SYMBOL_NONE && !|side|::body_deferred(@symbols, nested_leaf_sym));
+                        check(|side|::body_deferred(@symbols, unused_leaf_sym));
+
+                        // Negative twin: an orphan outstanding body not owned by any page fails closed immediately.
+                        let entry_sym: u32 = |resolve_batch|::symbol_at(@symbols, first.root_syms, 1);
+                        check(entry_sym > 0);
+                        |side|::machine_bodies_set(@mutable symbols, (entry_sym - 1) as u64, |side|::MachineBody::Requested);
+                        symbols.outstanding_bodies = 1;
+                        match |syntax|::parsed_text_create() {
+                            |syntax|::ParsedTextCreateOutcome::Failed -> {
+                                crash Trap;
+                            },
+                            |syntax|::ParsedTextCreateOutcome::Ok { parsed as scratch_init } -> {
+                                mutable scratch: |syntax|::ParsedText = move scratch_init;
+                                let orphan_result: |resolve_batch|::ModuleResult = |resolve_batch|::complete_deferred_bodies(
+                                    bytes,
+                                    |packed|::tail(|packed|::view(pages)),
+                                    @mutable bindings[..],
+                                    @mutable symbols,
+                                    @mutable scratch
+                                );
+                                check(orphan_result in |resolve_batch|::ModuleResult::Refused);
+                                check(symbols.refusal.kind == |side|::REFUSAL_CAPACITY);
+                                check(symbols.refusal.capacity.table in |side|::CapacityTable::BodyDemands);
+                                |syntax|::parsed_text_release(move scratch);
+                            }
+                        };
+                        |side|::resolved_syntax_side_table_release(move symbols);
+                    }
+                };
+                |syntax|::parsed_text_release(move pages_entry);
+            }
+        };
+    }
+}
+
+public machine test_deferral_gate_fails_closed_for_verify_floor_only_and_unverified_stdlib()
+    satisfies DeferredResolveBatchTests::run
+    crashes? Trap
+{
+    let verified: |sources|::DeferralGate = |sources|::DeferralGate { stdlib_verified: true, .. };
+    let with_verify: |sources|::DeferralGate = |sources|::DeferralGate { verify: true, stdlib_verified: true, .. };
+    let with_floor: |sources|::DeferralGate = |sources|::DeferralGate { floor_only: true, stdlib_verified: true, .. };
+    let unverified: |sources|::DeferralGate = |sources|::DeferralGate { stdlib_verified: false, .. };
+    let with_review: |sources|::DeferralGate = |sources|::DeferralGate { stdlib_verified: true, review_declarations: true, .. };
+    let with_core: |sources|::DeferralGate = |sources|::DeferralGate { stdlib_verified: true, include_core_runtime: true, .. };
+
+    check(|sources|::gate_deferred_bodies(|sources|::DeferredBodies::Installed, verified) in |sources|::DeferredBodies::Installed);
+    check(|sources|::gate_deferred_bodies(|sources|::DeferredBodies::Installed, with_verify) in |sources|::DeferredBodies::None);
+    check(|sources|::gate_deferred_bodies(|sources|::DeferredBodies::Installed, with_floor) in |sources|::DeferredBodies::None);
+    check(|sources|::gate_deferred_bodies(|sources|::DeferredBodies::Installed, unverified) in |sources|::DeferredBodies::None);
+    check(|sources|::gate_deferred_bodies(|sources|::DeferredBodies::Installed, with_review) in |sources|::DeferredBodies::None);
+    check(|sources|::gate_deferred_bodies(|sources|::DeferredBodies::Installed, with_core) in |sources|::DeferredBodies::None);
+    check(|sources|::gate_deferred_bodies(|sources|::DeferredBodies::Imported, unverified) in |sources|::DeferredBodies::Imported);
+    check(|sources|::gate_deferred_bodies(|sources|::DeferredBodies::Imported, with_verify) in |sources|::DeferredBodies::None);
+    check(|sources|::gate_deferred_bodies(|sources|::DeferredBodies::Imported, with_floor) in |sources|::DeferredBodies::None);
+
+    // End-to-end Stage 02 batch check: an unreferenced broken stdlib body is deferred
+    // only when the gate admits deferral, and fails closed on verify/floor-only/unverified.
+    let bytes: @[u8] = "use lib.omg as lib; machine main() -> u32 { |lib|::ok() }public machine ok() -> u32 { 1u32 } public machine unused_bad() -> u32 { missing_ident }";
+    let files: [|custody|::SourceFile; 2] = [
+        file(0, 0, 57),
+        |custody|::SourceFile {
+            source_id: |source_text|::SourceId { index: 1 },
+            origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+            source: |custody|::TextSpan { start: 57, len: bytes.length - 57 },
+            ..
+        }
+    ];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
+            mutable pages: |packed|::Block = move pages_init;
+            run_gate_case(bytes, @files[..], @all, @imports[..], verified, with_verify, with_floor, unverified, @mutable pages);
+            |packed|::block_release(move pages);
+        }
+    };
+
+    machine run_gate_case(
+        bytes: @[u8],
+        files: @[|custody|::SourceFile],
+        all: @|sources|::SourceSelection,
+        imports: @[|sources|::SourceImportBinding],
+        verified: |sources|::DeferralGate,
+        with_verify: |sources|::DeferralGate,
+        with_floor: |sources|::DeferralGate,
+        unverified: |sources|::DeferralGate,
+        pages: @mutable |packed|::Block
+    )
+        requires bytes.length >= 57 && files.length >= 1
+        crashes? Trap
+    {
+        match |syntax|::parsed_text_create() {
+            |syntax|::ParsedTextCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |syntax|::ParsedTextCreateOutcome::Ok { parsed as entry_init } -> {
+                mutable pages_entry: |syntax|::ParsedText = move entry_init;
+                mutable first: |resolve_batch|::ResolvedPage;
+                mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+                match |side|::resolved_syntax_side_table_create() {
+                    |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                        |syntax|::parsed_text_release(move pages_entry);
+                        crash Trap;
+                    },
+                    |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                        mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+                        check(|batch|::parse_selected(files, bytes, all, 7, pages) in |batch|::BatchResult::Complete);
+                        check(|packed|::read(|packed|::view(pages), 0, @mutable pages_entry));
+                        let roots: |sources|::SourceRoots = |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Installed, .. };
+                        // Positive: verified stdlib defers unused_bad().
+                        check(|resolve_batch|::resolve_imported_with_entry_gated(
+                            @bytes[..57],
+                            files[0],
+                            @pages_entry.roots,
+                            bytes,
+                            |packed|::tail(|packed|::view(pages)),
+                            roots,
+                            verified,
+                            imports,
+                            @mutable first,
+                            @mutable bindings[..],
+                            @mutable symbols
+                        ) in |resolve_batch|::ModuleResult::Complete);
+                        check(|side|::body_deferred(@symbols, |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 1)));
+                        // Negative twins: --verify, --floor-only, and unverified stdlib all fail closed to eager checking.
+                        check(|resolve_batch|::resolve_imported_with_entry_gated(
+                            @bytes[..57],
+                            files[0],
+                            @pages_entry.roots,
+                            bytes,
+                            |packed|::tail(|packed|::view(pages)),
+                            roots,
+                            with_verify,
+                            imports,
+                            @mutable first,
+                            @mutable bindings[..],
+                            @mutable symbols
+                        ) in |resolve_batch|::ModuleResult::Refused);
+                        check(|resolve_batch|::resolve_imported_with_entry_gated(
+                            @bytes[..57],
+                            files[0],
+                            @pages_entry.roots,
+                            bytes,
+                            |packed|::tail(|packed|::view(pages)),
+                            roots,
+                            with_floor,
+                            imports,
+                            @mutable first,
+                            @mutable bindings[..],
+                            @mutable symbols
+                        ) in |resolve_batch|::ModuleResult::Refused);
+                        check(|resolve_batch|::resolve_imported_with_entry_gated(
+                            @bytes[..57],
+                            files[0],
+                            @pages_entry.roots,
+                            bytes,
+                            |packed|::tail(|packed|::view(pages)),
+                            roots,
+                            unverified,
+                            imports,
+                            @mutable first,
+                            @mutable bindings[..],
+                            @mutable symbols
+                        ) in |resolve_batch|::ModuleResult::Refused);
+                        |side|::resolved_syntax_side_table_release(move symbols);
+                    }
+                };
+                |syntax|::parsed_text_release(move pages_entry);
+            }
+        };
+    }
+}
