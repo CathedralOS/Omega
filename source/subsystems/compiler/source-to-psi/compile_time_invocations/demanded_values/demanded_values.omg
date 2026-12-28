@@ -16,8 +16,9 @@ All loops carry exact structural termination measures with zero synthetic fuel.
 
 use {compiler_compile_time_demand_order}/demand_order.omg as order;
 
-public const MAX_SETTLE_VALUES: u64 = 1048576u64;
-public const MAX_SETTLE_KINDS: u64 = 255u64;
+// Slot indices are u32 and kind tags are u8; caller slices supply active capacity.
+const U32_SLOT_MAX: u64 = 4294967294u64;
+const U8_KIND_MAX: u64 = 255u64;
 
 public const SETTLE_OK: u8 = 0u8;
 public const SETTLE_ERR_CYCLE_SELF: u8 = 1u8;
@@ -823,7 +824,7 @@ machine push_kind_slots_loop(
     slots: @mutable [ValueSlot],
     slot_len: u64
 ) -> u64
-    requires value_index <= value_count && value_count <= MAX_SETTLE_VALUES && slot_len <= slots.length
+    requires value_index <= value_count && value_count <= U32_SLOT_MAX && slot_len <= slots.length
     ensures result <= slots.length
     reaches none
     terminates by value_count - value_index
@@ -844,7 +845,7 @@ machine flatten_kinds_loop(
     slots: @mutable [ValueSlot],
     slot_len: u64
 ) -> u64
-    requires kind_index <= kinds.length && kinds.length <= MAX_SETTLE_KINDS && slot_len <= slots.length
+    requires kind_index <= kinds.length && kinds.length <= U8_KIND_MAX && slot_len <= slots.length
     ensures result <= slots.length
     reaches none
     terminates by kinds.length - kind_index
@@ -853,7 +854,7 @@ machine flatten_kinds_loop(
         true -> slot_len,
         false -> {
             let value_count: u64 = kinds[kind_index].value_count;
-            match value_count > MAX_SETTLE_VALUES {
+            match value_count > U32_SLOT_MAX {
                 true -> slot_len,
                 false -> {
                     let next_length: u64 = push_kind_slots_loop(kind_index as u8, 0u64, value_count, slots, slot_len);
@@ -871,7 +872,7 @@ machine total_kind_values_bounded(
     accumulator: u64,
     max_values: u64
 ) -> u64
-    requires kind_index <= kinds.length && max_values <= MAX_SETTLE_VALUES && accumulator <= max_values
+    requires kind_index <= kinds.length && max_values <= U32_SLOT_MAX && accumulator <= max_values
     reaches none
     terminates by kinds.length - kind_index
 {
@@ -1024,7 +1025,7 @@ machine count_families_loop(
                     let kind_tag: u8 = slots[position].kind;
                     let next_acc: u64 = match !has_prev || kind_tag != prev_kind {
                         true ->
-                            match accumulator < MAX_SETTLE_VALUES {
+                            match accumulator < U32_SLOT_MAX {
                                 true -> accumulator + 1u64,
                                 false -> accumulator
                             },
@@ -1053,7 +1054,7 @@ machine count_planned_calls_loop(
         true -> accumulator,
         false -> {
             let position: u64 = items[item_index] as u64;
-            let next_acc: u64 = match position < specs.length && specs[position].has_planned_call && accumulator < MAX_SETTLE_VALUES {
+            let next_acc: u64 = match position < specs.length && specs[position].has_planned_call && accumulator < U32_SLOT_MAX {
                 true -> accumulator + 1u64,
                 false -> accumulator
             };
@@ -1215,11 +1216,11 @@ machine settle_rounds_with_scratch(
     refresh_count: u64,
     shared_round_count: u64
 ) -> SettlementOutcome
-    requires rem_unsettled <= MAX_SETTLE_VALUES
-        && round_num <= MAX_SETTLE_VALUES
+    requires rem_unsettled <= U32_SLOT_MAX
+        && round_num <= U32_SLOT_MAX
         && settled_len <= out_settled.length
-        && refresh_count <= MAX_SETTLE_VALUES
-        && shared_round_count <= MAX_SETTLE_VALUES
+        && refresh_count <= U32_SLOT_MAX
+        && shared_round_count <= U32_SLOT_MAX
     reaches none
     terminates by rem_unsettled
 {
@@ -1271,7 +1272,7 @@ machine settle_rounds_with_scratch(
             }
         },
         |order|::Round::Evaluate { count as round_len } -> {
-            match round_len == 0u64 || round_len > rem_unsettled || round_len > round_items.length || round_num >= out_rounds.length || round_num >= MAX_SETTLE_VALUES {
+            match round_len == 0u64 || round_len > rem_unsettled || round_len > round_items.length || round_num >= out_rounds.length || round_num >= U32_SLOT_MAX {
                 true ->
                     SettlementOutcome {
                         status: SETTLE_ERR_CAPACITY,
@@ -1323,11 +1324,11 @@ machine settle_rounds_with_scratch(
                                 shared_calls: shared,
                                 refreshed_requests: step.served
                             };
-                            let next_refreshes: u64 = match step.served && refresh_count < MAX_SETTLE_VALUES {
+                            let next_refreshes: u64 = match step.served && refresh_count < U32_SLOT_MAX {
                                 true -> refresh_count + 1u64,
                                 false -> refresh_count
                             };
-                            let next_shared: u64 = match shared && shared_round_count < MAX_SETTLE_VALUES {
+                            let next_shared: u64 = match shared && shared_round_count < U32_SLOT_MAX {
                                 true -> shared_round_count + 1u64,
                                 false -> shared_round_count
                             };
@@ -1403,7 +1404,7 @@ public machine settle_in_demand_order(
 ) -> SettlementOutcome
     reaches none
 {
-    let total: u64 = total_kind_values_bounded(kinds, 0u64, 0u64, MAX_SETTLE_VALUES);
+    let total: u64 = total_kind_values_bounded(kinds, 0u64, 0u64, U32_SLOT_MAX);
     let outcome: SettlementOutcome = match total == 0u64 {
         true ->
             SettlementOutcome {
@@ -1416,7 +1417,7 @@ public machine settle_in_demand_order(
                 cycle: empty_cycle_summary()
             },
         false ->
-            match total > MAX_SETTLE_VALUES || kinds.length > MAX_SETTLE_KINDS || total > specs.length || total > out_slots.length || total > out_source_spans.length
+            match total > U32_SLOT_MAX || kinds.length > U8_KIND_MAX || total > specs.length || total > out_slots.length || total > out_source_spans.length
                     || total > out_settled.length || total > holder_spans.length || total > exec_spans.length || total > waits_self.length {
                 true ->
                     SettlementOutcome {

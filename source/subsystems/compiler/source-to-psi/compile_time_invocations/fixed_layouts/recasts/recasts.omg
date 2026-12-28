@@ -40,7 +40,8 @@ data PushMembersOutcome [copy] {
     top: u64;
 }
 
-const MAX_RECAST_WALK_EDGES: u64 = 8388608u64;
+// Upper bound so `accumulator + accumulator + 2u64` never overflows u64.
+const WALK_BUDGET_HALF_LIMIT: u64 = 4611686018427387903u64;
 
 data WalkBudget [copy] {
     ok: bool8;
@@ -87,7 +88,7 @@ public machine collect_recast_storage(
     out_storage: @mutable [u32]
 ) -> RecastOutcome {
     let node_cap: u64 = nodes.length;
-    let outcome: RecastOutcome = match visited.length < node_cap || node_cap > MAX_RECAST_WALK_EDGES {
+    let outcome: RecastOutcome = match visited.length < node_cap || node_cap >= WALK_BUDGET_HALF_LIMIT {
         true -> RecastOutcome { status: RECAST_ERR_CAPACITY, count: 0u64 },
         _ -> {
             let budget: WalkBudget = compute_walk_budget(nodes, 0u64, 1u64 + node_cap);
@@ -107,7 +108,7 @@ public machine collect_recast_storage(
         index: u64,
         accumulator: u64
     ) -> WalkBudget
-        requires index <= rows.length && accumulator <= MAX_RECAST_WALK_EDGES + MAX_RECAST_WALK_EDGES + 1u64
+        requires index <= rows.length && accumulator <= WALK_BUDGET_HALF_LIMIT
         terminates by rows.length - index
     {
         let outcome: WalkBudget = match index < rows.length {
@@ -130,8 +131,7 @@ public machine collect_recast_storage(
                                 }
                         }
                 };
-                let limit: u64 = MAX_RECAST_WALK_EDGES + MAX_RECAST_WALK_EDGES + 1u64;
-                match add <= limit - accumulator {
+                match add <= WALK_BUDGET_HALF_LIMIT - accumulator {
                     false -> WalkBudget { ok: false, steps: 0u64 },
                     true -> compute_walk_budget(rows, index + 1u64, accumulator + add)
                 }

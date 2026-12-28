@@ -9,7 +9,10 @@ use terms/integer_values.omg;
 
 public data IntCrashTestBufs {
     ints_a: |integer_types|::EncodedIntegerTypesTable;
+    entries_a: [|integer_types|::EncodedIntegerEntry; 32];
     ints_b: |integer_types|::EncodedIntegerTypesTable;
+    entries_b: [|integer_types|::EncodedIntegerEntry; 32];
+    merged: [|integer_types|::EncodedIntegerEntry; 32];
     bytes: [u8; 128];
 }
 
@@ -72,43 +75,150 @@ public machine test_encoded_integer_types_record_merge_and_refusals()
     };
 
     // Positive: record fixed, address, duplicate idempotent, unbounded ignored on record.
-    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, u64_t) == |err|::CODEC_OK);
-    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, u64_t) == |err|::CODEC_OK);
-    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, unb_t) == |err|::CODEC_OK);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, @mutable bufs.entries_a[..], u64_t) == |err|::CODEC_OK);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, @mutable bufs.entries_a[..], u64_t) == |err|::CODEC_OK);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, @mutable bufs.entries_a[..], unb_t) == |err|::CODEC_OK);
     assert_ok(bufs.ints_a.len == 1u64);
 
     // Positive: empty-source merge is a no-op.
-    assert_ok(|integer_types|::encoded_integer_types_merge(@mutable bufs.ints_a, @bufs.ints_b) == |err|::CODEC_OK);
+    assert_ok(|integer_types|::encoded_integer_types_merge(
+        @mutable bufs.ints_a,
+        @mutable bufs.entries_a[..],
+        @bufs.ints_b,
+        @bufs.entries_b[..],
+        @mutable bufs.merged[..]
+    ) == |err|::CODEC_OK);
     assert_ok(bufs.ints_a.len == 1u64);
 
     // Negative 1: unsupported fixed bit width refused on record.
-    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, bad_t) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, @mutable bufs.entries_a[..], bad_t) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
 
     // Negative 2: unbounded integer refused on lookup.
-    assert_ok(|integer_types|::encoded_integer_types_lookup(@bufs.ints_a, unb_t).status == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
+    assert_ok(|integer_types|::encoded_integer_types_lookup(@bufs.ints_a, @bufs.entries_a[..], unb_t).status == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
 
     // Negative 3: unrecorded fixed integer refused on lookup.
-    assert_ok(|integer_types|::encoded_integer_types_lookup(@bufs.ints_a, i32_t).status == |err|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    assert_ok(|integer_types|::encoded_integer_types_lookup(@bufs.ints_a, @bufs.entries_a[..], i32_t).status == |err|::CODEC_ERR_MALFORMED_STRUCTURAL);
 
     // Positive: merge second table with i32 + usize + duplicate u64 (two-pointer merge).
-    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_b, i32_t) == |err|::CODEC_OK);
-    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_b, usize_t) == |err|::CODEC_OK);
-    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_b, u64_t) == |err|::CODEC_OK);
-    assert_ok(|integer_types|::encoded_integer_types_merge(@mutable bufs.ints_a, @bufs.ints_b) == |err|::CODEC_OK);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_b, @mutable bufs.entries_b[..], i32_t) == |err|::CODEC_OK);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_b, @mutable bufs.entries_b[..], usize_t) == |err|::CODEC_OK);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_b, @mutable bufs.entries_b[..], u64_t) == |err|::CODEC_OK);
+    assert_ok(|integer_types|::encoded_integer_types_merge(
+        @mutable bufs.ints_a,
+        @mutable bufs.entries_a[..],
+        @bufs.ints_b,
+        @bufs.entries_b[..],
+        @mutable bufs.merged[..]
+    ) == |err|::CODEC_OK);
     assert_ok(bufs.ints_a.len == 3u64);
 
     // Positive: disjoint tail-append fast path.
     bufs.ints_b = |integer_types|::encoded_integer_types_new();
-    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_b, i128_t) == |err|::CODEC_OK);
-    assert_ok(|integer_types|::encoded_integer_types_merge(@mutable bufs.ints_a, @bufs.ints_b) == |err|::CODEC_OK);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_b, @mutable bufs.entries_b[..], i128_t) == |err|::CODEC_OK);
+    assert_ok(|integer_types|::encoded_integer_types_merge(
+        @mutable bufs.ints_a,
+        @mutable bufs.entries_a[..],
+        @bufs.ints_b,
+        @bufs.entries_b[..],
+        @mutable bufs.merged[..]
+    ) == |err|::CODEC_OK);
     assert_ok(bufs.ints_a.len == 4u64);
 
-    let r_i32: |integer_types|::IntegerLookupResult = |integer_types|::encoded_integer_types_lookup(@bufs.ints_a, i32_t);
-    let r_usize: |integer_types|::IntegerLookupResult = |integer_types|::encoded_integer_types_lookup(@bufs.ints_a, usize_t);
-    let r_i128: |integer_types|::IntegerLookupResult = |integer_types|::encoded_integer_types_lookup(@bufs.ints_a, i128_t);
+    let r_i32: |integer_types|::IntegerLookupResult = |integer_types|::encoded_integer_types_lookup(@bufs.ints_a, @bufs.entries_a[..], i32_t);
+    let r_usize: |integer_types|::IntegerLookupResult = |integer_types|::encoded_integer_types_lookup(@bufs.ints_a, @bufs.entries_a[..], usize_t);
+    let r_i128: |integer_types|::IntegerLookupResult = |integer_types|::encoded_integer_types_lookup(@bufs.ints_a, @bufs.entries_a[..], i128_t);
     assert_ok(r_i32.status == |err|::CODEC_OK && r_i32.closed.bits == 32u16 && r_i32.closed.sign == |integer_types|::INT_SIGN_SIGNED);
     assert_ok(r_usize.status == |err|::CODEC_OK && r_usize.closed.is_address && r_usize.closed.bits == 64);
     assert_ok(r_i128.status == |err|::CODEC_OK && r_i128.closed.bits == 128u16 && r_i128.closed.sign == |integer_types|::INT_SIGN_SIGNED);
+}
+
+public machine test_encoded_integer_types_unbounded_past_16_twins()
+    satisfies IntCrashTests::run
+    crashes? Trap
+{
+    mutable bufs: IntCrashTestBufs;
+    bufs.ints_a = |integer_types|::encoded_integer_types_new();
+    bufs.ints_b = |integer_types|::encoded_integer_types_new();
+    // Positive: record 12 unsigned widths (u1..u12) in A and 12 signed widths (i1..i12) + 2 overlaps in B,
+    // then merge to 24 distinct entries (> legacy INT_MAX_TYPES = 16).
+    fill_widths(@mutable bufs.ints_a, @mutable bufs.entries_a[..], |integer_types|::INT_SIGN_UNSIGNED, 1u64, 13u64);
+    fill_widths(@mutable bufs.ints_b, @mutable bufs.entries_b[..], |integer_types|::INT_SIGN_SIGNED, 1u64, 13u64);
+    assert_ok(|integer_types|::encoded_integer_types_record(
+        @mutable bufs.ints_b,
+        @mutable bufs.entries_b[..],
+        |integer_types|::IntegerTypeSpec {
+            sign: |integer_types|::INT_SIGN_UNSIGNED,
+            width_kind: |integer_types|::INT_WIDTH_FIXED,
+            bits: 1u16
+        }
+    ) == |err|::CODEC_OK);
+    // Negative twin: undersized merge scratch fails closed without mutating destination length.
+    assert_ok(|integer_types|::encoded_integer_types_merge(
+        @mutable bufs.ints_a,
+        @mutable bufs.entries_a[..],
+        @bufs.ints_b,
+        @bufs.entries_b[..],
+        @mutable bufs.merged[..16]
+    ) == |err|::CODEC_ERR_COLLECTION_TOO_LONG);
+    assert_ok(bufs.ints_a.len == 12u64);
+
+    assert_ok(|integer_types|::encoded_integer_types_merge(
+        @mutable bufs.ints_a,
+        @mutable bufs.entries_a[..],
+        @bufs.ints_b,
+        @bufs.entries_b[..],
+        @mutable bufs.merged[..]
+    ) == |err|::CODEC_OK);
+    assert_ok(bufs.ints_a.len == 24u64);
+    let last_signed: |integer_types|::IntegerLookupResult = |integer_types|::encoded_integer_types_lookup(
+        @bufs.ints_a,
+        @bufs.entries_a[..],
+        |integer_types|::IntegerTypeSpec {
+            sign: |integer_types|::INT_SIGN_SIGNED,
+            width_kind: |integer_types|::INT_WIDTH_FIXED,
+            bits: 12u16
+        }
+    );
+    assert_ok(last_signed.status == |err|::CODEC_OK && last_signed.closed.bits == 12u16 && last_signed.closed.sign == |integer_types|::INT_SIGN_SIGNED);
+
+    // Negative twin: recording into an undersized slice fails closed with CODEC_ERR_COLLECTION_TOO_LONG.
+    assert_ok(|integer_types|::encoded_integer_types_record(
+        @mutable bufs.ints_a,
+        @mutable bufs.entries_a[..24],
+        |integer_types|::IntegerTypeSpec {
+            sign: |integer_types|::INT_SIGN_UNSIGNED,
+            width_kind: |integer_types|::INT_WIDTH_FIXED,
+            bits: 256u16
+        }
+    ) == |err|::CODEC_ERR_COLLECTION_TOO_LONG);
+
+    machine fill_widths(
+        tbl: @mutable |integer_types|::EncodedIntegerTypesTable,
+        entries: @mutable [|integer_types|::EncodedIntegerEntry],
+        sign: u8,
+        bits: u64,
+        end_bits: u64
+    )
+        requires bits <= end_bits && end_bits <= 128u64
+        terminates by end_bits - bits
+        crashes? Trap
+    {
+        match bits < end_bits {
+            false -> {},
+            true -> {
+                assert_ok(|integer_types|::encoded_integer_types_record(
+                    tbl,
+                    entries,
+                    |integer_types|::IntegerTypeSpec {
+                        sign: sign,
+                        width_kind: |integer_types|::INT_WIDTH_FIXED,
+                        bits: bits as u16
+                    }
+                ) == |err|::CODEC_OK);
+                fill_widths(tbl, entries, sign, bits + 1u64, end_bits)
+            }
+        };
+    }
 }
 
 public machine test_closed_widths_and_address_identity()
@@ -127,23 +237,23 @@ public machine test_closed_widths_and_address_identity()
         width_kind: |integer_types|::INT_WIDTH_ADDRESS,
         bits: 24
     };
-    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, fixed) == |err|::CODEC_OK);
-    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, address) == |err|::CODEC_OK);
-    let left: |integer_types|::IntegerLookupResult = |integer_types|::encoded_integer_types_lookup(@bufs.ints_a, address);
-    let field_value: |integer_types|::IntegerLookupResult = |integer_types|::encoded_integer_types_lookup(@bufs.ints_a, fixed);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, @mutable bufs.entries_a[..], fixed) == |err|::CODEC_OK);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, @mutable bufs.entries_a[..], address) == |err|::CODEC_OK);
+    let left: |integer_types|::IntegerLookupResult = |integer_types|::encoded_integer_types_lookup(@bufs.ints_a, @bufs.entries_a[..], address);
+    let field_value: |integer_types|::IntegerLookupResult = |integer_types|::encoded_integer_types_lookup(@bufs.ints_a, @bufs.entries_a[..], fixed);
     assert_ok(left.status == |err|::CODEC_OK && left.closed.is_address && left.closed.bits == 24);
     assert_ok(field_value.status == |err|::CODEC_OK && !field_value.closed.is_address && field_value.closed.bits == 24);
 
     mutable bad: |integer_types|::IntegerTypeSpec = address;
     bad.bits = 0;
-    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, bad) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, @mutable bufs.entries_a[..], bad) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
     bad.bits = 129;
-    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, bad) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, @mutable bufs.entries_a[..], bad) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
     bad.bits = 64;
     bad.sign = |integer_types|::INT_SIGN_SIGNED;
-    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, bad) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, @mutable bufs.entries_a[..], bad) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
     bad.width_kind = |integer_types|::INT_WIDTH_UNBOUNDED;
-    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, bad) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
+    assert_ok(|integer_types|::encoded_integer_types_record(@mutable bufs.ints_a, @mutable bufs.entries_a[..], bad) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
     assert_ok(bufs.ints_a.len == 2);
 }
 

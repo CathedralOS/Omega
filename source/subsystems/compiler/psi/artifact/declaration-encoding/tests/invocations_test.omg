@@ -1,4 +1,5 @@
-// Canonical round-trip & refusal parity tests for `invocations.omg` (mirrors `invocations.rs` tests).
+// Canonical round-trip & refusal parity tests for `invocations.omg` (mirrors `invocations.rs` tests)
+// plus unbounded caller-slice twin tests proving counts past legacy `INV_MAX_*` caps.
 
 use error.omg as err;
 use wire.omg;
@@ -7,10 +8,24 @@ use declarations/places.omg;
 use declarations/invocations.omg;
 
 public data InvocationsTestBufs {
-    wire_buf: [u8; 512];
-    reencode_buf: [u8; 512];
-    summary_in: |invocations|::ReachableSummaryWire;
-    summary_out: |invocations|::ReachableSummaryWire;
+    wire_buf: [u8; 8192];
+    reencode_buf: [u8; 8192];
+    summary_in: |invocations|::ReachableSummaryHeader;
+    u64_in: [u64; 128];
+    segs_in: [|invocations|::ResolvedPathSegWire; 64];
+    formals_in: [|invocations|::FormalInputWire; 32];
+    locs_in: [|invocations|::DescriptorLocationWire; 32];
+    actuals_in: [|invocations|::ActualTypePair; 32];
+    reached_in: [|invocations|::ReachedInvocationWire; 8];
+    pairs_in: [|invocations|::InputPossibilitiesPair; 8];
+    summary_out: |invocations|::ReachableSummaryHeader;
+    u64_out: [u64; 128];
+    segs_out: [|invocations|::ResolvedPathSegWire; 64];
+    formals_out: [|invocations|::FormalInputWire; 32];
+    locs_out: [|invocations|::DescriptorLocationWire; 32];
+    actuals_out: [|invocations|::ActualTypePair; 32];
+    reached_out: [|invocations|::ReachedInvocationWire; 8];
+    pairs_out: [|invocations|::InputPossibilitiesPair; 8];
 }
 
 public trait InvocationsTests {
@@ -71,25 +86,30 @@ public machine test_unknown_contents_and_invalid_tag_8_refused()
 }
 
 machine verify_all_prefixes_fail(
-    buffer: @[u8],
-    reencode_buffer: @mutable [u8],
-    output: @mutable |invocations|::ReachableSummaryWire,
+    bufs: @mutable InvocationsTestBufs,
     prefix: u64,
     total_length: u64
 )
-    requires prefix <= total_length && total_length <= buffer.length
+    requires prefix <= total_length && total_length <= 8192u64
     crashes? Trap
     terminates by total_length - prefix
 {
     match prefix < total_length {
         true -> {
-            let decode_callable_invocations_canonical_status: u8 = |invocations|::decode_callable_invocations_canonical(
-                @buffer[0u64..prefix],
-                reencode_buffer,
-                output
+            let decode_status: u8 = |invocations|::decode_callable_invocations_canonical(
+                @bufs.wire_buf[0u64..prefix],
+                @mutable bufs.reencode_buf[..],
+                @mutable bufs.summary_out,
+                @mutable bufs.u64_out[..],
+                @mutable bufs.segs_out[..],
+                @mutable bufs.formals_out[..],
+                @mutable bufs.locs_out[..],
+                @mutable bufs.actuals_out[..],
+                @mutable bufs.reached_out[..],
+                @mutable bufs.pairs_out[..]
             );
-            assert_check(decode_callable_invocations_canonical_status != |err|::CODEC_OK);
-            verify_all_prefixes_fail(buffer, reencode_buffer, output, prefix + 1u64, total_length)
+            assert_check(decode_status != |err|::CODEC_OK);
+            verify_all_prefixes_fail(bufs, prefix + 1u64, total_length)
         },
         _ -> {}
     };
@@ -100,6 +120,7 @@ public machine test_callable_invocations_canonical_round_trip_and_truncations()
     crashes? Trap
 {
     mutable bufs: InvocationsTestBufs;
+    |invocations|::summary_header_reset(@mutable bufs.summary_in);
     let zs: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
     let bool_sc: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_BOOLEAN,
@@ -109,121 +130,505 @@ public machine test_callable_invocations_canonical_round_trip_and_truncations()
     };
 
     // Mirrors `nonempty_callable_result_keeps_occurrences_paths_inputs_and_unresolved_code` in invocations.rs.
-    bufs.summary_in.roots[0u64] = 1u64;
-    bufs.summary_in.roots_len = 1u64;
-    bufs.summary_in.reached_machines[0u64] = 1u64;
-    bufs.summary_in.reached_machines_len = 1u64;
+    bufs.u64_in[0u64] = 1u64;
+    bufs.summary_in.roots = |invocations|::InvSpan { start: 0u64, len: 1u64 };
+    bufs.u64_in[1u64] = 1u64;
+    bufs.summary_in.reached_machines = |invocations|::InvSpan { start: 1u64, len: 1u64 };
+    bufs.u64_in[2u64] = 5u64;
+    bufs.u64_in[3u64] = 2u64;
+    bufs.u64_in[4u64] = 11u64;
+    bufs.u64_in[5u64] = 1u64;
+    bufs.summary_in.u64_len = 6u64;
 
-    mutable fi: |invocations|::FormalInputWire;
-    fi.machine_id = 1u64;
-    fi.parameter.tag = |invocations|::PARAM_STRUCTURAL;
-    fi.parameter.position = 3u32;
-    fi.parameter.path.items[0u64] = |invocations|::ResolvedPathSegWire {
+    bufs.segs_in[0u64] = |invocations|::ResolvedPathSegWire {
         tag: |invocations|::RSEG_REFERENT,
         u64_a: 0u64,
         u64_b: 0u64,
         has_scalar: false,
         stored_scalar: zs
     };
-    fi.parameter.path.items[1u64] = |invocations|::ResolvedPathSegWire {
+    bufs.segs_in[1u64] = |invocations|::ResolvedPathSegWire {
         tag: |invocations|::RSEG_RUNTIME_INDEX,
         u64_a: 4u64,
         u64_b: 0u64,
         has_scalar: false,
         stored_scalar: zs
     };
-    fi.parameter.path.len = 2u64;
-    fi.contract = 2u64;
-
-    mutable poss: |invocations|::PossibilitiesWire;
-    poss.descriptors[0u64] = 5u64;
-    poss.descriptors_len = 1u64;
-    poss.inputs[0u64] = fi;
-    poss.inputs_len = 1u64;
-    poss.unresolved_ceilings[0u64] = 2u64;
-    poss.unresolved_ceilings_len = 1u64;
-
-    bufs.summary_in.invocations[0u64].caller = 1u64;
-    bufs.summary_in.invocations[0u64].invocation.site = |invocations|::CallableSiteWire {
-        tag: |invocations|::CSITE_INVOCATION,
-        invocation: |invocations|::InvocationSiteWire {
-            tag: |invocations|::ISITE_OPERATION,
-            identity: 6u64,
-            action_ordinal: 0u32
-        },
-        edge: 0u64,
-        action_ordinal: 0u32
-    };
-    bufs.summary_in.invocations[0u64].invocation.has_operation = true;
-    bufs.summary_in.invocations[0u64].invocation.operation = 6u64;
-    bufs.summary_in.invocations[0u64].invocation.has_boundary = false;
-    bufs.summary_in.invocations[0u64].invocation.boundary = 0u64;
-    bufs.summary_in.invocations[0u64].invocation.position_block = 7u64;
-    bufs.summary_in.invocations[0u64].invocation.position_index = 8u32;
-    bufs.summary_in.invocations[0u64].invocation.has_successor = true;
-    bufs.summary_in.invocations[0u64].invocation.successor = 9u32;
-    bufs.summary_in.invocations[0u64].invocation.target = |invocations|::InvocationTargetWire { tag: |invocations|::TARGET_VALUE, id_a: 10u64, id_b: 2u64 };
-    bufs.summary_in.invocations[0u64].invocation.scalar_arguments[0u64] = 11u64;
-    bufs.summary_in.invocations[0u64].invocation.scalar_arguments_len = 1u64;
-    bufs.summary_in.invocations[0u64].invocation.structural_arguments[0u64].root = 12u64;
-    bufs.summary_in.invocations[0u64].invocation.structural_arguments[0u64].path.items[0u64] = |invocations|::ResolvedPathSegWire {
+    bufs.segs_in[2u64] = |invocations|::ResolvedPathSegWire {
         tag: |invocations|::RSEG_FIXED_RANGE,
         u64_a: 1u64,
         u64_b: 6u64,
         has_scalar: false,
         stored_scalar: zs
     };
-    bufs.summary_in.invocations[0u64].invocation.structural_arguments[0u64].path.items[1u64] = |invocations|::ResolvedPathSegWire {
+    bufs.segs_in[3u64] = |invocations|::ResolvedPathSegWire {
         tag: |invocations|::RSEG_REPRESENTATION_VIEW,
         u64_a: 13u64,
         u64_b: 0u64,
         has_scalar: true,
         stored_scalar: bool_sc
     };
-    bufs.summary_in.invocations[0u64].invocation.structural_arguments[0u64].path.len = 2u64;
-    bufs.summary_in.invocations[0u64].invocation.structural_arguments_len = 1u64;
-    bufs.summary_in.invocations[0u64].invocation.structural_actual_types[0u64] = |invocations|::ActualTypePair {
-        structural_type: 13u64,
-        access: |tags|::ACCESS_SHARED_BORROW
-    };
-    bufs.summary_in.invocations[0u64].invocation.structural_actual_types_len = 1u64;
-    bufs.summary_in.invocations[0u64].target.tag = |invocations|::REACHED_CALLABLE;
-    bufs.summary_in.invocations[0u64].target.declaration_id = 0u64;
-    bufs.summary_in.invocations[0u64].target.callable = poss;
-    bufs.summary_in.invocations[0u64].selected_machines[0u64] = 1u64;
-    bufs.summary_in.invocations[0u64].selected_machines_len = 1u64;
-    bufs.summary_in.invocations_len = 1u64;
+    bufs.summary_in.path_segs_len = 4u64;
 
-    bufs.summary_in.inputs[0u64].input = fi;
-    bufs.summary_in.inputs[0u64].possibilities = poss;
-    bufs.summary_in.inputs_len = 1u64;
+    let fi: |invocations|::FormalInputWire = |invocations|::FormalInputWire {
+        machine_id: 1u64,
+        parameter: |invocations|::CallableParameterWire {
+            tag: |invocations|::PARAM_STRUCTURAL,
+            position: 3u32,
+            path: |invocations|::InvSpan { start: 0u64, len: 2u64 }
+        },
+        contract: 2u64
+    };
+    bufs.formals_in[0u64] = fi;
+    bufs.summary_in.formal_inputs_len = 1u64;
+
+    let poss: |invocations|::PossibilitiesWire = |invocations|::PossibilitiesWire {
+        descriptors: |invocations|::InvSpan { start: 2u64, len: 1u64 },
+        inputs: |invocations|::InvSpan { start: 0u64, len: 1u64 },
+        unresolved_ceilings: |invocations|::InvSpan { start: 3u64, len: 1u64 }
+    };
+
+    bufs.locs_in[0u64] = |invocations|::DescriptorLocationWire {
+        root: 12u64,
+        path: |invocations|::InvSpan { start: 2u64, len: 2u64 }
+    };
+    bufs.summary_in.descriptor_locs_len = 1u64;
+
+    bufs.actuals_in[0u64] = |invocations|::ActualTypePair { structural_type: 13u64, access: |tags|::ACCESS_SHARED_BORROW };
+    bufs.summary_in.actual_types_len = 1u64;
+
+    bufs.reached_in[0u64] = |invocations|::ReachedInvocationWire {
+        caller: 1u64,
+        invocation: |invocations|::CallableInvocationWire {
+            site: |invocations|::CallableSiteWire {
+                tag: |invocations|::CSITE_INVOCATION,
+                invocation: |invocations|::InvocationSiteWire {
+                    tag: |invocations|::ISITE_OPERATION,
+                    identity: 6u64,
+                    action_ordinal: 0u32
+                },
+                edge: 0u64,
+                action_ordinal: 0u32
+            },
+            has_operation: true,
+            operation: 6u64,
+            has_boundary: false,
+            boundary: 0u64,
+            position_block: 7u64,
+            position_index: 8u32,
+            has_successor: true,
+            successor: 9u32,
+            target: |invocations|::InvocationTargetWire { tag: |invocations|::TARGET_VALUE, id_a: 10u64, id_b: 2u64 },
+            scalar_arguments: |invocations|::InvSpan { start: 4u64, len: 1u64 },
+            structural_arguments: |invocations|::InvSpan { start: 0u64, len: 1u64 },
+            structural_actual_types: |invocations|::InvSpan { start: 0u64, len: 1u64 }
+        },
+        target: |invocations|::ReachedTargetWire {
+            tag: |invocations|::REACHED_CALLABLE,
+            declaration_id: 0u64,
+            callable: poss
+        },
+        selected_machines: |invocations|::InvSpan { start: 5u64, len: 1u64 }
+    };
+    bufs.summary_in.invocations = |invocations|::InvSpan { start: 0u64, len: 1u64 };
+    bufs.summary_in.reached_invocations_len = 1u64;
+
+    bufs.pairs_in[0u64] = |invocations|::InputPossibilitiesPair { input: fi, possibilities: poss };
+    bufs.summary_in.inputs = |invocations|::InvSpan { start: 0u64, len: 1u64 };
+    bufs.summary_in.input_pairs_len = 1u64;
 
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
-    assert_check(|invocations|::encode_callable_invocations(@mutable writer, @mutable bufs.wire_buf[..], @bufs.summary_in) == |err|::CODEC_OK);
+    assert_check(|invocations|::encode_callable_invocations(
+        @mutable writer,
+        @mutable bufs.wire_buf[..],
+        @bufs.summary_in,
+        @bufs.u64_in[..],
+        @bufs.segs_in[..],
+        @bufs.formals_in[..],
+        @bufs.locs_in[..],
+        @bufs.actuals_in[..],
+        @bufs.reached_in[..],
+        @bufs.pairs_in[..]
+    ) == |err|::CODEC_OK);
     let total_length: u64 = writer.offset;
-    assert_check(total_length > 0u64 && total_length < 512u64);
+    assert_check(total_length > 0u64 && total_length < 8192u64);
 
     // Positive: canonical decode succeeds and preserves every field.
     assert_check(|invocations|::decode_callable_invocations_canonical(
         @bufs.wire_buf[0u64..total_length],
         @mutable bufs.reencode_buf[..],
-        @mutable bufs.summary_out
+        @mutable bufs.summary_out,
+        @mutable bufs.u64_out[..],
+        @mutable bufs.segs_out[..],
+        @mutable bufs.formals_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.actuals_out[..],
+        @mutable bufs.reached_out[..],
+        @mutable bufs.pairs_out[..]
     ) == |err|::CODEC_OK);
-    assert_check(bufs.summary_out.roots_len == 1u64 && bufs.summary_out.roots[0u64] == 1u64);
-    assert_check(bufs.summary_out.invocations_len == 1u64);
-    assert_check(bufs.summary_out.invocations[0u64].invocation.position_block == 7u64 && bufs.summary_out.invocations[0u64].invocation.position_index == 8u32);
-    assert_check(bufs.summary_out.invocations[0u64].invocation.structural_arguments[0u64].path.items[1u64].has_scalar);
-    assert_check(bufs.summary_out.invocations[0u64].invocation.structural_actual_types[0u64].access == |tags|::ACCESS_SHARED_BORROW);
-    assert_check(bufs.summary_out.inputs_len == 1u64 && bufs.summary_out.inputs[0u64].input.parameter.position == 3u32);
+    assert_check(bufs.summary_out.roots.len == 1u64 && bufs.summary_out.roots.start < 128u64);
+    assert_check(bufs.u64_out[bufs.summary_out.roots.start] == 1u64);
+    assert_check(bufs.summary_out.invocations.len == 1u64);
+    let inv_out: |invocations|::ReachedInvocationWire = bufs.reached_out[0u64];
+    assert_check(inv_out.invocation.position_block == 7u64 && inv_out.invocation.position_index == 8u32);
+    assert_check(inv_out.invocation.structural_arguments.start < 32u64);
+    let loc_out_span: |invocations|::InvSpan = bufs.locs_out[inv_out.invocation.structural_arguments.start].path;
+    let loc_seg_start: u64 = loc_out_span.start;
+    assert_check(loc_out_span.len == 2u64 && loc_seg_start < 63u64);
+    assert_check(bufs.segs_out[loc_seg_start + 1u64].has_scalar);
+    assert_check(inv_out.invocation.structural_actual_types.start < 32u64);
+    assert_check(bufs.actuals_out[inv_out.invocation.structural_actual_types.start].access == |tags|::ACCESS_SHARED_BORROW);
+    assert_check(bufs.summary_out.inputs.len == 1u64 && bufs.pairs_out[0u64].input.parameter.position == 3u32);
 
     // Negative: every strict prefix fails.
-    verify_all_prefixes_fail(@bufs.wire_buf[..], @mutable bufs.reencode_buf[..], @mutable bufs.summary_out, 0u64, total_length);
+    verify_all_prefixes_fail(@mutable bufs, 0u64, total_length);
 
     // Negative: trailing byte fails with CODEC_ERR_TRAILING_BYTES.
     bufs.wire_buf[total_length] = 0u8;
     assert_check(|invocations|::decode_callable_invocations_canonical(
         @bufs.wire_buf[0u64..(total_length + 1u64)],
         @mutable bufs.reencode_buf[..],
-        @mutable bufs.summary_out
+        @mutable bufs.summary_out,
+        @mutable bufs.u64_out[..],
+        @mutable bufs.segs_out[..],
+        @mutable bufs.formals_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.actuals_out[..],
+        @mutable bufs.reached_out[..],
+        @mutable bufs.pairs_out[..]
     ) == |err|::CODEC_ERR_TRAILING_BYTES);
+}
+
+public machine test_callable_invocations_unbounded_past_legacy_caps_twins()
+    satisfies InvocationsTests::run
+    crashes? Trap
+{
+    mutable bufs: InvocationsTestBufs;
+    |invocations|::summary_header_reset(@mutable bufs.summary_in);
+    let zs: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
+
+    // Populate > legacy caps: 6 roots (>4), 6 reached_machines (>4), 6 path segments (>4),
+    // 6 descriptors/unresolved_ceilings/scalar_args/selected_machines (>4),
+    // 4 formal inputs/structural_args/actual_types/reached invocations/input pairs (>2).
+    fill_ids(@mutable bufs.u64_in[..], 0u64, 6u64, 100u64);
+    fill_ids(@mutable bufs.u64_in[..], 6u64, 6u64, 200u64);
+    fill_ids(@mutable bufs.u64_in[..], 12u64, 6u64, 300u64);
+    fill_ids(@mutable bufs.u64_in[..], 18u64, 6u64, 400u64);
+    fill_ids(@mutable bufs.u64_in[..], 24u64, 6u64, 500u64);
+    fill_ids(@mutable bufs.u64_in[..], 30u64, 6u64, 600u64);
+    bufs.summary_in.u64_len = 36u64;
+
+    fill_segs(@mutable bufs.segs_in[..], zs, 0u64, 6u64);
+    bufs.summary_in.path_segs_len = 6u64;
+
+    fill_formals(@mutable bufs.formals_in[..], 0u64, 4u64);
+    bufs.summary_in.formal_inputs_len = 4u64;
+
+    fill_locs(@mutable bufs.locs_in[..], 0u64, 4u64);
+    bufs.summary_in.descriptor_locs_len = 4u64;
+
+    fill_actuals(@mutable bufs.actuals_in[..], 0u64, 4u64);
+    bufs.summary_in.actual_types_len = 4u64;
+
+    let wide_poss: |invocations|::PossibilitiesWire = |invocations|::PossibilitiesWire {
+        descriptors: |invocations|::InvSpan { start: 12u64, len: 6u64 },
+        inputs: |invocations|::InvSpan { start: 0u64, len: 4u64 },
+        unresolved_ceilings: |invocations|::InvSpan { start: 18u64, len: 6u64 }
+    };
+
+    fill_reached(@mutable bufs.reached_in[..], wide_poss, 0u64, 4u64);
+    bufs.summary_in.reached_invocations_len = 4u64;
+
+    fill_pairs(@mutable bufs.pairs_in[..], bufs.formals_in[0u64], wide_poss, 0u64, 4u64);
+    bufs.summary_in.input_pairs_len = 4u64;
+
+    bufs.summary_in.roots = |invocations|::InvSpan { start: 0u64, len: 6u64 };
+    bufs.summary_in.reached_machines = |invocations|::InvSpan { start: 6u64, len: 6u64 };
+    bufs.summary_in.invocations = |invocations|::InvSpan { start: 0u64, len: 4u64 };
+    bufs.summary_in.inputs = |invocations|::InvSpan { start: 0u64, len: 4u64 };
+
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    assert_check(|invocations|::encode_callable_invocations(
+        @mutable writer,
+        @mutable bufs.wire_buf[..],
+        @bufs.summary_in,
+        @bufs.u64_in[..],
+        @bufs.segs_in[..],
+        @bufs.formals_in[..],
+        @bufs.locs_in[..],
+        @bufs.actuals_in[..],
+        @bufs.reached_in[..],
+        @bufs.pairs_in[..]
+    ) == |err|::CODEC_OK);
+    let total_length: u64 = writer.offset;
+    assert_check(total_length > 0u64 && total_length <= 8192u64);
+
+    // Positive twin: decodes all 6-element & 4-element collections canonically with exact byte identity.
+    // Note: each invocation and each pair decodes its own owned copy into output pools, so size output pools generously.
+    mutable wide_u64_out: [u64; 256];
+    mutable wide_segs_out: [|invocations|::ResolvedPathSegWire; 512];
+    mutable wide_formals_out: [|invocations|::FormalInputWire; 64];
+    mutable wide_locs_out: [|invocations|::DescriptorLocationWire; 32];
+    mutable wide_actuals_out: [|invocations|::ActualTypePair; 32];
+    mutable wide_reached_out: [|invocations|::ReachedInvocationWire; 8];
+    mutable wide_pairs_out: [|invocations|::InputPossibilitiesPair; 8];
+
+    assert_check(|invocations|::decode_callable_invocations_canonical(
+        @bufs.wire_buf[0u64..total_length],
+        @mutable bufs.reencode_buf[..],
+        @mutable bufs.summary_out,
+        @mutable wide_u64_out[..],
+        @mutable wide_segs_out[..],
+        @mutable wide_formals_out[..],
+        @mutable wide_locs_out[..],
+        @mutable wide_actuals_out[..],
+        @mutable wide_reached_out[..],
+        @mutable wide_pairs_out[..]
+    ) == |err|::CODEC_OK);
+    assert_check(bufs.summary_out.roots.len == 6u64 && bufs.summary_out.reached_machines.len == 6u64);
+    assert_check(bufs.summary_out.invocations.len == 4u64 && bufs.summary_out.inputs.len == 4u64);
+    assert_check(wide_reached_out[3u64].invocation.scalar_arguments.len == 6u64);
+    assert_check(wide_reached_out[3u64].invocation.structural_arguments.len == 4u64);
+    assert_check(wide_reached_out[3u64].invocation.structural_actual_types.len == 4u64);
+    assert_check(wide_reached_out[3u64].selected_machines.len == 6u64);
+    assert_check(wide_pairs_out[3u64].input.parameter.path.len == 6u64);
+    assert_check(wide_pairs_out[3u64].possibilities.descriptors.len == 6u64 && wide_pairs_out[3u64].possibilities.inputs.len == 4u64);
+
+    // Negative twins: undersized caller pool slices fail closed with CODEC_ERR_COLLECTION_TOO_LONG.
+    assert_check(|invocations|::decode_callable_invocations_canonical(
+        @bufs.wire_buf[0u64..total_length],
+        @mutable bufs.reencode_buf[..],
+        @mutable bufs.summary_out,
+        @mutable wide_u64_out[0u64..4u64],
+        @mutable wide_segs_out[..],
+        @mutable wide_formals_out[..],
+        @mutable wide_locs_out[..],
+        @mutable wide_actuals_out[..],
+        @mutable wide_reached_out[..],
+        @mutable wide_pairs_out[..]
+    ) == |err|::CODEC_ERR_COLLECTION_TOO_LONG);
+    assert_check(|invocations|::decode_callable_invocations_canonical(
+        @bufs.wire_buf[0u64..total_length],
+        @mutable bufs.reencode_buf[..],
+        @mutable bufs.summary_out,
+        @mutable wide_u64_out[..],
+        @mutable wide_segs_out[0u64..4u64],
+        @mutable wide_formals_out[..],
+        @mutable wide_locs_out[..],
+        @mutable wide_actuals_out[..],
+        @mutable wide_reached_out[..],
+        @mutable wide_pairs_out[..]
+    ) == |err|::CODEC_ERR_COLLECTION_TOO_LONG);
+    assert_check(|invocations|::decode_callable_invocations_canonical(
+        @bufs.wire_buf[0u64..total_length],
+        @mutable bufs.reencode_buf[..],
+        @mutable bufs.summary_out,
+        @mutable wide_u64_out[..],
+        @mutable wide_segs_out[..],
+        @mutable wide_formals_out[..],
+        @mutable wide_locs_out[..],
+        @mutable wide_actuals_out[..],
+        @mutable wide_reached_out[0u64..2u64],
+        @mutable wide_pairs_out[..]
+    ) == |err|::CODEC_ERR_COLLECTION_TOO_LONG);
+    assert_check(|invocations|::decode_callable_invocations_canonical(
+        @bufs.wire_buf[0u64..total_length],
+        @mutable bufs.reencode_buf[..],
+        @mutable bufs.summary_out,
+        @mutable wide_u64_out[..],
+        @mutable wide_segs_out[..],
+        @mutable wide_formals_out[..],
+        @mutable wide_locs_out[..],
+        @mutable wide_actuals_out[..],
+        @mutable wide_reached_out[..],
+        @mutable wide_pairs_out[0u64..2u64]
+    ) == |err|::CODEC_ERR_COLLECTION_TOO_LONG);
+
+    machine fill_ids(
+        pool: @mutable [u64],
+        base: u64,
+        count: u64,
+        first_id: u64
+    )
+        requires base <= pool.length && count <= pool.length - base && count <= 1024u64 && first_id <= 1000000u64
+    {
+        step(pool, base, 0u64, count, first_id);
+
+        machine step(
+            pool: @mutable [u64],
+            base: u64,
+            index: u64,
+            count: u64,
+            first_id: u64
+        )
+            requires base <= pool.length && count <= pool.length - base && index <= count && count <= 1024u64 && first_id <= 1000000u64
+            terminates by count - index
+        {
+            match index < count {
+                true -> {
+                    pool[base + index] = first_id + index;
+                    step(pool, base, index + 1u64, count, first_id)
+                },
+                false -> {}
+            };
+        }
+    }
+
+    machine fill_segs(
+        segs: @mutable [|invocations|::ResolvedPathSegWire],
+        zero_scalar: |places|::ScalarTypeWire,
+        index: u64,
+        count: u64
+    )
+        requires index <= count && count <= segs.length && count <= 1024u64
+        terminates by count - index
+    {
+        match index < count {
+            true -> {
+                segs[index] = |invocations|::ResolvedPathSegWire {
+                    tag: |invocations|::RSEG_FIELD,
+                    u64_a: 10u64 + index,
+                    u64_b: 0u64,
+                    has_scalar: false,
+                    stored_scalar: zero_scalar
+                };
+                fill_segs(segs, zero_scalar, index + 1u64, count)
+            },
+            false -> {}
+        };
+    }
+
+    machine fill_formals(
+        formals: @mutable [|invocations|::FormalInputWire],
+        index: u64,
+        count: u64
+    )
+        requires index <= count && count <= formals.length && count <= 1024u64
+        terminates by count - index
+    {
+        match index < count {
+            true -> {
+                formals[index] = |invocations|::FormalInputWire {
+                    machine_id: 1u64 + index,
+                    parameter: |invocations|::CallableParameterWire {
+                        tag: |invocations|::PARAM_STRUCTURAL,
+                        position: index as u32,
+                        path: |invocations|::InvSpan { start: 0u64, len: 6u64 }
+                    },
+                    contract: 50u64 + index
+                };
+                fill_formals(formals, index + 1u64, count)
+            },
+            false -> {}
+        };
+    }
+
+    machine fill_locs(
+        locs: @mutable [|invocations|::DescriptorLocationWire],
+        index: u64,
+        count: u64
+    )
+        requires index <= count && count <= locs.length && count <= 1024u64
+        terminates by count - index
+    {
+        match index < count {
+            true -> {
+                locs[index] = |invocations|::DescriptorLocationWire {
+                    root: 70u64 + index,
+                    path: |invocations|::InvSpan { start: 0u64, len: 6u64 }
+                };
+                fill_locs(locs, index + 1u64, count)
+            },
+            false -> {}
+        };
+    }
+
+    machine fill_actuals(
+        actuals: @mutable [|invocations|::ActualTypePair],
+        index: u64,
+        count: u64
+    )
+        requires index <= count && count <= actuals.length && count <= 1024u64
+        terminates by count - index
+    {
+        match index < count {
+            true -> {
+                actuals[index] = |invocations|::ActualTypePair {
+                    structural_type: 90u64 + index,
+                    access: |tags|::ACCESS_SHARED_BORROW
+                };
+                fill_actuals(actuals, index + 1u64, count)
+            },
+            false -> {}
+        };
+    }
+
+    machine fill_reached(
+        reached: @mutable [|invocations|::ReachedInvocationWire],
+        poss: |invocations|::PossibilitiesWire,
+        index: u64,
+        count: u64
+    )
+        requires index <= count && count <= reached.length && count <= 1024u64
+        terminates by count - index
+    {
+        match index < count {
+            true -> {
+                reached[index] = |invocations|::ReachedInvocationWire {
+                    caller: 1u64 + index,
+                    invocation: |invocations|::CallableInvocationWire {
+                        site: |invocations|::CallableSiteWire {
+                            tag: |invocations|::CSITE_INVOCATION,
+                            invocation: |invocations|::InvocationSiteWire {
+                                tag: |invocations|::ISITE_OPERATION,
+                                identity: 10u64 + index,
+                                action_ordinal: 0u32
+                            },
+                            edge: 0u64,
+                            action_ordinal: 0u32
+                        },
+                        has_operation: false,
+                        operation: 0u64,
+                        has_boundary: false,
+                        boundary: 0u64,
+                        position_block: 20u64 + index,
+                        position_index: index as u32,
+                        has_successor: false,
+                        successor: 0u32,
+                        target: |invocations|::InvocationTargetWire { tag: |invocations|::TARGET_OPAQUE, id_a: 0u64, id_b: 0u64 },
+                        scalar_arguments: |invocations|::InvSpan { start: 24u64, len: 6u64 },
+                        structural_arguments: |invocations|::InvSpan { start: 0u64, len: 4u64 },
+                        structural_actual_types: |invocations|::InvSpan { start: 0u64, len: 4u64 }
+                    },
+                    target: |invocations|::ReachedTargetWire {
+                        tag: |invocations|::REACHED_CALLABLE,
+                        declaration_id: 0u64,
+                        callable: poss
+                    },
+                    selected_machines: |invocations|::InvSpan { start: 30u64, len: 6u64 }
+                };
+                fill_reached(reached, poss, index + 1u64, count)
+            },
+            false -> {}
+        };
+    }
+
+    machine fill_pairs(
+        pairs: @mutable [|invocations|::InputPossibilitiesPair],
+        formal: |invocations|::FormalInputWire,
+        poss: |invocations|::PossibilitiesWire,
+        index: u64,
+        count: u64
+    )
+        requires index <= count && count <= pairs.length
+        terminates by count - index
+    {
+        match index < count {
+            true -> {
+                pairs[index] = |invocations|::InputPossibilitiesPair { input: formal, possibilities: poss };
+                fill_pairs(pairs, formal, poss, index + 1u64, count)
+            },
+            false -> {}
+        };
+    }
 }
