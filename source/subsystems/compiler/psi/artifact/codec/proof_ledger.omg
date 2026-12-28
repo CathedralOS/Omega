@@ -164,6 +164,58 @@ public machine extract_publication_evidence(
     |fields|::extract_publication_evidence(publication)
 }
 
+// Verifies Section 4 publication `PSIOEVD\0` evidence directly in caller-owned
+// scratch buffers with zero stack allocation and no fixed 128 MiB cap.
+public machine verify_publication_evidence_with_buffers(
+    publication: @[u8],
+    semantic: @[u8],
+    machine_count: u64,
+    scratch: @mutable [|prefix|::IdentitySlot],
+    account: @mutable |closed|::LoadAccount,
+    rows: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    stream: @mutable [u8],
+    dict_epoch: @mutable |packed|::DictEpoch,
+    read_scratch: @mutable |prop_pool|::EvidenceReadScratch
+) -> Status {
+    let span: PublicationEvidenceSpan = extract_publication_evidence(publication);
+    let outcome: Status = match !span.valid || span.start > span.end || span.end > publication.length {
+        true -> Status::Invalid,
+        false ->
+            match |closed|::load_account_charge(account, publication.length) != |closed|::LOAD_OK {
+                true -> Status::ResourceLimit,
+                false -> {
+                    mutable encoder: |digest|::DomainDigestEncoder;
+                    let module: |loading|::TerminalPsiIdentity = derive_semantic_identity(@mutable encoder, semantic);
+                    mutable empty_goals: [|evidence|::GoalLink; 0] = [];
+                    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: account.limit, used: account.used };
+                    let receipt: |evidence|::Receipt = |evidence|::read_publication_evidence_with_scratch(
+                        @publication[span.start..span.end],
+                        module,
+                        machine_count,
+                        scratch,
+                        @mutable empty_goals[..],
+                        @mutable work,
+                        rows,
+                        dictionary,
+                        model,
+                        stream,
+                        dict_epoch,
+                        read_scratch
+                    );
+                    account.used = work.used;
+                    match receipt {
+                        |evidence|::Receipt::Intact { .. } -> Status::Valid,
+                        |evidence|::Receipt::ResourceLimit -> Status::ResourceLimit,
+                        |evidence|::Receipt::Invalid -> Status::Invalid
+                    }
+                }
+            }
+    };
+    outcome
+}
+
 public machine verify_publication_evidence_with_scratch(
     publication: @[u8],
     semantic: @[u8],
@@ -286,6 +338,63 @@ machine parse_ledger_header(
                         source_digest: src_digest,
                         module_identity: |loading|::TerminalPsiIdentity { vocabulary_marker: vocab, program_fingerprint: fp }
                     }
+            }
+        }
+    };
+    outcome
+}
+
+// Verifies a Section 6 `PSIALN\0\0` rev-4 proof ledger directly in caller-owned
+// buffers with zero 128 MiB stack allocation and no fixed `expanded::CAPACITY` cap
+// for Mode A (modular columnar) ledgers.
+public machine verify_with_scratch(
+    artifact: @[u8],
+    prefix: u64,
+    semantic: @[u8],
+    account: @mutable |closed|::LoadAccount,
+    rows: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    read_scratch: @mutable |prop_pool|::EvidenceReadScratch
+) -> Status {
+    let min_bytes: u64 = PROOF_LEDGER_HEADER_BYTES + 32u64;
+    let outcome: Status = match {
+        artifact.length < min_bytes || prefix > artifact.length - min_bytes -> Status::Invalid,
+        !|slice|::bytes_equal(@artifact[prefix..prefix + 8u64], "PSIALN\0\0") -> Status::Invalid,
+        |bytes|::load_u32_le(artifact, prefix + 8u64) != PROOF_LEDGER_REVISION -> Status::Invalid,
+        |closed|::load_account_charge(account, artifact.length) != |closed|::LOAD_OK -> Status::ResourceLimit,
+        |closed|::load_account_charge(account, artifact.length - prefix) != |closed|::LOAD_OK -> Status::ResourceLimit,
+        _ -> {
+            let end: u64 = artifact.length - 32u64;
+            mutable encoder: |digest|::DomainDigestEncoder;
+            |digest|::dde_init(@mutable encoder, "");
+            |digest|::dde_raw(@mutable encoder, @artifact[..end]);
+            let commitment: [u8; 32] = |digest|::dde_finish(@encoder);
+            match !|slice|::bytes_equal(@commitment[..], @artifact[end..]) {
+                true -> Status::Invalid,
+                false -> {
+                    let module: |loading|::TerminalPsiIdentity = derive_semantic_identity(@mutable encoder, semantic);
+                    let header: ParsedLedgerHeader = parse_ledger_header(artifact, prefix, end, module);
+                    match !header.ok {
+                        true -> Status::Invalid,
+                        false -> {
+                            let body_start: u64 = prefix + PROOF_LEDGER_HEADER_BYTES;
+                            match digest32_is_zero(header.source_digest) {
+                                true ->
+                                    verify_modular_columnar_with_scratch(
+                                        @artifact[body_start..end],
+                                        header.count,
+                                        account,
+                                        rows,
+                                        dictionary,
+                                        model,
+                                        read_scratch
+                                    ),
+                                false -> verify_stdlib_mapped(@artifact[..end], body_start, header.count, module, account)
+                            }
+                        }
+                    }
+                }
             }
         }
     };
@@ -781,6 +890,66 @@ machine verify_modular_tier_large(
     mutable model: [u32; |packed|::MODEL_SLOTS];
     mutable read_scratch: |prop_pool|::EvidenceReadScratch;
     verify_modular_in_buffer(packed_slice, unpacked_len, count, @mutable rows[..], @mutable dictionary[..], @mutable model[..], @mutable read_scratch)
+}
+
+// Verifies a modular columnar Section 6 body directly in caller-owned `rows`,
+// `dictionary`, `model`, and `read_scratch` buffers with zero stack tier ladder
+// and no fixed 128 MiB `expanded::CAPACITY` ceiling.
+public machine verify_modular_columnar_with_scratch(
+    after_header: @[u8],
+    count: u64,
+    account: @mutable |closed|::LoadAccount,
+    rows: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    read_scratch: @mutable |prop_pool|::EvidenceReadScratch
+) -> Status {
+    let outcome: Status = match after_header.length < 1u64 {
+        true -> Status::Invalid,
+        false -> {
+            let flag: u8 = after_header[0u64];
+            match flag != 0u8 && flag != 1u8 {
+                true -> Status::Invalid,
+                false -> {
+                    let has_identity_hashes: bool8 = flag == 1u8;
+                    let stride: u64 = match has_identity_hashes {
+                        true -> MODULAR_BASE_KEY_BYTES + 32u64,
+                        false -> MODULAR_BASE_KEY_BYTES
+                    };
+                    let after_flag: @[u8] = @after_header[1u64..];
+                    match count > MAX_U32_U64 {
+                        true -> Status::Invalid,
+                        false -> {
+                            let keys_len: u64 = count * stride;
+                            match keys_len >= after_flag.length {
+                                true -> Status::Invalid,
+                                false -> {
+                                    let id_hash_ok: bool8 = match !has_identity_hashes {
+                                        true -> true,
+                                        false -> scan_nonzero_identity_hash(@after_flag[..keys_len])
+                                    };
+                                    match !id_hash_ok {
+                                        true -> Status::Invalid,
+                                        false -> {
+                                            let packed_slice: @[u8] = @after_flag[keys_len..];
+                                            let unpacked_size: |varint|::Number = |varint|::get(packed_slice, 0u64);
+                                            match {
+                                                !unpacked_size.ok || unpacked_size.value == 0u64 -> Status::Invalid,
+                                                unpacked_size.value > rows.length -> Status::ResourceLimit,
+                                                |closed|::load_account_charge(account, unpacked_size.value) != |closed|::LOAD_OK -> Status::ResourceLimit,
+                                                _ -> verify_modular_in_buffer(packed_slice, unpacked_size.value, count, rows, dictionary, model, read_scratch)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }
 
 machine verify_modular_columnar(

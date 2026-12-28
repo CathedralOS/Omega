@@ -179,7 +179,7 @@ public data SemanticModuleResult [copy] {
 }
 
 // Execution indexes one zero-initialization shape per decoded type.
-public const MAX_STRUCTURAL_TYPES: u64 = 8192;
+public const MAX_STRUCTURAL_TYPES: u64 = 32768;
 // Every scalar machine owns at least one row of the reader's shared block
 // table, so a larger directory needs a larger scalar MAX_BLOCKS as well.
 public const MAX_MACHINES: u64 = |prefix|::PROGRAM_ROWS;
@@ -189,6 +189,7 @@ public const MAX_CALLING_POLICY_REQUESTS: u64 = 256;
 
 public data ModuleCatalogTables {
     expanded: |expanded|::Storage;
+    page: |prefix|::PageScratch;
     proof_cursor: u64;
     evidence_rows: [u8; |expanded|::CAPACITY];
     dirty_scalar_invariant_limit: u64;
@@ -198,34 +199,34 @@ public data ModuleCatalogTables {
     proof_callable_associations: |prelude|::CallableAssociations;
     path_scratch: [|paths|::CanonicalStructuralSegment; 256];
     param_types_scratch: [u32; 256];
-    service_schema_identities: [|schema_wire|::ByteSpan; 512];
-    structural_referents: [|service_reach|::StructuralReferentRow; 256];
-    structural_domains: [|domains|::StructuralDomainRow; 256];
-    qualification_changes: [|service_reach|::StructuralQualificationChangeRow; 256];
-    qualification_establishments: [|service_reach|::QualificationEstablishmentRow; 512];
-    services: [|service_reach|::ServiceDeclarationRow; 128];
-    service_parents: [u64; 256];
-    concrete_reach: [u64; 256];
-    reach_dependencies: [|service_reach|::ReachDependencyRow; 128];
-    reach_upper_bounds: [u64; 256];
-    access_view_plans: [|access_calling|::AccessViewPlanRow; 256];
-    access_lifecycle_plans: [|access_calling|::AccessLifecyclePlanRow; 256];
-    access_view_inputs: [|access_calling|::AccessViewInputRow; 256];
-    reborrow_restored_call_uses: [|access_calling|::ReborrowRestoredCallUseRow; 256];
-    service_schemas: [|provider_schema|::ServiceSchemaRow; 256];
-    program_entry_contracts: [|provider_schema|::ProgramEntryContractRow; 64];
-    provider_selections: [|provider_schema|::ProviderSelectionRow; 512];
-    provider_exports: [|provider_schema|::ProviderExportRow; 512];
-    opaque_representations: [|provider_schema|::OpaqueRepresentationRow; 256];
-    external_providers: [|provider_schema|::ExternalProviderRow; 512];
-    provider_candidates: [|provider_schema|::ProviderCandidateRow; 512];
-    provider_instance_requirements: [|provider_schema|::ProviderInstanceRequirementsRow; 512];
-    target_layout_applications: [|layouts|::TargetLayoutApplicationRow; 512];
-    value_slots_scratch: [|evidence|::ValueSlot; 8192];
+    service_schema_identities: [|schema_wire|::ByteSpan; 4096];
+    structural_referents: [|service_reach|::StructuralReferentRow; 2048];
+    structural_domains: [|domains|::StructuralDomainRow; 2048];
+    qualification_changes: [|service_reach|::StructuralQualificationChangeRow; 2048];
+    qualification_establishments: [|service_reach|::QualificationEstablishmentRow; 4096];
+    services: [|service_reach|::ServiceDeclarationRow; 2048];
+    service_parents: [u64; 4096];
+    concrete_reach: [u64; 2048];
+    reach_dependencies: [|service_reach|::ReachDependencyRow; 1024];
+    reach_upper_bounds: [u64; 4096];
+    access_view_plans: [|access_calling|::AccessViewPlanRow; 2048];
+    access_lifecycle_plans: [|access_calling|::AccessLifecyclePlanRow; 2048];
+    access_view_inputs: [|access_calling|::AccessViewInputRow; 2048];
+    reborrow_restored_call_uses: [|access_calling|::ReborrowRestoredCallUseRow; 2048];
+    service_schemas: [|provider_schema|::ServiceSchemaRow; 2048];
+    program_entry_contracts: [|provider_schema|::ProgramEntryContractRow; 512];
+    provider_selections: [|provider_schema|::ProviderSelectionRow; 4096];
+    provider_exports: [|provider_schema|::ProviderExportRow; 4096];
+    opaque_representations: [|provider_schema|::OpaqueRepresentationRow; 2048];
+    external_providers: [|provider_schema|::ExternalProviderRow; 4096];
+    provider_candidates: [|provider_schema|::ProviderCandidateRow; 4096];
+    provider_instance_requirements: [|provider_schema|::ProviderInstanceRequirementsRow; 4096];
+    target_layout_applications: [|layouts|::TargetLayoutApplicationRow; 4096];
+    value_slots_scratch: [|evidence|::ValueSlot; 16384];
     value_slots_dirty: bool8;
     sites_scratch: |evidence|::SiteMatches;
     sites_ops_scratch: |evidence|::SiteOperationIndex;
-    goals_scratch: [|evidence|::GoalLink; 8192];
+    goals_scratch: [|evidence|::GoalLink; 16384];
     sites_dirty: bool8;
 }
 
@@ -2473,12 +2474,13 @@ public machine decode_semantic_module(
         true -> failed_semantic_module(|codec|::CODEC_ERR_INPUT_TOO_LARGE, SECTION_SEMANTIC_PREFIX, 0u64),
         false -> {
             mutable work: |loading|::LoadAccount = account_open.account;
-            let prefix_result: |prefix|::PrefixResult = |expanded|::open(
+            let prefix_result: |prefix|::PrefixResult = |expanded|::open_with_page(
                 bytes,
                 @mutable tables.expanded,
                 @mutable tables.evidence_rows[..],
                 identity_slots,
-                @mutable work
+                @mutable work,
+                @mutable tables.page
             );
             match prefix_result {
                 |prefix|::PrefixResult::Decoded { entry, identity_count, identity_start, next } -> {

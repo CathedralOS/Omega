@@ -45,6 +45,7 @@ use {psi_wire_machine_wire}/machine_wire.omg as mwire;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/machines/structural_cases.omg as cases;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/verification/operation_evidence.omg as proofs_wire;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg;
@@ -97,44 +98,44 @@ public const CANONICAL_MAX_PUB_BYTES: u64 = CANONICAL_MAX_META_BYTES + CANONICAL
 // Publication includes metadata and evidence. Reserve a page for the
 // envelope and optimization record beyond both variable sections.
 public const CANONICAL_MAX_ARTIFACT_BYTES: u64 = CANONICAL_MAX_SEMANTIC_BYTES + CANONICAL_MAX_PUB_BYTES + 4096u64;
-public const CANONICAL_MAX_EVIDENCE_SEALS: u64 = 16384u64;
-public const CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES: u64 = 1048576u64;
-public const CANONICAL_MAX_EVIDENCE_BYTES: u64 = 2097152u64;
-public const CANONICAL_MAX_CONTRACT_REQUIRES: u64 = 65536u64;
-public const CANONICAL_MAX_CONTRACT_ENSURES: u64 = 65536u64;
+public const CANONICAL_MAX_EVIDENCE_SEALS: u64 = 65536u64;
+public const CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES: u64 = 8388608u64;
+public const CANONICAL_MAX_EVIDENCE_BYTES: u64 = 16777216u64;
+public const CANONICAL_MAX_CONTRACT_REQUIRES: u64 = 131072u64;
+public const CANONICAL_MAX_CONTRACT_ENSURES: u64 = 131072u64;
 // The system Build uses 125 distinct import width triples. Each needs
 // two sum declarations, seven cases and thirteen fields, plus shared
 // byte arrays and the remaining program types.
 public const CANONICAL_MAX_STRUCTURAL_TYPES: u64 = 32768u64;
-public const CANONICAL_MAX_STRUCTURAL_REQUIREMENT_BYTES: u64 = 1048576;
+public const CANONICAL_MAX_STRUCTURAL_REQUIREMENT_BYTES: u64 = 4194304;
 public const CANONICAL_MAX_STRUCTURAL_FIELDS: u64 = 131072u64;
 public const CANONICAL_MAX_RECORD_FIELDS: u64 = 256u64;
 public const CANONICAL_MAX_STRUCTURAL_CASES: u64 = 32768u64;
-public const CANONICAL_MAX_STRUCTURAL_REFERENTS: u64 = 2048u64;
-public const CANONICAL_MAX_STRUCTURAL_DOMAINS: u64 = 256u64;
-public const CANONICAL_MAX_DOMAIN_PREREQS: u64 = 512u64;
-public const CANONICAL_MAX_DOMAIN_ROUTES: u64 = 512u64;
-public const CANONICAL_MAX_SERVICES: u64 = 512u64;
-public const CANONICAL_MAX_SERVICE_PARENTS: u64 = 1024u64;
-public const CANONICAL_MAX_ROOT_REACH: u64 = 512u64;
+public const CANONICAL_MAX_STRUCTURAL_REFERENTS: u64 = 8192u64;
+public const CANONICAL_MAX_STRUCTURAL_DOMAINS: u64 = 2048u64;
+public const CANONICAL_MAX_DOMAIN_PREREQS: u64 = 4096u64;
+public const CANONICAL_MAX_DOMAIN_ROUTES: u64 = 4096u64;
+public const CANONICAL_MAX_SERVICES: u64 = 2048u64;
+public const CANONICAL_MAX_SERVICE_PARENTS: u64 = 4096u64;
+public const CANONICAL_MAX_ROOT_REACH: u64 = 2048u64;
 // The system Build has 125 distinct import width triples. A closed
 // native commit declares an activation, a target and an owned locator.
 // Reserve the formal spans for every declaration independently of calls.
 public const CANONICAL_MAX_BOUNDARY_MACHINES: u64 = |catalog|::MAX_MACHINES;
-public const CANONICAL_MAX_BOUNDARY_PARAM_ORDER: u64 = 8192u64;
-public const CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS: u64 = 4096u64;
-public const CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS: u64 = 4096u64;
-public const CANONICAL_MAX_BOUNDARY_REQUIRES: u64 = 512u64;
+public const CANONICAL_MAX_BOUNDARY_PARAM_ORDER: u64 = 32768u64;
+public const CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS: u64 = 16384u64;
+public const CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS: u64 = 16384u64;
+public const CANONICAL_MAX_BOUNDARY_REQUIRES: u64 = 4096u64;
 public const CANONICAL_MAX_BOUNDARY_SERVICE_IDS: u64 = 16384u64;
 public const CANONICAL_MAX_ROOT_REACH_DEPS: u64 = 32u64;
 public const CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS: u64 = 64u64;
 public const CANONICAL_MAX_MACHINE_SERVICE_IDS: u64 = 131072u64;
-public const CANONICAL_MAX_RANKED_COMPONENTS: u64 = 2048u64;
-public const CANONICAL_MAX_RANKED_BLOCKS: u64 = 8192u64;
-public const CANONICAL_MAX_RANKED_EDGES: u64 = 8192u64;
-public const CANONICAL_MAX_RANK_VALUES: u64 = 8192u64;
+public const CANONICAL_MAX_RANKED_COMPONENTS: u64 = 8192u64;
+public const CANONICAL_MAX_RANKED_BLOCKS: u64 = 32768u64;
+public const CANONICAL_MAX_RANKED_EDGES: u64 = 32768u64;
+public const CANONICAL_MAX_RANK_VALUES: u64 = 32768u64;
 public const CANONICAL_MAX_RANK_TUPLE_WIDTH: u64 = 8u64;
-public const CANONICAL_MAX_EXTERNAL_EXITS: u64 = 2048u64;
+public const CANONICAL_MAX_EXTERNAL_EXITS: u64 = 8192u64;
 
 public const CANONICAL_MAX_MACHINE_PARAM_ORDER: u64 = 524288u64;
 // These tables span the module. A native import constructs both the
@@ -149,22 +150,22 @@ public const CANONICAL_MAX_STRUCT_IDS: u64 = 131072u64;
 // One module can select hundreds of native imports, each with
 // projected locator fields. Individual paths still have depth 16.
 public const CANONICAL_MAX_PATH_SEGS: u64 = 65536u64;
-public const CANONICAL_MAX_PATH_QUALS: u64 = 4096u64;
+public const CANONICAL_MAX_PATH_QUALS: u64 = 16384u64;
 // Native locators borrow the plan during preparation and commit.
 // Their fields share the argument table with those calls. Each call
 // uses the same parameter budget as its mixed declaration.
 public const CANONICAL_MAX_STRUCT_ARGS: u64 = 65536u64;
 public const CANONICAL_MAX_RECORD_FIELD_INITS: u64 = 65536u64;
-public const CANONICAL_MAX_CLEANUP_ACTIONS: u64 = 4096u64;
+public const CANONICAL_MAX_CLEANUP_ACTIONS: u64 = 16384u64;
 // Each fixed array and each enclosing constructor produces its own place.
 public const CANONICAL_MAX_STRUCT_OP_RESULTS: u64 = CANONICAL_MAX_STRUCTURAL_PLACES;
 // Existing host and Build companion tables use this request budget.
-public const CANONICAL_MAX_STRUCT_OPS: u64 = 16384u64;
+public const CANONICAL_MAX_STRUCT_OPS: u64 = 65536u64;
 // A single selection can emit both a preparation and a commit. Each
 // dispatch uses one operation slot and one structural payload row.
 public const CANONICAL_MAX_STRUCT_OP_ROWS: u64 = CANONICAL_MAX_OPS;
-public const CANONICAL_MAX_BLOCK_EXTS: u64 = 16384u64;
-public const CANONICAL_MAX_CASE_SUCCS: u64 = 4096u64;
+public const CANONICAL_MAX_BLOCK_EXTS: u64 = 65536u64;
+public const CANONICAL_MAX_CASE_SUCCS: u64 = 16384u64;
 public const CANONICAL_MAX_DECL_MIXED_PARAMS: u64 = 64u64;
 
 // Sentinel `ScalarOperation.kind` dispatching through `input.struct_ops[op.constant]`.
@@ -1810,6 +1811,7 @@ public data CanonicalPublishScratch {
     meta_bytes: [u8; CANONICAL_MAX_META_BYTES];
     evidence_bytes: [u8; CANONICAL_MAX_EVIDENCE_BYTES];
     pub_bytes: [u8; CANONICAL_MAX_PUB_BYTES];
+    seal_records: [|proofs_wire|::RawSealRecord; CANONICAL_MAX_EVIDENCE_SEALS];
     metadata: |pub_entry|::PublishedEntryMetadata;
     prov_bfs: |provenance|::ProvBfsScratch;
     encode_arena: [u8; CANONICAL_MAX_ARTIFACT_BYTES];
@@ -5566,10 +5568,13 @@ machine encode_publication(
                                     match meta_st.code != |record_limits|::REC_OK || writer.pos > CANONICAL_MAX_META_BYTES {
                                         true -> fail,
                                         false -> {
-                                            let evidence_bytes_write_result: |codec_bytes|::WriteResult = |operation_evidence|::encode_operation_evidence_section(
+                                            let evidence_bytes_write_result: |codec_bytes|::WriteResult = |operation_evidence|::encode_operation_evidence_section_with_scratch(
                                                 input,
                                                 @fp,
-                                                @mutable scratch.evidence_bytes[..]
+                                                @mutable scratch.evidence_bytes[..],
+                                                @mutable scratch.encode_arena[..],
+                                                |streaming_columns|::compressor_page(@mutable scratch.columns.state),
+                                                @mutable scratch.seal_records[..]
                                             );
                                             match !evidence_bytes_write_result.ok || evidence_bytes_write_result.next_pos > CANONICAL_MAX_EVIDENCE_BYTES {
                                                 true -> fail,
