@@ -297,19 +297,133 @@ public machine test_union_retains_all_distinct_origins()
     assert_true(|oset|::origin_set_is_subset(@even[..], @storage[..built.length]));
 }
 
+machine checked_frame(
+    previous: |edisp|::RequestedFrameStackMeta,
+    pushed: |edisp|::FramePush
+) -> |edisp|::RequestedFrameStackMeta
+    requires previous.frame_depth < 2u64
+    ensures result.frame_depth == previous.frame_depth + 1u64
+    ensures result.machine_count == previous.machine_count
+    crashes? Trap
+{
+    transition pushed.ok && pushed.frame.frame_depth == previous.frame_depth + 1u64 && pushed.frame.machine_count == previous.machine_count {
+        true -> pushed.frame,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_ranked_state_frame_resets_permutation_words_and_states()
+    satisfies DescriptorDataflowEngineTests::run
+    crashes? Trap
+{
+    mutable starts: [|edisp|::RequestedFrameStackMeta; 1];
+    mutable links: [|edisp|::RankLink; 65];
+    mutable words: [|edisp|::RankWord; 2];
+    let empty: |edisp|::RequestedFrameStackMeta = |edisp|::RequestedFrameStackMeta { frame_depth: 0u64, machine_count: 0u64, .. };
+    let malformed: [u32; 3] = [2u32, 0u32, 2u32];
+    let order: [u32; 3] = [2u32, 0u32, 1u32];
+    let exits: [bool8; 3] = [true, false, false];
+    let duplicate: |edisp|::FramePush = |edisp|::push_requested_frame(
+        @mutable starts[..],
+        empty,
+        @malformed[..],
+        @exits[..],
+        @mutable links[..],
+        @mutable words[..]
+    );
+    assert_true(!duplicate.ok && duplicate.frame.frame_depth == 0u64);
+    let out_of_bounds: |edisp|::FramePush = |edisp|::push_requested_frame(
+        @mutable starts[..],
+        empty,
+        @order[..2u64],
+        @exits[..2u64],
+        @mutable links[..],
+        @mutable words[..]
+    );
+    assert_true(!out_of_bounds.ok);
+    let short: |edisp|::FramePush = |edisp|::push_requested_frame(
+        @mutable starts[..],
+        empty,
+        @order[..],
+        @exits[..2u64],
+        @mutable links[..],
+        @mutable words[..]
+    );
+    assert_true(!short.ok);
+
+    mutable many: [u32; 65];
+    mutable no_exits: [bool8; 65];
+    initialize(@mutable many[..], @mutable no_exits[..], 0u64);
+    let too_few_words: |edisp|::FramePush = |edisp|::push_requested_frame(
+        @mutable starts[..],
+        empty,
+        @many[..],
+        @no_exits[..],
+        @mutable links[..],
+        @mutable words[..1u64]
+    );
+    assert_true(!too_few_words.ok);
+    let wide: |edisp|::FramePush = |edisp|::push_requested_frame(@mutable starts[..], empty, @many[..], @no_exits[..], @mutable links[..], @mutable words[..]);
+    assert_true(wide.ok && wide.frame.word_count == 2u64);
+    let first: |edisp|::PendingRanks = |edisp|::queue_state(@mutable links[..], @mutable words[..], 0u64, 1u64, 11u64);
+    let second: |edisp|::PendingRanks = |edisp|::queue_state(@mutable links[..], @mutable words[..], first.active_words, 64u64, 12u64);
+    let high: |edisp|::PendingState = |edisp|::pop_pending_state(@links[..], @mutable words[..], second.active_words);
+    assert_true(first.ok && second.ok && high.ok && high.found && high.row == 64u32 && high.active_words == 1u64);
+    let released: |edisp|::RequestedFrameStackMeta = |edisp|::pop_requested_frame(@starts[..], wide.frame);
+    assert_true(released.rank_count == 0u64 && released.word_count == 0u64);
+
+    let reused: |edisp|::FramePush = |edisp|::push_requested_frame(@mutable starts[..], empty, @order[..], @exits[..], @mutable links[..], @mutable words[..]);
+    assert_true(reused.ok && reused.frame.rank_count == 3u64 && reused.frame.word_count == 1u64);
+    assert_true(links[1u64].state_tag == 0u64 && words[0u64].pending == 0u64);
+    let exit_state: |edisp|::PendingRanks = |edisp|::queue_state(@mutable links[..3u64], @mutable words[..1u64], 0u64, 0u64, 22u64);
+    let joined: |edisp|::PendingRanks = |edisp|::queue_state(@mutable links[..3u64], @mutable words[..1u64], exit_state.active_words, 0u64, 23u64);
+    let next: |edisp|::PendingState = |edisp|::pop_pending_state(@links[..3u64], @mutable words[..1u64], joined.active_words);
+    assert_true(exit_state.ok && joined.ok && next.ok && next.found && next.row == 0u32 && next.normal_exit && next.state_tag == 23u64);
+    assert_true(next.active_words == 0u64 && words[0u64].pending == 0u64);
+
+    machine initialize(
+        order_rows: @mutable [u32],
+        normal_exits: @mutable [bool8],
+        index: u64
+    )
+        requires index <= order_rows.length && order_rows.length == 65u64 && normal_exits.length == 65u64
+        terminates by order_rows.length - index
+    {
+        match index == order_rows.length {
+            true -> {},
+            false -> {
+                order_rows[index] = index as u32;
+                normal_exits[index] = false;
+                initialize(order_rows, normal_exits, index + 1u64)
+            }
+        };
+    }
+}
+
 public machine test_flat_requested_machine_frame_stack()
     satisfies DescriptorDataflowEngineTests::run
     crashes? Trap
 {
-    mutable starts: [u64; 2] = [0u64, 0u64];
+    mutable starts: [|edisp|::RequestedFrameStackMeta; 2];
+    mutable links: [|edisp|::RankLink; 4];
+    mutable words: [|edisp|::RankWord; 2];
+    let order: [u32; 2] = [1u32, 0u32];
+    let exits: [bool8; 2] = [false, true];
     mutable requests: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let empty: |edisp|::RequestedFrameStackMeta = |edisp|::RequestedFrameStackMeta { frame_depth: 0u64, machine_count: 0u64 };
+    let empty: |edisp|::RequestedFrameStackMeta = |edisp|::RequestedFrameStackMeta { frame_depth: 0u64, machine_count: 0u64, .. };
     let inactive: |edisp|::RequestedFrameStackMeta = |edisp|::record_requested_machine(@mutable requests[..], empty, 99u64);
     assert_true(inactive.frame_depth == 0u64 && inactive.machine_count == 0u64);
 
-    mutable outer: |edisp|::RequestedFrameStackMeta = |edisp|::push_requested_frame(@mutable starts[..], empty);
+    let root: |edisp|::FramePush = |edisp|::push_requested_frame(@mutable starts[..], empty, @order[..], @exits[..], @mutable links[..], @mutable words[..]);
+    mutable outer: |edisp|::RequestedFrameStackMeta = checked_frame(empty, root);
+    let scheduled: |edisp|::PendingRanks = |edisp|::queue_state(@mutable links[..2u64], @mutable words[..1u64], 0u64, 1u64, 37u64);
+    assert_true(scheduled.ok);
     outer = |edisp|::record_requested_machine(@mutable requests[..], outer, 9u64);
-    mutable inner: |edisp|::RequestedFrameStackMeta = |edisp|::push_requested_frame(@mutable starts[..], outer);
+    let child: |edisp|::FramePush = |edisp|::push_requested_frame(@mutable starts[..], outer, @order[..], @exits[..], @mutable links[..], @mutable words[..]);
+    mutable inner: |edisp|::RequestedFrameStackMeta = checked_frame(outer, child);
+    assert_true(inner.rank_count == 4u64 && inner.word_count == 2u64 && words[1u64].pending == 0u64);
     let initial: |edisp|::RequestedFrameSpan = |edisp|::compact_requested_frame(@starts[..], @mutable requests[..], inner);
     assert_true(initial.start_index == 1u64 && initial.end_index == 1u64);
 
@@ -325,6 +439,9 @@ public machine test_flat_requested_machine_frame_stack()
 
     let resumed: |edisp|::RequestedFrameStackMeta = |edisp|::pop_requested_frame(@starts[..], inner);
     assert_true(resumed.frame_depth == 1u64 && resumed.machine_count == 1u64);
+    assert_true(resumed.rank_count == 2u64 && resumed.word_count == 1u64);
+    let kept: |edisp|::PendingState = |edisp|::pop_pending_state(@links[..2u64], @mutable words[..1u64], scheduled.active_words);
+    assert_true(kept.ok && kept.found && kept.normal_exit && kept.row == 1u32 && kept.state_tag == 37u64);
     outer = |edisp|::record_requested_machine(@mutable requests[..], resumed, 10u64);
     let parent: |edisp|::RequestedFrameSpan = |edisp|::compact_requested_frame(@starts[..], @mutable requests[..], outer);
     assert_true(parent.start_index == 0u64 && parent.end_index == 2u64);

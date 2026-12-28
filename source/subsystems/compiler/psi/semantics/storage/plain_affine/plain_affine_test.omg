@@ -1,3 +1,6 @@
+use machine_arena.omg as arena;
+use {psi_semantics_plain_affine_regions_and_access}/region_tree_and_meet.omg as regions;
+use {psi_semantics_plain_affine_regions_and_access}/resident_contents.omg as residents;
 use {psi_semantics_affine_schedule_and_prepared_owner}/prepared_owner_invocation.omg as pa_sched;
 use {psi_semantics_plain_affine_claims_and_indices}/index_relations_and_transfers.omg;
 use {plain_affine_liveness_transferred}/plain_affine_liveness_transferred.omg;
@@ -163,13 +166,93 @@ public machine test_permissions_and_disposition()
         },
         |cleanup|::CleanupHome { place: 9, structural_type: 1, .. }
     ];
+    mutable pool: |cleanup|::ArrivalPool = |cleanup|::ArrivalPool { .. };
+    mutable headers: [|cleanup|::ArrivalHeader; 2];
     mutable places: [u64; 4];
-    let next: |cleanup|::EdgeCleanup = |cleanup|::plan_edge_cleanup(@homes[..], 4, @rows[..], @mutable places[..]);
-    require_true(next.valid && next.count == 1 && places[0] == 9);
-    let exit: |cleanup|::EdgeCleanup = |cleanup|::plan_edge_cleanup(@homes[..], 0, @rows[..], @mutable places[..]);
-    require_true(exit.valid && exit.count == 3 && places[0] == 9 && places[1] == 2 && places[2] == 4);
-    let short: |cleanup|::EdgeCleanup = |cleanup|::plan_edge_cleanup(@homes[..], 0, @rows[..], @mutable places[..1]);
-    require_true(!short.valid);
+    mutable ends: [u64; 2];
+    mutable borrowed: [|cleanup|::BorrowedHeader; 2] = [
+        |cleanup|::BorrowedHeader { place: 7, present: true, .. },
+        |cleanup|::BorrowedHeader { place: 11, present: true, needed: true, .. }
+    ];
+    let next: |cleanup|::EdgePlan = |cleanup|::EdgePlan {
+        edge: 1,
+        target: 2,
+        retained_prefix: 4,
+        bound_output: true,
+        settled: true
+    };
+    let exit: |cleanup|::EdgePlan = |cleanup|::EdgePlan { edge: 2, target: 0, .. };
+    require_true(|cleanup|::plan_edge_cleanup(
+        next,
+        @homes[..],
+        @rows[..],
+        @borrowed[..],
+        @mutable pool,
+        @mutable headers[..],
+        @mutable places[..],
+        @mutable ends[..]
+    ));
+    require_true(pool.header_count == 1 && headers[0].action_count == 1 && places[0] == 9);
+    require_true(headers[0].borrowed_count == 1 && ends[0] == 7);
+    require_true(!|cleanup|::plan_edge_cleanup(
+        exit,
+        @homes[..],
+        @rows[..],
+        @borrowed[..],
+        @mutable pool,
+        @mutable headers[..],
+        @mutable places[..2],
+        @mutable ends[..]
+    ));
+    require_true(pool.header_count == 1 && pool.action_count == 1 && pool.borrowed_end_count == 1);
+    require_true(|cleanup|::plan_edge_cleanup(
+        exit,
+        @homes[..],
+        @rows[..],
+        @borrowed[..],
+        @mutable pool,
+        @mutable headers[..],
+        @mutable places[..],
+        @mutable ends[..]
+    ));
+    require_true(headers[1].action_start == 1 && headers[1].action_count == 3 && places[1] == 9 && places[2] == 2 && places[3] == 4);
+    require_true(headers[1].borrowed_start == 1 && headers[1].borrowed_count == 0 && ends[0] == 7);
+    pool = |cleanup|::ArrivalPool { .. };
+    borrowed[1].needed = false;
+    require_true(!|cleanup|::plan_edge_cleanup(
+        next,
+        @homes[..],
+        @rows[..],
+        @borrowed[..],
+        @mutable pool,
+        @mutable headers[..],
+        @mutable places[..],
+        @mutable ends[..1]
+    ));
+    require_true(pool.header_count == 0 && pool.action_count == 0 && pool.borrowed_end_count == 0);
+    borrowed[1].owes_restoration = true;
+    require_true(!|cleanup|::plan_edge_cleanup(
+        next,
+        @homes[..],
+        @rows[..],
+        @borrowed[..],
+        @mutable pool,
+        @mutable headers[..],
+        @mutable places[..],
+        @mutable ends[..]
+    ));
+    borrowed[1].owes_restoration = false;
+    require_true(|cleanup|::plan_edge_cleanup(
+        next,
+        @homes[..],
+        @rows[..],
+        @borrowed[..],
+        @mutable pool,
+        @mutable headers[..],
+        @mutable places[..],
+        @mutable ends[..]
+    ));
+    require_true(pool.header_count == 1 && pool.borrowed_end_count == 2 && headers[0].borrowed_start == 0 && ends[0] == 7 && ends[1] == 11);
 }
 
 public machine test_backward_liveness_and_borrowed_address()
@@ -187,7 +270,20 @@ public machine test_backward_liveness_and_borrowed_address()
     let offsets: [u64; 4] = [0u64, 1u64, 3u64, 3u64];
     let targets: [u64; 3] = [1u64, 1u64, 2u64];
     mutable live: [u64; 3] = [0u64, 0u64, 0u64];
-    require_true(|liveness|::compute_live_entries_csr(3u64, @uses_m[..], @defs_m[..], @offsets[..], @targets[..], @mutable live[..]));
+    mutable blocks: [|plain_affine_liveness_transferred|::LiveBlock; 3];
+    mutable sources: [u64; 3];
+    require_true(|plain_affine_liveness_transferred|::live_entries_worklist(
+        3u64,
+        1u64,
+        @uses_m[..],
+        @defs_m[..],
+        @offsets[..],
+        @targets[..],
+        @mutable live[..],
+        @mutable blocks[..],
+        @mutable sources[..],
+        32u64
+    ));
     // Block 2 entry: {p0, p2}; Block 1 entry: {p0, p1} (p2 killed by block 1 def); Block 0 entry: {p1} (p0 killed by block 0 def).
     require_true(live[2u64] == (|liveness|::bit_u64(0u64) | |liveness|::bit_u64(2u64)));
     require_true(live[1u64] == (|liveness|::bit_u64(0u64) | |liveness|::bit_u64(1u64)));
@@ -715,41 +811,55 @@ public machine test_liveness_and_permissions_unbounded_above_64()
 {
     // 1. 80-block CSR backward liveness chain (> 64 MAX_BLOCKS cap):
     // block 79 uses bits {0, 2} (mask 5), block 40 kills bit 0 (mask 1).
+    mutable blocks: [|plain_affine_liveness_transferred|::LiveBlock; 80];
+    mutable sources: [u64; 79];
     mutable uses_masks: [u64; 80];
     mutable def_masks: [u64; 80];
     mutable succ_offsets: [u64; 81];
     mutable succ_targets: [u64; 80];
     mutable live_out: [u64; 80];
     init_liveness_chain(@mutable uses_masks[..], @mutable def_masks[..], @mutable succ_offsets[..], @mutable succ_targets[..], 80u64, 0u64);
-    require_true(|liveness|::compute_live_entries_csr(
+    require_true(|plain_affine_liveness_transferred|::live_entries_worklist(
         80u64,
+        1u64,
         @uses_masks[..],
         @def_masks[..],
         @succ_offsets[..],
         @succ_targets[0u64..79u64],
-        @mutable live_out[..]
+        @mutable live_out[..],
+        @mutable blocks[..],
+        @mutable sources[..],
+        160u64
     ));
     require_true(live_out[0u64] == 4u64 && live_out[40u64] == 4u64 && live_out[41u64] == 5u64 && live_out[79u64] == 5u64);
 
     // Negative twin: out-of-range successor target fails closed.
     succ_targets[10u64] = 80u64;
-    require_true(!|liveness|::compute_live_entries_csr(
+    require_true(!|plain_affine_liveness_transferred|::live_entries_worklist(
         80u64,
+        1u64,
         @uses_masks[..],
         @def_masks[..],
         @succ_offsets[..],
         @succ_targets[0u64..79u64],
-        @mutable live_out[..]
+        @mutable live_out[..],
+        @mutable blocks[..],
+        @mutable sources[..],
+        160u64
     ));
     // Negative twin: undersized succ_offsets fails closed.
     succ_targets[10u64] = 11u64;
-    require_true(!|liveness|::compute_live_entries_csr(
+    require_true(!|plain_affine_liveness_transferred|::live_entries_worklist(
         80u64,
+        1u64,
         @uses_masks[..],
         @def_masks[..],
         @succ_offsets[0u64..80u64],
         @succ_targets[0u64..79u64],
-        @mutable live_out[..]
+        @mutable live_out[..],
+        @mutable blocks[..],
+        @mutable sources[..],
+        160u64
     ));
 
     // 2. 80-type catalog with 316 child slots (> 64 MAX_TYPES and > 256 children caps).
@@ -854,4 +964,169 @@ public machine test_local_fence_precedence_and_disconnected_cycle()
     callers[4u64] = 6u64;
     require_true(!|fn_|::propagate_machine_fences(@local[..], @offsets[..], @callers[..], @mutable out[..], @mutable pending[..]));
     require_true(verify_all_fenced(@out[..], 6u64, |fn_|::FENCE_UNKNOWN_ACCESS, 0u64));
+}
+
+public machine test_machine_arena_frontiers()
+    satisfies PlainAffineTests::run
+    crashes? Trap
+{
+    mutable scratch: |arena|::PlainAffineArena;
+    mutable nodes: [|regions|::RegionNode; 4];
+    mutable children: [|regions|::RegionChild; 4];
+    mutable frames: [|regions|::RegionFrame; 4];
+    mutable blocks: [|arena|::EnteringBlock; 2];
+    mutable slab: [|arena|::PlaceState; 4];
+    let jumps: [bool8; 2] = [true, false];
+    let exits: [bool8; 2] = [false, true];
+    let claims: [u64; 2] = [1, 2];
+    let resident_rows: [|residents|::ResidentEntry; 0] = [];
+    mutable frontier: |arena|::Frontier = |arena|::Frontier { active_count: 2, claims_count: 1, .. };
+    mutable work: [|arena|::PlaceState; 2] = [
+        |arena|::PlaceState {
+            region: |regions|::WHOLE_AVAILABLE,
+            active_slot: 1,
+            tracks_erased: true,
+            ..
+        },
+        |arena|::PlaceState { region: |regions|::WHOLE_AVAILABLE, active_slot: 0, .. }
+    ];
+    require_true(!|arena|::begin_machine(@mutable scratch, @mutable blocks[..], 3, 2, true, true, @jumps[..], @exits[..]));
+    require_true(|arena|::begin_machine(@mutable scratch, @mutable blocks[..], 4, 2, true, true, @jumps[..], @exits[..]));
+    let first: |arena|::Meet = |arena|::enter_block(
+        @mutable scratch,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable frames[..],
+        @mutable blocks[..],
+        @mutable slab[..],
+        0,
+        @work[..],
+        frontier,
+        @claims[..],
+        @resident_rows[..]
+    );
+    require_true(first.valid && first.changed && blocks[0].present && !blocks[1].present);
+    let same: |arena|::Meet = |arena|::enter_block(
+        @mutable scratch,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable frames[..],
+        @mutable blocks[..],
+        @mutable slab[..],
+        0,
+        @work[..],
+        frontier,
+        @claims[..],
+        @resident_rows[..]
+    );
+    require_true(same.valid && !same.changed);
+    work[0].region = |regions|::NONE;
+    work[0].retired = true;
+    work[1].region = |regions|::WHOLE_VACANT;
+    let joined: |arena|::Meet = |arena|::enter_block(
+        @mutable scratch,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable frames[..],
+        @mutable blocks[..],
+        @mutable slab[..],
+        0,
+        @work[..],
+        frontier,
+        @claims[..],
+        @resident_rows[..]
+    );
+    require_true(joined.valid && joined.changed && slab[0].retired && slab[1].region == |regions|::WHOLE_VACANT);
+    require_true(blocks[0].frontier.active_count == 1 && slab[0].active_slot == 1);
+    frontier.claims_start = 1;
+    let disagreement: |arena|::Meet = |arena|::enter_block(
+        @mutable scratch,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable frames[..],
+        @mutable blocks[..],
+        @mutable slab[..],
+        0,
+        @work[..],
+        frontier,
+        @claims[..],
+        @resident_rows[..]
+    );
+    require_true(!disagreement.valid && !scratch.ready);
+
+    // A new straight-line machine needs no entering rows and keeps the work buffer.
+    require_true(|arena|::begin_machine(@mutable scratch, @mutable blocks[..0], 0, 2, true, false, @jumps[..], @exits[..]));
+    require_true(scratch.streaming);
+    require_true(|arena|::enter_block(
+        @mutable scratch,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable frames[..],
+        @mutable blocks[..0],
+        @mutable slab[..0],
+        0,
+        @work[..],
+        frontier,
+        @claims[..],
+        @resident_rows[..]
+    ).valid);
+    require_true(|arena|::enter_block(
+        @mutable scratch,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable frames[..],
+        @mutable blocks[..0],
+        @mutable slab[..0],
+        1,
+        @work[..],
+        frontier,
+        @claims[..],
+        @resident_rows[..]
+    ).valid);
+    require_true(!|arena|::enter_block(
+        @mutable scratch,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable frames[..],
+        @mutable blocks[..0],
+        @mutable slab[..0],
+        0,
+        @work[..],
+        frontier,
+        @claims[..],
+        @resident_rows[..]
+    ).valid);
+
+    require_true(|arena|::begin_machine(@mutable scratch, @mutable blocks[..], 4, 2, true, true, @jumps[..], @exits[..]));
+    require_true(!blocks[0].present && !blocks[1].present && scratch.pool.node_count == 0);
+    work[0].region = |regions|::WHOLE_AVAILABLE;
+    work[0].retired = false;
+    require_true(|arena|::enter_block(
+        @mutable scratch,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable frames[..],
+        @mutable blocks[..],
+        @mutable slab[..],
+        1,
+        @work[..],
+        frontier,
+        @claims[..],
+        @resident_rows[..]
+    ).valid);
+    work[0].active_slot = 0;
+    work[1].active_slot = 1;
+    require_true(!|arena|::enter_block(
+        @mutable scratch,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable frames[..],
+        @mutable blocks[..],
+        @mutable slab[..],
+        1,
+        @work[..],
+        frontier,
+        @claims[..],
+        @resident_rows[..]
+    ).valid);
 }

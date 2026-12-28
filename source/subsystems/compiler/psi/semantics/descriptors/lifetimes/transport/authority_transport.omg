@@ -246,99 +246,198 @@ public machine transport_authority_step(
     }
 }
 
-// Backward liveness propagation over a 4-node predecessor bitmask graph
-// (mirrors live_positions backward walk from observed occurrences).
-public data PredGraph4 [copy] {
-    p0_preds: u64;
-    p1_preds: u64;
-    p2_preds: u64;
-    p3_preds: u64;
+// The caller lends an active occurrence prefix and reuses both slabs for
+// the next machine. Edge handles are one-based and zero ends a chain.
+public data ResidenceOccurrence [copy] {
+    predecessor: u32;
+    live: bool8;
 }
 
-machine preds_of(
-    group: PredGraph4,
-    node: u64
-) -> u64
-    requires node < 4u64
-{
-    transition (node) {
-        0u64 -> group.p0_preds,
-        1u64 -> group.p1_preds,
-        2u64 -> group.p2_preds,
-        _ -> group.p3_preds
-    }
+public data ResidencePredecessor [copy] {
+    source: u32;
+    previous: u32;
 }
 
-machine expand_preds_once(
-    group: PredGraph4,
-    frontier: u64,
-    node: u64,
-    accumulator: u64
-) -> u64
-    requires node <= 4u64
-    terminates by 4u64 - node
+public data LiveOccurrences [copy] {
+    ok: bool8;
+    count: u64;
+}
+
+machine reset_occurrences(
+    occurrences: @mutable [ResidenceOccurrence],
+    index: u64
+)
+    requires index <= occurrences.length
+    terminates by occurrences.length - index
 {
-    let outcome: u64 = match (node >= 4u64) {
-        true -> accumulator,
+    match index == occurrences.length {
+        true -> {},
         false -> {
-            let bit: u64 = 1u64 << node;
-            match ((frontier & bit) != 0u64) {
-                true -> expand_preds_once(group, frontier, node + 1u64, accumulator | preds_of(group, node)),
-                false -> expand_preds_once(group, frontier, node + 1u64, accumulator)
+            occurrences[index] = ResidenceOccurrence { predecessor: 0u32, live: false };
+            reset_occurrences(occurrences, index + 1u64)
+        }
+    };
+}
+
+machine link_predecessors(
+    edges: @[DerivEdge],
+    occurrences: @mutable [ResidenceOccurrence],
+    predecessors: @mutable [ResidencePredecessor],
+    index: u64
+) -> bool8
+    requires index <= edges.length && edges.length <= predecessors.length
+    terminates by edges.length - index
+{
+    let outcome: bool8 = match index == edges.length {
+        true -> true,
+        false -> {
+            let edge: DerivEdge = edges[index];
+            let destination: u64 = edge.dst_id;
+            match edge.src_id < occurrences.length && destination < occurrences.length && index < 4294967295u64 && edge.src_id <= 4294967295u64 {
+                false -> false,
+                true -> {
+                    let previous: u32 = occurrences[destination].predecessor;
+                    predecessors[index] = ResidencePredecessor { source: edge.src_id as u32, previous: previous };
+                    occurrences[destination].predecessor = (index + 1u64) as u32;
+                    link_predecessors(edges, occurrences, predecessors, index + 1u64)
+                }
             }
         }
     };
     outcome
 }
 
-machine popcount_mask4(
-    mask: u64,
-    bit: u64,
-    accumulator: u64
-) -> u64
-    requires bit <= 64u64 && accumulator <= bit
-    ensures result <= 64u64
-    terminates by 64u64 - bit
-{
-    let outcome: u64 = match (bit >= 64u64) {
-        true -> accumulator,
-        false -> {
-            let inc: u64 = match (mask & (1u64 << bit)) != 0u64 {
-                true -> 1u64,
-                false -> 0u64
-            };
-            popcount_mask4(mask, bit + 1u64, accumulator + inc)
-        }
+// Mark before queuing. A cycle, duplicated use or diamond consumes just
+// one queue entry for each live occurrence.
+machine mark_observation(
+    occurrences: @mutable [ResidenceOccurrence],
+    pending: @mutable [u32],
+    count: u64,
+    occurrence: u32
+) -> LiveOccurrences {
+    let index: u64 = occurrence as u64;
+    let refused: LiveOccurrences = LiveOccurrences { ok: false, count: 0u64 };
+    let outcome: LiveOccurrences = match index < occurrences.length {
+        false -> refused,
+        true ->
+            match {
+                occurrences[index].live -> LiveOccurrences { ok: true, count: count },
+                count >= pending.length -> refused,
+                _ -> {
+                    occurrences[index].live = true;
+                    pending[count] = occurrence;
+                    LiveOccurrences { ok: true, count: count + 1u64 }
+                }
+            }
     };
     outcome
 }
 
-machine backward_liveness_fixpoint(
-    group: PredGraph4,
-    live: u64,
-    previous_bits: u64
-) -> u64
-    requires previous_bits <= 64u64
-    terminates by 64u64 - previous_bits
+machine seed_observations(
+    observations: @[u32],
+    occurrences: @mutable [ResidenceOccurrence],
+    pending: @mutable [u32],
+    index: u64,
+    count: u64
+) -> LiveOccurrences
+    requires index <= observations.length
+    terminates by observations.length - index
 {
-    let expanded: u64 = live | expand_preds_once(group, live, 0u64, 0u64);
-    let outcome: u64 = match (expanded == live) {
-        true -> live,
+    let outcome: LiveOccurrences = match index == observations.length {
+        true -> LiveOccurrences { ok: true, count: count },
         false -> {
-            let next_bits: u64 = popcount_mask4(expanded, 0u64, 0u64);
-            match (next_bits > previous_bits && 64u64 - next_bits < 64u64 - previous_bits) {
-                true -> backward_liveness_fixpoint(group, expanded, next_bits),
-                false -> expanded
+            let next: LiveOccurrences = mark_observation(occurrences, pending, count, observations[index]);
+            match next.ok {
+                false -> next,
+                true -> seed_observations(observations, occurrences, pending, index + 1u64, next.count)
             }
         }
     };
     outcome
 }
 
+machine mark_predecessors(
+    occurrences: @mutable [ResidenceOccurrence],
+    predecessors: @[ResidencePredecessor],
+    pending: @mutable [u32],
+    count: u64,
+    head: u64
+) -> LiveOccurrences
+    terminates by head
+{
+    let refused: LiveOccurrences = LiveOccurrences { ok: false, count: 0u64 };
+    let outcome: LiveOccurrences = match {
+        head == 0u64 -> LiveOccurrences { ok: true, count: count },
+        head > predecessors.length -> refused,
+        _ -> {
+            let link: ResidencePredecessor = predecessors[head - 1u64];
+            let previous: u64 = link.previous as u64;
+            let next: LiveOccurrences = mark_observation(occurrences, pending, count, link.source);
+            match next.ok && previous < head {
+                false -> refused,
+                true -> mark_predecessors(occurrences, predecessors, pending, next.count, previous)
+            }
+        }
+    };
+    outcome
+}
+
+machine drain_observations(
+    occurrences: @mutable [ResidenceOccurrence],
+    predecessors: @[ResidencePredecessor],
+    pending: @mutable [u32],
+    index: u64,
+    count: u64
+) -> LiveOccurrences
+    requires index <= pending.length
+    terminates by pending.length - index
+{
+    let refused: LiveOccurrences = LiveOccurrences { ok: false, count: 0u64 };
+    let outcome: LiveOccurrences = match {
+        index == count -> LiveOccurrences { ok: true, count: count },
+        index >= pending.length -> refused,
+        _ -> {
+            let occurrence: u64 = pending[index] as u64;
+            match occurrence < occurrences.length {
+                false -> refused,
+                true -> {
+                    let head: u64 = occurrences[occurrence].predecessor as u64;
+                    let next: LiveOccurrences = mark_predecessors(occurrences, predecessors, pending, count, head);
+                    match next.ok {
+                        false -> refused,
+                        true -> drain_observations(occurrences, predecessors, pending, index + 1u64, next.count)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Only a successful result publishes the live marks and pending[..count].
 public machine backward_mark_live(
-    group: PredGraph4,
-    observed_mask: u64
-) -> u64 {
-    let init_bits: u64 = popcount_mask4(observed_mask, 0u64, 0u64);
-    backward_liveness_fixpoint(group, observed_mask, init_bits)
+    edges: @[DerivEdge],
+    observations: @[u32],
+    occurrences: @mutable [ResidenceOccurrence],
+    predecessors: @mutable [ResidencePredecessor],
+    pending: @mutable [u32]
+) -> LiveOccurrences {
+    let refused: LiveOccurrences = LiveOccurrences { ok: false, count: 0u64 };
+    let outcome: LiveOccurrences = match edges.length <= predecessors.length && occurrences.length <= pending.length {
+        false -> refused,
+        true -> {
+            reset_occurrences(occurrences, 0u64);
+            match link_predecessors(edges, occurrences, predecessors, 0u64) {
+                false -> refused,
+                true -> {
+                    let initial: LiveOccurrences = seed_observations(observations, occurrences, pending, 0u64, 0u64);
+                    match initial.ok {
+                        false -> refused,
+                        true -> drain_observations(occurrences, @predecessors[..edges.length], pending, 0u64, initial.count)
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }

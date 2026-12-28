@@ -91,6 +91,17 @@ public data ResidenceSpan [copy] {
     live_count: u64;
 }
 
+public data ReferenceBackingUse [copy] {
+    position: DescriptorPosition;
+    place_id: u64;
+}
+
+public data ReferenceBackingUses [copy] {
+    ok: bool8;
+    entry_count: u64;
+    place_count: u64;
+}
+
 public data ReferenceBackingSpan [copy] {
     position: DescriptorPosition;
     place_start: u64;
@@ -1140,11 +1151,10 @@ public machine find_open_window_slice(
                 let record: ResidenceSpan = residences[index];
                 let state: u64 = record.live_start;
                 let count: u64 = record.live_count;
-                let live_hit: bool8 = match !record.captured_region_available &&
-                state <= live_positions.length && count <= live_positions.length - state {
-                    false -> false, true -> residence_is_live_at_slice(@live_positions[state..state + count], current_position)
-                }
-                ;
+                let live_hit: bool8 = match !record.captured_region_available && state <= live_positions.length && count <= live_positions.length - state {
+                    false -> false,
+                    true -> residence_is_live_at_slice(@live_positions[state..state + count], current_position)
+                };
                 match live_hit {
                     true -> OpenWindowResult {
                             found: true,
@@ -1363,144 +1373,181 @@ machine find_backing_span_slot(
     outcome
 }
 
-/// Inserts `(position, place_id)` into a caller-owned flat-CSR backing table,
-/// lifting `MAX_BACKING_ENTRIES = 16` and `MAX_BACKING_PLACES = 8`.
-public machine reference_backing_record_slice(
-    entries: @mutable [ReferenceBackingSpan],
-    entry_count: @mutable u64,
-    place_pool: @mutable [u64],
-    place_used: @mutable u64,
-    position: DescriptorPosition,
-    place_id: u64
+machine backing_use_before(
+    left: ReferenceBackingUse,
+    right: ReferenceBackingUse
 ) -> bool8
     reaches none
 {
-    let cur_entries: u64 = $entry_count;
-    let cur_used: u64 = $place_used;
-    let outcome: bool8 = match cur_entries > entries.length || cur_used > place_pool.length {
-        true -> false,
+    let order: i8 = compare_descriptor_position(left.position, right.position);
+    order < 0i8 || (order == 0i8 && left.place_id < right.place_id)
+}
+
+machine backing_uses_ordered(
+    array: @[ReferenceBackingUse],
+    row_count: u64,
+    index: u64
+) -> bool8
+    requires row_count <= array.length && index >= 1u64 && index <= row_count
+    reaches none
+    terminates by row_count - index
+{
+    let outcome: bool8 = match index == row_count {
+        true -> true,
         false -> {
-            let slot_index: u64 = find_backing_span_slot(@entries[0u64..cur_entries], position, 0u64, cur_entries);
-            let found_existing: bool8 = match slot_index < cur_entries {
-                true -> compare_descriptor_position(entries[slot_index].position, position) == 0i8,
-                false -> false
-            };
-            match found_existing {
-                true -> insert_existing_backing_place(entries, cur_entries, slot_index, place_pool, place_used, cur_used, place_id),
-                false ->
-                    match cur_entries >= entries.length || slot_index > cur_entries || cur_used >= place_pool.length {
-                        true -> false,
-                        false -> {
-                            match slot_index < cur_entries {
-                                true -> {
-                                    shift_backing_spans_right(entries, slot_index, cur_entries);
-                                },
-                                false -> {}
-                            };
-                            place_pool[cur_used] = place_id;
-                            entries[slot_index] = ReferenceBackingSpan { position: position, place_start: cur_used, place_count: 1u64 };
-                            $entry_count = cur_entries + 1u64;
-                            $place_used = cur_used + 1u64;
-                            true
-                        }
-                    }
+            match backing_use_before(array[index], array[index - 1u64]) {
+                true -> false,
+                false -> backing_uses_ordered(array, row_count, index + 1u64)
             }
         }
     };
     outcome
+}
 
-    machine insert_existing_backing_place(
+machine sift_down_backing(
+    array: @mutable [ReferenceBackingUse],
+    heap_count: u64,
+    root_index: u64
+)
+    requires heap_count <= array.length && root_index < heap_count
+    reaches none
+    terminates by heap_count - root_index
+{
+    let tail_count: u64 = heap_count - root_index;
+    match tail_count > root_index + 1u64 {
+        true -> {
+            let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+            let left: u64 = heap_count - remaining_after_left;
+            let best: u64 = match remaining_after_left > 1u64 {
+                true -> {
+                    let right: u64 = heap_count - (remaining_after_left - 1u64);
+                    match backing_use_before(array[left], array[right]) {
+                        true -> right,
+                        false -> left
+                    }
+                },
+                false -> left
+            };
+            match best > root_index && heap_count - best < heap_count - root_index && backing_use_before(array[root_index], array[best]) {
+                true -> {
+                    let temporary: ReferenceBackingUse = array[root_index];
+                    array[root_index] = array[best];
+                    array[best] = temporary;
+                    sift_down_backing(array, heap_count, best)
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    };
+}
+
+machine build_backing_heap(
+    array: @mutable [ReferenceBackingUse],
+    heap_count: u64,
+    cursor: u64
+)
+    requires heap_count <= array.length && cursor <= heap_count
+    reaches none
+    terminates by cursor
+{
+    match cursor > 0u64 {
+        true -> {
+            let next_root: u64 = cursor - 1u64;
+            sift_down_backing(array, heap_count, next_root);
+            build_backing_heap(array, heap_count, next_root)
+        },
+        false -> {}
+    };
+}
+
+machine drain_backing_heap(
+    array: @mutable [ReferenceBackingUse],
+    remaining: u64
+)
+    requires remaining <= array.length
+    reaches none
+    terminates by remaining
+{
+    match remaining > 1u64 {
+        true -> {
+            let last: u64 = remaining - 1u64;
+            let top: ReferenceBackingUse = array[0u64];
+            array[0u64] = array[last];
+            array[last] = top;
+            sift_down_backing(array, last, 0u64);
+            drain_backing_heap(array, last)
+        },
+        false -> {}
+    };
+}
+
+/// Build one machine's backing spans in reusable slices. The input is scratch
+/// and may be reordered. Publish only the two returned prefixes on success.
+public machine reference_backing_build_slice(
+    uses: @mutable [ReferenceBackingUse],
+    entries: @mutable [ReferenceBackingSpan],
+    place_pool: @mutable [u64]
+) -> ReferenceBackingUses
+    reaches none
+{
+    let row_count: u64 = uses.length;
+    match row_count > 1u64 && !backing_uses_ordered(@uses[..], row_count, 1u64) {
+        true -> {
+            build_backing_heap(uses, row_count, row_count / 2u64);
+            drain_backing_heap(uses, row_count);
+        },
+        false -> {}
+    };
+    emit_spans(@uses[..], entries, place_pool, 0u64, 0u64, 0u64)
+
+    machine emit_spans(
+        rows: @[ReferenceBackingUse],
         entries: @mutable [ReferenceBackingSpan],
-        cur_entries: u64,
-        slot_index: u64,
         place_pool: @mutable [u64],
-        place_used: @mutable u64,
-        cur_used: u64,
-        place_id: u64
-    ) -> bool8
-        requires cur_entries <= entries.length && slot_index < cur_entries && cur_used <= place_pool.length
+        cursor: u64,
+        entry_count: u64,
+        place_count: u64
+    ) -> ReferenceBackingUses
+        requires cursor <= rows.length && entry_count <= entries.length && place_count <= place_pool.length
         reaches none
+        terminates by rows.length - cursor
     {
-        let p_start: u64 = entries[slot_index].place_start;
-        let p_count: u64 = entries[slot_index].place_count;
-        let outcome: bool8 = match p_start <= cur_used && p_count <= cur_used - p_start {
-            false -> false,
-            true -> {
-                let local_position: u64 = find_place_slot(@place_pool[p_start..p_start + p_count], place_id, 0u64, p_count);
-                let already_present: bool8 = match local_position < p_count {
-                    true -> place_pool[p_start + local_position] == place_id,
-                    false -> false
-                };
-                match already_present {
-                    true -> true,
-                    false ->
-                        match cur_used >= place_pool.length || local_position > p_count {
-                            true -> false,
-                            false -> {
-                                let pool_insert: u64 = p_start + local_position;
-                                match pool_insert < cur_used {
-                                    true -> {
-                                        shift_places_slice_right(place_pool, pool_insert, cur_used);
-                                        place_pool[pool_insert] = place_id;
-                                    },
-                                    false -> {
-                                        place_pool[cur_used] = place_id;
-                                    }
-                                };
-                                entries[slot_index].place_count = p_count + 1u64;
-                                bump_starts_after(entries, cur_entries, slot_index, pool_insert, place_pool.length, 0u64);
-                                $place_used = cur_used + 1u64;
-                                true
+        let outcome: ReferenceBackingUses = match cursor == rows.length {
+            true -> ReferenceBackingUses { ok: true, entry_count: entry_count, place_count: place_count },
+            false -> {
+                let row: ReferenceBackingUse = rows[cursor];
+                let same_position: bool8 = entry_count > 0u64 && compare_descriptor_position(entries[entry_count - 1u64].position, row.position) == 0i8;
+                match {
+                    same_position && place_count > 0u64 && place_pool[place_count - 1u64] == row.place_id ->
+                        emit_spans(rows, entries, place_pool, cursor + 1u64, entry_count, place_count),
+                    place_count >= place_pool.length -> ReferenceBackingUses { ok: false, entry_count: 0u64, place_count: 0u64 },
+                    same_position && entry_count > 0u64 -> {
+                        let last: u64 = entry_count - 1u64;
+                        let length: u64 = entries[last].place_count;
+                        match length < place_pool.length {
+                            false -> ReferenceBackingUses { ok: false, entry_count: 0u64, place_count: 0u64 },
+                            true -> {
+                                entries[last].place_count = length + 1u64;
+                                place_pool[place_count] = row.place_id;
+                                emit_spans(rows, entries, place_pool, cursor + 1u64, entry_count, place_count + 1u64)
                             }
                         }
+                    },
+                    entry_count < entries.length -> {
+                        entries[entry_count] = ReferenceBackingSpan {
+                            position: row.position,
+                            place_start: place_count,
+                            place_count: 1u64
+                        };
+                        place_pool[place_count] = row.place_id;
+                        emit_spans(rows, entries, place_pool, cursor + 1u64, entry_count + 1u64, place_count + 1u64)
+                    },
+                    _ -> ReferenceBackingUses { ok: false, entry_count: 0u64, place_count: 0u64 }
                 }
             }
         };
         outcome
-    }
-
-    machine shift_backing_spans_right(
-        rows: @mutable [ReferenceBackingSpan],
-        insert_index: u64,
-        move_index: u64
-    )
-        requires insert_index <= move_index && move_index < rows.length
-        reaches none
-        terminates by move_index - insert_index
-    {
-        match move_index > insert_index {
-            false -> {},
-            true -> {
-                rows[move_index] = rows[move_index - 1u64];
-                shift_backing_spans_right(rows, insert_index, move_index - 1u64)
-            }
-        };
-    }
-
-    machine bump_starts_after(
-        rows: @mutable [ReferenceBackingSpan],
-        count: u64,
-        skip_slot: u64,
-        threshold: u64,
-        pool_cap: u64,
-        index: u64
-    )
-        requires count <= rows.length && index <= count
-        reaches none
-        terminates by count - index
-    {
-        match index < count {
-            false -> {},
-            true -> {
-                match index != skip_slot && rows[index].place_start >= threshold && rows[index].place_start < pool_cap {
-                    true -> {
-                        rows[index].place_start = rows[index].place_start + 1u64;
-                    },
-                    false -> {}
-                };
-                bump_starts_after(rows, count, skip_slot, threshold, pool_cap, index + 1u64)
-            }
-        };
     }
 }
 

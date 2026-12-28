@@ -161,35 +161,25 @@ public machine test_live_entries_and_borrowed_address_liveness()
     // B1 (loop header): defs {bit 1}, uses {bit 0}, succ -> {2, 3}
     // B2 (loop body): defs {}, uses {bit 1, bit 2}, succ -> {1}
     // B3 (exit): defs {}, uses {bit 3}, succ -> {}
-    let transfers: [|palt|::BlockTransferRow; 4] = [
-        |palt|::BlockTransferRow {
-            uses_mask: 0u64,
-            defs_mask: 1u64,
-            succ_start: 0u64,
-            succ_len: 1u64
-        },
-        |palt|::BlockTransferRow {
-            uses_mask: 1u64,
-            defs_mask: 2u64,
-            succ_start: 1u64,
-            succ_len: 2u64
-        },
-        |palt|::BlockTransferRow {
-            uses_mask: 6u64,
-            defs_mask: 0u64,
-            succ_start: 3u64,
-            succ_len: 1u64
-        },
-        |palt|::BlockTransferRow {
-            uses_mask: 8u64,
-            defs_mask: 0u64,
-            succ_start: 4u64,
-            succ_len: 0u64
-        }
-    ];
-    let succs: [u64; 4] = [1u64, 2u64, 3u64, 1u64];
-    mutable live: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    require_true(|palt|::live_entries_fixpoint(@transfers[..], @succs[..], @mutable live[..], 16u64));
+    let uses: [u64; 4] = [0, 1, 6, 8];
+    let definitions: [u64; 4] = [1, 2, 0, 0];
+    let offsets: [u64; 5] = [0, 1, 3, 4, 4];
+    let succs: [u64; 4] = [1, 2, 3, 1];
+    mutable blocks: [|palt|::LiveBlock; 4];
+    mutable sources: [u64; 4];
+    mutable live: [u64; 4];
+    require_true(|palt|::live_entries_worklist(
+        4u64,
+        1u64,
+        @uses[..],
+        @definitions[..],
+        @offsets[..],
+        @succs[..],
+        @mutable live[..],
+        @mutable blocks[..],
+        @mutable sources[..],
+        16u64
+    ));
     // B3 live = {3} = 8
     // B2 live = {1,2} | B1 = {0,1,2,3} = 15 (since B1 live = {0,2,3} = 13)
     // B1 live = (({0,1,2,3} | {3}) \ {1}) | {0} = {0,2,3} = 13
@@ -200,10 +190,32 @@ public machine test_live_entries_and_borrowed_address_liveness()
     require_true(live[0u64] == 12u64);
 
     // Exhausted fuel or out-of-range successor must fail closed and fill live_out with U64_MAX.
-    require_true(!|palt|::live_entries_fixpoint(@transfers[..], @succs[..], @mutable live[..], 1u64));
-    require_true(live[0u64] == |palt|::U64_MAX && live[3u64] == |palt|::U64_MAX);
-    let bad_succs: [u64; 4] = [1u64, 99u64, 3u64, 1u64];
-    require_true(!|palt|::live_entries_fixpoint(@transfers[..], @bad_succs[..], @mutable live[..], 16u64));
+    require_true(!|palt|::live_entries_worklist(
+        4u64,
+        1u64,
+        @uses[..],
+        @definitions[..],
+        @offsets[..],
+        @succs[..],
+        @mutable live[..],
+        @mutable blocks[..],
+        @mutable sources[..],
+        1u64
+    ));
+    require_true(live[0] == |palt|::U64_MAX && live[3] == |palt|::U64_MAX);
+    let bad_succs: [u64; 4] = [1, 99, 3, 1];
+    require_true(!|palt|::live_entries_worklist(
+        4u64,
+        1u64,
+        @uses[..],
+        @definitions[..],
+        @offsets[..],
+        @bad_succs[..],
+        @mutable live[..],
+        @mutable blocks[..],
+        @mutable sources[..],
+        16u64
+    ));
     require_true(live[0u64] == |palt|::U64_MAX);
 
     // Borrowed address last-use queries.
@@ -231,78 +243,55 @@ public machine test_worklist_live_entries_and_binary_last_use()
     //   in[1] = [0, 2] (0..2)
     //   in[2] = [1]    (2..3)
     //   in[3] = [1]    (3..4)
-    let transfers: [|palt|::BlockTransferRow; 4] = [
-        |palt|::BlockTransferRow {
-            uses_mask: 0u64,
-            defs_mask: 1u64,
-            succ_start: 0u64,
-            succ_len: 1u64
-        },
-        |palt|::BlockTransferRow {
-            uses_mask: 1u64,
-            defs_mask: 2u64,
-            succ_start: 1u64,
-            succ_len: 2u64
-        },
-        |palt|::BlockTransferRow {
-            uses_mask: 6u64,
-            defs_mask: 0u64,
-            succ_start: 3u64,
-            succ_len: 1u64
-        },
-        |palt|::BlockTransferRow {
-            uses_mask: 8u64,
-            defs_mask: 0u64,
-            succ_start: 4u64,
-            succ_len: 0u64
-        }
-    ];
-    let succs: [u64; 4] = [1u64, 2u64, 3u64, 1u64];
-    let incoming_offsets: [u64; 5] = [0u64, 0u64, 2u64, 3u64, 4u64];
-    let incoming_slots: [u64; 4] = [0u64, 2u64, 1u64, 1u64];
-    mutable live_out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable queued: [bool8; 4] = [false, false, false, false];
-    mutable worklist: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-
+    let uses: [u64; 4] = [0, 1, 6, 8];
+    let definitions: [u64; 4] = [1, 2, 0, 0];
+    let offsets: [u64; 5] = [0, 1, 3, 4, 4];
+    let succs: [u64; 4] = [1, 2, 3, 1];
+    mutable blocks: [|palt|::LiveBlock; 4];
+    mutable sources: [u64; 4];
+    mutable live_out: [u64; 4];
     require_true(|palt|::live_entries_worklist(
-        @transfers[..],
-        @succs[..],
-        @incoming_offsets[..],
-        @incoming_slots[..],
         4u64,
+        1u64,
+        @uses[..],
+        @definitions[..],
+        @offsets[..],
+        @succs[..],
         @mutable live_out[..],
-        @mutable queued[..],
-        @mutable worklist[..],
+        @mutable blocks[..],
+        @mutable sources[..],
         32u64
     ));
+    require_true(blocks[1].incoming_start == 0 && blocks[1].incoming_end == 2 && sources[0] == 0 && sources[1] == 2);
     require_true(live_out[3u64] == 8u64);
     require_true(live_out[1u64] == 13u64);
     require_true(live_out[2u64] == 15u64);
     require_true(live_out[0u64] == 12u64);
 
-    // Exhausted worklist step budget or OOB predecessor must fail closed with U64_MAX live sets.
+    // Reject exhausted fuel and a truncated predecessor slab.
     require_true(!|palt|::live_entries_worklist(
-        @transfers[..],
-        @succs[..],
-        @incoming_offsets[..],
-        @incoming_slots[..],
         4u64,
+        1u64,
+        @uses[..],
+        @definitions[..],
+        @offsets[..],
+        @succs[..],
         @mutable live_out[..],
-        @mutable queued[..],
-        @mutable worklist[..],
+        @mutable blocks[..],
+        @mutable sources[..],
         2u64
     ));
-    require_true(live_out[0u64] == |palt|::U64_MAX && live_out[3u64] == |palt|::U64_MAX);
-    let bad_incoming: [u64; 4] = [0u64, 99u64, 1u64, 1u64];
+    require_true(live_out[0] == |palt|::U64_MAX && live_out[3] == |palt|::U64_MAX);
     require_true(!|palt|::live_entries_worklist(
-        @transfers[..],
-        @succs[..],
-        @incoming_offsets[..],
-        @bad_incoming[..],
         4u64,
+        1u64,
+        @uses[..],
+        @definitions[..],
+        @offsets[..],
+        @succs[..],
         @mutable live_out[..],
-        @mutable queued[..],
-        @mutable worklist[..],
+        @mutable blocks[..],
+        @mutable sources[..3],
         32u64
     ));
     require_true(live_out[0u64] == |palt|::U64_MAX);
@@ -392,8 +381,64 @@ public machine test_move_buckets_intrusive_chain_and_fail_closed()
     require_true(!bad_capacity_result.ok);
 }
 
+public machine test_live_words_reuse_across_place_counts()
+    satisfies PlainAffineLivenessTransferredTests::run
+    crashes? Trap
+{
+    let uses: [u64; 4] = [0, 1, 5, 8];
+    let definitions: [u64; 4] = [4, 0, 0, 0];
+    let offsets: [u64; 3] = [0, 1, 1];
+    let successors: [u64; 1] = [1];
+    mutable blocks: [|palt|::LiveBlock; 2];
+    mutable sources: [u64; 1];
+    mutable live: [u64; 4];
+    require_true(|palt|::live_entries_worklist(
+        2,
+        2,
+        @uses[..],
+        @definitions[..],
+        @offsets[..],
+        @successors[..],
+        @mutable live[..],
+        @mutable blocks[..],
+        @mutable sources[..],
+        8
+    ));
+    require_true(live[0] == 1 && live[1] == 9 && live[2] == 5 && live[3] == 8);
+    require_true(!|palt|::live_entries_worklist(
+        2,
+        2,
+        @uses[..],
+        @definitions[..],
+        @offsets[..],
+        @successors[..],
+        @mutable live[..3],
+        @mutable blocks[..],
+        @mutable sources[..],
+        8
+    ));
+    let empty: [u64; 2] = [0, 0];
+    require_true(|palt|::live_entries_worklist(
+        1,
+        1,
+        @uses[..],
+        @definitions[..],
+        @empty[..],
+        @successors[..0],
+        @mutable live[..],
+        @mutable blocks[..],
+        @mutable sources[..],
+        1
+    ));
+    require_true(live[0] == 0 && live[1] == 9 && blocks[0].incoming_end == 0);
+}
+
 data LargeLivenessScratch {
-    transfers: [|palt|::BlockTransferRow; 300];
+    uses: [u64; 300];
+    definitions: [u64; 300];
+    offsets: [u64; 301];
+    blocks: [|palt|::LiveBlock; 300];
+    sources: [u64; 299];
     succs: [u64; 300];
     live_out: [u64; 300];
     dom_matrix: [bool8; 90000];
@@ -404,21 +449,40 @@ public machine test_unbounded_300_blocks_dominates_and_live_entries_fixpoint()
     crashes? Trap
 {
     mutable scratch: LargeLivenessScratch;
-    fill_300_blocks(@mutable scratch.transfers[..], @mutable scratch.succs[..], 0u64);
-
-    // 1. live_entries_fixpoint scales past the old 256-block cap without per-iteration popcount sweeps.
-    //    Chain 0 -> 1 -> ... -> 299 where block 299 uses bit 5, block 150 defines bit 5 and uses bit 2.
-    scratch.transfers[299u64].uses_mask = 32u64;
-    scratch.transfers[150u64].defs_mask = 32u64;
-    scratch.transfers[150u64].uses_mask = 4u64;
-    require_true(|palt|::live_entries_fixpoint(@scratch.transfers[..], @scratch.succs[0u64..299u64], @mutable scratch.live_out[..], 320u64));
+    fill_300_blocks(@mutable scratch.offsets[..], @mutable scratch.succs[..], 0u64);
+    scratch.uses[299] = 32;
+    scratch.definitions[150] = 32;
+    scratch.uses[150] = 4;
+    require_true(|palt|::live_entries_worklist(
+        300u64,
+        1u64,
+        @scratch.uses[..],
+        @scratch.definitions[..],
+        @scratch.offsets[..],
+        @scratch.succs[..299],
+        @mutable scratch.live_out[..],
+        @mutable scratch.blocks[..],
+        @mutable scratch.sources[..],
+        320u64
+    ));
     require_true(scratch.live_out[299u64] == 32u64);
     require_true(scratch.live_out[151u64] == 32u64);
     require_true(scratch.live_out[150u64] == 4u64);
     require_true(scratch.live_out[0u64] == 4u64);
 
     // Negative twin: exhausted fuel fails closed and fills live_out with U64_MAX.
-    require_true(!|palt|::live_entries_fixpoint(@scratch.transfers[..], @scratch.succs[0u64..299u64], @mutable scratch.live_out[..], 10u64));
+    require_true(!|palt|::live_entries_worklist(
+        300u64,
+        1u64,
+        @scratch.uses[..],
+        @scratch.definitions[..],
+        @scratch.offsets[..],
+        @scratch.succs[..299],
+        @mutable scratch.live_out[..],
+        @mutable scratch.blocks[..],
+        @mutable scratch.sources[..],
+        10u64
+    ));
     require_true(scratch.live_out[0u64] == |palt|::U64_MAX && scratch.live_out[299u64] == |palt|::U64_MAX);
 
     // 2. dominates scales past the old 256-block cap (300 x 300 matrix).
@@ -429,34 +493,21 @@ public machine test_unbounded_300_blocks_dominates_and_live_entries_fixpoint()
     require_true(!|palt|::dominates(@scratch.dom_matrix[..], 300u64, 300u64, 299u64));
 
     machine fill_300_blocks(
-        transfers: @mutable [|palt|::BlockTransferRow],
+        offsets: @mutable [u64],
         succs: @mutable [u64],
         index: u64
     )
-        requires transfers.length == 300u64 && succs.length == 300u64 && index <= 300u64
+        requires offsets.length == 301u64 && succs.length == 300u64 && index <= 300u64
         terminates by 300u64 - index
     {
         match index < 300u64 {
-            false -> {},
+            false -> {
+                offsets[300] = 299;
+            },
             true -> {
-                let has_next: bool8 = index + 1u64 < 300u64;
-                let slen: u64 = match has_next {
-                    true -> 1u64,
-                    false -> 0u64
-                };
-                match has_next {
-                    true -> {
-                        succs[index] = index + 1u64;
-                    },
-                    false -> {}
-                };
-                transfers[index] = |palt|::BlockTransferRow {
-                    uses_mask: 0u64,
-                    defs_mask: 0u64,
-                    succ_start: index,
-                    succ_len: slen
-                };
-                fill_300_blocks(transfers, succs, index + 1u64)
+                offsets[index] = index;
+                succs[index] = index + 1u64;
+                fill_300_blocks(offsets, succs, index + 1u64)
             }
         };
     }

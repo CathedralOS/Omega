@@ -48,13 +48,6 @@ public data SecondMoveResult [copy] {
     root_place: u64;
 }
 
-public data BlockTransferRow [copy] {
-    uses_mask: u64;
-    defs_mask: u64;
-    succ_start: u64;
-    succ_len: u64;
-}
-
 public data LastUseRow [copy] {
     place_id: u64;
     last_ordinal: u64;
@@ -328,136 +321,6 @@ machine fill_u64_loop(
     };
 }
 
-data UnionSuccsResult [copy] {
-    mask: u64;
-    ok: bool8;
-}
-
-data SweepStepResult [copy] {
-    changed: bool8;
-    ok: bool8;
-}
-
-machine union_succs_loop(
-    succs: @[u64],
-    index: u64,
-    end: u64,
-    live: @[u64],
-    block_count: u64,
-    accumulator: u64
-) -> UnionSuccsResult
-    requires index <= end && end <= succs.length && block_count <= live.length
-    terminates by end - index
-{
-    let outcome: UnionSuccsResult = match index < end {
-        false -> UnionSuccsResult { mask: accumulator, ok: true },
-        true -> {
-            let target: u64 = succs[index];
-            match target < block_count && target < live.length {
-                false -> UnionSuccsResult { mask: accumulator, ok: false },
-                true -> union_succs_loop(succs, index + 1u64, end, live, block_count, accumulator | live[target])
-            }
-        }
-    };
-    outcome
-}
-
-machine liveness_sweep_loop(
-    transfers: @[BlockTransferRow],
-    succs: @[u64],
-    live: @mutable [u64],
-    index: u64,
-    changed: bool8
-) -> SweepStepResult
-    requires index <= transfers.length && transfers.length == live.length
-    terminates by transfers.length - index
-{
-    let outcome: SweepStepResult = match index < transfers.length {
-        false -> SweepStepResult { changed: changed, ok: true },
-        true -> {
-            let tr: BlockTransferRow = transfers[index];
-            let s_start: u64 = tr.succ_start;
-            let s_len: u64 = tr.succ_len;
-            match s_start <= succs.length && s_len <= succs.length - s_start {
-                false -> SweepStepResult { changed: changed, ok: false },
-                true -> {
-                    let live_length: u64 = live.length;
-                    let su: UnionSuccsResult = union_succs_loop(succs, s_start, s_start + s_len, @live[..], live_length, 0u64);
-                    match !su.ok {
-                        true -> SweepStepResult { changed: changed, ok: false },
-                        false -> {
-                            let before: u64 = (su.mask & (tr.defs_mask ^ U64_MAX)) | tr.uses_mask;
-                            match live[index] != before {
-                                true -> {
-                                    live[index] = before;
-                                    liveness_sweep_loop(transfers, succs, live, index + 1u64, true)
-                                },
-                                false -> liveness_sweep_loop(transfers, succs, live, index + 1u64, changed)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine liveness_fixpoint_loop(
-    transfers: @[BlockTransferRow],
-    succs: @[u64],
-    live: @mutable [u64],
-    steps: u64,
-    max_steps: u64
-) -> bool8
-    requires transfers.length == live.length
-    requires steps <= max_steps
-    terminates by max_steps - steps
-{
-    let outcome: bool8 = match steps < max_steps {
-        false -> false,
-        true -> {
-            let step: SweepStepResult = liveness_sweep_loop(transfers, succs, live, 0u64, false);
-            match !step.ok {
-                true -> false,
-                false ->
-                    match !step.changed {
-                        true -> true,
-                        false -> liveness_fixpoint_loop(transfers, succs, live, steps + 1u64, max_steps)
-                    }
-            }
-        }
-    };
-    outcome
-}
-
-public machine live_entries_fixpoint(
-    transfers: @[BlockTransferRow],
-    succs: @[u64],
-    live_out: @mutable [u64],
-    fuel: u64
-) -> bool8 {
-    let live_length: u64 = live_out.length;
-    let outcome: bool8 = match transfers.length == live_length {
-        false -> {
-            fill_u64_loop(live_out, 0u64, live_length, U64_MAX);
-            false
-        },
-        true -> {
-            fill_u64_loop(live_out, 0u64, live_length, 0u64);
-            let ok: bool8 = liveness_fixpoint_loop(transfers, succs, live_out, 0u64, fuel);
-            match ok {
-                true -> true,
-                false -> {
-                    fill_u64_loop(live_out, 0u64, live_length, U64_MAX);
-                    false
-                }
-            }
-        }
-    };
-    outcome
-}
-
 machine find_last_use_binary(
     last_uses: @[LastUseRow],
     place_id: u64,
@@ -509,201 +372,282 @@ public machine borrowed_address_is_live(
     outcome
 }
 
-// 1:1 Omega mirror of Rust's CSR predecessor worklist backward liveness solver
-// in `storage/plain_affine/walk/liveness.rs::live_entries`.
-
-data EnqueuePredsResult [copy] {
-    length: u64;
-    ok: bool8;
+// A reusable row per block. The degree becomes a write cursor during
+// transposition. The pending stack occupies a separate column of the slab.
+public data LiveBlock [copy] {
+    incoming_start: u64;
+    incoming_end: u64;
+    queued: bool8;
+    stack_slot: u64;
 }
 
-machine seed_liveness_worklist_loop(
-    block_count: u64,
-    live_out: @mutable [u64],
-    queued: @mutable [bool8],
-    worklist: @mutable [u64],
-    block_index: u64
+machine seed_blocks(
+    blocks: @mutable [LiveBlock],
+    remaining: u64
 )
-    requires block_count <= live_out.length
-    requires block_count <= queued.length
-    requires block_count <= worklist.length
-    requires block_index <= block_count
-    terminates by block_count - block_index
+    requires remaining <=
+    blocks.length
+    terminates by remaining
 {
-    match block_index >= block_count {
-        true -> {},
-        false -> {
-            live_out[block_index] = 0u64;
-            queued[block_index] = true;
-            // Push in ascending order so stack pop visits reverse block order first.
-            worklist[block_index] = block_index;
-            seed_liveness_worklist_loop(block_count, live_out, queued, worklist, block_index + 1u64)
-        }
-    };
-}
-
-machine enqueue_predecessors_loop(
-    incoming_slots: @[u64],
-    block_count: u64,
-    edge_cursor: u64,
-    edge_end: u64,
-    queued: @mutable [bool8],
-    worklist: @mutable [u64],
-    worklist_length: u64
-) -> EnqueuePredsResult
-    requires block_count <= queued.length
-    requires block_count <= worklist.length
-    requires edge_cursor <= edge_end
-    requires edge_end <= incoming_slots.length
-    requires worklist_length <= worklist.length
-    ensures result.length <= worklist.length
-    terminates by edge_end - edge_cursor
-{
-    let outcome: EnqueuePredsResult = match edge_cursor >= edge_end {
-        true -> EnqueuePredsResult { length: worklist_length, ok: true },
-        false -> {
-            let predecessor_block: u64 = incoming_slots[edge_cursor];
-            match predecessor_block < block_count && predecessor_block < queued.length {
-                false -> EnqueuePredsResult { length: worklist_length, ok: false },
-                true -> {
-                    match queued[predecessor_block] {
-                        true -> enqueue_predecessors_loop(incoming_slots, block_count, edge_cursor + 1u64, edge_end, queued, worklist, worklist_length),
-                        false -> {
-                            match worklist_length < worklist.length {
-                                true -> {
-                                    queued[predecessor_block] = true;
-                                    worklist[worklist_length] = predecessor_block;
-                                    enqueue_predecessors_loop(
-                                        incoming_slots,
-                                        block_count,
-                                        edge_cursor + 1u64,
-                                        edge_end,
-                                        queued,
-                                        worklist,
-                                        worklist_length + 1u64
-                                    )
-                                },
-                                false -> EnqueuePredsResult { length: worklist_length, ok: false }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine liveness_drain_step(
-    transfers: @[BlockTransferRow],
-    succs: @[u64],
-    incoming_offsets: @[u64],
-    incoming_slots: @[u64],
-    block_count: u64,
-    block_index: u64,
-    live_out: @mutable [u64],
-    queued: @mutable [bool8],
-    worklist: @mutable [u64],
-    popped_length: u64
-) -> EnqueuePredsResult
-    requires block_index < block_count
-    requires block_count <= transfers.length
-    requires block_count < incoming_offsets.length
-    requires block_count <= live_out.length
-    requires block_count <= queued.length
-    requires block_count <= worklist.length
-    requires popped_length <= worklist.length
-    ensures result.length <= worklist.length
-{
-    queued[block_index] = false;
-    let transfer_row: BlockTransferRow = transfers[block_index];
-    let s_start: u64 = transfer_row.succ_start;
-    let s_len: u64 = transfer_row.succ_len;
-    let outcome: EnqueuePredsResult = match s_start <= succs.length && s_len <= succs.length - s_start {
-        false -> EnqueuePredsResult { ok: false, length: popped_length },
+    match remaining > 0u64 {
         true -> {
-            let su: UnionSuccsResult = union_succs_loop(succs, s_start, s_start + s_len, @live_out[..], block_count, 0u64);
-            match !su.ok {
-                true -> EnqueuePredsResult { ok: false, length: popped_length },
-                false -> {
-                    let before_mask: u64 = (su.mask & (transfer_row.defs_mask ^ U64_MAX)) | transfer_row.uses_mask;
-                    match live_out[block_index] == before_mask {
-                        true -> EnqueuePredsResult { ok: true, length: popped_length },
-                        false -> {
-                            live_out[block_index] = before_mask;
-                            let pred_start: u64 = incoming_offsets[block_index];
-                            let pred_end: u64 = incoming_offsets[block_index + 1u64];
-                            match pred_start <= pred_end && pred_end <= incoming_slots.length {
-                                false -> EnqueuePredsResult { ok: false, length: popped_length },
-                                true -> enqueue_predecessors_loop(incoming_slots, block_count, pred_start, pred_end, queued, worklist, popped_length)
-                            }
-                        }
-                    }
-                }
-            }
-        }
+            let index: u64 = remaining - 1u64;
+            blocks[index] = LiveBlock { queued: true, stack_slot: index, .. };
+            seed_blocks(blocks, index)
+        },
+        false -> {}
     };
-    outcome
 }
 
-machine liveness_worklist_drain_loop(
-    transfers: @[BlockTransferRow],
-    succs: @[u64],
-    incoming_offsets: @[u64],
-    incoming_slots: @[u64],
-    block_count: u64,
-    live_out: @mutable [u64],
-    queued: @mutable [bool8],
-    worklist: @mutable [u64],
-    worklist_length: u64,
-    remaining_steps: u64
+machine count_incoming(
+    successors: @[u64],
+    blocks: @mutable [LiveBlock],
+    index: u64
 ) -> bool8
-    requires block_count <= transfers.length
-    requires block_count < incoming_offsets.length
-    requires block_count <= live_out.length
-    requires block_count <= queued.length
-    requires block_count <= worklist.length
-    requires worklist_length <= worklist.length
-    terminates by remaining_steps
+    requires index <= successors.length
+    terminates by successors.length - index
 {
-    let outcome: bool8 = match worklist_length == 0u64 {
+    let outcome: bool8 = match index == successors.length {
         true -> true,
         false -> {
-            match remaining_steps == 0u64 {
-                true -> false,
-                false -> {
-                    let popped_length: u64 = worklist_length - 1u64;
-                    let block_index: u64 = worklist[popped_length];
-                    match block_index < block_count {
+            let target: u64 = successors[index];
+            match target < blocks.length {
+                false -> false,
+                true -> {
+                    blocks[target].incoming_end = blocks[target].incoming_end +| 1u64;
+                    count_incoming(successors, blocks, index + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine prefix_incoming(
+    blocks: @mutable [LiveBlock],
+    index: u64,
+    offset: u64
+)
+    requires index <=
+    blocks.length
+    terminates by
+    blocks.length - index
+{
+    match index < blocks.length {
+        false -> {},
+        true -> {
+            let next: u64 = offset +| blocks[index].incoming_end;
+            blocks[index].incoming_start = offset;
+            blocks[index].incoming_end = offset;
+            prefix_incoming(blocks, index + 1u64, next)
+        }
+    };
+}
+
+machine scatter_incoming(
+    offsets: @[u64],
+    successors: @[u64],
+    blocks: @mutable [LiveBlock],
+    sources: @mutable [u64],
+    block: u64
+) -> bool8
+    requires
+    blocks.length < offsets.length && block <=
+    blocks.length
+    terminates by
+    blocks.length - block
+{
+    let outcome: bool8 = match block == blocks.length {
+        true -> true,
+        false -> {
+            let start: u64 = offsets[block];
+            let end: u64 = offsets[block + 1u64];
+            match {
+                start > end || end > successors.length -> false,
+                !scatter(successors, blocks, sources, block, start, end) -> false,
+                _ -> scatter_incoming(offsets, successors, blocks, sources, block + 1u64)
+            }
+        }
+    };
+    outcome
+
+    machine scatter(
+        successors: @[u64],
+        blocks: @mutable [LiveBlock],
+        sources: @mutable [u64],
+        source: u64,
+        index: u64,
+        end: u64
+    ) -> bool8
+        requires index <= end && end <= successors.length
+        terminates by end - index
+    {
+        let ok: bool8 = match index == end {
+            true -> true,
+            false -> {
+                let target: u64 = successors[index];
+                match target < blocks.length {
+                    false -> false,
+                    true -> {
+                        let cursor: u64 = blocks[target].incoming_end;
+                        match cursor < sources.length {
+                            false -> false,
+                            true -> {
+                                sources[cursor] = source;
+                                blocks[target].incoming_end = cursor + 1u64;
+                                scatter(successors, blocks, sources, source, index + 1u64, end)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+}
+
+data LiveUnion [copy] {
+    ok: bool8;
+    bits: u64;
+}
+
+machine union_successors(
+    successors: @[u64],
+    live: @[u64],
+    words: u64,
+    word: u64,
+    index: u64,
+    bits: u64
+) -> LiveUnion
+    requires index <= successors.length
+    terminates by successors.length - index
+{
+    let outcome: LiveUnion = match index == successors.length {
+        true -> LiveUnion { ok: true, bits: bits },
+        false -> {
+            let slot: u64 = (successors[index] *| words) +| word;
+            match slot < live.length {
+                false -> LiveUnion { .. },
+                true -> union_successors(successors, live, words, word, index + 1u64, bits | live[slot])
+            }
+        }
+    };
+    outcome
+}
+
+data LiveUpdate [copy] {
+    case Invalid;
+    case Stable;
+    case Changed;
+}
+
+machine update_words(
+    uses: @[u64],
+    definitions: @[u64],
+    successors: @[u64],
+    live: @mutable [u64],
+    base: u64,
+    words: u64,
+    word: u64,
+    changed: bool8
+) -> LiveUpdate
+    requires word <= words
+    terminates by words - word
+{
+    let slot: u64 = base +| word;
+    let outcome: LiveUpdate = match {
+        word == words ->
+            match changed {
+                true -> LiveUpdate::Changed,
+                false -> LiveUpdate::Stable
+            },
+        slot >= live.length || slot >= uses.length || slot >= definitions.length -> LiveUpdate::Invalid,
+        _ -> {
+            let outgoing: LiveUnion = union_successors(successors, @live[..], words, word, 0u64, 0u64);
+            match outgoing.ok {
+                false -> LiveUpdate::Invalid,
+                true -> {
+                    let incoming: u64 = uses[slot] | (outgoing.bits & ~definitions[slot]);
+                    let different: bool8 = live[slot] != incoming;
+                    live[slot] = incoming;
+                    update_words(uses, definitions, successors, live, base, words, word + 1u64, changed || different)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine enqueue_incoming(
+    blocks: @mutable [LiveBlock],
+    sources: @[u64],
+    index: u64,
+    end: u64,
+    depth: u64
+) -> u64
+    requires index <= end && end <= sources.length
+    terminates by end - index
+{
+    let outcome: u64 = match index == end {
+        true -> depth,
+        false -> {
+            let source: u64 = sources[index];
+            match {
+                source >= blocks.length -> U64_MAX,
+                blocks[source].queued -> enqueue_incoming(blocks, sources, index + 1u64, end, depth),
+                depth >= blocks.length -> U64_MAX,
+                _ -> {
+                    blocks[source].queued = true;
+                    blocks[depth].stack_slot = source;
+                    enqueue_incoming(blocks, sources, index + 1u64, end, depth + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine solve_live_entries(
+    uses: @[u64],
+    definitions: @[u64],
+    offsets: @[u64],
+    successors: @[u64],
+    live: @mutable [u64],
+    blocks: @mutable [LiveBlock],
+    sources: @[u64],
+    words: u64,
+    depth: u64,
+    remaining: u64
+) -> bool8
+    requires
+    blocks.length < offsets.length
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        depth == 0u64 -> true,
+        depth > blocks.length || remaining == 0u64 -> false,
+        _ -> {
+            let block: u64 = blocks[depth - 1u64].stack_slot;
+            match block < blocks.length {
+                false -> false,
+                true -> {
+                    blocks[block].queued = false;
+                    let start: u64 = offsets[block];
+                    let end: u64 = offsets[block + 1u64];
+                    let first: u64 = blocks[block].incoming_start;
+                    let limit: u64 = blocks[block].incoming_end;
+                    match start <= end && end <= successors.length && first <= limit && limit <= sources.length {
                         false -> false,
                         true -> {
-                            let step: EnqueuePredsResult = liveness_drain_step(
-                                transfers,
-                                succs,
-                                incoming_offsets,
-                                incoming_slots,
-                                block_count,
-                                block_index,
-                                live_out,
-                                queued,
-                                worklist,
-                                popped_length
-                            );
-                            match !step.ok {
-                                true -> false,
-                                false ->
-                                    liveness_worklist_drain_loop(
-                                        transfers,
-                                        succs,
-                                        incoming_offsets,
-                                        incoming_slots,
-                                        block_count,
-                                        live_out,
-                                        queued,
-                                        worklist,
-                                        step.length,
-                                        remaining_steps - 1u64
-                                    )
+                            let update: LiveUpdate = update_words(uses, definitions, @successors[start..end], live, block *| words, words, 0u64, false);
+                            match update {
+                                LiveUpdate::Invalid -> false,
+                                LiveUpdate::Stable ->
+                                    solve_live_entries(uses, definitions, offsets, successors, live, blocks, sources, words, depth - 1u64, remaining - 1u64),
+                                LiveUpdate::Changed -> {
+                                    let next_depth: u64 = enqueue_incoming(blocks, sources, first, limit, depth - 1u64);
+                                    solve_live_entries(uses, definitions, offsets, successors, live, blocks, sources, words, next_depth, remaining - 1u64)
+                                }
                             }
                         }
                     }
@@ -714,41 +658,61 @@ machine liveness_worklist_drain_loop(
     outcome
 }
 
+// Block-major LiveBits. Derive both adjacency directions from the same
+// successor spans so a missing predecessor cannot suppress a requeue.
 public machine live_entries_worklist(
-    transfers: @[BlockTransferRow],
-    succs: @[u64],
-    incoming_offsets: @[u64],
-    incoming_slots: @[u64],
     block_count: u64,
-    live_out: @mutable [u64],
-    queued: @mutable [bool8],
-    worklist: @mutable [u64],
+    words_per_block: u64,
+    uses: @[u64],
+    definitions: @[u64],
+    offsets: @[u64],
+    successors: @[u64],
+    live: @mutable [u64],
+    blocks: @mutable [LiveBlock],
+    sources: @mutable [u64],
     step_budget: u64
-) -> bool8
-    requires block_count <= transfers.length
-    requires block_count < incoming_offsets.length
-    requires block_count <= live_out.length
-    requires block_count <= queued.length
-    requires block_count <= worklist.length
-{
-    seed_liveness_worklist_loop(block_count, live_out, queued, worklist, 0u64);
-    let ok: bool8 = liveness_worklist_drain_loop(
-        transfers,
-        succs,
-        incoming_offsets,
-        incoming_slots,
-        block_count,
-        live_out,
-        queued,
-        worklist,
-        block_count,
-        step_budget
-    );
-    let outcome: bool8 = match ok {
-        true -> true,
-        false -> {
-            fill_u64_loop(live_out, 0u64, block_count, U64_MAX);
-            false
+) -> bool8 {
+    let total: u64 = block_count *| words_per_block;
+    let outcome: bool8 = match {
+        block_count > blocks.length || block_count >= offsets.length || successors.length > sources.length -> false,
+        total == U64_MAX || total > uses.length || total > definitions.length || total > live.length -> false,
+        offsets[0] != 0u64 || offsets[block_count] != successors.length -> false,
+        _ -> {
+            seed_blocks(blocks, block_count);
+            fill_u64_loop(live, 0u64, total, 0u64);
+            let valid: bool8 = match count_incoming(successors, @mutable blocks[..block_count], 0u64) {
+                false -> false,
+                true -> {
+                    prefix_incoming(@mutable blocks[..block_count], 0u64, 0u64);
+                    match scatter_incoming(offsets, successors, @mutable blocks[..block_count], sources, 0u64) {
+                        false -> false,
+                        true ->
+                            match words_per_block == 0u64 {
+                                true -> true,
+                                false ->
+                                    solve_live_entries(
+                                        uses,
+                                        definitions,
+                                        offsets,
+                                        successors,
+                                        live,
+                                        @mutable blocks[..block_count],
+                                        @sources[..],
+                                        words_per_block,
+                                        block_count,
+                                        step_budget
+                                    )
+                            }
+                    }
+                }
+            };
+            match valid {
+                true -> true,
+                false -> {
+                    fill_u64_loop(live, 0u64, total, U64_MAX);
+                    false
+                }
+            }
         }
     };
     outcome

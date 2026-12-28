@@ -1,5 +1,5 @@
 // Descriptor dataflow indexing, bounded read depth, dispatch joins and empty interfaces.
-// Worker preparation is validated in descriptor-dataflow-prepared-worker/prepared_worker.omg.
+use {omega}/language/core/numeric/integer.omg;
 use sorted_keys.omg;
 
 public data LookupResult [copy] {
@@ -344,10 +344,13 @@ public machine empty_interface_eligible(
     outcome
 }
 
-// Each active state analysis appends its requests after the parent frame.
+// Restoring the saved lengths releases the child states immediately.
+// Each frame owns disjoint tails of the worker's request, rank and word slabs.
 public data RequestedFrameStackMeta [copy] {
     frame_depth: u64;
     machine_count: u64;
+    rank_count: u64;
+    word_count: u64;
 }
 
 public data RequestedFrameSpan [copy] {
@@ -355,19 +358,236 @@ public data RequestedFrameSpan [copy] {
     end_index: u64;
 }
 
-public machine push_requested_frame(
-    frame_starts: @mutable [u64],
-    meta: RequestedFrameStackMeta
-) -> RequestedFrameStackMeta
-    requires meta.frame_depth < frame_starts.length
-    ensures result.frame_depth == meta.frame_depth + 1u64
-    ensures result.machine_count == meta.machine_count
+public data FramePush [copy] {
+    ok: bool8;
+    frame: RequestedFrameStackMeta;
+}
+
+// The forward map and state use the rank as their index. The inverse map
+// uses the row and stores rank + 1 so zero detects a duplicate assignment.
+public data RankLink [copy] {
+    row_for_rank: u32;
+    rank_for_row: u64;
+    state_tag: u64;
+}
+
+public data RankWord [copy] {
+    pending: u64;
+    normal_exits: u64;
+}
+
+machine reset_words(
+    words: @mutable [RankWord],
+    index: u64
+)
+    requires index <= words.length
+    terminates by words.length - index
 {
-    frame_starts[meta.frame_depth] = meta.machine_count;
-    RequestedFrameStackMeta {
-        frame_depth: meta.frame_depth + 1u64,
-        machine_count: meta.machine_count
-    }
+    match index < words.length {
+        false -> {},
+        true -> {
+            words[index] = RankWord { pending: 0u64, normal_exits: 0u64 };
+            reset_words(words, index + 1u64)
+        }
+    };
+}
+
+machine reset_links(
+    order_rows: @[u32],
+    links: @mutable [RankLink],
+    rank: u64
+)
+    requires rank <= order_rows.length && order_rows.length == links.length
+    terminates by order_rows.length - rank
+{
+    match rank < order_rows.length {
+        false -> {},
+        true -> {
+            links[rank] = RankLink {
+                row_for_rank: order_rows[rank],
+                rank_for_row: 0u64,
+                state_tag: 0u64
+            };
+            reset_links(order_rows, links, rank + 1u64)
+        }
+    };
+}
+
+machine index_ranks(
+    links: @mutable [RankLink],
+    normal_exits: @[bool8],
+    words: @mutable [RankWord],
+    rank: u64
+) -> bool8
+    requires rank <= links.length
+    terminates by links.length - rank
+{
+    let outcome: bool8 = match rank == links.length {
+        true -> true,
+        false -> {
+            let row: u64 = links[rank].row_for_rank as u64;
+            let slot: u64 = rank / 64u64;
+            match row < links.length && row < normal_exits.length && links[row].rank_for_row == 0u64 && slot < words.length {
+                false -> false,
+                true -> {
+                    links[row].rank_for_row = rank + 1u64;
+                    match normal_exits[row] {
+                        false -> {},
+                        true -> {
+                            words[slot].normal_exits = words[slot].normal_exits | (1u64 << (rank & 63u64));
+                        }
+                    };
+                    index_ranks(links, normal_exits, words, rank + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine push_requested_frame(
+    frame_starts: @mutable [RequestedFrameStackMeta],
+    meta: RequestedFrameStackMeta,
+    order_rows: @[u32],
+    normal_exits: @[bool8],
+    links: @mutable [RankLink],
+    words: @mutable [RankWord]
+) -> FramePush
+    requires meta.frame_depth < frame_starts.length
+    ensures result.frame.frame_depth <= meta.frame_depth + 1u64
+    ensures !result.ok || result.frame.frame_depth == meta.frame_depth + 1u64
+    ensures result.frame.machine_count == meta.machine_count
+{
+    let refused: FramePush = FramePush { ok: false, frame: meta };
+    let first_rank: u64 = meta.rank_count;
+    let first_word: u64 = meta.word_count;
+    let needed: u64 = match order_rows.length == 0u64 {
+        true -> 0u64,
+        false -> (order_rows.length - 1u64) / 64u64 + 1u64
+    };
+    let outcome: FramePush = match {
+        order_rows.length != normal_exits.length -> refused,
+        first_rank > links.length || first_word > words.length -> refused,
+        order_rows.length > links.length - first_rank || needed > words.length - first_word -> refused,
+        _ -> {
+            let rank_end: u64 = first_rank + order_rows.length;
+            let word_end: u64 = first_word + needed;
+            reset_links(order_rows, @mutable links[first_rank..rank_end], 0u64);
+            reset_words(@mutable words[first_word..word_end], 0u64);
+            match index_ranks(@mutable links[first_rank..rank_end], normal_exits, @mutable words[first_word..word_end], 0u64) {
+                false -> refused,
+                true -> {
+                    frame_starts[meta.frame_depth] = meta;
+                    FramePush {
+                        ok: true,
+                        frame: RequestedFrameStackMeta {
+                            frame_depth: meta.frame_depth + 1u64,
+                            machine_count: meta.machine_count,
+                            rank_count: rank_end,
+                            word_count: word_end
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public data PendingRanks [copy] {
+    ok: bool8;
+    active_words: u64;
+}
+
+// Both slices cover this frame alone. A repeated arrival updates the state
+// but does not enqueue the same rank twice.
+public machine queue_state(
+    links: @mutable [RankLink],
+    words: @mutable [RankWord],
+    active_words: u64,
+    row: u64,
+    state_tag: u64
+) -> PendingRanks {
+    let refused: PendingRanks = PendingRanks { ok: false, active_words: active_words };
+    let encoded: u64 = match row < links.length {
+        true -> links[row].rank_for_row,
+        false -> 0u64
+    };
+    let outcome: PendingRanks = match encoded > 0u64 && active_words <= words.length {
+        false -> refused,
+        true -> {
+            let rank: u64 = encoded - 1u64;
+            let slot: u64 = rank / 64u64;
+            match rank < links.length && slot < words.length && (links[rank].row_for_rank as u64) == row {
+                false -> refused,
+                true -> {
+                    links[rank].state_tag = state_tag;
+                    words[slot].pending = words[slot].pending | (1u64 << (rank & 63u64));
+                    let end: u64 = match slot < active_words {
+                        true -> active_words,
+                        false -> slot + 1u64
+                    };
+                    PendingRanks { ok: true, active_words: end }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public data PendingState [copy] {
+    ok: bool8;
+    found: bool8;
+    row: u32;
+    state_tag: u64;
+    normal_exit: bool8;
+    active_words: u64;
+}
+
+public machine pop_pending_state(
+    links: @[RankLink],
+    words: @mutable [RankWord],
+    active_words: u64
+) -> PendingState
+    terminates by active_words
+{
+    let refused: PendingState = zero_value::<PendingState>();
+    let outcome: PendingState = match {
+        active_words == 0u64 -> PendingState { ok: true, .. },
+        active_words > words.length -> refused,
+        _ -> {
+            let slot: u64 = active_words - 1u64;
+            let word: RankWord = words[slot];
+            match word.pending == 0u64 {
+                true -> pop_pending_state(links, words, slot),
+                false -> {
+                    let bit: u64 = 63u64 - (|integer|::leading_zeros_u64(word.pending) & 63u64);
+                    let mask: u64 = 1u64 << bit;
+                    let rank: u64 = (slot *| 64u64) | bit;
+                    match slot <= links.length / 64u64 && rank < links.length {
+                        false -> refused,
+                        true -> {
+                            let remaining: u64 = word.pending ^ mask;
+                            words[slot].pending = remaining;
+                            let end: u64 = match remaining == 0u64 {
+                                true -> slot,
+                                false -> active_words
+                            };
+                            PendingState {
+                                ok: true,
+                                found: true,
+                                row: links[rank].row_for_rank,
+                                state_tag: links[rank].state_tag,
+                                normal_exit: (word.normal_exits & mask) != 0u64,
+                                active_words: end
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }
 
 public machine record_requested_machine(
@@ -388,7 +608,9 @@ public machine record_requested_machine(
             requested_machines[meta.machine_count] = machine_id;
             RequestedFrameStackMeta {
                 frame_depth: meta.frame_depth,
-                machine_count: meta.machine_count + 1u64
+                machine_count: meta.machine_count + 1u64,
+                rank_count: meta.rank_count,
+                word_count: meta.word_count
             }
         }
     };
@@ -398,7 +620,7 @@ public machine record_requested_machine(
 // Compact only the active frame. The sorted, unique span remains available
 // for publication until pop_requested_frame releases the scratch space.
 public machine compact_requested_frame(
-    frame_starts: @[u64],
+    frame_starts: @[RequestedFrameStackMeta],
     requested_machines: @mutable [u64],
     meta: RequestedFrameStackMeta
 ) -> RequestedFrameSpan
@@ -409,7 +631,7 @@ public machine compact_requested_frame(
     let outcome: RequestedFrameSpan = match meta.frame_depth == 0u64 {
         true -> RequestedFrameSpan { start_index: 0u64, end_index: 0u64 },
         false -> {
-            let start: u64 = frame_starts[meta.frame_depth - 1u64];
+            let start: u64 = frame_starts[meta.frame_depth - 1u64].machine_count;
             match start < meta.machine_count {
                 false -> RequestedFrameSpan {
                         start_index: meta.machine_count,
@@ -453,25 +675,23 @@ public machine compact_requested_frame(
 }
 
 public machine pop_requested_frame(
-    frame_starts: @[u64],
+    frame_starts: @[RequestedFrameStackMeta],
     meta: RequestedFrameStackMeta
 ) -> RequestedFrameStackMeta
     ensures result.frame_depth <= meta.frame_depth
     ensures result.machine_count <= meta.machine_count
+    ensures result.rank_count <= meta.rank_count && result.word_count <= meta.word_count
 {
     let outcome: RequestedFrameStackMeta = match meta.frame_depth > 0u64 && meta.frame_depth <= frame_starts.length {
+        false -> meta,
         true -> {
-            let start_index: u64 = frame_starts[meta.frame_depth - 1u64];
-            let next_machine_count: u64 = match start_index <= meta.machine_count {
-                true -> start_index,
-                false -> meta.machine_count
-            };
-            RequestedFrameStackMeta {
-                frame_depth: meta.frame_depth - 1u64,
-                machine_count: next_machine_count
+            let parent: RequestedFrameStackMeta = frame_starts[meta.frame_depth - 1u64];
+            match parent.frame_depth == meta.frame_depth - 1u64 && parent.machine_count <= meta.machine_count && parent.rank_count <= meta.rank_count
+                    && parent.word_count <= meta.word_count {
+                true -> parent,
+                false -> meta
             }
-        },
-        false -> meta
+        }
     };
     outcome
 }

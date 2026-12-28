@@ -19,3 +19,30 @@ control flow, synchronization and the combined dataflow verifier.
 For a failure spanning several subjects, start with the corresponding
 [verifier](verifiers). For encoded data start with the [wire format](../artifact/wire/README.md).
 Return to the [compiler map](../../README.md) for the surrounding stages.
+
+## Reusing machine storage
+
+The worker owns the backing slices for each active analysis. Give nested
+calls disjoint ranges and reuse the space after the call returns. All
+handles and ranges are local to the current machine. Capacity failures
+refuse the operation. No pass reads a prior build's scratch.
+
+* [Affine frontiers](storage/plain_affine/machine_arena.omg) reset the
+  region and arrival cursors at machine entry. Straight-line bodies keep
+  the work slice. Other bodies intersect arrivals into one row per block
+  and place, preserving the order of surviving homes. A failed join
+  invalidates the machine until the next reset.
+* [Liveness](storage/plain_affine/liveness-transferred/plain_affine_liveness_transferred.omg)
+  stores consecutive words for each block and builds predecessor ranges
+  from the successor offsets. [Synchronization](storage/synchronization/linear/flow.omg)
+  assigns windows as blocks become reachable.
+* [Membership](proofs/membership_facts/analysis/membership_analysis.omg)
+  uses the pending column of its position rows as a min-heap.
+  [Descriptor frames](descriptors/dataflow/engine/engine_dispatch.omg)
+  save rank and bitset cursors so a callee can return its space on pop.
+* [Dominance](execution/control-graph/dominance.omg) already reuses the
+  caller's node array. It consumes child links during the tour.
+
+Run the aggregate comparison with
+`omega build --compare-tests source/subsystems/compiler/psi/semantics/build.omg`.
+The aggregate test group invokes the package tests for these storage paths.

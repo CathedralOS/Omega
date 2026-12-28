@@ -1,0 +1,364 @@
+// Each worker lends disjoint slabs to its active machines. Reset cursors and
+// active block headers only. Handles never cross a machine boundary.
+use {psi_semantics_plain_affine_regions_and_access}/region_tree_and_meet.omg as regions;
+use {psi_semantics_plain_affine_regions_and_access}/resident_contents.omg as residents;
+use {plain_affine_walk_and_frontiers}/plain_affine_walk.omg as walk;
+use edge_cleanup.omg as cleanup;
+
+public data PlainAffineArena [copy] {
+    pool: |regions|::RegionPool;
+    arrivals: |cleanup|::ArrivalPool;
+    block_count: u64;
+    place_count: u64;
+    streaming: bool8;
+    next_block: u64;
+    ready: bool8;
+}
+
+// Region and erased state are indexed by place. The active prefix stores
+// place slots in establishment order independently of their numeric IDs.
+public data PlaceState [copy] {
+    region: u32;
+    active_slot: u32;
+    tracks_erased: bool8;
+    retired: bool8;
+}
+
+// Claims and residents are immutable ranges into the machine's flat tables.
+public data Frontier [copy] {
+    active_count: u64;
+    claims_start: u64;
+    claims_count: u64;
+    residents_start: u64;
+    residents_count: u64;
+}
+
+public data EnteringBlock [copy] {
+    present: bool8;
+    frontier: Frontier;
+}
+
+public data Meet [copy] {
+    valid: bool8;
+    changed: bool8;
+}
+
+public machine begin_machine(
+    arena: @mutable PlainAffineArena,
+    blocks: @mutable [EnteringBlock],
+    capacity: u64,
+    place_count: u64,
+    entry_is_first: bool8,
+    has_block_parameters: bool8,
+    jumps: @[bool8],
+    exits: @[bool8]
+) -> bool8 {
+    $arena = PlainAffineArena { .. };
+    let streaming: bool8 = |walk|::is_straight_line_cfg_slice(entry_is_first, has_block_parameters, jumps, exits);
+    let count: u64 = jumps.length;
+    let needed: u64 = count *| place_count;
+    let ok: bool8 = match {
+        count == 0u64 || count != exits.length || place_count > 4294967295u64 -> false,
+        !streaming && (count > blocks.length || needed > capacity || needed == 18446744073709551615u64) -> false,
+        _ -> {
+            match !streaming && count <= blocks.length {
+                true -> clear_entries(blocks, count),
+                false -> {}
+            };
+            arena.block_count = count;
+            arena.place_count = place_count;
+            arena.streaming = streaming;
+            arena.ready = true;
+            true
+        }
+    };
+    ok
+
+    machine clear_entries(
+        blocks: @mutable [EnteringBlock],
+        remaining: u64
+    )
+        requires remaining <=
+        blocks.length
+        terminates by remaining
+    {
+        match remaining > 0u64 {
+            true -> {
+                blocks[remaining - 1u64].present = false;
+                clear_entries(blocks, remaining - 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine custody_agrees(
+    left: Frontier,
+    right: Frontier,
+    claims: @[u64],
+    entries: @[|residents|::ResidentEntry]
+) -> bool8 {
+    let ok: bool8 = match {
+        left.claims_count != right.claims_count || left.residents_count != right.residents_count -> false,
+        left.claims_start > claims.length || left.claims_count > claims.length - left.claims_start -> false,
+        right.claims_start > claims.length || right.claims_count > claims.length - right.claims_start -> false,
+        left.residents_start > entries.length || left.residents_count > entries.length - left.residents_start -> false,
+        right.residents_start > entries.length || right.residents_count > entries.length - right.residents_start -> false,
+        _ -> {
+            let same: bool8 = agree(@claims[left.claims_start..], @claims[right.claims_start..], left.claims_count);
+            same && |residents|::rc_meet_agrees_slice(
+                @entries[left.residents_start..],
+                left.residents_count,
+                @entries[right.residents_start..],
+                right.residents_count,
+                claims
+            ) == |residents|::RC_OK
+        }
+    };
+    ok
+
+    machine agree(
+        left: @[u64],
+        right: @[u64],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let same: bool8 = match {
+            remaining == 0u64 -> true,
+            remaining > left.length || remaining > right.length -> false,
+            left[remaining - 1u64] != right[remaining - 1u64] -> false,
+            _ -> agree(left, right, remaining - 1u64)
+        };
+        same
+    }
+}
+
+machine meet_places(
+    pool: @mutable |regions|::RegionPool,
+    nodes: @mutable [|regions|::RegionNode],
+    children: @mutable [|regions|::RegionChild],
+    frames: @mutable [|regions|::RegionFrame],
+    stored: @mutable [PlaceState],
+    incoming: @[PlaceState],
+    first: bool8,
+    changed: bool8,
+    index: u64
+) -> Meet
+    requires index <= incoming.length && incoming.length <= stored.length
+    terminates by incoming.length - index
+{
+    let outcome: Meet = match index == incoming.length {
+        true -> Meet { valid: true, changed: changed },
+        false -> {
+            let next: PlaceState = incoming[index];
+            match {
+                next.region != |regions|::NONE && !|regions|::valid_handle($pool, next.region) -> Meet { .. },
+                first -> {
+                    stored[index] = next;
+                    meet_places(pool, nodes, children, frames, stored, incoming, first, true, index + 1u64)
+                },
+                _ -> {
+                    let old: PlaceState = stored[index];
+                    let both: bool8 = old.region != |regions|::NONE && next.region != |regions|::NONE;
+                    let handle: u32 = match both {
+                        false -> |regions|::NONE,
+                        true -> |regions|::region_intersection(pool, nodes, children, frames, old.region, next.region)
+                    };
+                    match both && handle == |regions|::NONE {
+                        true -> Meet { .. },
+                        false -> {
+                            let mine: bool8 = old.region == |regions|::WHOLE_AVAILABLE || (old.region == |regions|::NONE && old.retired);
+                            let theirs: bool8 = next.region == |regions|::WHOLE_AVAILABLE || (next.region == |regions|::NONE && next.tracks_erased
+                                && next.retired);
+                            let retired: bool8 = old.tracks_erased && !both && mine && theirs;
+                            stored[index].region = handle;
+                            stored[index].retired = retired;
+                            meet_places(
+                                pool,
+                                nodes,
+                                children,
+                                frames,
+                                stored,
+                                incoming,
+                                first,
+                                changed || old.region != handle || old.retired != retired,
+                                index + 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Compact surviving homes in place, then require identical order on arrival.
+machine compact_active(
+    stored: @mutable [PlaceState],
+    count: u64,
+    index: u64,
+    kept: u64
+) -> u64
+    requires index <= count && count <= stored.length && kept <= index
+    terminates by count - index
+{
+    let outcome: u64 = match index == count {
+        true -> kept,
+        false -> {
+            let slot: u32 = stored[index].active_slot;
+            match {
+                (slot as u64) >= stored.length -> 18446744073709551615u64,
+                stored[slot as u64].region == |regions|::NONE -> compact_active(stored, count, index + 1u64, kept),
+                _ -> {
+                    stored[kept].active_slot = slot;
+                    compact_active(stored, count, index + 1u64, kept + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine order_agrees(
+    stored: @[PlaceState],
+    incoming: @[PlaceState],
+    active: u64,
+    count: u64,
+    index: u64,
+    matched: u64
+) -> bool8
+    requires index <= count && count <= incoming.length && active <= stored.length
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
+        true -> matched == active,
+        false -> {
+            let slot: u32 = incoming[index].active_slot;
+            match {
+                (slot as u64) >= stored.length -> false,
+                stored[slot as u64].region == |regions|::NONE -> order_agrees(stored, incoming, active, count, index + 1u64, matched),
+                matched >= active || stored[matched].active_slot != slot -> false,
+                _ -> order_agrees(stored, incoming, active, count, index + 1u64, matched + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_block(
+    pool: @mutable |regions|::RegionPool,
+    nodes: @mutable [|regions|::RegionNode],
+    children: @mutable [|regions|::RegionChild],
+    frames: @mutable [|regions|::RegionFrame],
+    entry: @mutable EnteringBlock,
+    stored: @mutable [PlaceState],
+    incoming: @[PlaceState],
+    frontier: Frontier,
+    claims: @[u64],
+    resident_rows: @[|residents|::ResidentEntry]
+) -> Meet {
+    let first: bool8 = !entry.present;
+    let previous: Frontier = match first {
+        true -> frontier,
+        false -> entry.frontier
+    };
+    let outcome: Meet = match {
+        incoming.length != stored.length || previous.active_count > stored.length || frontier.active_count > incoming.length -> Meet { .. },
+        !custody_agrees(previous, frontier, claims, resident_rows) -> Meet { .. },
+        _ -> {
+            let update: Meet = meet_places(pool, nodes, children, frames, stored, incoming, first, first, 0u64);
+            match update.valid {
+                false -> Meet { .. },
+                true -> {
+                    let count: u64 = compact_active(stored, previous.active_count, 0u64, 0u64);
+                    match count <= stored.length && order_agrees(@stored[..], incoming, count, frontier.active_count, 0u64, 0u64) {
+                        false -> Meet { .. },
+                        true -> {
+                            entry.present = true;
+                            entry.frontier = previous;
+                            entry.frontier.active_count = count;
+                            Meet {
+                                valid: true,
+                                changed: update.changed || count != previous.active_count
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Straight-line bodies carry the same work slice to the next block without
+// touching any entry slab. A refused join invalidates the current machine.
+public machine enter_block(
+    arena: @mutable PlainAffineArena,
+    nodes: @mutable [|regions|::RegionNode],
+    children: @mutable [|regions|::RegionChild],
+    frames: @mutable [|regions|::RegionFrame],
+    blocks: @mutable [EnteringBlock],
+    slab: @mutable [PlaceState],
+    block: u64,
+    incoming: @[PlaceState],
+    frontier: Frontier,
+    claims: @[u64],
+    resident_rows: @[|residents|::ResidentEntry]
+) -> Meet {
+    let start: u64 = block *| arena.place_count;
+    let end: u64 = start +| incoming.length;
+    let outcome: Meet = match {
+        !arena.ready || block >= arena.block_count || incoming.length != arena.place_count || frontier.active_count > incoming.length -> Meet { .. },
+        arena.pool.node_count > nodes.length || arena.pool.child_count > children.length -> Meet { .. },
+        arena.streaming -> {
+            match block == arena.next_block && custody_agrees(frontier, frontier, claims, resident_rows) && valid_work(
+                    arena.pool,
+                    incoming,
+                    frontier.active_count,
+                    0u64
+                ) {
+                false -> Meet { .. },
+                true -> {
+                    arena.next_block = block + 1u64;
+                    Meet { valid: true, changed: true }
+                }
+            }
+        },
+        block >= blocks.length || start > end || end > slab.length || end - start != incoming.length -> Meet { .. },
+        _ ->
+            join_block(
+                @mutable arena.pool,
+                nodes,
+                children,
+                frames,
+                @mutable blocks[block],
+                @mutable slab[start..end],
+                incoming,
+                frontier,
+                claims,
+                resident_rows
+            )
+    };
+    arena.ready = outcome.valid;
+    outcome
+}
+
+machine valid_work(
+    pool: |regions|::RegionPool,
+    work: @[PlaceState],
+    active: u64,
+    index: u64
+) -> bool8
+    requires index <= work.length
+    terminates by work.length - index
+{
+    let ok: bool8 = match {
+        index == work.length -> true,
+        work[index].region != |regions|::NONE && !|regions|::valid_handle(pool, work[index].region) -> false,
+        index < active && (work[index].active_slot as u64) >= work.length -> false,
+        _ -> valid_work(pool, work, active, index + 1u64)
+    };
+    ok
+}

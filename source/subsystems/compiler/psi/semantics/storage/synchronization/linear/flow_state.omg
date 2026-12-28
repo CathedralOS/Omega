@@ -238,12 +238,13 @@ public data FlowRange [copy] {
     len: u64;
 }
 
+// Both columns share storage. reached_slot is indexed by CFG block and
+// reached_block by discovery order. Only the prefix reached this run is valid.
 public data FlowBlockEntryMeta [copy] {
-    visited: bool8;
+    reached_slot: u64;
+    reached_block: u64;
     live: FlowRange;
     origins: FlowRange;
-    fields: FlowRange;
-    task_pools: FlowRange;
     occupancy: FlowRange;
 }
 

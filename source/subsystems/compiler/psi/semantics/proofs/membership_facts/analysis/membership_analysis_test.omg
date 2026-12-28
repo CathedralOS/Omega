@@ -203,14 +203,7 @@ public machine test_membership_dataflow_fixpoint_and_checks()
     ];
 
     mutable before: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable visited: [bool8; 5] = zero_value::<[bool8; 5]>();
-    mutable in_wl: [bool8; 5] = zero_value::<[bool8; 5]>();
-    mutable is_join: [bool8; 5] = zero_value::<[bool8; 5]>();
-    mutable arrivals: [u64; 5] = zero_value::<[u64; 5]>();
-    mutable c_failed: [bool8; 5] = zero_value::<[bool8; 5]>();
-    mutable c_fail: [u64; 5] = zero_value::<[u64; 5]>();
-    mutable r_vis: [bool8; 5] = zero_value::<[bool8; 5]>();
-    mutable r_ok: [bool8; 5] = zero_value::<[bool8; 5]>();
+    mutable positions: [|membership_analysis|::MembershipPosition; 5] = zero_value::<[|membership_analysis|::MembershipPosition; 5]>();
     // Non-terminating machine ignores premise_mask (bit2) -> STATUS_OK, straight-line carry used for 3 -> 4!
     let result_ok: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
         @nodes[..],
@@ -220,14 +213,7 @@ public machine test_membership_dataflow_fixpoint_and_checks()
         18u64,
         false,
         @mutable before[..],
-        @mutable visited[..],
-        @mutable in_wl[..],
-        @mutable is_join[..],
-        @mutable arrivals[..],
-        @mutable c_failed[..],
-        @mutable c_fail[..],
-        @mutable r_vis[..],
-        @mutable r_ok[..]
+        @mutable positions[..]
     );
     require_true(result_ok.status == |membership_analysis|::STATUS_OK && result_ok.straight_line_steps >= 1u64);
     require_true(before[3u64] == 3u64 && before[4u64] == 3u64);
@@ -241,14 +227,7 @@ public machine test_membership_dataflow_fixpoint_and_checks()
         18u64,
         true,
         @mutable before[..],
-        @mutable visited[..],
-        @mutable in_wl[..],
-        @mutable is_join[..],
-        @mutable arrivals[..],
-        @mutable c_failed[..],
-        @mutable c_fail[..],
-        @mutable r_vis[..],
-        @mutable r_ok[..]
+        @mutable positions[..]
     );
     require_true(uncovered_premise_result.status == |membership_analysis|::STATUS_UNCOVERED_PREMISE && uncovered_premise_result.blamed_site == 88u64);
 
@@ -261,16 +240,52 @@ public machine test_membership_dataflow_fixpoint_and_checks()
         1u64,
         false,
         @mutable before[..],
-        @mutable visited[..],
-        @mutable in_wl[..],
-        @mutable is_join[..],
-        @mutable arrivals[..],
-        @mutable c_failed[..],
-        @mutable c_fail[..],
-        @mutable r_vis[..],
-        @mutable r_ok[..]
+        @mutable positions[..]
     );
     require_true(result_ret.status == |membership_analysis|::STATUS_UNMET_RESULT);
+
+    // Shared edge storage still gives the target two distinct arrivals.
+    // Reusing the larger slab only resets this machine's active prefix.
+    mutable shared_edges_graph: [|membership_analysis|::FlowNode; 4] = [nodes[0u64], nodes[1u64], nodes[2u64], nodes[3u64]];
+    shared_edges_graph[2u64].succ_start = 2u64;
+    shared_edges_graph[3u64].is_block_entry = false;
+    shared_edges_graph[3u64].succ_start = 3u64;
+    shared_edges_graph[3u64].succ_len = 0u64;
+    let joined: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
+        @shared_edges_graph[..],
+        @edges[0u64..3u64],
+        0u64,
+        1u64,
+        0u64,
+        false,
+        @mutable before[..],
+        @mutable positions[..]
+    );
+    require_true(joined.status == |membership_analysis|::STATUS_OK && joined.iterations == 4u64 && joined.straight_line_steps == 0u64);
+    require_true(before[3u64] == 3u64 && positions[3u64].arrivals == 2u8);
+    require_true(positions[4u64].return_failed && before[4u64] == 3u64);
+
+    // A backedge counts in addition to entry, even without a block marker.
+    mutable loop_nodes: [|membership_analysis|::FlowNode; 2] = zero_value::<[|membership_analysis|::FlowNode; 2]>();
+    loop_nodes[0u64].succ_len = 1u64;
+    loop_nodes[1u64].succ_start = 1u64;
+    loop_nodes[1u64].succ_len = 1u64;
+    let backedges: [|membership_analysis|::FlowEdge; 2] = [
+        |membership_analysis|::FlowEdge { target: 1u64, kill_mask: 0u64, gen_mask: 0u64 },
+        |membership_analysis|::FlowEdge { target: 0u64, kill_mask: 2u64, gen_mask: 0u64 }
+    ];
+    let repeated: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
+        @loop_nodes[..],
+        @backedges[..],
+        0u64,
+        3u64,
+        0u64,
+        false,
+        @mutable before[..],
+        @mutable positions[..]
+    );
+    require_true(repeated.status == |membership_analysis|::STATUS_OK && repeated.iterations == 4u64 && repeated.straight_line_steps == 2u64);
+    require_true(before[0u64] == 1u64 && before[1u64] == 1u64);
 }
 
 public machine test_pending_position_queue_and_min_unsatisfied_call_site()
@@ -426,14 +441,7 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
     let no_edges: [|membership_analysis|::FlowEdge; 0] = [];
     let no_nodes: [|membership_analysis|::FlowNode; 0] = [];
     mutable small_before: [u64; 1] = [0u64];
-    mutable visited1: [bool8; 1] = zero_value::<[bool8; 1]>();
-    mutable in_wl1: [bool8; 1] = zero_value::<[bool8; 1]>();
-    mutable is_join1: [bool8; 1] = zero_value::<[bool8; 1]>();
-    mutable arrivals1: [u64; 1] = zero_value::<[u64; 1]>();
-    mutable c_failed1: [bool8; 1] = zero_value::<[bool8; 1]>();
-    mutable c_fail1: [u64; 1] = zero_value::<[u64; 1]>();
-    mutable r_vis1: [bool8; 1] = zero_value::<[bool8; 1]>();
-    mutable r_ok1: [bool8; 1] = zero_value::<[bool8; 1]>();
+    mutable positions: [|membership_analysis|::MembershipPosition; 1] = zero_value::<[|membership_analysis|::MembershipPosition; 1]>();
 
     // Empty graph, invalid entry, and undersized output/scratch must fail closed.
     let empty_result: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
@@ -444,14 +452,7 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
         0u64,
         false,
         @mutable small_before[..],
-        @mutable visited1[..],
-        @mutable in_wl1[..],
-        @mutable is_join1[..],
-        @mutable arrivals1[..],
-        @mutable c_failed1[..],
-        @mutable c_fail1[..],
-        @mutable r_vis1[..],
-        @mutable r_ok1[..]
+        @mutable positions[..]
     );
     require_true(empty_result.status == |membership_analysis|::STATUS_CAPACITY_OR_INVALID);
 
@@ -464,14 +465,7 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
         0u64,
         false,
         @mutable small_before[..],
-        @mutable visited1[..],
-        @mutable in_wl1[..],
-        @mutable is_join1[..],
-        @mutable arrivals1[..],
-        @mutable c_failed1[..],
-        @mutable c_fail1[..],
-        @mutable r_vis1[..],
-        @mutable r_ok1[..]
+        @mutable positions[..]
     );
     require_true(bad_entry.status == |membership_analysis|::STATUS_CAPACITY_OR_INVALID);
 
@@ -484,14 +478,7 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
         0u64,
         false,
         @mutable zero_before[..],
-        @mutable visited1[..],
-        @mutable in_wl1[..],
-        @mutable is_join1[..],
-        @mutable arrivals1[..],
-        @mutable c_failed1[..],
-        @mutable c_fail1[..],
-        @mutable r_vis1[..],
-        @mutable r_ok1[..]
+        @mutable positions[..]
     );
     require_true(short_before.status == |membership_analysis|::STATUS_CAPACITY_OR_INVALID);
 
@@ -505,14 +492,7 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
         0u64,
         false,
         @mutable small_before[..],
-        @mutable visited1[..],
-        @mutable in_wl1[..],
-        @mutable is_join1[..],
-        @mutable arrivals1[..],
-        @mutable c_failed1[..],
-        @mutable c_fail1[..],
-        @mutable r_vis1[..],
-        @mutable r_ok1[..]
+        @mutable positions[..]
     );
     require_true(bad_range_result.status == |membership_analysis|::STATUS_CAPACITY_OR_INVALID);
 
@@ -526,14 +506,7 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
         0u64,
         false,
         @mutable small_before[..],
-        @mutable visited1[..],
-        @mutable in_wl1[..],
-        @mutable is_join1[..],
-        @mutable arrivals1[..],
-        @mutable c_failed1[..],
-        @mutable c_fail1[..],
-        @mutable r_vis1[..],
-        @mutable r_ok1[..]
+        @mutable positions[..]
     );
     require_true(bad_target_result.status == |membership_analysis|::STATUS_CAPACITY_OR_INVALID);
 
@@ -547,14 +520,7 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
         0u64,
         false,
         @mutable small_before[..],
-        @mutable visited1[..],
-        @mutable in_wl1[..],
-        @mutable is_join1[..],
-        @mutable arrivals1[..],
-        @mutable c_failed1[..],
-        @mutable c_fail1[..],
-        @mutable r_vis1[..],
-        @mutable r_ok1[..]
+        @mutable positions[..]
     );
     require_true(bad_transfer_result.status == |membership_analysis|::STATUS_CAPACITY_OR_INVALID);
 
@@ -568,14 +534,7 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
         0u64,
         false,
         @mutable small_before[..],
-        @mutable visited1[..],
-        @mutable in_wl1[..],
-        @mutable is_join1[..],
-        @mutable arrivals1[..],
-        @mutable c_failed1[..],
-        @mutable c_fail1[..],
-        @mutable r_vis1[..],
-        @mutable r_ok1[..]
+        @mutable positions[..]
     );
     require_true(site_zero_call.status == |membership_analysis|::STATUS_UNMET_INPUT && site_zero_call.blamed_site == 0u64);
 
@@ -588,14 +547,7 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
         0u64,
         true,
         @mutable small_before[..],
-        @mutable visited1[..],
-        @mutable in_wl1[..],
-        @mutable is_join1[..],
-        @mutable arrivals1[..],
-        @mutable c_failed1[..],
-        @mutable c_fail1[..],
-        @mutable r_vis1[..],
-        @mutable r_ok1[..]
+        @mutable positions[..]
     );
     require_true(site_zero_premise.status == |membership_analysis|::STATUS_UNCOVERED_PREMISE && site_zero_premise.blamed_site == 0u64);
 }
@@ -631,14 +583,7 @@ public machine test_membership_analysis_unbounded_slices()
     init_40_flow(@mutable nodes[..], @mutable edges[..], 0u64);
 
     mutable before: [u64; 40] = zero_value::<[u64; 40]>();
-    mutable visited: [bool8; 40] = zero_value::<[bool8; 40]>();
-    mutable in_wl: [bool8; 40] = zero_value::<[bool8; 40]>();
-    mutable is_join: [bool8; 40] = zero_value::<[bool8; 40]>();
-    mutable arrivals: [u64; 40] = zero_value::<[u64; 40]>();
-    mutable c_failed: [bool8; 40] = zero_value::<[bool8; 40]>();
-    mutable c_fail: [u64; 40] = zero_value::<[u64; 40]>();
-    mutable r_vis: [bool8; 40] = zero_value::<[bool8; 40]>();
-    mutable r_ok: [bool8; 40] = zero_value::<[bool8; 40]>();
+    mutable positions: [|membership_analysis|::MembershipPosition; 40] = zero_value::<[|membership_analysis|::MembershipPosition; 40]>();
 
     let df_ok: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
         @nodes[..],
@@ -648,14 +593,7 @@ public machine test_membership_analysis_unbounded_slices()
         1u64,
         false,
         @mutable before[..],
-        @mutable visited[..],
-        @mutable in_wl[..],
-        @mutable is_join[..],
-        @mutable arrivals[..],
-        @mutable c_failed[..],
-        @mutable c_fail[..],
-        @mutable r_vis[..],
-        @mutable r_ok[..]
+        @mutable positions[..]
     );
     require_true(df_ok.status == |membership_analysis|::STATUS_OK);
     require_true(df_ok.straight_line_steps >= 30u64);
@@ -670,19 +608,11 @@ public machine test_membership_analysis_unbounded_slices()
         3u64,
         false,
         @mutable before[..],
-        @mutable visited[..],
-        @mutable in_wl[..],
-        @mutable is_join[..],
-        @mutable arrivals[..],
-        @mutable c_failed[..],
-        @mutable c_fail[..],
-        @mutable r_vis[..],
-        @mutable r_ok[..]
+        @mutable positions[..]
     );
     require_true(df_unmet.status == |membership_analysis|::STATUS_UNMET_RESULT);
 
-    // Undersized visited slice (16 < 40) fails closed.
-    mutable tiny_vis: [bool8; 16] = zero_value::<[bool8; 16]>();
+    // Undersized position slice (16 < 40) fails closed.
     let df_oom: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
         @nodes[..],
         @edges[..],
@@ -691,14 +621,7 @@ public machine test_membership_analysis_unbounded_slices()
         1u64,
         false,
         @mutable before[..],
-        @mutable tiny_vis[..],
-        @mutable in_wl[..],
-        @mutable is_join[..],
-        @mutable arrivals[..],
-        @mutable c_failed[..],
-        @mutable c_fail[..],
-        @mutable r_vis[..],
-        @mutable r_ok[..]
+        @mutable positions[0u64..16u64]
     );
     require_true(df_oom.status == |membership_analysis|::STATUS_CAPACITY_OR_INVALID);
 

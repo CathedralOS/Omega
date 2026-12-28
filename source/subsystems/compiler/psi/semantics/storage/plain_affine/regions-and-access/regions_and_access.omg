@@ -1,6 +1,4 @@
-// Unified entrypoints for all 4 `psi_semantics_plain_affine_regions_and_access` modules:
-// `access_and_erased`, `region_tree_and_meet`, `residence_and_decomposition`, and `resident_contents`,
-// including all 22 unbounded caller-slice APIs.
+// Entry points for access checks, immutable region handles, residence and resident contents.
 
 use access_and_erased.omg;
 use region_tree_and_meet.omg;
@@ -27,46 +25,10 @@ public machine raa_classify_erased_component_disposition(
 }
 
 // 2. region_tree_and_meet.omg
-public machine raa_region_header_new(
+public machine raa_region_leaf(
     available: bool8
-) -> |region_tree_and_meet|::RegionHeader {
-    |region_tree_and_meet|::region_header_new(available)
-}
-
-public machine raa_region_available_child_slice(
-    handle: |region_tree_and_meet|::RegionHeader,
-    children: @[|region_tree_and_meet|::ChildSlot],
-    segment: u64
-) -> bool8 {
-    |region_tree_and_meet|::region_available_child_slice(handle, children, segment)
-}
-
-public machine raa_region_set_child_slice(
-    handle: @mutable |region_tree_and_meet|::RegionHeader,
-    children: @mutable [|region_tree_and_meet|::ChildSlot],
-    segment: u64,
-    available: bool8
-) -> u64
-    ensures handle.child_len <= children.length || result == |region_tree_and_meet|::REGION_ERR_CORRUPT_LEN
-{
-    |region_tree_and_meet|::region_set_child_slice(handle, children, segment, available)
-}
-
-public machine raa_region_partition_root_slice(
-    handle: @mutable |region_tree_and_meet|::RegionHeader
-) -> u64 {
-    |region_tree_and_meet|::region_partition_root_slice(handle)
-}
-
-public machine raa_region_intersection_slice(
-    mine_h: @mutable |region_tree_and_meet|::RegionHeader,
-    mine_children: @mutable [|region_tree_and_meet|::ChildSlot],
-    other_h: |region_tree_and_meet|::RegionHeader,
-    other_children: @[|region_tree_and_meet|::ChildSlot]
-) -> u64
-    ensures mine_h.child_len <= mine_children.length || result == |region_tree_and_meet|::REGION_ERR_CORRUPT_LEN
-{
-    |region_tree_and_meet|::region_intersection_slice(mine_h, mine_children, other_h, other_children)
+) -> u32 {
+    |region_tree_and_meet|::region_leaf(available)
 }
 
 // 3. residence_and_decomposition.omg
@@ -194,17 +156,14 @@ public machine raa_residence_is_pinned_at_block_entry_slice(
     |residence_and_decomposition|::residence_is_pinned_at_block_entry_slice(residences, live_positions, target_place_id, target_block_id)
 }
 
-public machine raa_reference_backing_record_slice(
+public machine raa_reference_backing_build_slice(
+    uses: @mutable [|residence_and_decomposition|::ReferenceBackingUse],
     entries: @mutable [|residence_and_decomposition|::ReferenceBackingSpan],
-    entry_count: @mutable u64,
-    place_pool: @mutable [u64],
-    place_used: @mutable u64,
-    position: |residence_and_decomposition|::DescriptorPosition,
-    place_id: u64
-) -> bool8
+    place_pool: @mutable [u64]
+) -> |residence_and_decomposition|::ReferenceBackingUses
     reaches none
 {
-    |residence_and_decomposition|::reference_backing_record_slice(entries, entry_count, place_pool, place_used, position, place_id)
+    |residence_and_decomposition|::reference_backing_build_slice(uses, entries, place_pool)
 }
 
 public machine raa_reference_backing_lookup_slice(
