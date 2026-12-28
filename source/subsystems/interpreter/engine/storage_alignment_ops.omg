@@ -26,8 +26,13 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
-const MAX_LAYOUT_FRAMES: u64 = 64u64;
+// <= 4 KiB inline stack fast path (32 x 96 B = 3,072 B <= 4 KiB);
+// deeper nested types spill transparently to a grow-only `DynamicBuffer<LayoutFrame>`.
+const INLINE_LAYOUT_FRAMES: u64 = 32u64;
+const MAX_LAYOUT_GROWTH_ROUNDS: u64 = 64u64;
 const MAX_U64_ALIGN: u64 = 18446744073709551615u64;
 const MAX_SCALAR_BITS: u16 = 4096u16;
 
@@ -37,7 +42,7 @@ const FRAME_FIELDS: u8 = 3u8;
 const FRAME_SUM_COMMON: u8 = 4u8;
 const FRAME_SUM_CASES: u8 = 5u8;
 
-data LayoutResult [copy] {
+public data LayoutResult [copy] {
     ok: bool8;
     size: u64;
     align: u64;
@@ -61,7 +66,9 @@ data LayoutFrame [copy] {
 data StackState [copy] {
     ok: bool8;
     done: bool8;
+    needs_spill: bool8;
     sp: u64;
+    steps_remaining: u64;
     has_value: bool8;
     value_ok: bool8;
     value_size: u64;
@@ -87,11 +94,20 @@ machine set_failed(
 ) {
     state.ok = false;
     state.done = true;
+    state.needs_spill = false;
     state.sp = 0u64;
     state.has_value = false;
     state.value_ok = false;
     state.value_size = 0u64;
     state.value_align = 0u64;
+}
+
+machine set_needs_spill(
+    state: @mutable StackState
+) {
+    state.ok = false;
+    state.done = false;
+    state.needs_spill = true;
 }
 
 machine set_continue_empty(
@@ -100,6 +116,7 @@ machine set_continue_empty(
 ) {
     state.ok = true;
     state.done = false;
+    state.needs_spill = false;
     state.sp = sp;
     state.has_value = false;
     state.value_ok = false;
@@ -115,6 +132,7 @@ machine set_continue_value(
 ) {
     state.ok = true;
     state.done = false;
+    state.needs_spill = false;
     state.sp = sp;
     state.has_value = true;
     state.value_ok = true;
@@ -444,7 +462,8 @@ machine push_record_frame(
     let next_sp: u64 = sp +| 1u64;
     match {
         tag == |structural_type_wire|::TAG_RECORD_WITH_REQUIRES && row.byte_alignment != 0u64 -> eval_carrier_or_fail(row, 0u64, 0u64, sp, state),
-        sp >= frames.length || next_sp > frames.length || end > semantic.length -> set_failed(state),
+        end > semantic.length -> set_failed(state),
+        sp >= frames.length || next_sp > frames.length -> set_needs_spill(state),
         _ -> {
             let fields_start: u64 = |structural|::record_fields_start(semantic, $row);
             match fields_start == 0u64 || fields_start > end {
@@ -479,9 +498,10 @@ machine push_fixed_array_frame(
     let end: u64 = row.payload_end;
     let next_sp: u64 = sp +| 1u64;
     let end_sp: u64 = next_sp +| 1u64;
-    match end > semantic.length || row.header.shape.offset > end || sp >= frames.length || next_sp >= frames.length || end_sp > frames.length {
-        true -> set_failed(state),
-        false -> {
+    match {
+        end > semantic.length || row.header.shape.offset > end -> set_failed(state),
+        sp >= frames.length || next_sp >= frames.length || end_sp > frames.length -> set_needs_spill(state),
+        _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
             let element_id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, @semantic[..end]);
             let ext_tag: |wire|::ReadU8Result = match element_id.status == |codec|::CODEC_OK {
@@ -521,7 +541,7 @@ machine push_sum_frame(
     match {
         row.payload_end > semantic.length -> set_failed(state),
         row.byte_alignment != 0u64 -> eval_carrier_or_fail(row, 0u64, 0u64, sp, state),
-        sp >= frames.length -> set_failed(state),
+        sp >= frames.length -> set_needs_spill(state),
         _ -> {
             let fields: |structural|::DeclarationFields = |structural|::declaration_fields(semantic, $row);
             let next_sp: u64 = sp +| 1u64;
@@ -538,7 +558,7 @@ machine push_sum_frame(
                     };
                     set_continue_value(state, next_sp, 0u64, 1u64);
                 },
-                next_sp >= frames.length || end_sp > frames.length -> set_failed(state),
+                next_sp >= frames.length || end_sp > frames.length -> set_needs_spill(state),
                 _ -> {
                     frames[sp] = LayoutFrame {
                         kind: FRAME_SUM_COMMON,
@@ -707,7 +727,7 @@ machine step_relevant_field(
         },
         |sfield|::FieldType::Structural { type_id } -> {
             match next_sp >= frames.length || end_sp > frames.length {
-                true -> set_failed(state),
+                true -> set_needs_spill(state),
                 false -> {
                     frames[index] = LayoutFrame {
                         kind: FRAME_FIELDS,
@@ -807,7 +827,8 @@ machine step_sum_cases_frame(
                 false -> set_failed(state)
             }
         },
-        frame.payload_end > semantic.length || next_sp >= frames.length || end_sp > frames.length -> set_failed(state),
+        frame.payload_end > semantic.length -> set_failed(state),
+        next_sp >= frames.length || end_sp > frames.length -> set_needs_spill(state),
         _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: frame.offset };
             let item: |structural|::CaseDeclaration = |structural|::read_case(@mutable reader, @semantic[..frame.payload_end]);
@@ -905,7 +926,11 @@ machine eval_layout_loop(
             };
             match {
                 !state.ok -> {
-                    set_invalid_layout(out);
+                    state.steps_remaining = steps_remaining;
+                    match !state.needs_spill {
+                        true -> set_invalid_layout(out),
+                        false -> {}
+                    };
                     false
                 },
                 state.done ->
@@ -930,34 +955,180 @@ machine eval_layout_loop(
     outcome
 }
 
-machine type_layout_into(
+machine copy_layout_frames_loop(
+    source: @[LayoutFrame],
+    destination: @mutable [LayoutFrame],
+    count: u64,
+    index: u64
+)
+    requires count <= source.length && count <= destination.length && index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> {},
+        true -> {
+            destination[index] = source[index];
+            copy_layout_frames_loop(source, destination, count, index + 1u64)
+        }
+    };
+}
+
+machine run_layout_step_in_buffer(
+    semantic: @[u8],
+    structural_types: @[|structural|::StructuralRow],
+    frames_buffer: @mutable |dynamic_buffer|::DynamicBuffer<LayoutFrame>,
+    state: @mutable StackState,
+    out: @mutable LayoutResult
+) -> bool8 {
+    let frames_slice: @mutable [LayoutFrame] = |dynamic_buffer|::as_mut_slice::<LayoutFrame>(frames_buffer);
+    let outcome: bool8 = match state.sp <= frames_slice.length {
+        false -> {
+            set_failed(state);
+            set_invalid_layout(out);
+            false
+        },
+        true -> eval_layout_loop(semantic, structural_types, frames_slice, state, state.steps_remaining, out)
+    };
+    outcome
+}
+
+machine copy_inline_frames_to_buffer(
+    source: @[LayoutFrame],
+    frames_buffer: @mutable |dynamic_buffer|::DynamicBuffer<LayoutFrame>,
+    count: u64
+) -> bool8 {
+    let destination: @mutable [LayoutFrame] = |dynamic_buffer|::as_mut_slice::<LayoutFrame>(frames_buffer);
+    let outcome: bool8 = match count <= source.length && count <= destination.length {
+        false -> false,
+        true -> {
+            copy_layout_frames_loop(source, destination, count, 0u64);
+            true
+        }
+    };
+    outcome
+}
+
+machine eval_layout_dynamic_loop(
+    semantic: @[u8],
+    structural_types: @[|structural|::StructuralRow],
+    frames_buffer: @mutable |dynamic_buffer|::DynamicBuffer<LayoutFrame>,
+    state: @mutable StackState,
+    remaining_grows: u64,
+    out: @mutable LayoutResult
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    terminates by remaining_grows
+{
+    let step_ok: bool8 = run_layout_step_in_buffer(semantic, structural_types, frames_buffer, state, out);
+    let outcome: bool8 = match {
+        step_ok -> true,
+        !state.needs_spill || remaining_grows == 0u64 -> {
+            set_invalid_layout(out);
+            false
+        },
+        _ -> grow_and_resume_layout(semantic, structural_types, frames_buffer, state, remaining_grows, out)
+    };
+    outcome
+
+    machine grow_and_resume_layout(
+        inner_semantic: @[u8],
+        inner_types: @[|structural|::StructuralRow],
+        inner_buffer: @mutable |dynamic_buffer|::DynamicBuffer<LayoutFrame>,
+        inner_state: @mutable StackState,
+        inner_remaining_grows: u64,
+        inner_out: @mutable LayoutResult
+    ) -> bool8
+        requires inner_remaining_grows > 0u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let current_len: u64 = |dynamic_buffer|::len::<LayoutFrame>(inner_buffer);
+        let min_needed: u64 = inner_state.sp +| 2u64;
+        let doubled: u64 = match current_len <= 9223372036854775807u64 {
+            true -> current_len + current_len,
+            false -> min_needed
+        };
+        let next_len: u64 = match doubled >= min_needed {
+            true -> doubled,
+            false -> min_needed
+        };
+        let grow_outcome: bool8 = match |dynamic_buffer|::resize_zeroed_in_place::<LayoutFrame>(inner_buffer, next_len) {
+            false -> {
+                set_failed(inner_state);
+                set_invalid_layout(inner_out);
+                false
+            },
+            true -> {
+                inner_state.ok = true;
+                inner_state.needs_spill = false;
+                eval_layout_dynamic_loop(inner_semantic, inner_types, inner_buffer, inner_state, inner_remaining_grows - 1u64, inner_out)
+            }
+        };
+        grow_outcome
+    }
+}
+
+public machine type_layout_into(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     type_id: u64,
     out: @mutable LayoutResult
-) -> bool8 {
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: bool8 = match type_id == 0u64 {
         true -> {
             set_invalid_layout(out);
             false
         },
         false -> {
-            mutable frames: [LayoutFrame; MAX_LAYOUT_FRAMES];
+            mutable frames: [LayoutFrame; INLINE_LAYOUT_FRAMES];
             frames[0u64] = LayoutFrame { kind: FRAME_EVAL_TYPE, type_id: type_id, .. };
+            let step_budget: u64 = match semantic.length < 1073741824u64 {
+                true -> |scalar_values|::wmul64(semantic.length, 8u64) +| 1024u64,
+                false -> 8589934592u64
+            };
             mutable state: StackState = StackState {
                 ok: true,
                 done: false,
+                needs_spill: false,
                 sp: 1u64,
+                steps_remaining: step_budget,
                 has_value: false,
                 value_ok: false,
                 value_size: 0u64,
                 value_align: 0u64
             };
-            let step_budget: u64 = match semantic.length < 1073741824u64 {
-                true -> |scalar_values|::wmul64(semantic.length, 8u64) +| 1024u64,
-                false -> 8589934592u64
-            };
-            eval_layout_loop(semantic, stypes, @mutable frames[..], @mutable state, step_budget, out)
+            let inline_ok: bool8 = eval_layout_loop(semantic, stypes, @mutable frames[..], @mutable state, step_budget, out);
+            match {
+                inline_ok -> true,
+                !state.needs_spill -> false,
+                _ -> {
+                    let initial_dynamic: u64 = INLINE_LAYOUT_FRAMES + INLINE_LAYOUT_FRAMES;
+                    match |dynamic_buffer|::allocate_zeroed::<LayoutFrame>(initial_dynamic) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            set_invalid_layout(out);
+                            false
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                            mutable dynamic_frames: |dynamic_buffer|::DynamicBuffer<LayoutFrame> = move buffer;
+                            let copied: bool8 = copy_inline_frames_to_buffer(@frames[..], @mutable dynamic_frames, state.sp);
+                            let spilled_ok: bool8 = match copied {
+                                false -> {
+                                    set_invalid_layout(out);
+                                    false
+                                },
+                                true -> {
+                                    state.ok = true;
+                                    state.needs_spill = false;
+                                    eval_layout_dynamic_loop(semantic, stypes, @mutable dynamic_frames, @mutable state, MAX_LAYOUT_GROWTH_ROUNDS, out)
+                                }
+                            };
+                            |dynamic_buffer|::release::<LayoutFrame>(move dynamic_frames);
+                            spilled_ok
+                        }
+                    }
+                }
+            }
         }
     };
     outcome
@@ -967,7 +1138,9 @@ machine type_alignment(
     semantic: @[u8],
     structural_types: @[|structural|::StructuralRow],
     type_id: u64
-) -> u64 {
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
     mutable layout: LayoutResult;
     let outcome: u64 = match type_layout_into(semantic, structural_types, type_id, @mutable layout) {
         true -> layout.align,
@@ -980,7 +1153,9 @@ machine binding_alignment(
     semantic: @[u8],
     structural_types: @[|structural|::StructuralRow],
     binding: @|storage|::PlaceBinding
-) -> u64 {
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: u64 = match {
         binding.kind == |storage|::PLACE_BYTES_SEMANTIC || binding.kind == |storage|::PLACE_BYTES_ARENA -> 1u64,
         binding.kind == |storage|::PLACE_ELEM_VIEW -> {
@@ -1034,7 +1209,9 @@ machine clamped_storage_alignment(
     interpreter: @|storage|::InterpreterState,
     source_place: u64,
     binding: @|storage|::PlaceBinding
-) -> u64 {
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
     let leaf_align: u64 = binding_alignment(semantic, structural_types, binding);
     let outcome: u64 = match leaf_align == 0u64 || binding.kind != |storage|::PLACE_HOME || binding.path.len == 0u8 {
         true -> leaf_align,
@@ -1065,7 +1242,9 @@ machine exec_storage_alignment(
     structural_types: @[|structural|::StructuralRow],
     interpreter: @mutable |storage|::InterpreterState,
     site: @|operations|::Operation
-) -> |engine|::OpOutcome {
+) -> |engine|::OpOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
     let malformed: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::Malformed { code: 141u8 });
     let result_ok: bool8 = site.scalar.identity != 0u64 && site.place == 0u64 && site.scalar.scalar_type.tag == |places|::SCALAR_INTEGER && site.scalar.scalar_type.sub_tag == |places|::INT_WIRE_UNSIGNED
         && site.scalar.scalar_type.width_bits == 64u16;
@@ -1154,7 +1333,9 @@ machine binding_byte_size_checked(
     stypes: @[|structural|::StructuralRow],
     binding: @|storage|::PlaceBinding,
     out: @mutable u32
-) -> bool8 {
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     let max_span: u64 = |storage|::GUEST_STORAGE_LIMIT as u64;
     let outcome: bool8 = match {
         binding.kind == |storage|::PLACE_BYTES_SEMANTIC || binding.kind == |storage|::PLACE_BYTES_ARENA -> {
@@ -1225,7 +1406,9 @@ machine exec_storage_address(
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |storage|::InterpreterState,
     site: @|operations|::Operation
-) -> |engine|::OpOutcome {
+) -> |engine|::OpOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
     let malformed: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::Malformed { code: 123u8 });
     let outcome: |engine|::OpOutcome = match !is_address_result(site) {
         true -> malformed,

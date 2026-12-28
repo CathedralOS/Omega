@@ -2,8 +2,6 @@
 // Mirrors `source-rust/subsystems/package-manager/review/build_session/order.rs` 1:1
 // using an explicit-stack iterative DFS with deterministic key-sorted child traversal.
 
-public const MAX_DFS_STEPS: u64 = 1024u64;
-
 public const ORDER_OK: u8 = 0u8;
 public const ORDER_ERR_INVALID_ROOT: u8 = 1u8;
 public const ORDER_ERR_CAPACITY: u8 = 2u8;

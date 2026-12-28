@@ -1,7 +1,16 @@
 use contained.omg;
+use crash_predicates.omg;
 use engine.omg;
-use {system}/virtual_memory/virtual_memory.omg as memory;
+use engine/storage_alignment_ops.omg as align_ops;
+use instructions/values.omg as scalar_values;
+use {interpreter_embedding_boundary_effects}/crash_and_loans.omg as crash_fx;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/terms/proposition_table.omg as prop_table;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
+use {system}/virtual_memory/virtual_memory.omg as memory;
 
 public trait ContainedTests {
     machine run()
@@ -40,4 +49,168 @@ public machine test_contained_launch_has_no_guest_location_for_truncated_input()
             crash Trap;
         }
     }
+}
+
+machine require_ok(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine write_truth_rows_loop(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let status: u8 = |wire|::write_u8(writer, buffer, |prop_table|::TRUTH);
+            match status != |codec|::CODEC_OK {
+                true -> status,
+                false -> write_truth_rows_loop(writer, buffer, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine write_conjunction_handles_loop(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    handle_index: u64,
+    total_handles: u64
+) -> u8
+    requires handle_index <= total_handles && total_handles <= 400u64
+    terminates by total_handles - handle_index
+{
+    let outcome: u8 = match handle_index >= total_handles {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let status: u8 = |wire|::write_u32(writer, buffer, handle_index as u32);
+            match status != |codec|::CODEC_OK {
+                true -> status,
+                false -> write_conjunction_handles_loop(writer, buffer, handle_index + 1u64, total_handles)
+            }
+        }
+    };
+    outcome
+}
+
+machine build_nested_fixed_array_chain_loop(
+    writer: @mutable |wire|::WireWriter,
+    semantic: @mutable [u8],
+    rows: @mutable [|structural|::StructuralRow],
+    type_index: u64,
+    total_types: u64
+) -> bool8
+    requires type_index <= total_types && total_types <= rows.length
+    terminates by total_types - type_index
+{
+    let outcome: bool8 = match type_index >= total_types {
+        true -> true,
+        false -> {
+            let type_id: u64 = type_index + 1u64;
+            let payload_start: u64 = writer.offset;
+            let extent_count: u64 = match type_index + 1u64 == total_types {
+                true -> 3u64,
+                false -> 1u64
+            };
+            let wrote_ok: bool8 = |wire|::write_u64(writer, semantic, type_index) == |codec|::CODEC_OK && |wire|::write_u8(
+                writer,
+                semantic,
+                |type_wire|::EXTENT_LITERAL
+            ) == |codec|::CODEC_OK && |wire|::write_u64(writer, semantic, extent_count) == |codec|::CODEC_OK;
+            match !wrote_ok {
+                true -> false,
+                false -> {
+                    rows[type_index] = |structural|::StructuralRow {
+                        header: |type_wire|::DeclarationHeader {
+                            type_id: type_id,
+                            shape: |type_wire|::ShapeHeaderDecoded {
+                                shape_tag: |type_wire|::TAG_FIXED_ARRAY,
+                                offset: payload_start,
+                                ..
+                            },
+                            ..
+                        },
+                        payload_end: writer.offset,
+                        end: writer.offset,
+                        ..
+                    };
+                    build_nested_fixed_array_chain_loop(writer, semantic, rows, type_index + 1u64, total_types)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Positive + negative twins proving `crash_predicates::evaluate_statement` spills
+// past `INLINE_PROP_STACK_CAP = 256` to `DynamicBuffer<u8>` (300 rows) and
+// `storage_alignment_ops::type_layout_into` spills and grows past `INLINE_LAYOUT_FRAMES = 32`
+// and the initial 64-frame dynamic slab (70-deep nested array chain).
+public machine test_crash_predicates_and_storage_layout_dynamic_spill_twins()
+    satisfies ContainedTests::run
+    reaches |memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    // 1. 300-row proposition conjunction (> 256 inline stack cap -> DynamicBuffer<u8>).
+    mutable prop_bytes: [u8; 2048];
+    mutable prop_writer: |wire|::WireWriter = |wire|::writer_new();
+    require_ok(write_truth_rows_loop(@mutable prop_writer, @mutable prop_bytes[..], 299u64) == |codec|::CODEC_OK);
+    require_ok(|wire|::write_u8(@mutable prop_writer, @mutable prop_bytes[..], |prop_table|::CONJUNCTION) == |codec|::CODEC_OK);
+    require_ok(|wire|::write_u32(@mutable prop_writer, @mutable prop_bytes[..], 299u32) == |codec|::CODEC_OK);
+    require_ok(write_conjunction_handles_loop(@mutable prop_writer, @mutable prop_bytes[..], 0u64, 299u64) == |codec|::CODEC_OK);
+    let statement: |prop_table|::Statement = |prop_table|::Statement {
+        status: |codec|::CODEC_OK,
+        tag: |prop_table|::CONJUNCTION,
+        start: 0u64,
+        end: prop_writer.offset,
+        children: 299u64,
+        rows: 300u64,
+        ..
+    };
+    let empty_scalars: [|scalar_values|::ScalarVal; 0] = [];
+    // Positive twin: 299 TRUTH leaves -> CRASH_GUARD_PREDICATE_TRUE.
+    require_ok(|crash_predicates|::evaluate_statement(@prop_bytes[..], statement, @empty_scalars[..], 0u64) == |crash_fx|::CRASH_GUARD_PREDICATE_TRUE);
+    // Negative twin: flip leaf 280 (past 256!) to FALSEHOOD -> CRASH_GUARD_PREDICATE_FALSE.
+    prop_bytes[280u64] = |prop_table|::FALSEHOOD;
+    require_ok(|crash_predicates|::evaluate_statement(@prop_bytes[..], statement, @empty_scalars[..], 0u64) == |crash_fx|::CRASH_GUARD_PREDICATE_FALSE);
+
+    // 2. 70-deep nested fixed-array type chain (> 32 inline frames & > 64 initial dynamic capacity).
+    mutable layout_semantic: [u8; 2048];
+    mutable layout_rows: [|structural|::StructuralRow; 70];
+    layout_rows[0u64] = |structural|::StructuralRow {
+        header: |type_wire|::DeclarationHeader {
+            type_id: 1u64,
+            shape: |type_wire|::ShapeHeaderDecoded { shape_tag: |type_wire|::TAG_RECORD_AUTHORED, offset: 0u64, .. },
+            ..
+        },
+        byte_size: 4u64,
+        byte_alignment: 4u64,
+        ..
+    };
+    mutable layout_writer: |wire|::WireWriter = |wire|::writer_new();
+    require_ok(build_nested_fixed_array_chain_loop(@mutable layout_writer, @mutable layout_semantic[..], @mutable layout_rows[..], 1u64, 70u64));
+    mutable layout_result: |align_ops|::LayoutResult;
+    // Positive twin: 70-deep chain computes exact size = 12 (3 x 4 B) and align = 4.
+    require_ok(|align_ops|::type_layout_into(@layout_semantic[..], @layout_rows[..], 70u64, @mutable layout_result));
+    require_ok(layout_result.ok && layout_result.size == 12u64 && layout_result.align == 4u64);
+
+    // Negative twin: cyclic self-referencing array type at depth fails closed.
+    let cyclic_start: u64 = layout_rows[69u64].header.shape.offset;
+    mutable cyclic_writer: |wire|::WireWriter = |wire|::WireWriter { offset: cyclic_start, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    require_ok(|wire|::write_u64(@mutable cyclic_writer, @mutable layout_semantic[..], 70u64) == |codec|::CODEC_OK);
+    require_ok(!|align_ops|::type_layout_into(@layout_semantic[..], @layout_rows[..], 70u64, @mutable layout_result));
 }

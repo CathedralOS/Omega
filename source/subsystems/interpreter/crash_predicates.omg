@@ -15,13 +15,20 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/terms/integer_values.omg as integers;
 use {psi_declaration_encoding}/terms/proposition_table.omg as prop_table;
-use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as term_table;
 use {psi_declaration_encoding}/wire.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 const EVAL_FALSE: u8 = 0u8;
 const EVAL_TRUE: u8 = 1u8;
 const EVAL_UNKNOWN: u8 = 2u8;
 const EVAL_INVALID: u8 = 3u8;
+
+// <= 4 KiB stack fast paths (64 x 32 B = 2 KiB for scalar/math terms; 256 B for propositions);
+// larger expressions spill transparently to a grow-only `DynamicBuffer<T>`.
+const INLINE_TERM_STACK_CAP: u64 = 64u64;
+const INLINE_PROP_STACK_CAP: u64 = 256u64;
+const MAX_WIRE_ROW_COUNT: u64 = 4294967295u64;
 
 const SIGN_BIT_U64: u64 = 9223372036854775808u64;
 const MAX_U64_VAL: u64 = 18446744073709551615u64;
@@ -737,19 +744,77 @@ machine eval_scalar_term(
     bytes: @[u8],
     scalar_arguments: @[|scalar_values|::ScalarVal],
     scalar_count: u64
-) -> EvalScalar {
+) -> EvalScalar
+    reaches |virtual_memory|::OsPageMemory
+{
     let row_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-    let outcome: EvalScalar = match row_count.status != |codec|::CODEC_OK || row_count.value == 0u64 || row_count.value >(|term_table|::TERM_STACK_CAP as u64) {
-        true -> unknown_scalar(),
-        false -> {
-            mutable values: [EvalScalar; |term_table|::TERM_STACK_CAP];
+    let outcome: EvalScalar = match {
+        row_count.status != |codec|::CODEC_OK || row_count.value == 0u64 || row_count.value > MAX_WIRE_ROW_COUNT -> unknown_scalar(),
+        row_count.value <= INLINE_TERM_STACK_CAP -> {
+            mutable values: [EvalScalar; INLINE_TERM_STACK_CAP];
             match eval_scalar_term_rows(reader, bytes, scalar_arguments, scalar_count, @mutable values[..], row_count.value as u32, 0u64) {
                 true -> values[0u64],
                 false -> unknown_scalar()
             }
-        }
+        },
+        _ -> eval_scalar_term_dynamic(reader, bytes, scalar_arguments, scalar_count, row_count.value)
     };
     outcome
+
+    machine eval_scalar_term_dynamic(
+        inner_reader: @mutable |wire|::WireReader,
+        inner_bytes: @[u8],
+        inner_scalar_arguments: @[|scalar_values|::ScalarVal],
+        inner_scalar_count: u64,
+        total_rows: u64
+    ) -> EvalScalar
+        requires total_rows > 0u64 && total_rows <= MAX_WIRE_ROW_COUNT
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let dynamic_outcome: EvalScalar = match |dynamic_buffer|::allocate_zeroed::<EvalScalar>(total_rows) {
+            |dynamic_buffer|::CreateOutcome::Failed -> unknown_scalar(),
+            |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                mutable dynamic_values: |dynamic_buffer|::DynamicBuffer<EvalScalar> = move buffer;
+                let result_value: EvalScalar = run_scalar_dynamic(
+                    inner_reader,
+                    inner_bytes,
+                    inner_scalar_arguments,
+                    inner_scalar_count,
+                    @mutable dynamic_values,
+                    total_rows
+                );
+                |dynamic_buffer|::release::<EvalScalar>(move dynamic_values);
+                result_value
+            }
+        };
+        dynamic_outcome
+
+        machine run_scalar_dynamic(
+            run_reader: @mutable |wire|::WireReader,
+            run_bytes: @[u8],
+            run_scalar_arguments: @[|scalar_values|::ScalarVal],
+            run_scalar_count: u64,
+            buffer_ref: @mutable |dynamic_buffer|::DynamicBuffer<EvalScalar>,
+            row_limit: u64
+        ) -> EvalScalar
+            requires row_limit > 0u64 && row_limit <= MAX_WIRE_ROW_COUNT
+        {
+            let values_slice: @mutable [EvalScalar] = |dynamic_buffer|::as_mut_slice::<EvalScalar>(buffer_ref);
+            let evaluated: EvalScalar = match eval_scalar_term_rows(
+                    run_reader,
+                    run_bytes,
+                    run_scalar_arguments,
+                    run_scalar_count,
+                    values_slice,
+                    row_limit as u32,
+                    0u64
+                ) && values_slice.length > 0u64 {
+                true -> values_slice[0u64],
+                false -> unknown_scalar()
+            };
+            evaluated
+        }
+    }
 }
 
 machine eval_math_term_rows(
@@ -762,6 +827,7 @@ machine eval_math_term_rows(
     depth: u64
 ) -> bool8
     requires depth <= values.length
+    reaches |virtual_memory|::OsPageMemory
     terminates by remaining_rows
 {
     let outcome: bool8 = match remaining_rows == 0u32 {
@@ -856,19 +922,78 @@ machine eval_math_term(
     bytes: @[u8],
     scalar_arguments: @[|scalar_values|::ScalarVal],
     scalar_count: u64
-) -> MathVal {
+) -> MathVal
+    reaches |virtual_memory|::OsPageMemory
+{
     let row_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-    let outcome: MathVal = match row_count.status != |codec|::CODEC_OK || row_count.value == 0u64 || row_count.value >(|term_table|::TERM_STACK_CAP as u64) {
-        true -> unknown_math(),
-        false -> {
-            mutable values: [MathVal; |term_table|::TERM_STACK_CAP];
+    let outcome: MathVal = match {
+        row_count.status != |codec|::CODEC_OK || row_count.value == 0u64 || row_count.value > MAX_WIRE_ROW_COUNT -> unknown_math(),
+        row_count.value <= INLINE_TERM_STACK_CAP -> {
+            mutable values: [MathVal; INLINE_TERM_STACK_CAP];
             match eval_math_term_rows(reader, bytes, scalar_arguments, scalar_count, @mutable values[..], row_count.value as u32, 0u64) {
                 true -> values[0u64],
                 false -> unknown_math()
             }
-        }
+        },
+        _ -> eval_math_term_dynamic(reader, bytes, scalar_arguments, scalar_count, row_count.value)
     };
     outcome
+
+    machine eval_math_term_dynamic(
+        inner_reader: @mutable |wire|::WireReader,
+        inner_bytes: @[u8],
+        inner_scalar_arguments: @[|scalar_values|::ScalarVal],
+        inner_scalar_count: u64,
+        total_rows: u64
+    ) -> MathVal
+        requires total_rows > 0u64 && total_rows <= MAX_WIRE_ROW_COUNT
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let dynamic_outcome: MathVal = match |dynamic_buffer|::allocate_zeroed::<MathVal>(total_rows) {
+            |dynamic_buffer|::CreateOutcome::Failed -> unknown_math(),
+            |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                mutable dynamic_values: |dynamic_buffer|::DynamicBuffer<MathVal> = move buffer;
+                let result_value: MathVal = run_math_dynamic(
+                    inner_reader,
+                    inner_bytes,
+                    inner_scalar_arguments,
+                    inner_scalar_count,
+                    @mutable dynamic_values,
+                    total_rows
+                );
+                |dynamic_buffer|::release::<MathVal>(move dynamic_values);
+                result_value
+            }
+        };
+        dynamic_outcome
+
+        machine run_math_dynamic(
+            run_reader: @mutable |wire|::WireReader,
+            run_bytes: @[u8],
+            run_scalar_arguments: @[|scalar_values|::ScalarVal],
+            run_scalar_count: u64,
+            buffer_ref: @mutable |dynamic_buffer|::DynamicBuffer<MathVal>,
+            row_limit: u64
+        ) -> MathVal
+            requires row_limit > 0u64 && row_limit <= MAX_WIRE_ROW_COUNT
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let values_slice: @mutable [MathVal] = |dynamic_buffer|::as_mut_slice::<MathVal>(buffer_ref);
+            let evaluated: MathVal = match eval_math_term_rows(
+                    run_reader,
+                    run_bytes,
+                    run_scalar_arguments,
+                    run_scalar_count,
+                    values_slice,
+                    row_limit as u32,
+                    0u64
+                ) && values_slice.length > 0u64 {
+                true -> values_slice[0u64],
+                false -> unknown_math()
+            };
+            evaluated
+        }
+    }
 }
 
 machine skip_scalar_term_for_eval(
@@ -1163,23 +1288,78 @@ public machine evaluate_statement(
     statement: |prop_table|::Statement,
     scalar_args: @[|scalar_values|::ScalarVal],
     scalar_count: u64
-) -> u8 {
-    let selected_outcome: u8 = match statement.status != |codec|::CODEC_OK || statement.rows == 0u64 || statement.start >= statement.end || statement.end > semantic.length
-            || statement.rows >(|term_table|::TERM_STACK_CAP as u64) {
-        true -> |crash_fx|::CRASH_GUARD_PREDICATE_UNSUPPORTED,
-        false -> {
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let selected_outcome: u8 = match {
+        statement.status != |codec|::CODEC_OK || statement.rows == 0u64 || statement.start >= statement.end || statement.end > semantic.length || statement.rows > MAX_WIRE_ROW_COUNT ->
+            |crash_fx|::CRASH_GUARD_PREDICATE_UNSUPPORTED,
+        statement.rows <= INLINE_PROP_STACK_CAP -> {
             let slice: @[u8] = @semantic[..statement.end];
             // `proposition_reader::read` already consumed the row count and set
             // `statement.start` to the first row byte.
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: statement.start };
-            mutable values: [u8; |term_table|::TERM_STACK_CAP];
+            mutable values: [u8; INLINE_PROP_STACK_CAP];
             let outcome: u8 = eval_prop_rows(@mutable reader, slice, scalar_args, scalar_count, @mutable values[..], statement.rows as u32, 0u64);
             match {
                 outcome == EVAL_TRUE && reader.offset == statement.end -> |crash_fx|::CRASH_GUARD_PREDICATE_TRUE,
                 outcome == EVAL_FALSE && reader.offset == statement.end -> |crash_fx|::CRASH_GUARD_PREDICATE_FALSE,
                 _ -> |crash_fx|::CRASH_GUARD_PREDICATE_UNSUPPORTED
             }
-        }
+        },
+        _ -> evaluate_statement_dynamic(semantic, statement, scalar_args, scalar_count)
     };
     selected_outcome
+
+    machine evaluate_statement_dynamic(
+        inner_semantic: @[u8],
+        inner_statement: |prop_table|::Statement,
+        inner_scalar_args: @[|scalar_values|::ScalarVal],
+        inner_scalar_count: u64
+    ) -> u8
+        requires inner_statement.rows > 0u64
+            && inner_statement.rows <= MAX_WIRE_ROW_COUNT
+            && inner_statement.start < inner_statement.end
+            && inner_statement.end <= inner_semantic.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let dynamic_outcome: u8 = match |dynamic_buffer|::allocate_zeroed::<u8>(inner_statement.rows) {
+            |dynamic_buffer|::CreateOutcome::Failed -> |crash_fx|::CRASH_GUARD_PREDICATE_UNSUPPORTED,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                mutable dynamic_values: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
+                let slice: @[u8] = @inner_semantic[..inner_statement.end];
+                mutable reader: |wire|::WireReader = |wire|::WireReader { offset: inner_statement.start };
+                let evaluated: u8 = run_prop_dynamic(
+                    @mutable reader,
+                    slice,
+                    inner_scalar_args,
+                    inner_scalar_count,
+                    @mutable dynamic_values,
+                    inner_statement.rows
+                );
+                |dynamic_buffer|::release::<u8>(move dynamic_values);
+                match {
+                    evaluated == EVAL_TRUE && reader.offset == inner_statement.end -> |crash_fx|::CRASH_GUARD_PREDICATE_TRUE,
+                    evaluated == EVAL_FALSE && reader.offset == inner_statement.end -> |crash_fx|::CRASH_GUARD_PREDICATE_FALSE,
+                    _ -> |crash_fx|::CRASH_GUARD_PREDICATE_UNSUPPORTED
+                }
+            }
+        };
+        dynamic_outcome
+
+        machine run_prop_dynamic(
+            run_reader: @mutable |wire|::WireReader,
+            run_slice: @[u8],
+            run_scalar_args: @[|scalar_values|::ScalarVal],
+            run_scalar_count: u64,
+            buffer_ref: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+            row_limit: u64
+        ) -> u8
+            requires row_limit > 0u64 && row_limit <= MAX_WIRE_ROW_COUNT
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let values_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(buffer_ref);
+            eval_prop_rows(run_reader, run_slice, run_scalar_args, run_scalar_count, values_slice, row_limit as u32, 0u64)
+        }
+    }
 }

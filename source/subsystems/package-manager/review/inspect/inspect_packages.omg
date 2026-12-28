@@ -15,7 +15,6 @@ use reports/package_report.omg as prep;
 use reports/package_report_render.omg;
 use reports/rendering.omg;
 
-public const INSPECT_MAX_TARGETS: u64 = 16u64;
 public const INSPECT_MAXIMUM_REPORT_BYTES: u64 = 67108864u64;
 
 // Status codes (`PackageInspectionError` / `inspect_packages.rs` + `sources.rs`).

@@ -1160,7 +1160,8 @@ public machine test_render_and_stream_recover_omega_package_review_v1(
             root: root_key,
             baseline_role: |render|::ROLE_PACKAGE,
             candidate_role: |render|::ROLE_APPLICATION
-        }
+        },
+        ..
     };
     let replacements: [|render|::ReviewSourceReplacement; 1] = [|render|::ReviewSourceReplacement { site_kind: |render|::REPLACEMENT_SITE_DEPENDENCY, requester: root_key, purpose: |render|::PURPOSE_PRODUCT, binding_alias: span_alias, baseline: dependency_old_key, candidate: dependency_new_key, fingerprint: replacement_fingerprint }];
     let steps: [|render|::ReviewPathStep; 1] = [|render|::ReviewPathStep { alias: span_alias, target_identity: dependency_new_id }];
@@ -2443,4 +2444,269 @@ public machine test_review_decision_and_render_atomicity_and_u64_max_limit(
         @mutable output_decisions[..]
     );
     require_true(finished_result.status == |document|::DOC_OK && finished_result.resolution.decisions_len == 1u64 && output_decisions[0u64].disposition == |decision_model|::DISPOSITION_ACCEPT);
+}
+
+machine fill_byte_range_loop(
+    buffer: @mutable [u8],
+    index: u64,
+    end: u64,
+    value: u8
+)
+    requires index <= end && end <= buffer.length
+    terminates by end - index
+{
+    match index < end {
+        false -> {},
+        true -> {
+            buffer[index] = value;
+            fill_byte_range_loop(buffer, index + 1u64, end, value)
+        }
+    };
+}
+
+machine match_bytes_at_loop(
+    haystack: @[u8],
+    offset: u64,
+    needle: @[u8],
+    index: u64
+) -> bool8
+    requires offset <= haystack.length && needle.length <= haystack.length - offset && index <= needle.length
+    terminates by needle.length - index
+{
+    let outcome: bool8 = match index >= needle.length {
+        true -> true,
+        false ->
+            match haystack[offset + index] == needle[index] {
+                true -> match_bytes_at_loop(haystack, offset, needle, index + 1u64),
+                false -> false
+            }
+    };
+    outcome
+}
+
+machine find_substring_loop(
+    haystack: @[u8],
+    needle: @[u8],
+    offset: u64
+) -> u64
+    requires offset <= haystack.length
+    ensures result <= haystack.length
+    terminates by haystack.length - offset
+{
+    let outcome: u64 = match offset >= haystack.length || needle.length == 0u64 || needle.length > haystack.length - offset {
+        true -> haystack.length,
+        false ->
+            match match_bytes_at_loop(haystack, offset, needle, 0u64) {
+                true -> offset,
+                false -> find_substring_loop(haystack, needle, offset + 1u64)
+            }
+    };
+    outcome
+}
+
+machine shift_left_by_one_loop(
+    buffer: @mutable [u8],
+    index: u64,
+    end: u64
+)
+    requires end <= buffer.length && index <= end
+    terminates by end - index
+{
+    match end - index <= 1u64 {
+        true -> {},
+        false -> {
+            let next: u64 = index + 1u64;
+            match index < buffer.length && next < buffer.length {
+                true -> {
+                    buffer[index] = buffer[next];
+                    shift_left_by_one_loop(buffer, next, end)
+                },
+                false -> {}
+            }
+        }
+    };
+}
+
+// Positive + negative twins proving zero-buffer streaming verification handles
+// lines well past the removed 1024-byte LINE_BUFFER_CAPACITY cap.
+public machine test_streaming_review_recovery_past_1024_byte_line_twins(
+    buffers: @mutable ReviewDecisionTestBufs
+)
+    satisfies PackageReviewDecisionTests::run
+    crashes? Trap
+{
+    buffers.pad = 10u64;
+    mutable pool: [u8; 2048];
+    let span_root: |render|::TextSpan = copy_pool_text(@mutable pool[..], 0u64, "app");
+    let span_dir: |render|::TextSpan = copy_pool_text(@mutable pool[..], 16u64, ".");
+    let span_target: |render|::TextSpan = copy_pool_text(@mutable pool[..], 32u64, "linux_x86_64");
+    let long_offset: u64 = 64u64;
+    let long_length: u64 = 1400u64;
+    fill_byte_range_loop(@mutable pool[..], long_offset, long_offset + long_length, 120u8); // 1400 x 'x'
+    let span_long_row: |render|::TextSpan = |render|::TextSpan { offset: long_offset, length: long_length };
+
+    let comparison_digest: [u8; 32] = make_digest(0x21u8);
+    let candidate_subject: [u8; 32] = make_digest(0x22u8);
+    let root_id: [u8; 32] = make_digest(0x23u8);
+    let row_fingerprint: [u8; 32] = make_digest(0x24u8);
+    let root_key: |render|::ReviewPackageKey = |render|::ReviewPackageKey {
+        name: span_root,
+        identity: root_id,
+        lineage: |render|::ReviewLineage { kind: |render|::LINEAGE_WORKSPACE, primary: span_dir, .. }
+    };
+    let header: |render|::ReviewChangeSetHeader = |render|::ReviewChangeSetHeader {
+        comparison: comparison_digest,
+        has_baseline_source_subject: false,
+        candidate_source_subject: candidate_subject,
+        audit_recommended: false,
+        root_role_change: |render|::ReviewRootRoleChange {
+            present: true,
+            broken_contract: |render|::ROOT_CONTRACT_DEPENDENCY_COMPATIBILITY,
+            root: root_key,
+            baseline_role: |render|::ROLE_PACKAGE,
+            candidate_role: |render|::ROLE_APPLICATION
+        },
+        ..
+    };
+    let product_context: |render|::ReviewCheckedContext = |render|::ReviewCheckedContext {
+        purpose: |render|::PURPOSE_PRODUCT,
+        target_profile: span_target,
+        ..
+    };
+    let contexts: [|render|::ReviewCheckedContext; 1] = [product_context];
+    let rows: [|render|::ReviewPolicyRowChange; 1] = [|render|::ReviewPolicyRowChange { row_kind: 0u8, change_kind: |render|::CHANGE_KIND_ADDED, baseline_context: product_context, has_candidate_context: true, candidate_context: product_context, has_candidate_text: true, candidate_text: span_long_row, requires_decision: false, fingerprint: row_fingerprint,.. }];
+    let packages: [|render|::ReviewPackageChange; 1] = [|render|::ReviewPackageChange { key: root_key, candidate_resolution: |render|::ReviewResolution { kind: |render|::RESOLUTION_WORKSPACE, content: candidate_subject,.. }, candidate_context_offset: 0u64, candidate_context_count: 1u64, row_offset: 0u64, row_count: 1u64,.. }];
+    let empty_replacements: [|render|::ReviewSourceReplacement; 0] = [];
+    let empty_steps: [|render|::ReviewPathStep; 0] = [];
+    let empty_spans: [|render|::TextSpan; 0] = [];
+    let empty_grants: [|render|::ReviewBuildGrant; 0] = [];
+    let empty_requests: [|render|::ReviewBuildRequest; 0] = [];
+
+    mutable rendered: [u8; 4096];
+    let rendered_outcome: |render|::RenderDocumentResult = |render|::render_package_policy_review(
+        header,
+        @pool[..],
+        @empty_replacements[..],
+        @empty_steps[..],
+        @contexts[..],
+        @empty_spans[..],
+        @empty_grants[..],
+        @empty_requests[..],
+        @rows[..],
+        @packages[..],
+        4096u64,
+        @mutable rendered[..]
+    );
+    require_true(rendered_outcome.status == |document|::DOC_OK && rendered_outcome.written_bytes > 1800u64 && rendered_outcome.written_bytes <= rendered.length);
+
+    // Replace "decision root-role pending" with "decision root-role accept" (1 byte shorter).
+    let decision_line_pos: u64 = find_substring_loop(@rendered[0u64..rendered_outcome.written_bytes], "decision root-role pending", 0u64);
+    require_true(decision_line_pos + 26u64 <= rendered_outcome.written_bytes);
+    let pending_pos: u64 = decision_line_pos + 19u64;
+    rendered[pending_pos + 0u64] = 97u8; // 'a'
+    rendered[pending_pos + 1u64] = 99u8; // 'c'
+    rendered[pending_pos + 2u64] = 99u8; // 'c'
+    rendered[pending_pos + 3u64] = 101u8; // 'e'
+    rendered[pending_pos + 4u64] = 112u8; // 'p'
+    rendered[pending_pos + 5u64] = 116u8; // 't'
+    shift_left_by_one_loop(@mutable rendered[..], pending_pos + 6u64, rendered_outcome.written_bytes);
+    let edited_len: u64 = rendered_outcome.written_bytes - 1u64;
+
+    let root_subject: |decision_model|::PackagePolicyDecisionSubject = |decision_model|::zero_subject();
+    let specs: [|decision_model|::PackagePolicyChangeSubjectSpec; 1] = [|decision_model|::PackagePolicyChangeSubjectSpec { subject: root_subject, requires_decision: true }];
+    mutable scanned: [|decision_model|::PackagePolicyDecision; 2];
+    mutable sorted_specs: [|decision_model|::PackagePolicyChangeSubjectSpec; 2];
+    mutable out_decisions: [|decision_model|::PackagePolicyDecision; 2];
+
+    // Positive twin: 1400-byte finding line verifies cleanly with zero line buffer.
+    let ok_res: |document|::DocumentRecoverySliceResult = |render|::recover_package_policy_review_from_changes(
+        header,
+        @pool[..],
+        @empty_replacements[..],
+        @empty_steps[..],
+        @contexts[..],
+        @empty_spans[..],
+        @empty_grants[..],
+        @empty_requests[..],
+        @rows[..],
+        @packages[..],
+        @specs[..],
+        @rendered[0u64..edited_len],
+        4096u64,
+        @mutable scanned[..],
+        @mutable sorted_specs[..],
+        @mutable out_decisions[..]
+    );
+    require_true(ok_res.status == |document|::DOC_OK && ok_res.resolution.decisions_len == 1u64 && out_decisions[0u64].disposition == |decision_model|::DISPOSITION_ACCEPT);
+
+    // Negative twin 1: byte limit takes precedence over everything else.
+    let limit_res: |document|::DocumentRecoverySliceResult = |render|::recover_package_policy_review_from_changes(
+        header,
+        @pool[..],
+        @empty_replacements[..],
+        @empty_steps[..],
+        @contexts[..],
+        @empty_spans[..],
+        @empty_grants[..],
+        @empty_requests[..],
+        @rows[..],
+        @packages[..],
+        @specs[..],
+        @rendered[0u64..edited_len],
+        edited_len - 1u64,
+        @mutable scanned[..],
+        @mutable sorted_specs[..],
+        @mutable out_decisions[..]
+    );
+    require_true(limit_res.status == |document|::DOC_ERR_BYTE_LIMIT);
+
+    // Negative twin 2: 1-byte tamper past byte 1200 of the 1400-byte line fails closed.
+    let long_pos: u64 = find_substring_loop(@rendered[0u64..edited_len], "+ xxxxxxxx", 0u64);
+    require_true(long_pos + 1250u64 < edited_len);
+    let saved_byte: u8 = rendered[long_pos + 1250u64];
+    rendered[long_pos + 1250u64] = 121u8; // 'y'
+    let tamper_res: |document|::DocumentRecoverySliceResult = |render|::recover_package_policy_review_from_changes(
+        header,
+        @pool[..],
+        @empty_replacements[..],
+        @empty_steps[..],
+        @contexts[..],
+        @empty_spans[..],
+        @empty_grants[..],
+        @empty_requests[..],
+        @rows[..],
+        @packages[..],
+        @specs[..],
+        @rendered[0u64..edited_len],
+        4096u64,
+        @mutable scanned[..],
+        @mutable sorted_specs[..],
+        @mutable out_decisions[..]
+    );
+    require_true(tamper_res.status == |document|::DOC_ERR_CHANGED_FINDINGS);
+    rendered[long_pos + 1250u64] = saved_byte;
+
+    // Negative twin 3: tampering with comparison line reports DECISION_ERR_WRONG_COMPARISON.
+    let comp_pos: u64 = find_substring_loop(@rendered[0u64..edited_len], "comparison ", 0u64);
+    require_true(comp_pos + 12u64 < edited_len);
+    rendered[comp_pos + 11u64] = 102u8; // 'f' instead of '2'
+    let wrong_comp_res: |document|::DocumentRecoverySliceResult = |render|::recover_package_policy_review_from_changes(
+        header,
+        @pool[..],
+        @empty_replacements[..],
+        @empty_steps[..],
+        @contexts[..],
+        @empty_spans[..],
+        @empty_grants[..],
+        @empty_requests[..],
+        @rows[..],
+        @packages[..],
+        @specs[..],
+        @rendered[0u64..edited_len],
+        4096u64,
+        @mutable scanned[..],
+        @mutable sorted_specs[..],
+        @mutable out_decisions[..]
+    );
+    require_true(wrong_comp_res.status == |document|::DOC_ERR_DECISION_FAILED && wrong_comp_res.decision_error == |decision_model|::DECISION_ERR_WRONG_COMPARISON);
 }

@@ -551,12 +551,9 @@ machine slice_field(
     }
 }
 
-// 1:1 port of `planning.rs::plan_dependency_addition_from_source` (generation step).
-// Caller validates `verify_dependency_addition_roundtrip` after re-projecting
-// `replacement_output[..outcome.replacement_length]` and converts failure into
-// `EditPlanStatus::Manual { reason: ManualReason::GeneratedEditRejected }` while
-// retaining `manual_proposal_output[..outcome.manual_proposal_length]`.
-public machine plan_dependency_addition_from_projected(
+// 1:1 port of `planning.rs::plan_dependency_addition_from_source` (generation step)
+// using caller-provided unbounded scratch slices for alias/local naming.
+public machine plan_dependency_addition_from_projected_with_scratch(
     source: @[u8],
     projection_pool: @[u8],
     projected_rows: @[|projection|::ProjectedRow],
@@ -567,6 +564,10 @@ public machine plan_dependency_addition_from_projected(
     layout_discovery: LayoutDiscovery,
     request_bytes: @[u8],
     request: @DependencyRequest,
+    alias_scratch: @mutable [u8],
+    scratch_base: @mutable [u8],
+    scratch_reg: @mutable [u8],
+    scratch_dep: @mutable [u8],
     statement_scratch: @mutable [u8],
     inserted_scratch: @mutable [u8],
     replacement_output: @mutable [u8],
@@ -578,17 +579,16 @@ public machine plan_dependency_addition_from_projected(
         rows_contain_match_loop(projection_pool, projected_rows, projected_row_count, 0u64, request_bytes, request, false, @"" [..]) ->
             empty_outcome(EditPlanStatus::Unchanged, digest),
         _ -> {
-            mutable alias_buffer: [u8; 64];
             let import_choice: |rendering|::DependencyImportChoice = |rendering|::dependency_import_for_edit(
                 import_aliases,
                 import_pool,
                 request.has_alias,
-                @mutable alias_buffer[..]
+                alias_scratch
             );
-            match !import_choice.ok || import_choice.alias_len > alias_buffer.length {
+            match !import_choice.ok || import_choice.alias_len > alias_scratch.length {
                 true -> empty_outcome(EditPlanStatus::CapacityExceeded, digest),
                 false -> {
-                    let import_alias: @[u8] = @alias_buffer[0u64..import_choice.alias_len];
+                    let import_alias: @[u8] = @alias_scratch[0u64..import_choice.alias_len];
                     let alias_slice: @[u8] = match request.has_alias {
                         true -> slice_field(request_bytes, request.alias),
                         false -> @"" [..]
@@ -602,9 +602,6 @@ public machine plan_dependency_addition_from_projected(
                         true -> slice_field(request_bytes, request.selection_package),
                         false -> @"" [..]
                     };
-                    mutable scratch_base: [u8; 64];
-                    mutable scratch_reg: [u8; 80];
-                    mutable scratch_dep: [u8; 80];
                     let statement_result: |rendering|::WriteResult = |rendering|::canonical_dependency_statement(
                         request.source_kind,
                         request.has_alias,
@@ -616,9 +613,9 @@ public machine plan_dependency_addition_from_projected(
                         source,
                         import_alias,
                         receiver_name,
-                        @mutable scratch_base,
-                        @mutable scratch_reg,
-                        @mutable scratch_dep,
+                        scratch_base,
+                        scratch_reg,
+                        scratch_dep,
                         statement_scratch
                     );
                     match !statement_result.ok || statement_result.len > statement_scratch.length {
@@ -678,6 +675,51 @@ public machine plan_dependency_addition_from_projected(
         }
     };
     outcome
+}
+
+// 1:1 port of `planning.rs::plan_dependency_addition_from_source` (generation step).
+// Uses a <= 4 KiB inline naming fast path; callers with longer identifiers can call
+// `plan_dependency_addition_from_projected_with_scratch` directly.
+public machine plan_dependency_addition_from_projected(
+    source: @[u8],
+    projection_pool: @[u8],
+    projected_rows: @[|projection|::ProjectedRow],
+    projected_row_count: u64,
+    receiver_name: @[u8],
+    import_aliases: @[|rendering|::AliasSpan],
+    import_pool: @[u8],
+    layout_discovery: LayoutDiscovery,
+    request_bytes: @[u8],
+    request: @DependencyRequest,
+    statement_scratch: @mutable [u8],
+    inserted_scratch: @mutable [u8],
+    replacement_output: @mutable [u8],
+    manual_proposal_output: @mutable [u8]
+) -> EditPlanOutcome {
+    mutable alias_buffer: [u8; 512];
+    mutable scratch_base: [u8; 1024];
+    mutable scratch_reg: [u8; 1024];
+    mutable scratch_dep: [u8; 1024];
+    plan_dependency_addition_from_projected_with_scratch(
+        source,
+        projection_pool,
+        projected_rows,
+        projected_row_count,
+        receiver_name,
+        import_aliases,
+        import_pool,
+        layout_discovery,
+        request_bytes,
+        request,
+        @mutable alias_buffer[..],
+        @mutable scratch_base[..],
+        @mutable scratch_reg[..],
+        @mutable scratch_dep[..],
+        statement_scratch,
+        inserted_scratch,
+        replacement_output,
+        manual_proposal_output
+    )
 }
 
 machine verify_prefix_rows_loop(

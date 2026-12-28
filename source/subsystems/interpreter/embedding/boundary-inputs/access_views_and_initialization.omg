@@ -359,9 +359,11 @@ machine check_establishment_aliasing_inner_loop(
     outcome
 }
 
-const PLACE_BUCKET_SLOTS: u64 = 512u64;
-const PLACE_BUCKET_MASK: u64 = 511u64;
-const PLACE_BUCKET_LIMIT: u64 = 256u64;
+// <= 4 KiB inline bucket fast path (6 x 256 x u16 + 6 x 64 x u16 = 3,840 B <= 4 KiB);
+// larger inputs fall back directly to the unbounded exact scan loops.
+const PLACE_BUCKET_SLOTS: u64 = 256u64;
+const PLACE_BUCKET_MASK: u64 = 255u64;
+const PLACE_BUCKET_LIMIT: u64 = 64u64;
 const PLACE_BUCKET_THRESHOLD: u64 = 12u64;
 
 machine place_hash_id(

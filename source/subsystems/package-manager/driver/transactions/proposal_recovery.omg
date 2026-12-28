@@ -20,7 +20,7 @@ const MAXIMUM_BUILD_REQUESTS: u64 = 4096u64;
 const MAXIMUM_SOURCE_RECORD_BYTES: u64 = 67108864u64;
 
 const DIGEST_BYTE_COUNT: u64 = 32u64;
-const PREFIX_STACK_CAPACITY: u64 = 256u64;
+const INLINE_PREFIX_STACK_CAPACITY: u64 = 128u64;
 const U64_MAX_DIV_TEN: u64 = 1844674407370955161u64;
 const NEWLINE_BYTE: u8 = 10u8;
 const SPACE_BYTE: u8 = 32u8;
@@ -558,6 +558,7 @@ public machine unwind_prefix_stack_slice(
     current_path: @[u8]
 ) -> PrefixCheckOutcome
     requires stack_depth <= prefix_stack.length
+    ensures result.next_depth <= stack_depth
     terminates by stack_depth
 {
     let outcome: PrefixCheckOutcome = match stack_depth == 0u64 {
@@ -588,17 +589,64 @@ public machine unwind_prefix_stack_slice(
     outcome
 }
 
+machine prior_build_input_is_ancestor_loop(
+    proposal_bytes: @[u8],
+    scan_reader: @mutable ProposalReader,
+    remaining_prior: u64,
+    current_path: @[u8]
+) -> bool8
+    terminates by remaining_prior
+{
+    let outcome: bool8 = match remaining_prior == 0u64 || !scan_reader.ok {
+        true -> false,
+        false -> {
+            let _obligation_span: TextSpan = read_field(proposal_bytes, scan_reader, "build-input");
+            let prior_span: TextSpan = read_section(proposal_bytes, scan_reader, "build-input-path", MAXIMUM_BUILD_INPUT_PATH_BYTES);
+            match !scan_reader.ok {
+                true -> false,
+                false -> {
+                    let prior_path: @[u8] = @proposal_bytes[prior_span.start..prior_span.start + prior_span.length];
+                    let is_ancestor: bool8 = prior_path.length < current_path.length && bytes_start_with_loop(current_path, prior_path, 0u64)
+                        && current_path[prior_path.length] == SLASH_BYTE;
+                    match is_ancestor {
+                        true -> true,
+                        false -> prior_build_input_is_ancestor_loop(proposal_bytes, scan_reader, remaining_prior - 1u64, current_path)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine is_nested_in_prior_build_inputs(
+    proposal_bytes: @[u8],
+    build_inputs_start: u64,
+    entries_parsed: u64,
+    current_path: @[u8]
+) -> bool8 {
+    mutable scan_reader: ProposalReader = ProposalReader {
+        position: build_inputs_start,
+        ok: true,
+        error: ProposalError::None
+    };
+    prior_build_input_is_ancestor_loop(proposal_bytes, @mutable scan_reader, entries_parsed, current_path)
+}
+
 machine read_build_inputs_loop(
     proposal_bytes: @[u8],
     reader: @mutable ProposalReader,
+    build_inputs_start: u64,
+    entries_parsed: u64,
     remaining_entries: u64,
     remaining_path_bytes: u64,
     has_previous: bool8,
     previous_path: TextSpan,
-    prefix_stack: @mutable [TextSpan; 256],
-    stack_depth: u64
+    prefix_stack: @mutable [TextSpan],
+    stack_depth: u64,
+    overflowed_prefix_stack: bool8
 )
-    requires stack_depth <= PREFIX_STACK_CAPACITY
+    requires stack_depth <= prefix_stack.length
     terminates by remaining_entries
 {
     match remaining_entries == 0u64 || !reader.ok {
@@ -635,27 +683,61 @@ machine read_build_inputs_loop(
                                         !ordered_after_previous -> fail_reader(reader, ProposalError::BuildInputOrder),
                                         !|selection|::source_snapshot_path_is_canonical(current_path, false) ->
                                             fail_reader(reader, ProposalError::InvalidBuildInputPath),
-                                        _ -> {
-                                            let prefix_outcome: PrefixCheckOutcome = unwind_prefix_stack_slice(
-                                                proposal_bytes,
-                                                @prefix_stack[..],
-                                                stack_depth,
-                                                current_path
-                                            );
-                                            match {
-                                                prefix_outcome.nested -> fail_reader(reader, ProposalError::NestedBuildInputPath),
-                                                prefix_outcome.next_depth >= PREFIX_STACK_CAPACITY -> fail_reader(reader, ProposalError::CountLimit),
-                                                _ -> {
-                                                    prefix_stack[prefix_outcome.next_depth] = path_span;
+                                        overflowed_prefix_stack ->
+                                            match is_nested_in_prior_build_inputs(proposal_bytes, build_inputs_start, entries_parsed, current_path) {
+                                                true -> fail_reader(reader, ProposalError::NestedBuildInputPath),
+                                                false ->
                                                     read_build_inputs_loop(
                                                         proposal_bytes,
                                                         reader,
+                                                        build_inputs_start,
+                                                        entries_parsed +| 1u64,
                                                         remaining_entries - 1u64,
                                                         remaining_path_bytes - path_span.length,
                                                         true,
                                                         path_span,
                                                         prefix_stack,
-                                                        prefix_outcome.next_depth + 1u64
+                                                        stack_depth,
+                                                        true
+                                                    )
+                                            },
+                                        _ -> {
+                                            let prefix_outcome: PrefixCheckOutcome = unwind_prefix_stack_slice(
+                                                proposal_bytes,
+                                                prefix_stack,
+                                                stack_depth,
+                                                current_path
+                                            );
+                                            match {
+                                                prefix_outcome.nested -> fail_reader(reader, ProposalError::NestedBuildInputPath),
+                                                prefix_outcome.next_depth >= prefix_stack.length ->
+                                                    read_build_inputs_loop(
+                                                        proposal_bytes,
+                                                        reader,
+                                                        build_inputs_start,
+                                                        entries_parsed +| 1u64,
+                                                        remaining_entries - 1u64,
+                                                        remaining_path_bytes - path_span.length,
+                                                        true,
+                                                        path_span,
+                                                        prefix_stack,
+                                                        prefix_outcome.next_depth,
+                                                        true
+                                                    ),
+                                                _ -> {
+                                                    prefix_stack[prefix_outcome.next_depth] = path_span;
+                                                    read_build_inputs_loop(
+                                                        proposal_bytes,
+                                                        reader,
+                                                        build_inputs_start,
+                                                        entries_parsed +| 1u64,
+                                                        remaining_entries - 1u64,
+                                                        remaining_path_bytes - path_span.length,
+                                                        true,
+                                                        path_span,
+                                                        prefix_stack,
+                                                        prefix_outcome.next_depth + 1u64,
+                                                        false
                                                     )
                                                 }
                                             }
@@ -673,7 +755,8 @@ machine read_build_inputs_loop(
 
 machine read_build_inputs(
     proposal_bytes: @[u8],
-    reader: @mutable ProposalReader
+    reader: @mutable ProposalReader,
+    prefix_stack_scratch: @mutable [TextSpan]
 ) -> BuildInputsState {
     let inputs_span: TextSpan = read_field(proposal_bytes, reader, "build-inputs");
     let outcome: BuildInputsState = match !reader.ok {
@@ -684,16 +767,19 @@ machine read_build_inputs(
                 |review_render|::bytes_eq(presence_slice, "absent") -> BuildInputsState { .. },
                 |review_render|::bytes_eq(presence_slice, "present") -> {
                     let entry_count: u64 = read_count(proposal_bytes, reader, "build-input-count", MAXIMUM_BUILD_INPUTS);
-                    mutable prefix_stack: [TextSpan; 256];
+                    let build_inputs_start: u64 = reader.position;
                     read_build_inputs_loop(
                         proposal_bytes,
                         reader,
+                        build_inputs_start,
+                        0u64,
                         entry_count,
                         MAXIMUM_BUILD_INPUT_PATH_BYTES,
                         false,
                         TextSpan { .. },
-                        @mutable prefix_stack,
-                        0u64
+                        prefix_stack_scratch,
+                        0u64,
+                        false
                     );
                     BuildInputsState { has_inputs: true, entry_count: entry_count }
                 },
@@ -733,8 +819,9 @@ machine read_build_requests_loop(
     };
 }
 
-public machine recover(
-    proposal_bytes: @[u8]
+public machine recover_with_prefix_scratch(
+    proposal_bytes: @[u8],
+    prefix_stack_scratch: @mutable [TextSpan]
 ) -> RecoveredProposal {
     let outcome: RecoveredProposal = match proposal_bytes.length > MAXIMUM_TEXT_BYTES {
         true -> failed_proposal(ProposalError::ByteLimit),
@@ -790,7 +877,7 @@ public machine recover(
                     };
                     let first_target_id: u64 = read_targets_loop(proposal_bytes, @mutable reader, target_count, false, 0u64, 0u64);
                     let refresh_state: RefreshState = read_refresh(proposal_bytes, @mutable reader);
-                    let build_inputs_state: BuildInputsState = read_build_inputs(proposal_bytes, @mutable reader);
+                    let build_inputs_state: BuildInputsState = read_build_inputs(proposal_bytes, @mutable reader, prefix_stack_scratch);
                     let proposed_build_span: TextSpan = read_section(proposal_bytes, @mutable reader, "proposed-build", MAXIMUM_BUILD_DECLARATION_BYTES);
                     let build_request_count: u64 = read_count(proposal_bytes, @mutable reader, "build-requests", MAXIMUM_BUILD_REQUESTS);
                     mutable initial_request_key: [u8; 32];
@@ -851,6 +938,13 @@ public machine recover(
         }
     };
     outcome
+}
+
+public machine recover(
+    proposal_bytes: @[u8]
+) -> RecoveredProposal {
+    mutable inline_prefix_stack: [TextSpan; INLINE_PREFIX_STACK_CAPACITY];
+    recover_with_prefix_scratch(proposal_bytes, @mutable inline_prefix_stack[..])
 }
 
 public machine error_message(

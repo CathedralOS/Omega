@@ -34,7 +34,6 @@ public const ERR_UNSUPPORTED_FILE_URL: u8 = 11;
 public const ERR_LOCAL_CANNOT_USE_REV: u8 = 12;
 
 public const CONTEXT_LINES: u64 = 3;
-public const MAX_OUT_BUF: u64 = 512;
 
 // =========================================================================
 // 1. BoundedOutput (`audit.rs` — batched clean ASCII runs + stack u64/hex32)
@@ -72,23 +71,6 @@ public machine slice_out_push_bytes(
         }
     };
     outcome
-}
-
-public data BoundedOut [copy] {
-    buf: [u8; 512];
-    len: u64;
-    max_bytes: u64;
-}
-
-public machine bounded_out_init(
-    output: @mutable BoundedOut,
-    max_bytes: u64
-) {
-    output.len = 0u64;
-    output.max_bytes = match max_bytes <= MAX_OUT_BUF {
-        true -> max_bytes,
-        false -> MAX_OUT_BUF
-    };
 }
 
 public data BoundedSliceResult [copy] {
@@ -136,24 +118,15 @@ public machine bounded_slice_push_range(
     outcome
 }
 
-public machine bounded_out_push_range(
-    output: @mutable BoundedOut,
-    source: @[u8],
-    source_offset: u64,
-    count: u64
-) -> u8
-    requires source_offset <= source.length, count <= source.length - source_offset
-{
-    let outcome: BoundedSliceResult = bounded_slice_push_range(@mutable output.buf[..], output.len, output.max_bytes, source, source_offset, count);
-    output.len = outcome.len;
-    outcome.err
-}
-
-public machine bounded_out_push(
-    output: @mutable BoundedOut,
+public machine bounded_slice_push(
+    destination: @mutable [u8],
+    current_length: u64,
+    max_bytes: u64,
     source: @[u8]
-) -> u8 {
-    bounded_out_push_range(output, source, 0u64, source.length)
+) -> BoundedSliceResult
+    ensures result.len <= destination.length || result.err != AUDIT_OK
+{
+    bounded_slice_push_range(destination, current_length, max_bytes, source, 0u64, source.length)
 }
 
 machine format_u64_rev_loop(
@@ -174,25 +147,33 @@ machine format_u64_rev_loop(
     }
 }
 
-public machine bounded_out_push_u64(
-    output: @mutable BoundedOut,
+public machine bounded_slice_push_u64(
+    destination: @mutable [u8],
+    current_length: u64,
+    max_bytes: u64,
     value: u64
-) -> u8 {
+) -> BoundedSliceResult
+    ensures result.len <= destination.length || result.err != AUDIT_OK
+{
     mutable digits: [u8; 20];
     let start: u64 = format_u64_rev_loop(value, @mutable digits, 20u64);
     transition start <= 20u64 {
-        true -> bounded_out_push_range(output, @digits[..], start, 20u64 - start),
-        false -> ERR_OUTPUT_EXCEEDED
+        true -> bounded_slice_push_range(destination, current_length, max_bytes, @digits[..], start, 20u64 - start),
+        false -> BoundedSliceResult { err: ERR_OUTPUT_EXCEEDED, len: current_length }
     }
 }
 
-public machine bounded_out_push_hex32(
-    output: @mutable BoundedOut,
+public machine bounded_slice_push_hex32(
+    destination: @mutable [u8],
+    current_length: u64,
+    max_bytes: u64,
     digest: @[u8; 32]
-) -> u8 {
+) -> BoundedSliceResult
+    ensures result.len <= destination.length || result.err != AUDIT_OK
+{
     mutable hex: [u8; 64];
     let _r: |digest_encoder|::HexEncodeResult = |digest_encoder|::hex_encode(@digest[..], @mutable hex[..]);
-    bounded_out_push(output, @hex[..])
+    bounded_slice_push(destination, current_length, max_bytes, @hex[..])
 }
 
 machine is_clean_printable(
@@ -316,15 +297,6 @@ public machine bounded_slice_push_escaped(
         true -> push_escaped_slice_loop(destination, current_length, max_bytes, bytes, 0u64, 0u64)
     };
     outcome
-}
-
-public machine bounded_out_push_escaped(
-    output: @mutable BoundedOut,
-    bytes: @[u8]
-) -> u8 {
-    let outcome: BoundedSliceResult = bounded_slice_push_escaped(@mutable output.buf[..], output.len, output.max_bytes, bytes);
-    output.len = outcome.len;
-    outcome.err
 }
 
 // =========================================================================

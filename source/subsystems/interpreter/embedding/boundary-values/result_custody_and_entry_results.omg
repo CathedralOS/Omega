@@ -502,9 +502,11 @@ machine prior_byte_row_has_backing(
     outcome
 }
 
-const CUSTODY_HASH_SLOTS: u64 = 4096u64;
-const CUSTODY_HASH_MASK: u64 = 4095u64;
-const CUSTODY_HASH_LIMIT: u64 = 2048u64;
+// <= 4 KiB inline fast path (2048 x u16 = 4,096 B == 4 KiB);
+// larger inputs fall back directly to the unbounded exact scan loops.
+const CUSTODY_HASH_SLOTS: u64 = 2048u64;
+const CUSTODY_HASH_MASK: u64 = 2047u64;
+const CUSTODY_HASH_LIMIT: u64 = 1024u64;
 const CUSTODY_HASH_THRESHOLD: u64 = 12u64;
 
 machine custody_hash_u64(

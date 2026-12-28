@@ -552,7 +552,7 @@ machine parse_suffix_u32_loop(
         true -> accumulator,
         false -> {
             let byte: u8 = slice[index];
-            match byte >= 48u8 && byte <= 57u8 && accumulator <= 1000000u64 {
+            match byte >= 48u8 && byte <= 57u8 && (accumulator < 429496729u64 || (accumulator == 429496729u64 && byte <= 53u8)) {
                 true -> parse_suffix_u32_loop(slice, index + 1u64, end, accumulator * 10u64 + ((byte - 48u8) as u64)),
                 false -> 0u64
             }
@@ -595,7 +595,7 @@ machine scan_word_end(
 
 data SuffixScan [copy] {
     base_taken: bool8;
-    used_mask: u64; // bit (k - 2) set for k in 2..=65
+    used_mask: u64; // bit (k - window_start) set for k in window_start..window_start + 64
 }
 
 machine scan_fresh_local_word(
@@ -603,9 +603,11 @@ machine scan_fresh_local_word(
     position: u64,
     word_end: u64,
     name: @[u8],
+    window_start: u64,
     accumulator: SuffixScan
 ) -> SuffixScan
     requires position < word_end && word_end <= source.length
+    requires window_start <= 4294967231u64
 {
     let word_length: u64 = word_end - position;
     let name_length: u64 = name.length;
@@ -621,11 +623,14 @@ machine scan_fresh_local_word(
                 false -> accumulator,
                 true -> {
                     let suffix_num: u64 = parse_canonical_suffix(source, separator_position + 1u64, word_end);
-                    match suffix_num >= 2u64 && suffix_num <= 65u64 {
-                        true -> SuffixScan {
+                    match suffix_num >= window_start && suffix_num - window_start < 64u64 {
+                        true -> {
+                            let bit_offset: u64 = suffix_num - window_start;
+                            SuffixScan {
                                 base_taken: accumulator.base_taken,
-                                used_mask: accumulator.used_mask | (1u64 << (suffix_num - 2u64))
-                            },
+                                used_mask: accumulator.used_mask | (1u64 << bit_offset)
+                            }
+                        },
                         false -> accumulator
                     }
                 }
@@ -640,23 +645,25 @@ machine scan_fresh_local_loop(
     source: @[u8],
     position: u64,
     name: @[u8],
+    window_start: u64,
     accumulator: SuffixScan
 ) -> SuffixScan
     requires position <= source.length
+    requires window_start <= 4294967231u64
     terminates by source.length - position
 {
     let outcome: SuffixScan = match position >= source.length {
         true -> accumulator,
         false ->
             match !is_word_byte(source[position]) {
-                true -> scan_fresh_local_loop(source, position + 1u64, name, accumulator),
+                true -> scan_fresh_local_loop(source, position + 1u64, name, window_start, accumulator),
                 false -> {
                     let word_end: u64 = scan_word_end(source, position);
                     match word_end > position && word_end <= source.length {
                         false -> accumulator,
                         true -> {
-                            let next_accumulator: SuffixScan = scan_fresh_local_word(source, position, word_end, name, accumulator);
-                            scan_fresh_local_loop(source, word_end, name, next_accumulator)
+                            let next_accumulator: SuffixScan = scan_fresh_local_word(source, position, word_end, name, window_start, accumulator);
+                            scan_fresh_local_loop(source, word_end, name, window_start, next_accumulator)
                         }
                     }
                 }
@@ -665,20 +672,43 @@ machine scan_fresh_local_loop(
     outcome
 }
 
-machine first_free_suffix_loop(
+machine first_free_suffix_in_window(
     mask: u64,
+    window_start: u64,
     bit_index: u64
 ) -> u32
     requires bit_index <= 64u64
+    requires window_start <= 4294967231u64
     terminates by 64u64 - bit_index
 {
     let outcome: u32 = match bit_index >= 64u64 {
-        true -> 66u32,
+        true -> 0u32,
         false ->
             match ((mask >> bit_index) & 1u64) == 0u64 {
-                true -> (bit_index + 2u64) as u32,
-                false -> first_free_suffix_loop(mask, bit_index + 1u64)
+                true -> (window_start + bit_index) as u32,
+                false -> first_free_suffix_in_window(mask, window_start, bit_index + 1u64)
             }
+    };
+    outcome
+}
+
+machine find_free_local_suffix_window(
+    source: @[u8],
+    name: @[u8],
+    window_start: u64,
+    remaining_windows: u64
+) -> u32
+    terminates by remaining_windows
+{
+    let outcome: u32 = match remaining_windows == 0u64 || window_start > 4294967231u64 {
+        true -> 0u32,
+        false -> {
+            let scan: SuffixScan = scan_fresh_local_loop(source, 0u64, name, window_start, SuffixScan { base_taken: true, used_mask: 0u64 });
+            match scan.used_mask == 0xffffffffffffffffu64 {
+                false -> first_free_suffix_in_window(scan.used_mask, window_start, 0u64),
+                true -> find_free_local_suffix_window(source, name, window_start + 64u64, remaining_windows - 1u64)
+            }
+        }
     };
     outcome
 }
@@ -688,7 +718,7 @@ public machine fresh_local(
     name: @[u8],
     output_bytes: @mutable [u8]
 ) -> WriteResult {
-    let scan: SuffixScan = scan_fresh_local_loop(source, 0u64, name, SuffixScan { base_taken: false, used_mask: 0u64 });
+    let scan: SuffixScan = scan_fresh_local_loop(source, 0u64, name, 2u64, SuffixScan { base_taken: false, used_mask: 0u64 });
     let outcome: WriteResult = match !scan.base_taken {
         true -> {
             let name_write_result: WriteResult = append_bytes(output_bytes, 0u64, name);
@@ -697,11 +727,14 @@ public machine fresh_local(
                 false -> WriteResult { ok: false, len: 0u64 }
             }
         },
-        false ->
-            match scan.used_mask == 0xffffffffffffffffu64 {
+        false -> {
+            let next_num: u32 = match scan.used_mask == 0xffffffffffffffffu64 {
+                false -> first_free_suffix_in_window(scan.used_mask, 2u64, 0u64),
+                true -> find_free_local_suffix_window(source, name, 66u64, (source.length / 64u64) + 1u64)
+            };
+            match next_num == 0u32 {
                 true -> WriteResult { ok: false, len: 0u64 },
                 false -> {
-                    let next_num: u32 = first_free_suffix_loop(scan.used_mask, 0u64);
                     let dlen: u64 = u32_decimal_len(next_num);
                     match name.length <= output_bytes.length && 1u64 <= output_bytes.length - name.length && dlen <= output_bytes.length - name.length - 1u64 {
                         false -> WriteResult { ok: false, len: 0u64 },
@@ -727,6 +760,7 @@ public machine fresh_local(
                     }
                 }
             }
+        }
     };
     outcome
 }
@@ -1073,18 +1107,18 @@ machine finish_aliased_dependency_statement(
     receiver: @[u8],
     blen: u64,
     reg_name: @[u8],
-    scratch_base: @mutable [u8; 64],
-    scratch_dep: @mutable [u8; 80],
+    scratch_base: @mutable [u8],
+    scratch_dep: @mutable [u8],
     output_bytes: @mutable [u8]
 ) -> WriteResult
-    requires blen <= 64u64
+    requires blen <= scratch_base.length
 {
-    let append_write_result: WriteResult = append_bytes(@mutable scratch_base[..], blen, @"_dependency" [..]);
-    let outcome: WriteResult = match !append_write_result.ok || append_write_result.len > 64u64 {
+    let append_write_result: WriteResult = append_bytes(scratch_base, blen, @"_dependency" [..]);
+    let outcome: WriteResult = match !append_write_result.ok || append_write_result.len > scratch_base.length {
         true -> WriteResult { ok: false, len: 0u64 },
         false -> {
-            let dependency_result: WriteResult = fresh_local(build_source, @scratch_base[0u64..append_write_result.len], @mutable scratch_dep[..]);
-            match !dependency_result.ok || dependency_result.len > 80u64 {
+            let dependency_result: WriteResult = fresh_local(build_source, @scratch_base[0u64..append_write_result.len], scratch_dep);
+            match !dependency_result.ok || dependency_result.len > scratch_dep.length {
                 true -> WriteResult { ok: false, len: 0u64 },
                 false ->
                     render_aliased_dependency_statement(
@@ -1118,29 +1152,25 @@ public machine canonical_dependency_statement(
     build_source: @[u8],
     import_alias: @[u8],
     receiver: @[u8],
-    scratch_base: @mutable [u8; 64],
-    scratch_reg: @mutable [u8; 80],
-    scratch_dep: @mutable [u8; 80],
+    scratch_base: @mutable [u8],
+    scratch_reg: @mutable [u8],
+    scratch_dep: @mutable [u8],
     output_bytes: @mutable [u8]
 ) -> WriteResult {
     let base_result: WriteResult = match has_alias {
-        true -> append_bytes(@mutable scratch_base[..], 0u64, alias),
-        false -> local_base(primary, @mutable scratch_base[..])
+        true -> append_bytes(scratch_base, 0u64, alias),
+        false -> local_base(primary, scratch_base)
     };
-    let outcome: WriteResult = match !base_result.ok || base_result.len > 48u64 {
+    let outcome: WriteResult = match !base_result.ok || base_result.len > scratch_base.length {
         true -> WriteResult { ok: false, len: 0u64 },
         false -> {
             let blen: u64 = base_result.len;
-            let append_write_result: WriteResult = append_bytes(@mutable scratch_base[..], blen, @"_registration" [..]);
-            match !append_write_result.ok || append_write_result.len > 64u64 {
+            let append_write_result: WriteResult = append_bytes(scratch_base, blen, @"_registration" [..]);
+            match !append_write_result.ok || append_write_result.len > scratch_base.length {
                 true -> WriteResult { ok: false, len: 0u64 },
                 false -> {
-                    let registration_name_result: WriteResult = fresh_local(
-                        build_source,
-                        @scratch_base[0u64..append_write_result.len],
-                        @mutable scratch_reg[..]
-                    );
-                    match !registration_name_result.ok || registration_name_result.len > 80u64 {
+                    let registration_name_result: WriteResult = fresh_local(build_source, @scratch_base[0u64..append_write_result.len], scratch_reg);
+                    match !registration_name_result.ok || registration_name_result.len > scratch_reg.length {
                         true -> WriteResult { ok: false, len: 0u64 },
                         false ->
                             match !has_alias {
@@ -1482,9 +1512,11 @@ machine scan_import_alias_candidate(
     pool: @[u8],
     slice: u64,
     left_bound: u64,
+    window_start: u64,
     accumulator: ImportScan
 ) -> ImportScan
     requires slice <= pool.length
+    requires window_start <= 4294967231u64
 {
     let dep_lit: [u8; 10] = "dependency";
     let outcome: ImportScan = match {
@@ -1510,16 +1542,18 @@ machine scan_import_alias_candidate(
                 false -> accumulator,
                 true -> {
                     let suffix_num: u64 = parse_canonical_suffix(pool, suffix_start, end_index);
-                    match suffix_num >= 2u64 && suffix_num <= 65u64 {
-                        true ->
+                    match suffix_num >= window_start && suffix_num - window_start < 64u64 {
+                        true -> {
+                            let bit_offset: u64 = suffix_num - window_start;
                             ImportScan {
                                 invalid: false,
                                 found_installed: false,
                                 installed_start: 0u64,
                                 installed_len: 0u64,
                                 base_taken: accumulator.base_taken,
-                                used_mask: accumulator.used_mask | (1u64 << (suffix_num - 2u64))
-                            },
+                                used_mask: accumulator.used_mask | (1u64 << bit_offset)
+                            }
+                        },
                         false -> accumulator
                     }
                 }
@@ -1530,16 +1564,15 @@ machine scan_import_alias_candidate(
     outcome
 }
 
-machine write_dependency_suffix_alias(
-    used_mask: u64,
+machine write_dependency_suffix_number(
+    suffix_number: u32,
     required: bool8,
     out_alias: @mutable [u8]
 ) -> DependencyImportChoice {
-    let outcome: DependencyImportChoice = match used_mask == 0xffffffffffffffffu64 {
+    let outcome: DependencyImportChoice = match suffix_number == 0u32 {
         true -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false },
         false -> {
-            let count: u32 = first_free_suffix_loop(used_mask, 0u64);
-            let dlen: u64 = u32_decimal_len(count);
+            let dlen: u64 = u32_decimal_len(suffix_number);
             match 11u64 <= out_alias.length && dlen <= out_alias.length - 11u64 {
                 false -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false },
                 true -> {
@@ -1547,7 +1580,7 @@ machine write_dependency_suffix_alias(
                     match prefix_result.ok && prefix_result.len <= out_alias.length {
                         false -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false },
                         true -> {
-                            let suffix_result: WriteResult = append_u32_decimal(out_alias, prefix_result.len, count);
+                            let suffix_result: WriteResult = append_u32_decimal(out_alias, prefix_result.len, suffix_number);
                             match suffix_result.ok {
                                 true -> DependencyImportChoice { ok: true, alias_len: suffix_result.len, insert: required },
                                 false -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false }
@@ -1565,9 +1598,11 @@ machine scan_imports_loop(
     aliases: @[AliasSpan],
     index: u64,
     pool: @[u8],
+    window_start: u64,
     accumulator: ImportScan
 ) -> ImportScan
     requires index <= aliases.length
+    requires window_start <= 4294967231u64
     terminates by aliases.length - index
 {
     let outcome: ImportScan = match index >= aliases.length {
@@ -1609,10 +1644,44 @@ machine scan_imports_loop(
                                     }
                             },
                         false -> {
-                            let next_accumulator: ImportScan = scan_import_alias_candidate(pool, slice, left_bound, accumulator);
-                            scan_imports_loop(aliases, index + 1u64, pool, next_accumulator)
+                            let next_accumulator: ImportScan = scan_import_alias_candidate(pool, slice, left_bound, window_start, accumulator);
+                            scan_imports_loop(aliases, index + 1u64, pool, window_start, next_accumulator)
                         }
                     }
+            }
+        }
+    };
+    outcome
+}
+
+machine find_free_import_suffix_window(
+    aliases: @[AliasSpan],
+    pool: @[u8],
+    window_start: u64,
+    remaining_windows: u64
+) -> u32
+    terminates by remaining_windows
+{
+    let outcome: u32 = match remaining_windows == 0u64 || window_start > 4294967231u64 {
+        true -> 0u32,
+        false -> {
+            let scan: ImportScan = scan_imports_loop(
+                aliases,
+                0u64,
+                pool,
+                window_start,
+                ImportScan {
+                    invalid: false,
+                    found_installed: false,
+                    installed_start: 0u64,
+                    installed_len: 0u64,
+                    base_taken: true,
+                    used_mask: 0u64
+                }
+            );
+            match scan.used_mask == 0xffffffffffffffffu64 {
+                false -> first_free_suffix_in_window(scan.used_mask, window_start, 0u64),
+                true -> find_free_import_suffix_window(aliases, pool, window_start + 64u64, remaining_windows - 1u64)
             }
         }
     };
@@ -1629,6 +1698,7 @@ public machine dependency_import_for_edit(
         aliases,
         0u64,
         pool,
+        2u64,
         ImportScan {
             invalid: false,
             found_installed: false,
@@ -1658,7 +1728,13 @@ public machine dependency_import_for_edit(
                 false -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false }
             }
         },
-        _ -> write_dependency_suffix_alias(scan.used_mask, required, out_alias)
+        _ -> {
+            let chosen_suffix: u32 = match scan.used_mask == 0xffffffffffffffffu64 {
+                false -> first_free_suffix_in_window(scan.used_mask, 2u64, 0u64),
+                true -> find_free_import_suffix_window(aliases, pool, 66u64, (aliases.length / 64u64) + 1u64)
+            };
+            write_dependency_suffix_number(chosen_suffix, required, out_alias)
+        }
     };
     outcome
 }

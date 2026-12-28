@@ -1049,3 +1049,57 @@ public machine test_fill_zeroed_byte_array_overlap()
     let disjoint: u64 = |guest_memory|::fill_zeroed_byte_array_overlap(10u64, 16u64, 20u64, 4u64, @mutable output[..]);
     assert_true(disjoint == 0u64 && output[0u64] == 9u8 && output[5u64] == 9u8);
 }
+
+public machine test_guest_type_size_align_past_32_nesting_depth_twins()
+    satisfies InterpreterMemoryPrimitivesTests::run
+    crashes? Trap
+{
+    // Chain of 40 nested auto-layout records wrapping a u64 leaf (depth 40 > legacy 32 cap).
+    mutable types: [|guest_memory|::GuestStructuralTypeDecl; 41];
+    mutable fields: [|guest_memory|::GuestRecordFieldDecl; 40];
+    build_chain(@mutable types[..], @mutable fields[..], 0u64);
+    mutable deep_stack: [|guest_memory|::LayoutStackFrame; 48];
+    let deep_layout: |guest_memory|::SizeAlign = |guest_memory|::guest_type_size_align_with_stack(
+        @types[..],
+        @fields[..],
+        1u64,
+        8u64,
+        48u64,
+        @mutable deep_stack[..]
+    );
+    assert_true(deep_layout.size == 8u64 && deep_layout.align == 8u64);
+    // Negative twin: 32-frame fast-path stack truncates depth 40 to zero-size leaf.
+    let shallow_layout: |guest_memory|::SizeAlign = |guest_memory|::guest_type_size_align(@types[..], @fields[..], 1u64, 8u64, 48u64);
+    assert_true(shallow_layout.size == 0u64 && shallow_layout.align == 1u64);
+
+    machine build_chain(
+        type_decls: @mutable [|guest_memory|::GuestStructuralTypeDecl],
+        field_decls: @mutable [|guest_memory|::GuestRecordFieldDecl],
+        index: u64
+    )
+        requires index <= 40u64 && type_decls.length == 41u64 && field_decls.length == 40u64
+        terminates by 40u64 - index
+    {
+        match index == 40u64 {
+            true -> {
+                type_decls[40u64] = |guest_memory|::GuestStructuralTypeDecl {
+                    type_id: 41u64,
+                    shape: |guest_memory|::GUEST_TYPE_SHAPE_PRIMITIVE_SCALAR,
+                    scalar: |guest_memory|::GuestScalarType { kind: |guest_memory|::SCALAR_KIND_INT, bits: 64u64, .. },
+                    ..
+                };
+            },
+            false -> {
+                type_decls[index] = |guest_memory|::GuestStructuralTypeDecl {
+                    type_id: index + 1u64,
+                    shape: |guest_memory|::GUEST_TYPE_SHAPE_RECORD_AUTO,
+                    fields_start: index,
+                    fields_len: 1u64,
+                    ..
+                };
+                field_decls[index] = |guest_memory|::GuestRecordFieldDecl { is_structural: true, structural_type_id: index + 2u64, .. };
+                build_chain(type_decls, field_decls, index + 1u64)
+            }
+        };
+    }
+}

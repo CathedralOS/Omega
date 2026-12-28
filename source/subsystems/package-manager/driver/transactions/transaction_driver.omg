@@ -37,7 +37,6 @@ public const MAX_TX_TARGETS: u64 = 32u64;
 const MAX_LOCK_TARGET_ID: u64 = 15u64;
 const NEWLINE_BYTE: u8 = 10u8;
 const CR_BYTE: u8 = 13u8;
-const SMALL_LOCK_POOL_BYTES: u64 = 2048u64;
 
 public const CMD_INSTALL: u8 = 0u8;
 public const CMD_UPDATE: u8 = 1u8;
@@ -1045,73 +1044,6 @@ public machine encode_published_lock_v4_with_scratch(
     outcome
 }
 
-// Encodes canonical `omega_lock 4` bytes via `lockfile_wire::encode_omega_lock_v4`
-// and verifies the output with `package_driver::inspect_lockfile_v4`.
-public machine encode_published_lock_v4(
-    target_ids: @[u64],
-    proposed_build: @[u8],
-    has_before_lock: bool8,
-    before_lock: @[u8],
-    output: @mutable [u8]
-) -> LockEncodeOutcome
-    ensures result.written <= output.length
-{
-    // Fast path (2 KiB vs 32 KiB): covers ordinary lockfile publications with zero syscalls.
-    let small_outcome: LockEncodeOutcome = encode_small(target_ids, proposed_build, has_before_lock, before_lock, output);
-    transition small_outcome.ok {
-        true -> small_outcome,
-        false -> encode_wide(target_ids, proposed_build, has_before_lock, before_lock, output)
-    }
-
-    machine encode_small(
-        target_ids: @[u64],
-        proposed_build: @[u8],
-        has_before_lock: bool8,
-        before_lock: @[u8],
-        output: @mutable [u8]
-    ) -> LockEncodeOutcome
-        ensures result.written <= output.length
-    {
-        mutable pool: [u8; SMALL_LOCK_POOL_BYTES];
-        mutable targets_scratch: [|lockfile_wire|::LockTargetWireRecord; 16];
-        mutable occurrences_scratch: [|lockfile_wire|::LockOccurrenceWireRecord; 16];
-        encode_published_lock_v4_with_scratch(
-            target_ids,
-            proposed_build,
-            has_before_lock,
-            before_lock,
-            @mutable pool[..],
-            @mutable targets_scratch[..],
-            @mutable occurrences_scratch[..],
-            output
-        )
-    }
-
-    machine encode_wide(
-        target_ids: @[u64],
-        proposed_build: @[u8],
-        has_before_lock: bool8,
-        before_lock: @[u8],
-        output: @mutable [u8]
-    ) -> LockEncodeOutcome
-        ensures result.written <= output.length
-    {
-        mutable pool: [u8; 32768];
-        mutable targets_scratch: [|lockfile_wire|::LockTargetWireRecord; 16];
-        mutable occurrences_scratch: [|lockfile_wire|::LockOccurrenceWireRecord; 16];
-        encode_published_lock_v4_with_scratch(
-            target_ids,
-            proposed_build,
-            has_before_lock,
-            before_lock,
-            @mutable pool[..],
-            @mutable targets_scratch[..],
-            @mutable occurrences_scratch[..],
-            output
-        )
-    }
-}
-
 machine fill_receipts_loop(
     target_ids: @[u64],
     token: u64,
@@ -1215,54 +1147,6 @@ public machine plan_and_encode_publication_from_outcomes_with_slices(
         }
     };
     outcome
-}
-
-// Convenience wrapper taking plain review status/size arrays so hosted CLI
-// callers do not need a direct dependency on `transaction/review-and-state`.
-public machine plan_and_encode_publication_from_outcomes(
-    command_kind: u8,
-    target_ids: @[u64],
-    review_present: @[bool8; 8],
-    review_bytes: @[u64; 8],
-    review_outcomes: @[u64; 8],
-    review_row_count: u64,
-    is_resume: bool8,
-    proposal_bytes: @[u8],
-    before_build: @[u8],
-    after_build: @[u8],
-    has_before_lock: bool8,
-    before_lock: @[u8],
-    after_lock: @[u8],
-    maximum_file_bytes: u64,
-    maximum_journal_bytes: u64,
-    journal_out: @mutable [u8]
-) -> JournalPrepareOutcome
-    ensures result.journal_written <= journal_out.length
-{
-    mutable rows_scratch: [|transaction_state|::TargetReviewRow; 8];
-    mutable matched_keys_scratch: [u64; 16];
-    mutable receipts_scratch: [|command_lifecycle|::CompletionReviewReceipt; 16];
-    plan_and_encode_publication_from_outcomes_with_slices(
-        command_kind,
-        target_ids,
-        @review_present[..],
-        @review_bytes[..],
-        @review_outcomes[..],
-        review_row_count,
-        is_resume,
-        proposal_bytes,
-        before_build,
-        after_build,
-        has_before_lock,
-        before_lock,
-        after_lock,
-        maximum_file_bytes,
-        maximum_journal_bytes,
-        @mutable rows_scratch[..],
-        @mutable matched_keys_scratch[..],
-        @mutable receipts_scratch[..],
-        journal_out
-    )
 }
 
 // Gates publication via `plan_publication_transaction_with_scratch`, validates
@@ -1404,49 +1288,6 @@ public machine plan_and_encode_publication_journal_with_slices(
         }
     };
     outcome
-}
-
-// Gates publication via `plan_publication_transaction`, validates completion
-// review receipts, encodes the commit-intent journal via
-// `encode_publication_commit_journal`, and verifies the encoded journal bytes.
-public machine plan_and_encode_publication_journal(
-    command_kind: u8,
-    target_ids: @[u64],
-    review_rows: @[|transaction_state|::TargetReviewRow; 8],
-    review_row_count: u64,
-    is_resume: bool8,
-    proposal_bytes: @[u8],
-    before_build: @[u8],
-    after_build: @[u8],
-    has_before_lock: bool8,
-    before_lock: @[u8],
-    after_lock: @[u8],
-    maximum_file_bytes: u64,
-    maximum_journal_bytes: u64,
-    journal_out: @mutable [u8]
-) -> JournalPrepareOutcome
-    ensures result.journal_written <= journal_out.length
-{
-    mutable matched_keys_scratch: [u64; 16];
-    mutable receipts_scratch: [|command_lifecycle|::CompletionReviewReceipt; 16];
-    plan_and_encode_publication_journal_with_slices(
-        command_kind,
-        target_ids,
-        @review_rows[..],
-        review_row_count,
-        is_resume,
-        proposal_bytes,
-        before_build,
-        after_build,
-        has_before_lock,
-        before_lock,
-        after_lock,
-        maximum_file_bytes,
-        maximum_journal_bytes,
-        @mutable matched_keys_scratch[..],
-        @mutable receipts_scratch[..],
-        journal_out
-    )
 }
 
 machine verified_lock_err(

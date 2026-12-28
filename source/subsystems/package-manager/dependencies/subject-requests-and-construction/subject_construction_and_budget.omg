@@ -490,9 +490,11 @@ machine has_dup_pkg_outer_slice(
     outcome
 }
 
-const SUBJ_DUP_SLOTS: u64 = 4096u64;
-const SUBJ_DUP_MASK: u64 = 4095u64;
-const SUBJ_DUP_CAP: u64 = 2048u64;
+// <= 4 KiB inline fast path (2048 x u16 = 4,096 B == 4 KiB);
+// larger dependency lists fall back directly to the unbounded exact scan loop.
+const SUBJ_DUP_SLOTS: u64 = 2048u64;
+const SUBJ_DUP_MASK: u64 = 2047u64;
+const SUBJ_DUP_CAP: u64 = 1024u64;
 
 machine subj_u64_slot_hash(
     value: u64

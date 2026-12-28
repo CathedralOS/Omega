@@ -817,11 +817,10 @@ public machine guest_address_table_alloc_machine(
                                 false -> {
                                     let next_cursor: u64 = address + GUEST_MACHINE_STEP;
                                     let needed_length: u64 = index + 1u64;
-                                    let new_length: u64 = match
-                                    state.by_machine_len >= needed_length {
-                                        true -> state.by_machine_len, false -> needed_length
-                                    }
-                                    ;
+                                    let new_length: u64 = match state.by_machine_len >= needed_length {
+                                        true -> state.by_machine_len,
+                                        false -> needed_length
+                                    };
                                     match state.by_machine_len < new_length {
                                         true -> {
                                             zero_fill_u64_range_loop(by_machine, state.by_machine_len, new_length);
@@ -1169,7 +1168,7 @@ const LAYOUT_FRAME_FIXED_ARRAY: u8 = 0u8;
 const LAYOUT_FRAME_RECORD_AUTHORED: u8 = 1u8;
 const LAYOUT_FRAME_RECORD_AUTO: u8 = 2u8;
 
-data LayoutStackFrame [copy] {
+public data LayoutStackFrame [copy] {
     kind: u8;
     count_or_start: u64;
     fields_len: u64;
@@ -1601,7 +1600,24 @@ machine layout_eval_stack_loop(
     outcome
 }
 
-// Mirrors `type_size_align`.
+// Unbounded slice-backed `type_size_align` (no 32-frame nesting cap).
+public machine guest_type_size_align_with_stack(
+    types: @[GuestStructuralTypeDecl],
+    fields: @[GuestRecordFieldDecl],
+    type_id: u64,
+    pointer_bytes: u64,
+    max_depth: u64,
+    stack: @mutable [LayoutStackFrame]
+) -> SizeAlign {
+    let effective_depth: u64 = match max_depth <= stack.length {
+        true -> max_depth,
+        false -> stack.length
+    };
+    let fuel: u64 = saturating_add_u64(saturating_mul_u64(saturating_add_u64(effective_depth, 1u64), saturating_add_u64(fields.length, 4u64)), 64u64);
+    layout_eval_stack_loop(types, fields, pointer_bytes, stack, 0u64, effective_depth, false, SizeAlign { size: 0u64, align: 1u64 }, type_id, fuel)
+}
+
+// Mirrors `type_size_align` with a 2 KiB (32-frame) inline fast-path stack.
 public machine guest_type_size_align(
     types: @[GuestStructuralTypeDecl],
     fields: @[GuestRecordFieldDecl],
@@ -1610,12 +1626,7 @@ public machine guest_type_size_align(
     max_depth: u64
 ) -> SizeAlign {
     mutable stack: [LayoutStackFrame; 32];
-    let eff_depth: u64 = match max_depth <= 32u64 {
-        true -> max_depth,
-        false -> 32u64
-    };
-    let fuel: u64 = saturating_add_u64(saturating_mul_u64(eff_depth + 1u64, saturating_add_u64(fields.length, 4u64)), 64u64);
-    layout_eval_stack_loop(types, fields, pointer_bytes, @mutable stack[..], 0u64, eff_depth, false, SizeAlign { size: 0u64, align: 1u64 }, type_id, fuel)
+    guest_type_size_align_with_stack(types, fields, type_id, pointer_bytes, max_depth, @mutable stack[..])
 }
 
 machine guest_field_size_align(
