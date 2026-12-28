@@ -1,0 +1,1948 @@
+// Private shared test fixtures, Alpha VM evaluators, and assertion helpers for
+// `isa-alpha` unit tests (`frame_test.omg`, `binding_test.omg`, `packed_ext_test.omg`).
+
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
+use {native_machine_forms}/arithmetic.omg;
+use encoding.omg;
+use link.omg;
+use selection/operations.omg;
+use tape.omg;
+
+data BoundProgramFixture {
+    program: |bound|::BoundFramedMachineProgram;
+    functions: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
+    parameter_moves: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
+    blocks: [|bound|::BoundBlockEntry; |bound|::MAX_BOUND_BLOCKS];
+    instructions: [|bound|::BoundInstructionEntry; |bound|::MAX_BOUND_INSTRUCTIONS];
+    terminators: [|bound|::BoundTerminatorEntry; |bound|::MAX_BOUND_BLOCKS];
+    trapping: [|bound|::TrappingInteger; |bound|::MAX_BOUND_TRAPPING];
+    arguments: [|bound|::CallArgument; |bound|::MAX_BOUND_INSTRUCTIONS];
+}
+
+// Executes emitted Alpha scalar and memory opcodes (`bootstrap/alpha/SEMANTICS.md`)
+// from byte 0 until `HALT`, returning `(halted_ok, registers[target_register])`.
+data AlphaRunOutcome [copy] {
+    ok: bool8;
+    value: u64;
+}
+
+// Full-tape Alpha VM evaluator outcome for end-to-end tests of encoded programs,
+// linked packages, aggregates, frame/heap memory, and runtime services.
+// Maps frame stack `[FRAME_STACK_ORIGIN - 256, FRAME_STACK_ORIGIN + 512)` to
+// `frame_memory[0..768]` and heap `[HEAP_ORIGIN, HEAP_ORIGIN + 256)` to
+// `heap_memory[0..256]`.
+data AlphaFullRunOutcome [copy] {
+    halted: bool8;
+    trapped: bool8;
+    exit_code: u64;
+    stdout_length: u64;
+    stdout: [u8; 32];
+}
+
+data FullVmCursor [copy] {
+    input_position: u64;
+    output_length: u64;
+    stack_pointer: u64;
+    program_counter: u64;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine init_alpha_fixture(
+    fixture: @mutable BoundProgramFixture,
+    entry_machine_id: u64,
+    function_count: u64,
+    block_count: u64,
+    instruction_count: u64
+) {
+    fixture.program.admitted = true;
+    fixture.program.target_arch = |bound|::BOUND_ARCH_ALPHA;
+    fixture.program.entry_machine_id = entry_machine_id;
+    fixture.program.function_count = function_count;
+    fixture.program.block_count = block_count;
+    fixture.program.instruction_count = instruction_count;
+}
+
+machine instruction_immediate(
+    opcode: u8,
+    destination_register: u8,
+    immediate_value: u64
+) -> |bound|::BoundInstructionEntry {
+    |bound|::BoundInstructionEntry {
+        opcode: opcode,
+        destination_preg: destination_register,
+        immediate_value: immediate_value,
+        ..
+    }
+}
+
+machine instruction_unary(
+    opcode: u8,
+    destination_register: u8,
+    source_left_register: u8
+) -> |bound|::BoundInstructionEntry {
+    |bound|::BoundInstructionEntry {
+        opcode: opcode,
+        destination_preg: destination_register,
+        source_left_preg: source_left_register,
+        ..
+    }
+}
+
+machine instruction_binary(
+    opcode: u8,
+    destination_register: u8,
+    source_left_register: u8,
+    source_right_register: u8
+) -> |bound|::BoundInstructionEntry {
+    |bound|::BoundInstructionEntry {
+        opcode: opcode,
+        destination_preg: destination_register,
+        source_left_preg: source_left_register,
+        source_right_preg: source_right_register,
+        ..
+    }
+}
+
+machine instruction_unary_immediate(
+    opcode: u8,
+    destination_register: u8,
+    source_left_register: u8,
+    immediate_value: u64
+) -> |bound|::BoundInstructionEntry {
+    |bound|::BoundInstructionEntry {
+        opcode: opcode,
+        destination_preg: destination_register,
+        source_left_preg: source_left_register,
+        immediate_value: immediate_value,
+        ..
+    }
+}
+
+machine instruction_binary_immediate(
+    opcode: u8,
+    destination_register: u8,
+    source_left_register: u8,
+    source_right_register: u8,
+    immediate_value: u64
+) -> |bound|::BoundInstructionEntry {
+    |bound|::BoundInstructionEntry {
+        opcode: opcode,
+        destination_preg: destination_register,
+        source_left_preg: source_left_register,
+        source_right_preg: source_right_register,
+        immediate_value: immediate_value,
+        ..
+    }
+}
+
+machine instruction_shift(
+    opcode: u8,
+    destination_register: u8,
+    source_left_register: u8,
+    shift_amount: u8
+) -> |bound|::BoundInstructionEntry {
+    |bound|::BoundInstructionEntry {
+        opcode: opcode,
+        destination_preg: destination_register,
+        source_left_preg: source_left_register,
+        shift_amount: shift_amount,
+        ..
+    }
+}
+
+machine instruction_auxiliary(
+    opcode: u8,
+    auxiliary_kind: u8,
+    destination_register: u8,
+    source_left_register: u8,
+    source_right_register: u8
+) -> |bound|::BoundInstructionEntry {
+    |bound|::BoundInstructionEntry {
+        opcode: opcode,
+        auxiliary_kind: auxiliary_kind,
+        destination_preg: destination_register,
+        source_left_preg: source_left_register,
+        source_right_preg: source_right_register,
+        ..
+    }
+}
+
+machine instruction_auxiliary_immediate(
+    opcode: u8,
+    auxiliary_kind: u8,
+    destination_register: u8,
+    source_left_register: u8,
+    immediate_value: u64
+) -> |bound|::BoundInstructionEntry {
+    |bound|::BoundInstructionEntry {
+        opcode: opcode,
+        auxiliary_kind: auxiliary_kind,
+        destination_preg: destination_register,
+        source_left_preg: source_left_register,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        immediate_value: immediate_value,
+        ..
+    }
+}
+
+machine instruction_memory(
+    opcode: u8,
+    destination_register: u8,
+    source_left_register: u8,
+    source_right_register: u8,
+    memory_offset: u32,
+    memory_width_bytes: u8
+) -> |bound|::BoundInstructionEntry {
+    |bound|::BoundInstructionEntry {
+        opcode: opcode,
+        destination_preg: destination_register,
+        source_left_preg: source_left_register,
+        source_right_preg: source_right_register,
+        memory_offset: memory_offset,
+        memory_width_bytes: memory_width_bytes,
+        ..
+    }
+}
+
+machine instruction_memory_zero_offset(
+    opcode: u8,
+    destination_register: u8,
+    source_left_register: u8,
+    source_right_register: u8,
+    memory_width_bytes: u8
+) -> |bound|::BoundInstructionEntry {
+    |bound|::BoundInstructionEntry {
+        opcode: opcode,
+        destination_preg: destination_register,
+        source_left_preg: source_left_register,
+        source_right_preg: source_right_register,
+        memory_width_bytes: memory_width_bytes,
+        ..
+    }
+}
+
+machine instruction_memory_offset(
+    opcode: u8,
+    destination_register: u8,
+    source_left_register: u8,
+    source_right_register: u8,
+    memory_offset: u32
+) -> |bound|::BoundInstructionEntry {
+    |bound|::BoundInstructionEntry {
+        opcode: opcode,
+        destination_preg: destination_register,
+        source_left_preg: source_left_register,
+        source_right_preg: source_right_register,
+        memory_offset: memory_offset,
+        ..
+    }
+}
+
+machine instruction_call(
+    opcode: u8,
+    destination_register: u8,
+    call_target_id: u64,
+    argument_start: u16,
+    argument_count: u16
+) -> |bound|::BoundInstructionEntry {
+    |bound|::BoundInstructionEntry {
+        opcode: opcode,
+        destination_preg: destination_register,
+        call_target_id: call_target_id,
+        call_arg_start: argument_start,
+        call_arg_count: argument_count,
+        ..
+    }
+}
+
+machine instruction_call_no_args(
+    opcode: u8,
+    call_target_id: u64,
+    destination_register: u8
+) -> |bound|::BoundInstructionEntry {
+    |bound|::BoundInstructionEntry {
+        opcode: opcode,
+        call_target_id: call_target_id,
+        destination_preg: destination_register,
+        ..
+    }
+}
+
+machine instruction_left_right_immediate(
+    opcode: u8,
+    source_left_register: u8,
+    source_right_register: u8,
+    immediate_value: u64
+) -> |bound|::BoundInstructionEntry {
+    |bound|::BoundInstructionEntry {
+        opcode: opcode,
+        source_left_preg: source_left_register,
+        source_right_preg: source_right_register,
+        immediate_value: immediate_value,
+        ..
+    }
+}
+
+machine instruction_immediate_spill(
+    opcode: u8,
+    destination_register: u8,
+    spill_slot: u16,
+    immediate_value: u64
+) -> |bound|::BoundInstructionEntry {
+    |bound|::BoundInstructionEntry {
+        opcode: opcode,
+        destination_preg: destination_register,
+        destination_spill_slot: spill_slot,
+        immediate_value: immediate_value,
+        ..
+    }
+}
+
+machine block_span(
+    block_id: u64,
+    instructions_start: u64,
+    instructions_length: u64
+) -> |bound|::BoundBlockEntry {
+    |bound|::BoundBlockEntry {
+        block_id: block_id,
+        instructions_start: instructions_start,
+        instructions_len: instructions_length
+    }
+}
+
+machine terminator_value(
+    terminator_kind: u8,
+    condition_register: u8
+) -> |bound|::BoundTerminatorEntry {
+    |bound|::BoundTerminatorEntry {
+        terminator_kind: terminator_kind,
+        condition_preg: condition_register,
+        ..
+    }
+}
+
+machine terminator_branch(
+    terminator_kind: u8,
+    condition_register: u8,
+    taken_block: u64,
+    fallthrough_block: u64
+) -> |bound|::BoundTerminatorEntry {
+    |bound|::BoundTerminatorEntry {
+        terminator_kind: terminator_kind,
+        condition_preg: condition_register,
+        taken_target_block: taken_block,
+        fallthrough_target_block: fallthrough_block,
+        ..
+    }
+}
+
+machine terminator_bit_branch(
+    terminator_kind: u8,
+    condition_register: u8,
+    branch_condition_kind: u64,
+    taken_block: u64,
+    fallthrough_block: u64
+) -> |bound|::BoundTerminatorEntry {
+    |bound|::BoundTerminatorEntry {
+        terminator_kind: terminator_kind,
+        condition_preg: condition_register,
+        branch_condition_kind: branch_condition_kind,
+        taken_target_block: taken_block,
+        fallthrough_target_block: fallthrough_block,
+        ..
+    }
+}
+
+machine terminator_jump(
+    terminator_kind: u8,
+    target_block: u64
+) -> |bound|::BoundTerminatorEntry {
+    |bound|::BoundTerminatorEntry {
+        terminator_kind: terminator_kind,
+        taken_target_block: target_block,
+        ..
+    }
+}
+
+machine function_basic(
+    machine_id: u64,
+    entry_block_id: u64,
+    blocks_start: u64,
+    blocks_length: u64
+) -> |bound|::BoundFunctionEntry {
+    |bound|::BoundFunctionEntry {
+        machine_id: machine_id,
+        entry_block_id: entry_block_id,
+        blocks_start: blocks_start,
+        blocks_len: blocks_length,
+        ..
+    }
+}
+
+machine function_with_parameters(
+    machine_id: u64,
+    entry_block_id: u64,
+    parameter_count: u64,
+    blocks_start: u64,
+    blocks_length: u64
+) -> |bound|::BoundFunctionEntry {
+    |bound|::BoundFunctionEntry {
+        machine_id: machine_id,
+        entry_block_id: entry_block_id,
+        parameter_count: parameter_count,
+        blocks_start: blocks_start,
+        blocks_len: blocks_length,
+        ..
+    }
+}
+
+machine saturating_form(
+    operation: u8,
+    carrier: u8
+) -> |arithmetic|::SaturatingForm {
+    |arithmetic|::SaturatingForm { operation: operation, carrier: carrier }
+}
+
+machine encode_program(
+    fixture: @BoundProgramFixture,
+    output_bytes: @mutable [u8]
+) -> |encoding|::Outcome {
+    mutable block_labels: [u64; |bound|::MAX_BOUND_BLOCKS];
+    mutable function_offsets: [u64; |bound|::MAX_BOUND_FUNCTIONS];
+    |encoding|::encode(
+        @fixture.program,
+        @fixture.functions[..],
+        @fixture.parameter_moves[..],
+        @fixture.blocks[..],
+        @fixture.instructions[..],
+        @fixture.terminators[..],
+        @fixture.trapping[..],
+        @fixture.arguments[..],
+        output_bytes,
+        @mutable block_labels[..],
+        @mutable function_offsets[..]
+    )
+}
+
+machine encode_package(
+    fixture: @BoundProgramFixture,
+    base_address: u64,
+    imports: @[|encoding|::AlphaPackageSymbol],
+    output_bytes: @mutable [u8],
+    exported_symbols: @mutable [|encoding|::AlphaPackageSymbol]
+) -> |encoding|::PackageOutcome {
+    mutable block_labels: [u64; |bound|::MAX_BOUND_BLOCKS];
+    mutable function_offsets: [u64; |bound|::MAX_BOUND_FUNCTIONS];
+    |encoding|::encode_package(
+        @fixture.program,
+        @fixture.functions[..],
+        @fixture.parameter_moves[..],
+        @fixture.blocks[..],
+        @fixture.instructions[..],
+        @fixture.terminators[..],
+        @fixture.trapping[..],
+        @fixture.arguments[..],
+        base_address,
+        imports,
+        output_bytes,
+        exported_symbols,
+        @mutable block_labels[..],
+        @mutable function_offsets[..]
+    )
+}
+
+machine encode_package_relocatable(
+    fixture: @BoundProgramFixture,
+    base_address: u64,
+    imports: @[|encoding|::AlphaPackageSymbol],
+    output_bytes: @mutable [u8],
+    exported_symbols: @mutable [|encoding|::AlphaPackageSymbol],
+    pending_patches: @mutable [|encoding|::AlphaCallPatch]
+) -> |encoding|::RelocatablePackageOutcome {
+    mutable block_labels: [u64; |bound|::MAX_BOUND_BLOCKS];
+    mutable function_offsets: [u64; |bound|::MAX_BOUND_FUNCTIONS];
+    |encoding|::encode_package_relocatable(
+        @fixture.program,
+        @fixture.functions[..],
+        @fixture.parameter_moves[..],
+        @fixture.blocks[..],
+        @fixture.instructions[..],
+        @fixture.terminators[..],
+        @fixture.trapping[..],
+        @fixture.arguments[..],
+        base_address,
+        imports,
+        output_bytes,
+        exported_symbols,
+        pending_patches,
+        @mutable block_labels[..],
+        @mutable function_offsets[..]
+    )
+}
+
+machine link_append(
+    fixture: @BoundProgramFixture,
+    first_function: u64,
+    total_functions: u64,
+    prior_progress: |link|::Progress,
+    output_bytes: @mutable [u8],
+    exported_symbols: @mutable [|encoding|::AlphaPackageSymbol],
+    pending_patches: @mutable [|encoding|::AlphaCallPatch]
+) -> |link|::Outcome {
+    mutable block_labels: [u64; |bound|::MAX_BOUND_BLOCKS];
+    mutable function_offsets: [u64; |bound|::MAX_BOUND_FUNCTIONS];
+    |link|::append(
+        @fixture.program,
+        @fixture.functions[..],
+        @fixture.parameter_moves[..],
+        @fixture.blocks[..],
+        @fixture.instructions[..],
+        @fixture.terminators[..],
+        @fixture.trapping[..],
+        @fixture.arguments[..],
+        first_function,
+        total_functions,
+        prior_progress,
+        output_bytes,
+        exported_symbols,
+        pending_patches,
+        @mutable block_labels[..],
+        @mutable function_offsets[..]
+    )
+}
+
+machine encode_program_ready_length(
+    fixture: @BoundProgramFixture,
+    output_bytes: @mutable [u8]
+) -> u64
+    crashes? Trap
+    ensures result <= output_bytes.length
+{
+    let encoded_length: u64 = match encode_program(fixture, output_bytes) {
+        |encoding|::Outcome::Ready { length } -> length,
+        |encoding|::Outcome::BufferTooSmall -> {
+            crash Trap;
+        },
+        |encoding|::Outcome::Unsupported -> {
+            crash Trap;
+        }
+    };
+    require_true(encoded_length > 0u64 && encoded_length <= output_bytes.length);
+    encoded_length
+}
+
+machine assert_encode_unsupported(
+    fixture: @BoundProgramFixture,
+    output_bytes: @mutable [u8]
+)
+    crashes? Trap
+{
+    require_true((encode_program(fixture, output_bytes) in |encoding|::Outcome::Unsupported) == true);
+}
+
+machine assert_encode_and_run_tape(
+    fixture: @BoundProgramFixture,
+    output_bytes: @mutable [u8],
+    expected_value: u64
+)
+    crashes? Trap
+{
+    let encoded_length: u64 = encode_program_ready_length(fixture, output_bytes);
+    assert_tape_register_equals(@output_bytes[..], encoded_length, 0u64, 0u64, 0u8, expected_value);
+}
+
+machine assert_encode_and_run_full_tape(
+    fixture: @BoundProgramFixture,
+    output_bytes: @mutable [u8],
+    stdin_bytes: @[u8],
+    expected_exit_code: u64
+)
+    crashes? Trap
+{
+    let encoded_length: u64 = encode_program_ready_length(fixture, output_bytes);
+    assert_full_tape_halts_with_exit(@output_bytes[..], encoded_length, stdin_bytes, expected_exit_code);
+}
+
+machine emit_without_arguments(
+    tape_state: @mutable |tape|::Tape,
+    output_bytes: @mutable [u8],
+    function_entry: @|bound|::BoundFunctionEntry,
+    trapping_table: @|bound|::BoundTrappingTable,
+    trapping_entries: @[|bound|::TrappingInteger],
+    instruction: @|bound|::BoundInstructionEntry
+) -> bool8 {
+    let empty_arguments: [|bound|::CallArgument; 0] = [];
+    |operations|::emit(tape_state, output_bytes, function_entry, trapping_table, trapping_entries, @empty_arguments[..], instruction)
+}
+
+machine emit_without_traps(
+    tape_state: @mutable |tape|::Tape,
+    output_bytes: @mutable [u8],
+    function_entry: @|bound|::BoundFunctionEntry,
+    instruction: @|bound|::BoundInstructionEntry
+) -> bool8 {
+    mutable empty_trapping_table: |bound|::BoundTrappingTable;
+    mutable empty_trapping_entries: [|bound|::TrappingInteger; 1];
+    emit_without_arguments(tape_state, output_bytes, function_entry, @empty_trapping_table, @empty_trapping_entries[..], instruction)
+}
+
+machine emit_halt_register(
+    tape_state: @mutable |tape|::Tape,
+    output_bytes: @mutable [u8],
+    halt_register: u8
+) {
+    |tape|::byte(tape_state, output_bytes, |tape|::HALT);
+    |tape|::byte(tape_state, output_bytes, halt_register);
+}
+
+machine emit_halt_zero(
+    tape_state: @mutable |tape|::Tape,
+    output_bytes: @mutable [u8]
+) {
+    |tape|::immediate(tape_state, output_bytes, 0u8, 0u64);
+    emit_halt_register(tape_state, output_bytes, 0u8);
+}
+
+machine emit_instruction_two_pass_with_halt(
+    function_entry: @|bound|::BoundFunctionEntry,
+    instruction: @|bound|::BoundInstructionEntry,
+    halt_register: u8,
+    output_bytes: @mutable [u8]
+) -> u64
+    crashes? Trap
+    ensures result <= output_bytes.length
+{
+    mutable tape_state: |tape|::Tape;
+    require_true(emit_without_traps(@mutable tape_state, output_bytes, function_entry, instruction));
+    emit_halt_register(@mutable tape_state, output_bytes, halt_register);
+    let total_length: u64 = tape_state.length;
+    require_true(total_length <= output_bytes.length);
+    tape_state.length = 0u64;
+    tape_state.writing = true;
+    require_true(emit_without_traps(@mutable tape_state, output_bytes, function_entry, instruction));
+    emit_halt_register(@mutable tape_state, output_bytes, halt_register);
+    require_true(tape_state.length == total_length);
+    total_length
+}
+
+machine emit_trapping_instruction_two_pass_with_halt(
+    function_entry: @|bound|::BoundFunctionEntry,
+    trapping_table: @|bound|::BoundTrappingTable,
+    trapping_entries: @[|bound|::TrappingInteger],
+    instruction: @|bound|::BoundInstructionEntry,
+    halt_register: u8,
+    output_bytes: @mutable [u8]
+) -> u64
+    crashes? Trap
+    ensures result <= output_bytes.length
+{
+    mutable tape_state: |tape|::Tape;
+    require_true(emit_without_arguments(@mutable tape_state, output_bytes, function_entry, trapping_table, trapping_entries, instruction));
+    emit_halt_register(@mutable tape_state, output_bytes, halt_register);
+    let total_length: u64 = tape_state.length;
+    require_true(total_length <= output_bytes.length);
+    tape_state.length = 0u64;
+    tape_state.writing = true;
+    require_true(emit_without_arguments(@mutable tape_state, output_bytes, function_entry, trapping_table, trapping_entries, instruction));
+    emit_halt_register(@mutable tape_state, output_bytes, halt_register);
+    require_true(tape_state.length == total_length);
+    total_length
+}
+
+machine emit_instruction_sequence_two_pass_with_halt(
+    function_entry: @|bound|::BoundFunctionEntry,
+    instructions: @[|bound|::BoundInstructionEntry],
+    halt_register: u8,
+    output_bytes: @mutable [u8]
+) -> u64
+    crashes? Trap
+    ensures result <= output_bytes.length
+{
+    mutable tape_state: |tape|::Tape;
+    emit_sequence_pass(@mutable tape_state, output_bytes, function_entry, instructions, halt_register);
+    let total_length: u64 = tape_state.length;
+    require_true(total_length <= output_bytes.length);
+    tape_state.length = 0u64;
+    tape_state.writing = true;
+    emit_sequence_pass(@mutable tape_state, output_bytes, function_entry, instructions, halt_register);
+    require_true(tape_state.length == total_length);
+    total_length
+
+    machine emit_sequence_pass(
+        tape_state: @mutable |tape|::Tape,
+        buffer: @mutable [u8],
+        function_reference: @|bound|::BoundFunctionEntry,
+        rows: @[|bound|::BoundInstructionEntry],
+        target_halt_register: u8
+    )
+        crashes? Trap
+    {
+        emit_sequence_loop(tape_state, buffer, function_reference, rows, 0u64);
+        emit_halt_register(tape_state, buffer, target_halt_register);
+    }
+
+    machine emit_sequence_loop(
+        tape_state: @mutable |tape|::Tape,
+        buffer: @mutable [u8],
+        function_reference: @|bound|::BoundFunctionEntry,
+        rows: @[|bound|::BoundInstructionEntry],
+        instruction_index: u64
+    )
+        requires instruction_index <= rows.length
+        terminates by rows.length - instruction_index
+        crashes? Trap
+    {
+        match instruction_index < rows.length {
+            false -> {},
+            true -> {
+                require_true(emit_without_traps(tape_state, buffer, function_reference, @rows[instruction_index]));
+                emit_sequence_loop(tape_state, buffer, function_reference, rows, instruction_index + 1u64)
+            }
+        };
+    }
+}
+
+machine emit_assert_registers_equal(
+    tape_state: @mutable |tape|::Tape,
+    output_bytes: @mutable [u8],
+    left_register: u8,
+    right_register: u8
+) {
+    |tape|::pair(tape_state, output_bytes, |tape|::JEQ, left_register, right_register);
+    let ok_patch: u64 = |tape|::forward(tape_state, output_bytes);
+    |tape|::byte(tape_state, output_bytes, |tape|::TRAP);
+    |tape|::resolve(tape_state, output_bytes, ok_patch);
+}
+
+machine emit_assert_register_equal(
+    tape_state: @mutable |tape|::Tape,
+    output_bytes: @mutable [u8],
+    actual_register: u8,
+    expected_value: u64
+) {
+    |tape|::immediate(tape_state, output_bytes, 3u8, expected_value);
+    emit_assert_registers_equal(tape_state, output_bytes, actual_register, 3u8);
+}
+
+machine emit_assert_register_zero(
+    tape_state: @mutable |tape|::Tape,
+    output_bytes: @mutable [u8],
+    actual_register: u8
+) {
+    |tape|::byte(tape_state, output_bytes, |tape|::JZ);
+    |tape|::byte(tape_state, output_bytes, actual_register);
+    let ok_patch: u64 = |tape|::forward(tape_state, output_bytes);
+    |tape|::byte(tape_state, output_bytes, |tape|::TRAP);
+    |tape|::resolve(tape_state, output_bytes, ok_patch);
+}
+
+machine emit_seed_four_frame_pointers(
+    tape_state: @mutable |tape|::Tape,
+    output_bytes: @mutable [u8],
+    first_offset: u64,
+    second_offset: u64,
+    third_offset: u64,
+    fourth_offset: u64
+) {
+    |tape|::immediate(tape_state, output_bytes, 16u8, |tape|::FRAME_STACK_ORIGIN +% first_offset);
+    |tape|::immediate(tape_state, output_bytes, 17u8, |tape|::FRAME_STACK_ORIGIN +% second_offset);
+    |tape|::immediate(tape_state, output_bytes, 18u8, |tape|::FRAME_STACK_ORIGIN +% third_offset);
+    |tape|::immediate(tape_state, output_bytes, 19u8, |tape|::FRAME_STACK_ORIGIN +% fourth_offset);
+}
+
+machine emit_store_word_at_offset(
+    tape_state: @mutable |tape|::Tape,
+    output_bytes: @mutable [u8],
+    base_register: u8,
+    byte_offset: u64,
+    word_value: u64
+) {
+    |tape|::immediate(tape_state, output_bytes, 3u8, word_value);
+    match byte_offset == 0u64 {
+        true -> {
+            |tape|::pair(tape_state, output_bytes, |tape|::STORE, base_register, 3u8);
+        },
+        false -> {
+            |tape|::immediate(tape_state, output_bytes, 4u8, byte_offset);
+            |tape|::pair(tape_state, output_bytes, |tape|::MOV, 5u8, base_register);
+            |tape|::pair(tape_state, output_bytes, |tape|::ADD, 5u8, 4u8);
+            |tape|::pair(tape_state, output_bytes, |tape|::STORE, 5u8, 3u8);
+        }
+    };
+}
+
+machine emit_assert_word_at_offset(
+    tape_state: @mutable |tape|::Tape,
+    output_bytes: @mutable [u8],
+    base_register: u8,
+    byte_offset: u64,
+    expected_value: u64
+) {
+    match byte_offset == 0u64 {
+        true -> {
+            |tape|::pair(tape_state, output_bytes, |tape|::LOAD, 20u8, base_register);
+        },
+        false -> {
+            |tape|::immediate(tape_state, output_bytes, 4u8, byte_offset);
+            |tape|::pair(tape_state, output_bytes, |tape|::MOV, 5u8, base_register);
+            |tape|::pair(tape_state, output_bytes, |tape|::ADD, 5u8, 4u8);
+            |tape|::pair(tape_state, output_bytes, |tape|::LOAD, 20u8, 5u8);
+        }
+    };
+    emit_assert_register_equal(tape_state, output_bytes, 20u8, expected_value);
+}
+
+machine emit_assert_byte_at_offset(
+    tape_state: @mutable |tape|::Tape,
+    output_bytes: @mutable [u8],
+    base_register: u8,
+    byte_offset: u64,
+    expected_value: u64
+) {
+    match byte_offset == 0u64 {
+        true -> {
+            |tape|::pair(tape_state, output_bytes, |tape|::LOADB, 20u8, base_register);
+        },
+        false -> {
+            |tape|::immediate(tape_state, output_bytes, 4u8, byte_offset);
+            |tape|::pair(tape_state, output_bytes, |tape|::MOV, 5u8, base_register);
+            |tape|::pair(tape_state, output_bytes, |tape|::ADD, 5u8, 4u8);
+            |tape|::pair(tape_state, output_bytes, |tape|::LOADB, 20u8, 5u8);
+        }
+    };
+    emit_assert_register_equal(tape_state, output_bytes, 20u8, expected_value);
+}
+
+machine emit_store_bytes_to_memory(
+    tape_state: @mutable |tape|::Tape,
+    output_bytes: @mutable [u8],
+    base_address: u64,
+    bytes: @[u8],
+    byte_index: u64
+)
+    requires byte_index <= bytes.length
+    terminates by bytes.length - byte_index
+{
+    match byte_index < bytes.length {
+        true -> {
+            |tape|::immediate(tape_state, output_bytes, 3u8, base_address +% byte_index);
+            |tape|::immediate(tape_state, output_bytes, 4u8, bytes[byte_index] as u64);
+            |tape|::pair(tape_state, output_bytes, |tape|::STOREB, 3u8, 4u8);
+            emit_store_bytes_to_memory(tape_state, output_bytes, base_address, bytes, byte_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine tape_contains_byte_triple(
+    bytes: @[u8],
+    byte_length: u64,
+    first_byte: u8,
+    second_byte: u8,
+    third_byte: u8,
+    start_index: u64
+) -> bool8
+    requires byte_length <= bytes.length && start_index <= byte_length
+    terminates by byte_length - start_index
+{
+    let matched: bool8 = match byte_length < 3u64 || start_index > byte_length - 3u64 {
+        true -> false,
+        false ->
+            match bytes[start_index] == first_byte && bytes[start_index + 1u64] == second_byte && bytes[start_index + 2u64] == third_byte {
+                true -> true,
+                false -> tape_contains_byte_triple(bytes, byte_length, first_byte, second_byte, third_byte, start_index + 1u64)
+            }
+    };
+    matched
+}
+
+machine read_word_little_endian(
+    buffer: @[u8],
+    byte_offset: u64
+) -> u64
+    requires buffer.length >= 8u64 && byte_offset <= buffer.length - 8u64
+{
+    (buffer[byte_offset] as u64) | ((buffer[byte_offset + 1u64] as u64) << 8u64) | ((buffer[byte_offset + 2u64] as u64) << 16u64) | ((buffer[byte_offset + 3u64] as u64) << 24u64) | ((buffer[byte_offset + 4u64] as u64) << 32u64) | ((buffer[byte_offset + 5u64] as u64) << 40u64) | ((buffer[byte_offset + 6u64] as u64) << 48u64) | ((buffer[byte_offset + 7u64] as u64) << 56u64)
+}
+
+machine write_word_little_endian(
+    buffer: @mutable [u8],
+    byte_offset: u64,
+    word_value: u64
+)
+    requires buffer.length >= 8u64 && byte_offset <= buffer.length - 8u64
+{
+    buffer[byte_offset] = (word_value & 255u64) as u8;
+    buffer[byte_offset + 1u64] = ((word_value >> 8u64) & 255u64) as u8;
+    buffer[byte_offset + 2u64] = ((word_value >> 16u64) & 255u64) as u8;
+    buffer[byte_offset + 3u64] = ((word_value >> 24u64) & 255u64) as u8;
+    buffer[byte_offset + 4u64] = ((word_value >> 32u64) & 255u64) as u8;
+    buffer[byte_offset + 5u64] = ((word_value >> 40u64) & 255u64) as u8;
+    buffer[byte_offset + 6u64] = ((word_value >> 48u64) & 255u64) as u8;
+    buffer[byte_offset + 7u64] = ((word_value >> 56u64) & 255u64) as u8;
+}
+
+machine signed_less_than(
+    left_value: u64,
+    right_value: u64
+) -> bool8 {
+    let sign_bit: u64 = 9223372036854775808u64;
+    (left_value ^ sign_bit) < (right_value ^ sign_bit)
+}
+
+machine signed_divide_or_remainder(
+    left_value: u64,
+    right_value: u64,
+    want_remainder: bool8
+) -> AlphaRunOutcome {
+    let sign_bit: u64 = 9223372036854775808u64;
+    let all_ones: u64 = 18446744073709551615u64;
+    let outcome: AlphaRunOutcome = match right_value == 0u64 || (left_value == sign_bit && right_value == all_ones) {
+        true -> AlphaRunOutcome { ok: false, value: 0u64 },
+        false -> {
+            let left_negative: bool8 = (left_value & sign_bit) != 0u64;
+            let right_negative: bool8 = (right_value & sign_bit) != 0u64;
+            let left_magnitude: u64 = match left_negative {
+                true -> 0u64 -% left_value,
+                false -> left_value
+            };
+            let right_magnitude: u64 = match right_negative {
+                true -> 0u64 -% right_value,
+                false -> right_value
+            };
+            let unsigned_result: u64 = match want_remainder {
+                true -> left_magnitude % right_magnitude,
+                false -> left_magnitude / right_magnitude
+            };
+            let result_negative: bool8 = match want_remainder {
+                true -> left_negative,
+                false -> left_negative != right_negative
+            };
+            let final_value: u64 = match result_negative {
+                true -> 0u64 -% unsigned_result,
+                false -> unsigned_result
+            };
+            AlphaRunOutcome { ok: true, value: final_value }
+        }
+    };
+    outcome
+}
+
+machine eval_alpha_tape(
+    code_buffer: @[u8],
+    byte_length: u64,
+    first_input: u64,
+    second_input: u64,
+    target_register: u8
+) -> AlphaRunOutcome
+    requires byte_length <= code_buffer.length
+{
+    mutable registers: [u64; 256];
+    mutable memory: [u8; 512];
+    registers[16] = first_input;
+    registers[17] = second_input;
+    step_simple(code_buffer, byte_length, @mutable registers[..], @mutable memory[..], 256u64, 0u64, target_register, 2000u64)
+
+    machine map_simple_address(
+        raw_address: u64
+    ) -> u64 {
+        transition raw_address >= 268435456u64 {
+            true -> 256u64 +% (raw_address - 268435456u64),
+            false -> raw_address
+        }
+    }
+
+    machine step_simple(
+        code_bytes: @[u8],
+        code_limit: u64,
+        registers: @mutable [u64],
+        memory: @mutable [u8],
+        stack_pointer: u64,
+        program_counter: u64,
+        output_register: u8,
+        remaining_budget: u64
+    ) -> AlphaRunOutcome
+        requires code_limit <= code_bytes.length &&
+        registers.length == 256u64 && memory.length == 512u64
+        terminates by remaining_budget
+    {
+        let trap_outcome: AlphaRunOutcome = AlphaRunOutcome { ok: false, value: 0u64 };
+        let outcome: AlphaRunOutcome = match remaining_budget == 0u64 || program_counter >= code_limit {
+            true -> trap_outcome,
+            false -> {
+                let opcode: u8 = code_bytes[program_counter];
+                match {
+                    opcode == |tape|::HALT ->
+                        match program_counter + 1u64 < code_limit {
+                            true -> AlphaRunOutcome { ok: true, value: registers[output_register as u64] },
+                            false -> trap_outcome
+                        },
+                    opcode == |tape|::IMM ->
+                        match code_limit >= 10u64 && program_counter <= code_limit - 10u64 {
+                            false -> trap_outcome,
+                            true -> {
+                                let destination_register: u64 = code_bytes[program_counter + 1u64] as u64;
+                                registers[destination_register] = read_word_little_endian(code_bytes, program_counter + 2u64);
+                                step_simple(
+                                    code_bytes,
+                                    code_limit,
+                                    registers,
+                                    memory,
+                                    stack_pointer,
+                                    program_counter + 10u64,
+                                    output_register,
+                                    remaining_budget - 1u64
+                                )
+                            }
+                        },
+                    opcode == |tape|::MOV || opcode == |tape|::ADD || opcode == |tape|::SUB || opcode == |tape|::MUL || opcode == |tape|::DIV || opcode == |tape|::MOD ->
+                        match code_limit >= 3u64 && program_counter <= code_limit - 3u64 {
+                            false -> trap_outcome,
+                            true -> {
+                                let destination_register: u64 = code_bytes[program_counter + 1u64] as u64;
+                                let source_register: u64 = code_bytes[program_counter + 2u64] as u64;
+                                let left_operand: u64 = registers[destination_register];
+                                let right_operand: u64 = registers[source_register];
+                                match opcode == |tape|::DIV || opcode == |tape|::MOD {
+                                    true -> {
+                                        let division_outcome: AlphaRunOutcome = signed_divide_or_remainder(left_operand, right_operand, opcode == |tape|::MOD);
+                                        match division_outcome.ok {
+                                            false -> trap_outcome,
+                                            true -> {
+                                                registers[destination_register] = division_outcome.value;
+                                                step_simple(
+                                                    code_bytes,
+                                                    code_limit,
+                                                    registers,
+                                                    memory,
+                                                    stack_pointer,
+                                                    program_counter + 3u64,
+                                                    output_register,
+                                                    remaining_budget - 1u64
+                                                )
+                                            }
+                                        }
+                                    },
+                                    false -> {
+                                        registers[destination_register] = match opcode {
+                                            |tape|::MOV -> right_operand,
+                                            |tape|::ADD -> left_operand +% right_operand,
+                                            |tape|::SUB -> left_operand -% right_operand,
+                                            _ -> left_operand *% right_operand
+                                        };
+                                        step_simple(
+                                            code_bytes,
+                                            code_limit,
+                                            registers,
+                                            memory,
+                                            stack_pointer,
+                                            program_counter + 3u64,
+                                            output_register,
+                                            remaining_budget - 1u64
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    opcode == |tape|::LOADB || opcode == |tape|::STOREB || opcode == |tape|::LOAD || opcode == |tape|::STORE ->
+                        match code_limit >= 3u64 && program_counter <= code_limit - 3u64 {
+                            false -> trap_outcome,
+                            true -> {
+                                let first_register: u64 = code_bytes[program_counter + 1u64] as u64;
+                                let second_register: u64 = code_bytes[program_counter + 2u64] as u64;
+                                match opcode {
+                                    |tape|::LOADB -> {
+                                        let mapped_address: u64 = map_simple_address(registers[second_register]);
+                                        match mapped_address < memory.length {
+                                            false -> trap_outcome,
+                                            true -> {
+                                                registers[first_register] = memory[mapped_address] as u64;
+                                                step_simple(
+                                                    code_bytes,
+                                                    code_limit,
+                                                    registers,
+                                                    memory,
+                                                    stack_pointer,
+                                                    program_counter + 3u64,
+                                                    output_register,
+                                                    remaining_budget - 1u64
+                                                )
+                                            }
+                                        }
+                                    },
+                                    |tape|::STOREB -> {
+                                        let mapped_address: u64 = map_simple_address(registers[first_register]);
+                                        match mapped_address < memory.length {
+                                            false -> trap_outcome,
+                                            true -> {
+                                                memory[mapped_address] = (registers[second_register] & 255u64) as u8;
+                                                step_simple(
+                                                    code_bytes,
+                                                    code_limit,
+                                                    registers,
+                                                    memory,
+                                                    stack_pointer,
+                                                    program_counter + 3u64,
+                                                    output_register,
+                                                    remaining_budget - 1u64
+                                                )
+                                            }
+                                        }
+                                    },
+                                    |tape|::LOAD -> {
+                                        let mapped_address: u64 = map_simple_address(registers[second_register]);
+                                        match mapped_address <= memory.length - 8u64 {
+                                            false -> trap_outcome,
+                                            true -> {
+                                                registers[first_register] = read_word_little_endian(@memory[..], mapped_address);
+                                                step_simple(
+                                                    code_bytes,
+                                                    code_limit,
+                                                    registers,
+                                                    memory,
+                                                    stack_pointer,
+                                                    program_counter + 3u64,
+                                                    output_register,
+                                                    remaining_budget - 1u64
+                                                )
+                                            }
+                                        }
+                                    },
+                                    _ -> {
+                                        let mapped_address: u64 = map_simple_address(registers[first_register]);
+                                        match mapped_address <= memory.length - 8u64 {
+                                            false -> trap_outcome,
+                                            true -> {
+                                                write_word_little_endian(memory, mapped_address, registers[second_register]);
+                                                step_simple(
+                                                    code_bytes,
+                                                    code_limit,
+                                                    registers,
+                                                    memory,
+                                                    stack_pointer,
+                                                    program_counter + 3u64,
+                                                    output_register,
+                                                    remaining_budget - 1u64
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    opcode == |tape|::WRITE ->
+                        match code_limit >= 2u64 && program_counter <= code_limit - 2u64 {
+                            false -> trap_outcome,
+                            true ->
+                                step_simple(
+                                    code_bytes,
+                                    code_limit,
+                                    registers,
+                                    memory,
+                                    stack_pointer,
+                                    program_counter + 2u64,
+                                    output_register,
+                                    remaining_budget - 1u64
+                                )
+                        },
+                    opcode == |tape|::JMP ->
+                        match code_limit >= 9u64 && program_counter <= code_limit - 9u64 {
+                            false -> trap_outcome,
+                            true ->
+                                step_simple(
+                                    code_bytes,
+                                    code_limit,
+                                    registers,
+                                    memory,
+                                    stack_pointer,
+                                    read_word_little_endian(code_bytes, program_counter + 1u64),
+                                    output_register,
+                                    remaining_budget - 1u64
+                                )
+                        },
+                    opcode == |tape|::CALL ->
+                        match code_limit >= 9u64 && program_counter <= code_limit - 9u64 && stack_pointer >= 8u64 && stack_pointer <= memory.length {
+                            false -> trap_outcome,
+                            true -> {
+                                let next_stack_pointer: u64 = stack_pointer - 8u64;
+                                write_word_little_endian(memory, next_stack_pointer, program_counter + 9u64);
+                                step_simple(
+                                    code_bytes,
+                                    code_limit,
+                                    registers,
+                                    memory,
+                                    next_stack_pointer,
+                                    read_word_little_endian(code_bytes, program_counter + 1u64),
+                                    output_register,
+                                    remaining_budget - 1u64
+                                )
+                            }
+                        },
+                    opcode == |tape|::RET ->
+                        match stack_pointer <= memory.length - 8u64 {
+                            false -> trap_outcome,
+                            true ->
+                                step_simple(
+                                    code_bytes,
+                                    code_limit,
+                                    registers,
+                                    memory,
+                                    stack_pointer + 8u64,
+                                    read_word_little_endian(@memory[..], stack_pointer),
+                                    output_register,
+                                    remaining_budget - 1u64
+                                )
+                        },
+                    opcode == |tape|::JZ || opcode == |tape|::JNZ ->
+                        match code_limit >= 10u64 && program_counter <= code_limit - 10u64 {
+                            false -> trap_outcome,
+                            true -> {
+                                let condition_register: u64 = code_bytes[program_counter + 1u64] as u64;
+                                let branch_taken: bool8 = match opcode == |tape|::JZ {
+                                    true -> registers[condition_register] == 0u64,
+                                    false -> registers[condition_register] != 0u64
+                                };
+                                let next_program_counter: u64 = match branch_taken {
+                                    true -> read_word_little_endian(code_bytes, program_counter + 2u64),
+                                    false -> program_counter + 10u64
+                                };
+                                step_simple(
+                                    code_bytes,
+                                    code_limit,
+                                    registers,
+                                    memory,
+                                    stack_pointer,
+                                    next_program_counter,
+                                    output_register,
+                                    remaining_budget - 1u64
+                                )
+                            }
+                        },
+                    opcode == |tape|::JLT || opcode == |tape|::JEQ ->
+                        match code_limit >= 11u64 && program_counter <= code_limit - 11u64 {
+                            false -> trap_outcome,
+                            true -> {
+                                let left_register: u64 = code_bytes[program_counter + 1u64] as u64;
+                                let right_register: u64 = code_bytes[program_counter + 2u64] as u64;
+                                let branch_taken: bool8 = match opcode == |tape|::JLT {
+                                    true -> signed_less_than(registers[left_register], registers[right_register]),
+                                    false -> registers[left_register] == registers[right_register]
+                                };
+                                let next_program_counter: u64 = match branch_taken {
+                                    true -> read_word_little_endian(code_bytes, program_counter + 3u64),
+                                    false -> program_counter + 11u64
+                                };
+                                step_simple(
+                                    code_bytes,
+                                    code_limit,
+                                    registers,
+                                    memory,
+                                    stack_pointer,
+                                    next_program_counter,
+                                    output_register,
+                                    remaining_budget - 1u64
+                                )
+                            }
+                        },
+                    _ -> trap_outcome
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine eval_alpha_full_tape(
+    code_buffer: @[u8],
+    byte_length: u64,
+    stdin_bytes: @[u8]
+) -> AlphaFullRunOutcome
+    requires byte_length <= code_buffer.length
+{
+    eval_alpha_with_heap(code_buffer, byte_length, stdin_bytes, 0u64)
+}
+
+machine eval_alpha_with_heap(
+    code_buffer: @[u8],
+    byte_length: u64,
+    stdin_bytes: @[u8],
+    initial_heap_cursor: u64
+) -> AlphaFullRunOutcome
+    requires byte_length <= code_buffer.length
+{
+    mutable registers: [u64; 256];
+    mutable frame_memory: [u8; 768];
+    mutable heap_memory: [u8; 256];
+    write_word_little_endian(@mutable heap_memory[..], 0u64, initial_heap_cursor);
+    mutable stdout_buffer: [u8; 32];
+    let initial_cursor: FullVmCursor = FullVmCursor {
+        input_position: 0u64,
+        output_length: 0u64,
+        stack_pointer: |tape|::FRAME_STACK_ORIGIN,
+        program_counter: 0u64
+    };
+    step_full(
+        code_buffer,
+        byte_length,
+        stdin_bytes,
+        @mutable stdout_buffer[..],
+        @mutable registers[..],
+        @mutable frame_memory[..],
+        @mutable heap_memory[..],
+        initial_cursor,
+        65536u64
+    )
+
+    machine load_byte_from_address(
+        code_bytes: @[u8],
+        code_length: u64,
+        frame_memory: @[u8],
+        heap_memory: @[u8],
+        address: u64,
+        output_value: @mutable u64
+    ) -> bool8
+        requires code_length <= code_bytes.length
+    {
+        let frame_base: u64 = |tape|::FRAME_STACK_ORIGIN - 256u64;
+        let loaded: bool8 = match {
+            address < code_length -> {
+                $output_value = code_bytes[address] as u64;
+                true
+            },
+            address >= frame_base && address - frame_base < frame_memory.length -> {
+                $output_value = frame_memory[address - frame_base] as u64;
+                true
+            },
+            address >= |tape|::HEAP_ORIGIN && address - |tape|::HEAP_ORIGIN < heap_memory.length -> {
+                $output_value = heap_memory[address - |tape|::HEAP_ORIGIN] as u64;
+                true
+            },
+            _ -> false
+        };
+        loaded
+    }
+
+    machine store_byte_to_address(
+        frame_memory: @mutable [u8],
+        heap_memory: @mutable [u8],
+        address: u64,
+        byte_value: u8
+    ) -> bool8 {
+        let frame_base: u64 = |tape|::FRAME_STACK_ORIGIN - 256u64;
+        let stored: bool8 = match {
+            address >= frame_base && address - frame_base < frame_memory.length -> {
+                frame_memory[address - frame_base] = byte_value;
+                true
+            },
+            address >= |tape|::HEAP_ORIGIN && address - |tape|::HEAP_ORIGIN < heap_memory.length -> {
+                heap_memory[address - |tape|::HEAP_ORIGIN] = byte_value;
+                true
+            },
+            _ -> false
+        };
+        stored
+    }
+
+    machine load_word_from_address(
+        frame_memory: @[u8],
+        heap_memory: @[u8],
+        address: u64,
+        output_value: @mutable u64
+    ) -> bool8 {
+        let frame_base: u64 = |tape|::FRAME_STACK_ORIGIN - 256u64;
+        let loaded: bool8 = match {
+            address >= frame_base && frame_memory.length >= 8u64 && address - frame_base <= frame_memory.length - 8u64 -> {
+                $output_value = read_word_little_endian(frame_memory, address - frame_base);
+                true
+            },
+            address >= |tape|::HEAP_ORIGIN && heap_memory.length >= 8u64 && address - |tape|::HEAP_ORIGIN <= heap_memory.length - 8u64 -> {
+                $output_value = read_word_little_endian(heap_memory, address - |tape|::HEAP_ORIGIN);
+                true
+            },
+            _ -> false
+        };
+        loaded
+    }
+
+    machine store_word_to_address(
+        frame_memory: @mutable [u8],
+        heap_memory: @mutable [u8],
+        address: u64,
+        word_value: u64
+    ) -> bool8 {
+        let frame_base: u64 = |tape|::FRAME_STACK_ORIGIN - 256u64;
+        let stored: bool8 = match {
+            address >= frame_base && frame_memory.length >= 8u64 && address - frame_base <= frame_memory.length - 8u64 -> {
+                write_word_little_endian(frame_memory, address - frame_base, word_value);
+                true
+            },
+            address >= |tape|::HEAP_ORIGIN && heap_memory.length >= 8u64 && address - |tape|::HEAP_ORIGIN <= heap_memory.length - 8u64 -> {
+                write_word_little_endian(heap_memory, address - |tape|::HEAP_ORIGIN, word_value);
+                true
+            },
+            _ -> false
+        };
+        stored
+    }
+
+    machine copy_stdout(
+        source_bytes: @[u8],
+        byte_count: u64
+    ) -> [u8; 32]
+        requires source_bytes.length == 32u64
+    {
+        mutable destination_bytes: [u8; 32];
+        copy_stdout_loop(source_bytes, @mutable destination_bytes[..], 0u64, byte_count);
+        destination_bytes
+
+        machine copy_stdout_loop(
+            source_slice: @[u8],
+            destination_slice: @mutable [u8],
+            byte_index: u64,
+            byte_limit: u64
+        )
+            requires source_slice.length == 32u64 && destination_slice.length == 32u64 && byte_index <= 32u64
+            terminates by 32u64 - byte_index
+        {
+            match byte_index >= 32u64 || byte_index >= byte_limit {
+                true -> {},
+                false -> {
+                    destination_slice[byte_index] = source_slice[byte_index];
+                    copy_stdout_loop(source_slice, destination_slice, byte_index + 1u64, byte_limit)
+                }
+            };
+        }
+    }
+
+    machine full_trap(
+        stdout_buffer: @[u8],
+        output_length: u64
+    ) -> AlphaFullRunOutcome
+        requires stdout_buffer.length == 32u64
+    {
+        AlphaFullRunOutcome {
+            trapped: true,
+            stdout_length: output_length,
+            stdout: copy_stdout(stdout_buffer, output_length),
+            ..
+        }
+    }
+
+    machine cursor_with_pc(
+        cursor: FullVmCursor,
+        next_program_counter: u64
+    ) -> FullVmCursor {
+        FullVmCursor {
+            input_position: cursor.input_position,
+            output_length: cursor.output_length,
+            stack_pointer: cursor.stack_pointer,
+            program_counter: next_program_counter
+        }
+    }
+
+    machine step_full(
+        code_bytes: @[u8],
+        code_limit: u64,
+        stdin_bytes: @[u8],
+        stdout_buffer: @mutable [u8],
+        registers: @mutable [u64],
+        frame_memory: @mutable [u8],
+        heap_memory: @mutable [u8],
+        cursor: FullVmCursor,
+        remaining_budget: u64
+    ) -> AlphaFullRunOutcome
+        requires code_limit <= code_bytes.length && stdout_buffer.length == 32u64 &&
+        registers.length == 256u64
+        terminates by remaining_budget
+    {
+        let program_counter: u64 = cursor.program_counter;
+        let outcome: AlphaFullRunOutcome = match remaining_budget == 0u64 || program_counter >= code_limit {
+            true -> full_trap(@stdout_buffer[..], cursor.output_length),
+            false -> {
+                let opcode: u8 = code_bytes[program_counter];
+                match {
+                    opcode == |tape|::HALT ->
+                        match code_limit >= 2u64 && program_counter <= code_limit - 2u64 {
+                            false -> full_trap(@stdout_buffer[..], cursor.output_length),
+                            true -> {
+                                let exit_register: u64 = code_bytes[program_counter + 1u64] as u64;
+                                AlphaFullRunOutcome {
+                                    halted: true,
+                                    trapped: false,
+                                    exit_code: registers[exit_register],
+                                    stdout_length: cursor.output_length,
+                                    stdout: copy_stdout(@stdout_buffer[..], cursor.output_length)
+                                }
+                            }
+                        },
+                    opcode == |tape|::TRAP -> full_trap(@stdout_buffer[..], cursor.output_length),
+                    opcode == |tape|::IMM ->
+                        match code_limit >= 10u64 && program_counter <= code_limit - 10u64 {
+                            false -> full_trap(@stdout_buffer[..], cursor.output_length),
+                            true -> {
+                                let destination_register: u64 = code_bytes[program_counter + 1u64] as u64;
+                                registers[destination_register] = read_word_little_endian(code_bytes, program_counter + 2u64);
+                                step_full(
+                                    code_bytes,
+                                    code_limit,
+                                    stdin_bytes,
+                                    stdout_buffer,
+                                    registers,
+                                    frame_memory,
+                                    heap_memory,
+                                    cursor_with_pc(cursor, program_counter + 10u64),
+                                    remaining_budget - 1u64
+                                )
+                            }
+                        },
+                    opcode == |tape|::MOV || opcode == |tape|::ADD || opcode == |tape|::SUB || opcode == |tape|::MUL || opcode == |tape|::DIV || opcode == |tape|::MOD ->
+                        match code_limit >= 3u64 && program_counter <= code_limit - 3u64 {
+                            false -> full_trap(@stdout_buffer[..], cursor.output_length),
+                            true -> {
+                                let destination_register: u64 = code_bytes[program_counter + 1u64] as u64;
+                                let source_register: u64 = code_bytes[program_counter + 2u64] as u64;
+                                let left_operand: u64 = registers[destination_register];
+                                let right_operand: u64 = registers[source_register];
+                                match opcode == |tape|::DIV || opcode == |tape|::MOD {
+                                    true -> {
+                                        let division_outcome: AlphaRunOutcome = signed_divide_or_remainder(left_operand, right_operand, opcode == |tape|::MOD);
+                                        match division_outcome.ok {
+                                            false -> full_trap(@stdout_buffer[..], cursor.output_length),
+                                            true -> {
+                                                registers[destination_register] = division_outcome.value;
+                                                step_full(
+                                                    code_bytes,
+                                                    code_limit,
+                                                    stdin_bytes,
+                                                    stdout_buffer,
+                                                    registers,
+                                                    frame_memory,
+                                                    heap_memory,
+                                                    cursor_with_pc(cursor, program_counter + 3u64),
+                                                    remaining_budget - 1u64
+                                                )
+                                            }
+                                        }
+                                    },
+                                    false -> {
+                                        registers[destination_register] = match opcode {
+                                            |tape|::MOV -> right_operand,
+                                            |tape|::ADD -> left_operand +% right_operand,
+                                            |tape|::SUB -> left_operand -% right_operand,
+                                            _ -> left_operand *% right_operand
+                                        };
+                                        step_full(
+                                            code_bytes,
+                                            code_limit,
+                                            stdin_bytes,
+                                            stdout_buffer,
+                                            registers,
+                                            frame_memory,
+                                            heap_memory,
+                                            cursor_with_pc(cursor, program_counter + 3u64),
+                                            remaining_budget - 1u64
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    opcode == |tape|::LOADB || opcode == |tape|::STOREB || opcode == |tape|::LOAD || opcode == |tape|::STORE ->
+                        match code_limit >= 3u64 && program_counter <= code_limit - 3u64 {
+                            false -> full_trap(@stdout_buffer[..], cursor.output_length),
+                            true -> {
+                                let first_register: u64 = code_bytes[program_counter + 1u64] as u64;
+                                let second_register: u64 = code_bytes[program_counter + 2u64] as u64;
+                                mutable loaded_value: u64 = 0u64;
+                                let memory_ok: bool8 = match {
+                                    opcode == |tape|::LOADB ->
+                                        load_byte_from_address(
+                                            code_bytes,
+                                            code_limit,
+                                            @frame_memory[..],
+                                            @heap_memory[..],
+                                            registers[second_register],
+                                            @mutable loaded_value
+                                        ),
+                                    opcode == |tape|::STOREB ->
+                                        store_byte_to_address(frame_memory, heap_memory, registers[first_register], (registers[second_register] & 255u64) as u8),
+                                    opcode == |tape|::LOAD ->
+                                        load_word_from_address(@frame_memory[..], @heap_memory[..], registers[second_register], @mutable loaded_value),
+                                    _ -> store_word_to_address(frame_memory, heap_memory, registers[first_register], registers[second_register])
+                                };
+                                match memory_ok {
+                                    false -> full_trap(@stdout_buffer[..], cursor.output_length),
+                                    true -> {
+                                        match opcode == |tape|::LOADB || opcode == |tape|::LOAD {
+                                            true -> {
+                                                registers[first_register] = loaded_value;
+                                            },
+                                            false -> {}
+                                        };
+                                        step_full(
+                                            code_bytes,
+                                            code_limit,
+                                            stdin_bytes,
+                                            stdout_buffer,
+                                            registers,
+                                            frame_memory,
+                                            heap_memory,
+                                            cursor_with_pc(cursor, program_counter + 3u64),
+                                            remaining_budget - 1u64
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    opcode == |tape|::READ ->
+                        match code_limit >= 2u64 && program_counter <= code_limit - 2u64 {
+                            false -> full_trap(@stdout_buffer[..], cursor.output_length),
+                            true -> {
+                                let destination_register: u64 = code_bytes[program_counter + 1u64] as u64;
+                                let next_input_position: u64 = match cursor.input_position < stdin_bytes.length {
+                                    true -> {
+                                        registers[destination_register] = stdin_bytes[cursor.input_position] as u64;
+                                        cursor.input_position + 1u64
+                                    },
+                                    false -> {
+                                        registers[destination_register] = 18446744073709551615u64;
+                                        cursor.input_position
+                                    }
+                                };
+                                let next_cursor: FullVmCursor = FullVmCursor {
+                                    input_position: next_input_position,
+                                    output_length: cursor.output_length,
+                                    stack_pointer: cursor.stack_pointer,
+                                    program_counter: program_counter + 2u64
+                                };
+                                step_full(
+                                    code_bytes,
+                                    code_limit,
+                                    stdin_bytes,
+                                    stdout_buffer,
+                                    registers,
+                                    frame_memory,
+                                    heap_memory,
+                                    next_cursor,
+                                    remaining_budget - 1u64
+                                )
+                            }
+                        },
+                    opcode == |tape|::WRITE ->
+                        match code_limit >= 2u64 && program_counter <= code_limit - 2u64 {
+                            false -> full_trap(@stdout_buffer[..], cursor.output_length),
+                            true -> {
+                                let source_register: u64 = code_bytes[program_counter + 1u64] as u64;
+                                let next_output_length: u64 = match cursor.output_length < 32u64 {
+                                    true -> {
+                                        stdout_buffer[cursor.output_length] = (registers[source_register] & 255u64) as u8;
+                                        cursor.output_length + 1u64
+                                    },
+                                    false -> cursor.output_length
+                                };
+                                let next_cursor: FullVmCursor = FullVmCursor {
+                                    input_position: cursor.input_position,
+                                    output_length: next_output_length,
+                                    stack_pointer: cursor.stack_pointer,
+                                    program_counter: program_counter + 2u64
+                                };
+                                step_full(
+                                    code_bytes,
+                                    code_limit,
+                                    stdin_bytes,
+                                    stdout_buffer,
+                                    registers,
+                                    frame_memory,
+                                    heap_memory,
+                                    next_cursor,
+                                    remaining_budget - 1u64
+                                )
+                            }
+                        },
+                    opcode == |tape|::JMP ->
+                        match code_limit >= 9u64 && program_counter <= code_limit - 9u64 {
+                            false -> full_trap(@stdout_buffer[..], cursor.output_length),
+                            true ->
+                                step_full(
+                                    code_bytes,
+                                    code_limit,
+                                    stdin_bytes,
+                                    stdout_buffer,
+                                    registers,
+                                    frame_memory,
+                                    heap_memory,
+                                    cursor_with_pc(cursor, read_word_little_endian(code_bytes, program_counter + 1u64)),
+                                    remaining_budget - 1u64
+                                )
+                        },
+                    opcode == |tape|::JZ || opcode == |tape|::JNZ ->
+                        match code_limit >= 10u64 && program_counter <= code_limit - 10u64 {
+                            false -> full_trap(@stdout_buffer[..], cursor.output_length),
+                            true -> {
+                                let condition_register: u64 = code_bytes[program_counter + 1u64] as u64;
+                                let branch_taken: bool8 = match opcode == |tape|::JZ {
+                                    true -> registers[condition_register] == 0u64,
+                                    false -> registers[condition_register] != 0u64
+                                };
+                                let next_program_counter: u64 = match branch_taken {
+                                    true -> read_word_little_endian(code_bytes, program_counter + 2u64),
+                                    false -> program_counter + 10u64
+                                };
+                                step_full(
+                                    code_bytes,
+                                    code_limit,
+                                    stdin_bytes,
+                                    stdout_buffer,
+                                    registers,
+                                    frame_memory,
+                                    heap_memory,
+                                    cursor_with_pc(cursor, next_program_counter),
+                                    remaining_budget - 1u64
+                                )
+                            }
+                        },
+                    opcode == |tape|::JLT || opcode == |tape|::JEQ ->
+                        match code_limit >= 11u64 && program_counter <= code_limit - 11u64 {
+                            false -> full_trap(@stdout_buffer[..], cursor.output_length),
+                            true -> {
+                                let left_register: u64 = code_bytes[program_counter + 1u64] as u64;
+                                let right_register: u64 = code_bytes[program_counter + 2u64] as u64;
+                                let branch_taken: bool8 = match opcode == |tape|::JLT {
+                                    true -> signed_less_than(registers[left_register], registers[right_register]),
+                                    false -> registers[left_register] == registers[right_register]
+                                };
+                                let next_program_counter: u64 = match branch_taken {
+                                    true -> read_word_little_endian(code_bytes, program_counter + 3u64),
+                                    false -> program_counter + 11u64
+                                };
+                                step_full(
+                                    code_bytes,
+                                    code_limit,
+                                    stdin_bytes,
+                                    stdout_buffer,
+                                    registers,
+                                    frame_memory,
+                                    heap_memory,
+                                    cursor_with_pc(cursor, next_program_counter),
+                                    remaining_budget - 1u64
+                                )
+                            }
+                        },
+                    opcode == |tape|::CALL ->
+                        match code_limit >= 9u64 && program_counter <= code_limit - 9u64 && cursor.stack_pointer >= 8u64 {
+                            false -> full_trap(@stdout_buffer[..], cursor.output_length),
+                            true -> {
+                                let next_stack_pointer: u64 = cursor.stack_pointer - 8u64;
+                                match store_word_to_address(frame_memory, heap_memory, next_stack_pointer, program_counter + 9u64) {
+                                    false -> full_trap(@stdout_buffer[..], cursor.output_length),
+                                    true -> {
+                                        let next_cursor: FullVmCursor = FullVmCursor {
+                                            input_position: cursor.input_position,
+                                            output_length: cursor.output_length,
+                                            stack_pointer: next_stack_pointer,
+                                            program_counter: read_word_little_endian(code_bytes, program_counter + 1u64)
+                                        };
+                                        step_full(
+                                            code_bytes,
+                                            code_limit,
+                                            stdin_bytes,
+                                            stdout_buffer,
+                                            registers,
+                                            frame_memory,
+                                            heap_memory,
+                                            next_cursor,
+                                            remaining_budget - 1u64
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    opcode == |tape|::RET -> {
+                        mutable return_program_counter: u64 = 0u64;
+                        match load_word_from_address(@frame_memory[..], @heap_memory[..], cursor.stack_pointer, @mutable return_program_counter) {
+                            false -> full_trap(@stdout_buffer[..], cursor.output_length),
+                            true -> {
+                                let next_cursor: FullVmCursor = FullVmCursor {
+                                    input_position: cursor.input_position,
+                                    output_length: cursor.output_length,
+                                    stack_pointer: cursor.stack_pointer +% 8u64,
+                                    program_counter: return_program_counter
+                                };
+                                step_full(
+                                    code_bytes,
+                                    code_limit,
+                                    stdin_bytes,
+                                    stdout_buffer,
+                                    registers,
+                                    frame_memory,
+                                    heap_memory,
+                                    next_cursor,
+                                    remaining_budget - 1u64
+                                )
+                            }
+                        }
+                    },
+                    _ -> full_trap(@stdout_buffer[..], cursor.output_length)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine assert_tape_register_equals(
+    code_buffer: @[u8],
+    byte_length: u64,
+    first_input: u64,
+    second_input: u64,
+    result_register: u8,
+    expected_value: u64
+)
+    crashes? Trap
+{
+    match byte_length <= code_buffer.length {
+        false -> require_true(false),
+        true -> {
+            let outcome: AlphaRunOutcome = eval_alpha_tape(code_buffer, byte_length, first_input, second_input, result_register);
+            require_true(outcome.ok && outcome.value == expected_value);
+        }
+    };
+}
+
+machine assert_tape_traps(
+    code_buffer: @[u8],
+    byte_length: u64,
+    first_input: u64,
+    second_input: u64,
+    result_register: u8
+)
+    crashes? Trap
+{
+    match byte_length <= code_buffer.length {
+        false -> require_true(false),
+        true -> {
+            let outcome: AlphaRunOutcome = eval_alpha_tape(code_buffer, byte_length, first_input, second_input, result_register);
+            require_true(!outcome.ok);
+        }
+    };
+}
+
+machine assert_tape_outcome(
+    code_buffer: @[u8],
+    byte_length: u64,
+    first_input: u64,
+    second_input: u64,
+    result_register: u8,
+    expect_trap: bool8,
+    expected_value: u64
+)
+    crashes? Trap
+{
+    transition expect_trap {
+        true -> assert_tape_traps(code_buffer, byte_length, first_input, second_input, result_register),
+        false -> assert_tape_register_equals(code_buffer, byte_length, first_input, second_input, result_register, expected_value)
+    }
+}
+
+machine halt_and_assert_tape_register_equals(
+    tape_state: @mutable |tape|::Tape,
+    code_buffer: @mutable [u8],
+    first_input: u64,
+    second_input: u64,
+    result_register: u8,
+    expected_value: u64
+)
+    crashes? Trap
+{
+    emit_halt_register(tape_state, code_buffer, result_register);
+    assert_tape_register_equals(@code_buffer[..], tape_state.length, first_input, second_input, result_register, expected_value);
+}
+
+machine halt_and_assert_tape_traps(
+    tape_state: @mutable |tape|::Tape,
+    code_buffer: @mutable [u8],
+    first_input: u64,
+    second_input: u64,
+    result_register: u8
+)
+    crashes? Trap
+{
+    emit_halt_register(tape_state, code_buffer, result_register);
+    assert_tape_traps(@code_buffer[..], tape_state.length, first_input, second_input, result_register);
+}
+
+machine assert_full_tape_halts_with_exit(
+    code_buffer: @[u8],
+    byte_length: u64,
+    stdin_bytes: @[u8],
+    expected_exit_code: u64
+)
+    crashes? Trap
+{
+    match byte_length <= code_buffer.length {
+        false -> require_true(false),
+        true -> {
+            let outcome: AlphaFullRunOutcome = eval_alpha_full_tape(code_buffer, byte_length, stdin_bytes);
+            require_true(outcome.halted && !outcome.trapped && outcome.exit_code == expected_exit_code);
+        }
+    };
+}
+
+machine assert_full_tape_halts_zero(
+    code_buffer: @[u8],
+    byte_length: u64
+)
+    crashes? Trap
+{
+    let empty_stdin: [u8; 0] = [];
+    assert_full_tape_halts_with_exit(code_buffer, byte_length, @empty_stdin[..], 0u64);
+}
+
+machine halt_zero_and_assert_full_tape_ok(
+    tape_state: @mutable |tape|::Tape,
+    code_buffer: @mutable [u8]
+)
+    crashes? Trap
+{
+    emit_halt_zero(tape_state, code_buffer);
+    assert_full_tape_halts_zero(@code_buffer[..], tape_state.length);
+}
+
+machine assert_full_tape_traps(
+    code_buffer: @[u8],
+    byte_length: u64,
+    stdin_bytes: @[u8]
+)
+    crashes? Trap
+{
+    match byte_length <= code_buffer.length {
+        false -> require_true(false),
+        true -> {
+            let outcome: AlphaFullRunOutcome = eval_alpha_full_tape(code_buffer, byte_length, stdin_bytes);
+            require_true(!outcome.halted && outcome.trapped);
+        }
+    };
+}
+
+machine halt_zero_and_assert_full_tape_traps(
+    tape_state: @mutable |tape|::Tape,
+    code_buffer: @mutable [u8]
+)
+    crashes? Trap
+{
+    emit_halt_zero(tape_state, code_buffer);
+    let empty_stdin: [u8; 0] = [];
+    assert_full_tape_traps(@code_buffer[..], tape_state.length, @empty_stdin[..]);
+}
