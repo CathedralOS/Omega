@@ -867,11 +867,28 @@ fn verify_x86_64_function(
     let mut epilogue_restored_gpr = 0u16;
     let mut epilogue_restored_vec = 0u32;
     let mut previous_span_was_verified_epilogue = false;
+    let mut current_body_span: Option<usize> = None;
+    let mut body_span_sp_delta = 0i64;
 
     for record_index in 0..decoded_insns.len() {
         let record = &decoded_insns[record_index];
         let span = op_spans[record.span_index];
         let insn = record.insn;
+
+        if let Some(prev_body_span) = current_body_span
+            && prev_body_span != record.span_index
+        {
+            if body_span_sp_delta != 0 {
+                return Err(NativePccError::StackPointerUnbalanced {
+                    machine_id,
+                    offset: op_spans[prev_body_span].code_offset,
+                    expected_delta: 0,
+                    actual_delta: body_span_sp_delta,
+                });
+            }
+            current_body_span = None;
+            body_span_sp_delta = 0;
+        }
 
         // Finish previous epilogue span when transitioning to a new span.
         if let Some(prev_epi_span) = current_epilogue_span
@@ -1019,13 +1036,60 @@ fn verify_x86_64_function(
 
         // Body instruction checks (outside prologue and epilogues).
         if !is_checked_assembly {
-            // 1. Body instructions must never unbalance RSP (fixed-frame invariant).
-            if insn.stack_delta != 0 || (insn.gpr_writes & gpr_bit(X86_REG_RSP)) != 0 {
+            if current_body_span != Some(record.span_index) {
+                current_body_span = Some(record.span_index);
+                body_span_sp_delta = 0;
+            }
+            // 1. Body instructions must keep RSP balanced within every OpSpan.
+            //    `TemporaryBytesV1` spans (e.g. `pushfq; pop`, `push; popfq`, or
+            //    directed-rounding MXCSR transit) may temporarily lower RSP inside
+            //    a single committed-frame OpSpan (`red_zone_bytes == 0`), but must
+            //    never shrink above the frame (`> 0`), transfer control while
+            //    offset, perform arbitrary RSP writes (`stack_delta == 0`), or exit
+            //    the OpSpan with a non-zero net RSP delta.
+            let is_control_flow = matches!(
+                insn.kind,
+                X86InsnKind::JumpRel
+                    | X86InsnKind::JumpIndirect
+                    | X86InsnKind::CondJumpRel
+                    | X86InsnKind::CallRel
+                    | X86InsnKind::CallIndirect
+                    | X86InsnKind::Return
+                    | X86InsnKind::Trap
+                    | X86InsnKind::Syscall
+            );
+            if is_control_flow && body_span_sp_delta != 0 {
                 return Err(NativePccError::StackPointerUnbalanced {
                     machine_id,
                     offset: record.offset,
                     expected_delta: 0,
-                    actual_delta: i64::from(insn.stack_delta),
+                    actual_delta: body_span_sp_delta,
+                });
+            }
+            if insn.stack_delta != 0 {
+                if function.red_zone_bytes != 0 || is_control_flow {
+                    return Err(NativePccError::StackPointerUnbalanced {
+                        machine_id,
+                        offset: record.offset,
+                        expected_delta: 0,
+                        actual_delta: i64::from(insn.stack_delta),
+                    });
+                }
+                body_span_sp_delta += i64::from(insn.stack_delta);
+                if body_span_sp_delta > 0 {
+                    return Err(NativePccError::StackPointerUnbalanced {
+                        machine_id,
+                        offset: record.offset,
+                        expected_delta: 0,
+                        actual_delta: body_span_sp_delta,
+                    });
+                }
+            } else if (insn.gpr_writes & gpr_bit(X86_REG_RSP)) != 0 {
+                return Err(NativePccError::StackPointerUnbalanced {
+                    machine_id,
+                    offset: record.offset,
+                    expected_delta: 0,
+                    actual_delta: body_span_sp_delta,
                 });
             }
             // 2. Body instructions must never clobber an unsaved callee-saved register.
@@ -1079,6 +1143,17 @@ fn verify_x86_64_function(
     }
     emitted_psi_ops.sort_unstable();
     emitted_psi_ops.dedup();
+
+    if let Some(prev_body_span) = current_body_span
+        && body_span_sp_delta != 0
+    {
+        return Err(NativePccError::StackPointerUnbalanced {
+            machine_id,
+            offset: op_spans[prev_body_span].code_offset,
+            expected_delta: 0,
+            actual_delta: body_span_sp_delta,
+        });
+    }
 
     // If the very last span was an epilogue (missing return/tail call), fail closed!
     if let Some(prev_epi_span) = current_epilogue_span {
@@ -1515,10 +1590,26 @@ fn verify_aarch64_function(
     let mut epi_sp_delta = 0i64;
     let mut epi_restored_gpr = 0u32;
     let mut epi_restored_vec = 0u32;
+    let mut current_body_span: Option<usize> = None;
+    let mut body_span_sp_delta = 0i64;
 
     for record in &decoded_insns {
         let span = op_spans[record.span_index];
         let insn = record.insn;
+        if let Some(prev_body_span) = current_body_span
+            && prev_body_span != record.span_index
+        {
+            if body_span_sp_delta != 0 {
+                return Err(NativePccError::StackPointerUnbalanced {
+                    machine_id,
+                    offset: op_spans[prev_body_span].code_offset,
+                    expected_delta: 0,
+                    actual_delta: body_span_sp_delta,
+                });
+            }
+            current_body_span = None;
+            body_span_sp_delta = 0;
+        }
         if let Some(prev_epi) = current_epi_span
             && prev_epi != record.span_index
         {
@@ -1597,13 +1688,48 @@ fn verify_aarch64_function(
             continue;
         }
 
-        if !is_checked_assembly && insn.stack_delta != 0 {
-            return Err(NativePccError::StackPointerUnbalanced {
-                machine_id,
-                offset: record.offset,
-                expected_delta: 0,
-                actual_delta: i64::from(insn.stack_delta),
-            });
+        if !is_checked_assembly {
+            if current_body_span != Some(record.span_index) {
+                current_body_span = Some(record.span_index);
+                body_span_sp_delta = 0;
+            }
+            let is_control_flow = matches!(
+                insn.kind,
+                Aarch64InsnKind::BranchRel
+                    | Aarch64InsnKind::BranchIndirect
+                    | Aarch64InsnKind::CondBranchRel
+                    | Aarch64InsnKind::CallRel
+                    | Aarch64InsnKind::CallIndirect
+                    | Aarch64InsnKind::Return
+                    | Aarch64InsnKind::Trap
+            );
+            if is_control_flow && body_span_sp_delta != 0 {
+                return Err(NativePccError::StackPointerUnbalanced {
+                    machine_id,
+                    offset: record.offset,
+                    expected_delta: 0,
+                    actual_delta: body_span_sp_delta,
+                });
+            }
+            if insn.stack_delta != 0 {
+                if is_control_flow {
+                    return Err(NativePccError::StackPointerUnbalanced {
+                        machine_id,
+                        offset: record.offset,
+                        expected_delta: 0,
+                        actual_delta: i64::from(insn.stack_delta),
+                    });
+                }
+                body_span_sp_delta += i64::from(insn.stack_delta);
+                if body_span_sp_delta > 0 {
+                    return Err(NativePccError::StackPointerUnbalanced {
+                        machine_id,
+                        offset: record.offset,
+                        expected_delta: 0,
+                        actual_delta: body_span_sp_delta,
+                    });
+                }
+            }
         }
 
         // Branch target checks for intra-function AArch64 branches.
@@ -1632,6 +1758,17 @@ fn verify_aarch64_function(
     }
     emitted_psi_ops.sort_unstable();
     emitted_psi_ops.dedup();
+
+    if let Some(prev_body_span) = current_body_span
+        && body_span_sp_delta != 0
+    {
+        return Err(NativePccError::StackPointerUnbalanced {
+            machine_id,
+            offset: op_spans[prev_body_span].code_offset,
+            expected_delta: 0,
+            actual_delta: body_span_sp_delta,
+        });
+    }
 
     if !is_checked_assembly {
         if prologue_sp_delta != -i64::from(function.committed_frame_bytes) {

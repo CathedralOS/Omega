@@ -1173,3 +1173,238 @@ fn red_team_aarch64_frame_trap_and_callee_saved_tampering_rejected() {
     }
     let _ = OP_SPAN_FLAG_CONTROL;
 }
+
+#[test]
+fn red_team_balanced_intra_span_sp_transit_enforced_fail_closed() {
+    let artifact = build_two_machine_artifact(true);
+
+    // Machine 2 with balanced intra-span `pushfq; pop rax` (`9c 58`) AND `push rax; popfq` (`50 9d`)
+    // inside committed-frame OpSpans (`red_zone_bytes == 0`):
+    //   0..1: push rbx (53)
+    //   1..5: sub rsp, 16 (48 83 ec 10)  => prologue_len = 5, committed_frame = 24
+    //   5..7: pushfq; pop rax (9c 58)    => balanced -8 + 8 = 0
+    //   7..9: push rax; popfq (50 9d)    => balanced -8 + 8 = 0
+    //   9..12: mov rax, rdi (48 89 f8)   => op 10 result v12 in rax
+    //   12..17: add rsp, 16; pop rbx (48 83 c4 10 5b)
+    //   17..18: ret (c3)
+    let text: Vec<u8> = vec![
+        0x53, 0x48, 0x83, 0xec, 0x10, // prologue
+        0x9c, 0x58, // pushfq; pop rax
+        0x50, 0x9d, // push rax; popfq
+        0x48, 0x89, 0xf8, // mov rax, rdi
+        0x48, 0x83, 0xc4, 0x10, 0x5b, // epilogue
+        0xc3, // ret
+    ];
+
+    let build_m2_witness = |spans: &[OpSpan], red_zone_bytes: u16, code: &[u8]| -> Vec<u8> {
+        let mut builder = WitnessBuilder::new(
+            WitnessArchitecture::X86_64,
+            WitnessAbi::SystemVAmd64,
+            artifact.view().identity().vocabulary_marker.get(),
+            *artifact.view().identity().program_fingerprint.as_bytes(),
+        )
+        .unwrap();
+        builder
+            .push_function(
+                FunctionWitnessDescriptor {
+                    machine_id: 2,
+                    section_offset: 0,
+                    code_byte_count: code.len() as u32,
+                    prologue_len: 5,
+                    epilogue_count: 1,
+                    committed_frame_bytes: 24,
+                    red_zone_bytes,
+                    stack_probe_touches: 0,
+                    callee_saved_gpr_mask: 1 << 3,
+                    callee_saved_vec_mask: 0,
+                    function_flags: 0,
+                },
+                spans,
+                &[HomeEntry {
+                    psi_value_id: 12,
+                    home_kind: HomeKind::Gpr,
+                    home_flags: HOME_FLAG_OP_RESULT,
+                    reg_or_slot: 0,
+                    live_start: 9,
+                    live_end: 18,
+                }],
+                &[ObligationEntry {
+                    obligation_id: 20,
+                    kind: ObligationKind::PsiSection6Certificate,
+                    flags: 0,
+                    owner_machine_id: 0,
+                    cert_or_trap_offset: 0,
+                    psi_op_id: 10,
+                }],
+            )
+            .unwrap();
+        builder.finish(code).unwrap()
+    };
+
+    let valid_spans = [
+        OpSpan {
+            psi_op_id: 0,
+            code_offset: 0,
+            code_len: 5,
+            flags: OP_SPAN_FLAG_PROLOGUE,
+        },
+        OpSpan {
+            psi_op_id: 0,
+            code_offset: 5,
+            code_len: 2,
+            flags: OP_SPAN_FLAG_CONTROL,
+        },
+        OpSpan {
+            psi_op_id: 0,
+            code_offset: 7,
+            code_len: 2,
+            flags: OP_SPAN_FLAG_CONTROL,
+        },
+        OpSpan {
+            psi_op_id: 10,
+            code_offset: 9,
+            code_len: 3,
+            flags: OP_SPAN_FLAG_BODY_OP,
+        },
+        OpSpan {
+            psi_op_id: 0,
+            code_offset: 12,
+            code_len: 5,
+            flags: OP_SPAN_FLAG_EPILOGUE,
+        },
+        OpSpan {
+            psi_op_id: 0,
+            code_offset: 17,
+            code_len: 1,
+            flags: OP_SPAN_FLAG_RETURN,
+        },
+    ];
+
+    // Baseline: balanced `pushfq; pop rax` and `push rax; popfq` inside committed-frame OpSpans PASS.
+    let valid_witness = build_m2_witness(&valid_spans, 0, &text);
+    verify_native_body(&artifact, &text, &valid_witness)
+        .expect("balanced intra-span pushfq/pop and push/popfq must verify");
+
+    // Attack 1: Replace `pop rax` with `nop` (leaving net SP delta -8) + rehash -> MUST REJECT.
+    {
+        let mut bad_text = text.clone();
+        let mut bad_witness = valid_witness.clone();
+        bad_text[6] = 0x90;
+        recompute_witness_outer_hashes(&mut bad_witness, &bad_text).unwrap();
+        let err = verify_native_body(&artifact, &bad_text, &bad_witness).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                NativePccError::StackPointerUnbalanced {
+                    machine_id: 2,
+                    expected_delta: 0,
+                    actual_delta: -8,
+                    ..
+                }
+            ),
+            "expected StackPointerUnbalanced(-8) for missing pop, got {err:?}"
+        );
+    }
+
+    // Attack 2: Reverse order to `pop rax; pushfq` (SP rises +8 above frame before push) + rehash -> MUST REJECT.
+    {
+        let mut bad_text = text.clone();
+        let mut bad_witness = valid_witness.clone();
+        bad_text[5] = 0x58;
+        bad_text[6] = 0x9c;
+        recompute_witness_outer_hashes(&mut bad_witness, &bad_text).unwrap();
+        let err = verify_native_body(&artifact, &bad_text, &bad_witness).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                NativePccError::StackPointerUnbalanced {
+                    machine_id: 2,
+                    expected_delta: 0,
+                    actual_delta: 8,
+                    ..
+                }
+            ),
+            "expected StackPointerUnbalanced(+8) for pop-before-push, got {err:?}"
+        );
+    }
+
+    // Attack 3: Split `pushfq` and `pop rax` across two separate OpSpans -> MUST REJECT.
+    {
+        let split_spans = [
+            OpSpan {
+                psi_op_id: 0,
+                code_offset: 0,
+                code_len: 5,
+                flags: OP_SPAN_FLAG_PROLOGUE,
+            },
+            OpSpan {
+                psi_op_id: 0,
+                code_offset: 5,
+                code_len: 1,
+                flags: OP_SPAN_FLAG_CONTROL,
+            },
+            OpSpan {
+                psi_op_id: 0,
+                code_offset: 6,
+                code_len: 1,
+                flags: OP_SPAN_FLAG_CONTROL,
+            },
+            OpSpan {
+                psi_op_id: 0,
+                code_offset: 7,
+                code_len: 2,
+                flags: OP_SPAN_FLAG_CONTROL,
+            },
+            OpSpan {
+                psi_op_id: 10,
+                code_offset: 9,
+                code_len: 3,
+                flags: OP_SPAN_FLAG_BODY_OP,
+            },
+            OpSpan {
+                psi_op_id: 0,
+                code_offset: 12,
+                code_len: 5,
+                flags: OP_SPAN_FLAG_EPILOGUE,
+            },
+            OpSpan {
+                psi_op_id: 0,
+                code_offset: 17,
+                code_len: 1,
+                flags: OP_SPAN_FLAG_RETURN,
+            },
+        ];
+        let split_witness = build_m2_witness(&split_spans, 0, &text);
+        let err = verify_native_body(&artifact, &text, &split_witness).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                NativePccError::StackPointerUnbalanced {
+                    machine_id: 2,
+                    expected_delta: 0,
+                    actual_delta: -8,
+                    ..
+                }
+            ),
+            "expected StackPointerUnbalanced(-8) when pushfq/pop split across spans, got {err:?}"
+        );
+    }
+
+    // Attack 4: Declare non-zero red-zone residence alongside `pushfq; pop` -> MUST REJECT.
+    {
+        let rz_witness = build_m2_witness(&valid_spans, 16, &text);
+        let err = verify_native_body(&artifact, &text, &rz_witness).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                NativePccError::StackPointerUnbalanced {
+                    machine_id: 2,
+                    expected_delta: 0,
+                    actual_delta: -8,
+                    ..
+                }
+            ),
+            "expected StackPointerUnbalanced(-8) for temporary SP transit in red-zone function, got {err:?}"
+        );
+    }
+}
