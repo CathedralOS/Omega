@@ -1,0 +1,599 @@
+// Shared pure selected-instruction fixture constructors and assertion helpers for `rewrite_pipeline_test.omg`.
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {native_machine_forms}/arithmetic.omg;
+use {native_machine_forms}/literals.omg;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+
+public machine all_optimization_selections(
+) -> |selections|::OptimizationSelections {
+    |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK }
+}
+
+public machine no_optimization_selections(
+) -> |selections|::OptimizationSelections {
+    |selections|::OptimizationSelections { mask: 0u128 }
+}
+
+public machine single_optimization_selection(
+    optimization_tag: u8
+) -> |selections|::OptimizationSelections
+    requires optimization_tag >= 1u8 && optimization_tag <= 77u8
+{
+    |selections|::OptimizationSelections { mask: |catalog|::opt_bit(optimization_tag) }
+}
+
+// Inspect the selected instruction forms before unused flag writers disappear.
+public machine scalar_cleanup_selection(
+) -> |selections|::OptimizationSelections {
+    single_optimization_selection(|catalog|::OPT_SELECTED_SCALAR_CLEANUP)
+}
+
+public machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine single_block_function(
+    parameter_count: u64
+) -> |selected_ir|::SelectedFunctionEntry {
+    selected_function(1u64, 1u64, parameter_count, 0u64, 1u64)
+}
+
+public machine selected_function(
+    machine_identifier: u64,
+    entry_block_identifier: u64,
+    parameter_count: u64,
+    blocks_start: u64,
+    block_count: u64
+) -> |selected_ir|::SelectedFunctionEntry {
+    |selected_ir|::SelectedFunctionEntry {
+        machine_id: machine_identifier,
+        entry_block_id: entry_block_identifier,
+        parameter_count: parameter_count,
+        blocks_start: blocks_start,
+        blocks_len: block_count,
+        ..
+    }
+}
+
+public machine selected_block(
+    block_identifier: u64,
+    instructions_start: u64,
+    instruction_count: u64
+) -> |selected_ir|::SelectedBlockEntry {
+    |selected_ir|::SelectedBlockEntry {
+        block_id: block_identifier,
+        instructions_start: instructions_start,
+        instructions_len: instruction_count,
+        ..
+    }
+}
+
+public machine empty_block(
+    block_identifier: u64,
+    instructions_start: u64
+) -> |selected_ir|::SelectedBlockEntry {
+    selected_block(block_identifier, instructions_start, 0u64)
+}
+
+public machine return_register(
+    result_register: u64
+) -> |selected_ir|::SelectedTerminatorEntry {
+    |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: result_register,
+        ..
+    }
+}
+
+public machine return_unit(
+) -> |selected_ir|::SelectedTerminatorEntry {
+    |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. }
+}
+
+public machine crash_terminator(
+) -> |selected_ir|::SelectedTerminatorEntry {
+    |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_CRASH, .. }
+}
+
+public machine jump_to_block(
+    target_block_identifier: u64
+) -> |selected_ir|::SelectedTerminatorEntry {
+    |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        taken_target_block: target_block_identifier,
+        ..
+    }
+}
+
+public machine conditional_branch(
+    condition_register: u64,
+    branch_condition_kind: u64,
+    taken_target_block: u64,
+    fallthrough_target_block: u64
+) -> |selected_ir|::SelectedTerminatorEntry {
+    |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
+        condition_vreg: condition_register,
+        branch_condition_kind: branch_condition_kind,
+        taken_target_block: taken_target_block,
+        fallthrough_target_block: fallthrough_target_block,
+        ..
+    }
+}
+
+public machine fused_compare_branch(
+    branch_condition_kind: u64,
+    taken_target_block: u64,
+    fallthrough_target_block: u64
+) -> |selected_ir|::SelectedTerminatorEntry {
+    |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
+        branch_condition_kind: branch_condition_kind,
+        taken_target_block: taken_target_block,
+        fallthrough_target_block: fallthrough_target_block,
+        ..
+    }
+}
+
+public machine move_immediate(
+    destination_register: u16,
+    immediate_value: u64
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_register,
+        immediate_value: immediate_value,
+        ..
+    }
+}
+
+public machine move_immediate_with_flags(
+    destination_register: u16,
+    immediate_value: u64,
+    writes_flags: bool8
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_register,
+        immediate_value: immediate_value,
+        writes_flags: writes_flags,
+        ..
+    }
+}
+
+public machine copy_register(
+    destination_register: u16,
+    source_register: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    unary_gpr64(|selected_ir|::SEL_OP_COPY_I64, destination_register, source_register)
+}
+
+public machine binary_gpr64(
+    operation_code: u8,
+    destination_register: u16,
+    left_register: u16,
+    right_register: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: operation_code,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_register,
+        source_left_vreg: left_register,
+        source_right_vreg: right_register,
+        ..
+    }
+}
+
+public machine binary_gpr64_with_auxiliary(
+    operation_code: u8,
+    destination_register: u16,
+    left_register: u16,
+    right_register: u16,
+    auxiliary_kind: u8
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: operation_code,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_register,
+        source_left_vreg: left_register,
+        source_right_vreg: right_register,
+        auxiliary_kind: auxiliary_kind,
+        ..
+    }
+}
+
+public machine wrapping_binary(
+    operation_code: u8,
+    destination_register: u16,
+    left_register: u16,
+    right_register: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    binary_gpr64_with_auxiliary(operation_code, destination_register, left_register, right_register, |selected_ir|::SEL_ARITH_WRAPPING)
+}
+
+public machine binary_writing_flags(
+    operation_code: u8,
+    destination_register: u16,
+    left_register: u16,
+    right_register: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: operation_code,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_register,
+        source_left_vreg: left_register,
+        source_right_vreg: right_register,
+        writes_flags: true,
+        ..
+    }
+}
+
+public machine unary_gpr64(
+    operation_code: u8,
+    destination_register: u16,
+    source_register: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: operation_code,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_register,
+        source_left_vreg: source_register,
+        ..
+    }
+}
+
+public machine unary_gpr64_with_auxiliary(
+    operation_code: u8,
+    destination_register: u16,
+    source_register: u16,
+    auxiliary_kind: u8
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: operation_code,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_register,
+        source_left_vreg: source_register,
+        auxiliary_kind: auxiliary_kind,
+        ..
+    }
+}
+
+public machine immediate_gpr64(
+    operation_code: u8,
+    destination_register: u16,
+    source_register: u16,
+    immediate_value: u64
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: operation_code,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_register,
+        source_left_vreg: source_register,
+        immediate_value: immediate_value,
+        ..
+    }
+}
+
+public machine immediate_gpr64_with_auxiliary(
+    operation_code: u8,
+    destination_register: u16,
+    source_register: u16,
+    immediate_value: u64,
+    auxiliary_kind: u8
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: operation_code,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_register,
+        source_left_vreg: source_register,
+        immediate_value: immediate_value,
+        auxiliary_kind: auxiliary_kind,
+        ..
+    }
+}
+
+public machine wrapping_immediate(
+    operation_code: u8,
+    destination_register: u16,
+    source_register: u16,
+    immediate_value: u64
+) -> |selected_ir|::SelectedInstructionEntry {
+    immediate_gpr64_with_auxiliary(operation_code, destination_register, source_register, immediate_value, |selected_ir|::SEL_ARITH_WRAPPING)
+}
+
+public machine shift_gpr64(
+    operation_code: u8,
+    destination_register: u16,
+    source_register: u16,
+    shift_amount: u8
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: operation_code,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_register,
+        source_left_vreg: source_register,
+        shift_amount: shift_amount,
+        ..
+    }
+}
+
+public machine zero_extend_u32(
+    destination_register: u16,
+    source_register: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    unary_gpr64(|selected_ir|::SEL_OP_ZEXT_U32, destination_register, source_register)
+}
+
+public machine bit_instruction(
+    destination_register: u16,
+    source_register: u16,
+    bit_width: u8,
+    bit_operation: u8
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_register,
+        source_left_vreg: source_register,
+        shift_amount: bit_width,
+        auxiliary_kind: bit_operation,
+        ..
+    }
+}
+
+public machine compare_zero(
+    source_register: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    compare_zero_with_class(|selected_ir|::SEL_REG_CLASS_GPR64, source_register)
+}
+
+public machine compare_zero_with_class(
+    register_class: u8,
+    source_register: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_ZERO,
+        register_class: register_class,
+        source_left_vreg: source_register,
+        writes_flags: true,
+        ..
+    }
+}
+
+public machine compare_registers(
+    register_class: u8,
+    left_register: u16,
+    right_register: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RR,
+        register_class: register_class,
+        source_left_vreg: left_register,
+        source_right_vreg: right_register,
+        writes_flags: true,
+        ..
+    }
+}
+
+public machine compare_immediate(
+    register_class: u8,
+    source_register: u16,
+    immediate_value: u64
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        register_class: register_class,
+        source_left_vreg: source_register,
+        immediate_value: immediate_value,
+        writes_flags: true,
+        ..
+    }
+}
+
+public machine test_registers(
+    left_register: u16,
+    right_register: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_TEST_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        source_left_vreg: left_register,
+        source_right_vreg: right_register,
+        writes_flags: true,
+        ..
+    }
+}
+
+public machine materialize_boolean(
+    destination_register: u16,
+    condition_code: u8
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_register,
+        auxiliary_kind: condition_code,
+        reads_flags: true,
+        ..
+    }
+}
+
+public machine materialize_boolean_default(
+    destination_register: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    materialize_boolean(destination_register, 0u8)
+}
+
+public machine materialize_boolean_unflagged(
+    destination_register: u16,
+    condition_code: u8
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_register,
+        auxiliary_kind: condition_code,
+        ..
+    }
+}
+
+public machine conditional_select(
+    destination_register: u16,
+    left_register: u16,
+    right_register: u16,
+    condition_code: u8
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CSEL,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_register,
+        source_left_vreg: left_register,
+        source_right_vreg: right_register,
+        auxiliary_kind: condition_code,
+        reads_flags: true,
+        ..
+    }
+}
+
+public machine load_memory(
+    destination_register: u16,
+    base_register: u16,
+    memory_offset: u32,
+    width_bytes: u8
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_register,
+        source_left_vreg: base_register,
+        memory_offset: memory_offset,
+        memory_width_bytes: width_bytes,
+        ..
+    }
+}
+
+public machine load_gpr64(
+    destination_register: u16,
+    base_register: u16,
+    memory_offset: u32
+) -> |selected_ir|::SelectedInstructionEntry {
+    load_memory(destination_register, base_register, memory_offset, 8u8)
+}
+
+public machine store_memory(
+    base_register: u16,
+    memory_offset: u32,
+    value_register: u16,
+    width_bytes: u8
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_STORE_MEM,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        source_left_vreg: base_register,
+        source_right_vreg: value_register,
+        memory_offset: memory_offset,
+        memory_width_bytes: width_bytes,
+        ..
+    }
+}
+
+public machine store_gpr64(
+    base_register: u16,
+    memory_offset: u32,
+    value_register: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    store_memory(base_register, memory_offset, value_register, 8u8)
+}
+
+public machine call_direct(
+    destination_register: u16,
+    call_target_identifier: u64,
+    argument_start: u16,
+    argument_count: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_register,
+        call_target_id: call_target_identifier,
+        arguments: |selected_ir|::CallArgumentSpan { start: argument_start, count: argument_count },
+        ..
+    }
+}
+
+public machine call_direct_no_arguments(
+    destination_register: u16,
+    call_target_identifier: u64
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_register,
+        call_target_id: call_target_identifier,
+        ..
+    }
+}
+
+public machine literal_address(
+    destination_register: u16,
+    literal_start: u16,
+    literal_length: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_LITERAL_ADDRESS,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_register,
+        literal: |literals|::Span { start: literal_start, length: literal_length },
+        ..
+    }
+}
+
+public machine cpu_pause(
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry { opcode: |selected_ir|::SEL_OP_CPU_PAUSE, .. }
+}
+
+public machine saturating_add_u64(
+    destination_register: u16,
+    left_register: u16,
+    right_register: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SATURATING_INTEGER,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_register,
+        source_left_vreg: left_register,
+        source_right_vreg: right_register,
+        writes_flags: true,
+        saturating: |arithmetic|::SaturatingForm {
+            operation: |arithmetic|::SAT_OP_ADD,
+            carrier: |arithmetic|::SAT_U64
+        },
+        ..
+    }
+}
+
+public machine trapping_integer_record(
+    psi_operation: u64,
+    trap_operation: u8,
+    carrier: u8,
+    operand_carrier: u8
+) -> |selected_ir|::TrappingInteger {
+    |selected_ir|::TrappingInteger {
+        psi_operation: psi_operation,
+        form: |arithmetic|::TrappingForm { operation: trap_operation, carrier: carrier },
+        operand_carrier: operand_carrier
+    }
+}
