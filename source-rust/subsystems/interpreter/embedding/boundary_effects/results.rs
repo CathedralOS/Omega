@@ -74,7 +74,6 @@ impl Eq for TerminalReferenceScalarBacking {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalReferencePayload {
-    Aggregate(TerminalAggregateValue),
     /// The aggregate follows declaration order; backing rows cover every
     /// scalar exactly once in canonical path order. Reads remain live and
     /// recheck the receiving declaration's representation and restrictions.
@@ -167,17 +166,8 @@ impl TerminalExecution<'_> {
             if requires_materialized_host_custody(&self.structural_types(), result.structural_type)
                 && !self.supports_boundary_aggregate_result(boundary, result)
                 && !self.supports_byte_sequence_result(result)
-                && !self
-                    .supports_captured_reference_result(&boundary.result_reference_regions, result)
                 && !(self.supports_host_reference_result(result)
-                    && (self.has_provider_reference_result_slot(boundary, result)
-                        || boundary.result_reference_regions.iter().any(|region| {
-                            region.path.is_empty()
-                                && matches!(
-                                    region.origin,
-                                    terminal_psi::TerminalDynamicReferenceOrigin::Invocation { .. }
-                                )
-                        })))
+                    && self.has_provider_reference_result_slot(boundary, result))
             {
                 return Err(malformed());
             }
@@ -779,24 +769,6 @@ pub(crate) mod tests {
                     "a sibling field cannot supply lifetime coverage"
                 );
                 boundary.result_lifetimes = Some(vec![lifetime]);
-                boundary.result_reference_regions.push(
-                    terminal_psi::TerminalDynamicReferenceRegion {
-                        path: vec![terminal_psi::StructuralPathSegment::Field(
-                            TerminalIdentityIndex(2),
-                        )],
-                        origin: terminal_psi::TerminalDynamicReferenceOrigin::Parameter {
-                            argument_index: 0,
-                        },
-                        source_path: Vec::new(),
-                        access: StructuralAccess::SharedBorrow,
-                    },
-                );
-                assert!(
-                    execution
-                        .preflight_boundary_result(&boundary, &operation_result)
-                        .is_err(),
-                    "fresh immutable contents cannot replace a spatial input reference"
-                );
             }
             let mut original: Arc<[u8]> = Arc::from(&b"selector"[..]);
             let mut fields = vec![
@@ -820,7 +792,9 @@ pub(crate) mod tests {
                 3 => {
                     fields[0].contents = TerminalStorageContents::Scalar {
                         value: value.clone(),
-                        stored_scalar: ScalarType::Boolean,
+                        stored_scalar: ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
                     };
                 }
                 4 => fields[1].path = vec![Path::Field(scalar_field)],

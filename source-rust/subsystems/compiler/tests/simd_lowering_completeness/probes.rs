@@ -82,7 +82,7 @@ pub fn inventory(root: &Path) -> Vec<Probe> {
 
 fn scalar(element: &str) -> String {
     match element {
-        "bool" | "bool8" => "true".into(),
+        "bool8" => "true".into(),
         "f32" | "f64" => format!("1.0{element}"),
         _ => format!("0{element}"),
     }

@@ -1876,7 +1876,7 @@ public machine test_clock_admission_selection_and_live_host_policy()
         "",
         ""
     );
-    require_true(lx_poll.matched && |clock_and_wasm_host|::clock_impl_is_timer_poll(lx_poll.implementation));
+    require_true(lx_poll.matched && lx_poll.implementation == |clock_and_wasm_host|::CLOCK_IMPL_POLL);
     let dar_read: |clock_and_wasm_host|::ClockSelectResult = |clock_and_wasm_host|::select_clock_implementation(
         false,
         |clock_and_wasm_host|::CLOCK_TARGET_MACOS_ARM64,

@@ -249,22 +249,27 @@ public machine test_vm_report_log_and_complexity_parsers()
     |protocol|::report_parse_outcome_release(move parsed_busy2);
     assert_true(refuse_with_running_ok);
 
-    let parsed_legacy: |protocol|::ReportParseOutcome = |protocol|::parse_report_status("label legacy\npath /tmp/legacy\nnow 200\nstarted 100\nrunning 100\nexit 143\n");
-    let legacy_exit_ok: bool8 = match parsed_legacy.ok {
+    let parsed_incomplete_exit: |protocol|::ReportParseOutcome = |protocol|::parse_report_status("label incomplete\npath /tmp/incomplete\nnow 200\nstarted 100\nrunning 100\nexit 143\n");
+    let incomplete_exit_rejected: bool8 = !parsed_incomplete_exit.ok;
+    |protocol|::report_parse_outcome_release(move parsed_incomplete_exit);
+    assert_true(incomplete_exit_rejected);
+
+    let parsed_complete_exit: |protocol|::ReportParseOutcome = |protocol|::parse_report_status("label complete\npath /tmp/complete\nnow 200\nstarted 100\nrunning 100\nexit 143 190\n");
+    let complete_exit_ok: bool8 = match parsed_complete_exit.ok {
         false -> false,
         true -> {
-            let code_ok: bool8 = match |protocol|::report_summary_state(@parsed_legacy.summary) {
+            let code_ok: bool8 = match |protocol|::report_summary_state(@parsed_complete_exit.summary) {
                 |protocol|::JobState::Finished { exit_code } -> exit_code == 143i32,
                 |protocol|::JobState::Refused -> false,
                 |protocol|::JobState::Starting -> false,
                 |protocol|::JobState::Running -> false,
                 |protocol|::JobState::Lost -> false
             };
-            code_ok && parsed_legacy.summary.has_exit && parsed_legacy.summary.exit_code == 143i32 && parsed_legacy.summary.exit_ended_seconds == 200u64
+            code_ok && parsed_complete_exit.summary.has_exit && parsed_complete_exit.summary.exit_code == 143i32 && parsed_complete_exit.summary.exit_ended_seconds == 190u64
         }
     };
-    |protocol|::report_parse_outcome_release(move parsed_legacy);
-    assert_true(legacy_exit_ok);
+    |protocol|::report_parse_outcome_release(move parsed_complete_exit);
+    assert_true(complete_exit_ok);
 
     let parsed_empty_meta: |protocol|::ReportParseOutcome = |protocol|::parse_report_status("label empty\npath /tmp/empty\nnow 200\nstarted \nrunning \nexit \n");
     let empty_metadata_ok: bool8 = match parsed_empty_meta.ok {

@@ -30,7 +30,10 @@ pub(crate) fn emit(
     let (_, mut right_register, _, right_type) = state
         .resolve(right)
         .ok_or_else(|| SelectedInstructionError::custody())?;
-    if result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean
+    if result.scalar_type
+        != semantic_vocabulary::ClosedScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )
         || left_type != semantic_vocabulary::ClosedScalarType::IeeeFloat(format)
         || right_type != left_type
     {
@@ -149,7 +152,9 @@ impl super::super::ValueSequence<'_, '_> {
         let output = self.state.register(
             self.value,
             self.site,
-            semantic_vocabulary::ClosedScalarType::Boolean,
+            semantic_vocabulary::ClosedScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ),
         )?;
         let provenance = self.provenance();
         self.state.emit(

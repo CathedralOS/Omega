@@ -1551,8 +1551,12 @@ mod tests {
     fn indexed_view_prefixes_preserve_long_paths_and_capture_boundaries() {
         use DescriptorPathSegment::{AnyElement, Extent, FixedIndex, Referent};
         let type_id = |id| StructuralTypeId::new(id).unwrap();
-        let mut declarations: [_; 10] =
-            std::array::from_fn(|position| scalar_decl(position as u64 + 1, ScalarType::Boolean));
+        let mut declarations: [_; 10] = std::array::from_fn(|position| {
+            scalar_decl(
+                position as u64 + 1,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            )
+        });
         for (position, declaration) in declarations[..6].iter_mut().enumerate() {
             declaration.shape = StructuralTypeShape::FixedArray {
                 element: type_id(position as u64 + 2),
@@ -1652,8 +1656,14 @@ mod tests {
     #[test]
     fn inventory_queries_stay_separate_across_types_scopes_and_reuse() {
         let declarations = [
-            scalar_decl(3, ScalarType::Boolean),
-            scalar_decl(7, ScalarType::Boolean),
+            scalar_decl(
+                3,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
+            scalar_decl(
+                7,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
         ];
         let index = StructuralTypeIndex::new(&declarations);
         let key = SLOT_INVENTORY_KEYS_PER_TYPE - 1;
@@ -1674,7 +1684,10 @@ mod tests {
                 let declarations: [_; 5] = std::array::from_fn(|_| {
                     let id = ids[order % ids.len()];
                     order /= ids.len();
-                    scalar_decl(id, ScalarType::Boolean)
+                    scalar_decl(
+                        id,
+                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                    )
                 });
                 let index = StructuralTypeIndex::new(&declarations);
                 let reused =
@@ -1709,7 +1722,10 @@ mod tests {
     #[test]
     fn type_index_matches_linear_lookup_for_dense_sparse_and_duplicate_ids() {
         let dense = [
-            scalar_decl(1, ScalarType::Boolean),
+            scalar_decl(
+                1,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             scalar_decl(
                 2,
                 ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32),
@@ -1738,7 +1754,10 @@ mod tests {
         assert_eq!(index.unique(id3), None);
 
         let sparse = [
-            scalar_decl(1, ScalarType::Boolean),
+            scalar_decl(
+                1,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             scalar_decl(
                 1_000_000,
                 ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32),
@@ -1766,22 +1785,37 @@ mod tests {
 
     #[test]
     fn type_index_cached_borrow_predicates_match_unindexed_walks() {
-        let mut ref_declaration = scalar_decl(2, ScalarType::Boolean);
+        let mut ref_declaration = scalar_decl(
+            2,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        );
         ref_declaration.shape = StructuralTypeShape::Reference {
             referent: StructuralTypeId::new(1).unwrap(),
             access: terminal_psi::StructuralAccess::SharedBorrow,
         };
-        let mut parameter_declaration = scalar_decl(3, ScalarType::Boolean);
+        let mut parameter_declaration = scalar_decl(
+            3,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        );
         parameter_declaration.shape = StructuralTypeShape::TypeParameter;
-        let mut view_declaration = scalar_decl(4, ScalarType::Boolean);
+        let mut view_declaration = scalar_decl(
+            4,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        );
         view_declaration.shape =
             StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
                 access: Some(terminal_psi::StructuralAccess::SharedBorrow),
             });
         // Duplicate ID 2 with a non-reference shape second: `find` picks the first row.
-        let dup_plain = scalar_decl(2, ScalarType::Boolean);
+        let dup_plain = scalar_decl(
+            2,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        );
         let types = [
-            scalar_decl(1, ScalarType::Boolean),
+            scalar_decl(
+                1,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             ref_declaration,
             parameter_declaration,
             view_declaration,

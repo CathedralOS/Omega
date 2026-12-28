@@ -177,13 +177,19 @@ fn cmp_scalar_term_bounded(left: &ScalarTerm, right: &ScalarTerm, depth: u8) -> 
                 version: v1,
                 root: r1,
                 path: p1,
+                width: w1,
             },
             BooleanField {
                 version: v2,
                 root: r2,
                 path: p2,
+                width: w2,
             },
-        ) => v1.cmp(v2).then_with(|| r1.cmp(r2)).then_with(|| p1.cmp(p2)),
+        ) => v1
+            .cmp(v2)
+            .then_with(|| r1.cmp(r2))
+            .then_with(|| p1.cmp(p2))
+            .then_with(|| w1.cmp(w2)),
         (
             IntegerField {
                 version: v1,
@@ -774,13 +780,19 @@ fn cmp_scalar_term_iterative(left: &ScalarTerm, right: &ScalarTerm) -> Ordering 
                     version: v1,
                     root: r1,
                     path: p1,
+                    width: w1,
                 },
                 BooleanField {
                     version: v2,
                     root: r2,
                     path: p2,
+                    width: w2,
                 },
-            ) => v1.cmp(v2).then_with(|| r1.cmp(r2)).then_with(|| p1.cmp(p2)),
+            ) => v1
+                .cmp(v2)
+                .then_with(|| r1.cmp(r2))
+                .then_with(|| p1.cmp(p2))
+                .then_with(|| w1.cmp(w2)),
             (
                 IntegerField {
                     version: v1,

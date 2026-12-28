@@ -166,7 +166,7 @@ impl RestrictedBuildBounds {
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct RestrictedProgramLaunch {
     pub logical_path: Arc<str>,
-    pub image_sha256: [u8; 32], // SHA-256 of the executable image pinned when the grant was created.
+    pub image_blake3: [u8; 32], // BLAKE3 digest of the executable image pinned when the grant was created.
     pub readable: Vec<Vec<u8>>, // Canonical relative input paths granted read-only.
     pub writable: Vec<Vec<u8>>, // Canonical relative output paths granted for staging.
     pub timeout_ms: u64,

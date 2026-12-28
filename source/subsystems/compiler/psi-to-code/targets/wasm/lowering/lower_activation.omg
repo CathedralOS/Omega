@@ -6,6 +6,7 @@
 
 use lowering/atomics_and_memory64.omg;
 use lowering/lower_storage_and_scalar.omg;
+use lowering/memory_layout.omg;
 use simd/simd_v128.omg as simd;
 
 public const STATE_TAG_OFFSET: u64 = 0u64;
@@ -1494,7 +1495,12 @@ public machine emit_store_scalar_to_mem(
                     }
             }
     };
-    let outcome: |atomics_and_memory64|::EmitStreamResult = match store_kind == 255u8 || out_ops.length - start_cursor < 3u64 {
+    let extend: bool8 = scalar_kind == |memory_layout|::SCALAR_KIND_BOOL && store_kind == |atomics_and_memory64|::OP_I64_STORE;
+    let required: u64 = match extend {
+        true -> 4u64,
+        false -> 3u64
+    };
+    let outcome: |atomics_and_memory64|::EmitStreamResult = match store_kind == 255u8 || out_ops.length - start_cursor < required {
         true -> |atomics_and_memory64|::EmitStreamResult { ok: false, count: start_cursor },
         _ -> {
             let stream_after_get_destination_pointer_local: |atomics_and_memory64|::EmitStreamResult = push_op(
@@ -1507,7 +1513,12 @@ public machine emit_store_scalar_to_mem(
                 stream_after_get_destination_pointer_local.count,
                 |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, val_local)
             );
-            push_op(out_ops, stream_after_get_value_local.count, |atomics_and_memory64|::wasm_op_mem(store_kind, 0u32, dst_off))
+            let value: |atomics_and_memory64|::EmitStreamResult = match extend {
+                true ->
+                    push_op(out_ops, stream_after_get_value_local.count, |atomics_and_memory64|::wasm_op_simple(|atomics_and_memory64|::OP_I64_EXTEND_I32_U)),
+                false -> stream_after_get_value_local
+            };
+            push_op(out_ops, value.count, |atomics_and_memory64|::wasm_op_mem(store_kind, 0u32, dst_off))
         }
     };
     outcome

@@ -371,11 +371,12 @@ impl<'a> UnitMask<'a> {
 fn scan_function_frame_facts(
     function: &post_allocation_machine::PostAllocationMachineFunction,
     selected_function: Option<&selected_instructions::SelectedFunction>,
-    selected_plan: &selected_instructions::SelectedInstructionPlan,
+    target: NativeTarget,
+    contracts: &selected_instructions::SelectedProgramContracts,
     stack_pointer_units: Option<UnitMask<'_>>,
     link_units: Option<UnitMask<'_>>,
 ) -> (Option<u16>, bool, bool, Vec<LocalStorageSlotId>) {
-    let is_windows_x64 = selected_plan.target == NativeTarget::windows_x64();
+    let is_windows_x64 = target == NativeTarget::windows_x64();
     let mut has_call = false;
     let mut needs_windows_shadow = false;
     let mut writes_link_register = false;
@@ -397,7 +398,7 @@ fn scan_function_frame_facts(
                     .is_some_and(|contract| {
                         contract.call.call_plan.shadow_bytes == 0
                             && contract.call.target.machine().is_some_and(|callee| {
-                                selected_plan.uses_private_windows_x64(callee)
+                                contracts.uses_private_windows_x64(target, callee)
                             })
                     });
                 if !is_private_call {
@@ -907,39 +908,103 @@ pub fn prepare_frame_demands(
 }
 
 /// The streaming allocator reuses the same overlay tables across functions.
+fn resolve_demand_unit_masks(
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Result<(Option<UnitMask<'_>>, Option<UnitMask<'_>>), TargetFrameLayoutError> {
+    let policy = frame_unwind_policy(environment.target())
+        .ok_or(TargetFrameLayoutError::UnsupportedTarget)?;
+    let stack_pointer_units = environment
+        .physical()
+        .model()
+        .view_named(policy.stack_pointer_view)
+        .ok_or(TargetFrameLayoutError::MissingStackPointerView)?
+        .units
+        .as_slice();
+    let link_units = match policy.continuation {
+        FrameContinuationCustody::LinkRegister { view, .. } => Some(UnitMask::from_slice(
+            environment
+                .physical()
+                .model()
+                .view_named(view)
+                .ok_or(TargetFrameLayoutError::MissingLinkRegisterView)?
+                .units
+                .as_slice(),
+        )),
+        FrameContinuationCustody::CallerActivationStack { .. } => None,
+    };
+    Ok((Some(UnitMask::from_slice(stack_pointer_units)), link_units))
+}
+
+fn build_function_frame_demands(
+    target: NativeTarget,
+    contracts: &selected_instructions::SelectedProgramContracts,
+    function: &post_allocation_machine::PostAllocationMachineFunction<'_>,
+    selected_function: Option<&selected_instructions::SelectedFunction>,
+    stack_pointer_units: Option<UnitMask<'_>>,
+    link_units: Option<UnitMask<'_>>,
+    overlay_scratch: &mut LocalOverlayScratch,
+) -> machine_code::frame_demands::FunctionFrameDemands {
+    let (call_shadow_bytes, writes_link_register, uses_uncommitted_stack, stable_address_loans) =
+        scan_function_frame_facts(
+            function,
+            selected_function,
+            target,
+            contracts,
+            stack_pointer_units,
+            link_units,
+        );
+    let private_windows_x64 = contracts.uses_private_windows_x64(target, function.machine);
+    let local_overlays = local_lifetimes::local_storage_overlays_with_scratch(
+        function,
+        selected_function,
+        overlay_scratch,
+    );
+    machine_code::frame_demands::FunctionFrameDemands {
+        machine: function.machine,
+        call_shadow_bytes,
+        private_windows_x64,
+        writes_link_register,
+        uses_uncommitted_stack,
+        stable_address_loans,
+        local_overlays,
+        local_storage_slots: function.local_storage_slots.to_vec(),
+        outgoing_arguments: function.outgoing_arguments.to_vec(),
+    }
+}
+
+/// Derive per-function frame demands directly from a single post-allocation
+/// function without wrapping it in a synthetic `PostAllocationMachinePlan`.
+pub fn prepare_function_frame_demands_with_scratch(
+    target: NativeTarget,
+    contracts: &selected_instructions::SelectedProgramContracts,
+    function: &post_allocation_machine::PostAllocationMachineFunction<'_>,
+    selected_function: Option<&selected_instructions::SelectedFunction>,
+    environment: &ValidatedTargetRegisterEnvironment,
+    overlay_scratch: &mut LocalOverlayScratch,
+) -> Result<machine_code::frame_demands::FunctionFrameDemands, TargetFrameLayoutError> {
+    let (stack_pointer_units, link_units) = resolve_demand_unit_masks(environment)?;
+    Ok(build_function_frame_demands(
+        target,
+        contracts,
+        function,
+        selected_function,
+        stack_pointer_units,
+        link_units,
+        overlay_scratch,
+    ))
+}
+
 pub fn prepare_frame_demands_with_scratch(
     machine: &Arc<PostAllocationMachinePlan>,
     environment: &ValidatedTargetRegisterEnvironment,
     overlay_scratch: &mut LocalOverlayScratch,
 ) -> Result<machine_code::frame_demands::MachineFrameDemands, TargetFrameLayoutError> {
     use machine_code::frame_demands::*;
-    let (stack_pointer_units, link_units): (Option<UnitMask<'_>>, Option<UnitMask<'_>>) =
-        if machine.functions().is_empty() {
-            (None, None)
-        } else {
-            let policy = frame_unwind_policy(environment.target())
-                .ok_or(TargetFrameLayoutError::UnsupportedTarget)?;
-            let stack_pointer_units = environment
-                .physical()
-                .model()
-                .view_named(policy.stack_pointer_view)
-                .ok_or(TargetFrameLayoutError::MissingStackPointerView)?
-                .units
-                .as_slice();
-            let link_units = match policy.continuation {
-                FrameContinuationCustody::LinkRegister { view, .. } => Some(UnitMask::from_slice(
-                    environment
-                        .physical()
-                        .model()
-                        .view_named(view)
-                        .ok_or(TargetFrameLayoutError::MissingLinkRegisterView)?
-                        .units
-                        .as_slice(),
-                )),
-                FrameContinuationCustody::CallerActivationStack { .. } => None,
-            };
-            (Some(UnitMask::from_slice(stack_pointer_units)), link_units)
-        };
+    let (stack_pointer_units, link_units) = if machine.functions().is_empty() {
+        (None, None)
+    } else {
+        resolve_demand_unit_masks(environment)?
+    };
     let mut build_demands = |function_index: usize| -> FunctionFrameDemands {
         let function = &machine.functions().at(function_index);
         let selected_function = machine
@@ -948,31 +1013,15 @@ pub fn prepare_frame_demands_with_scratch(
             .get(function_index)
             .filter(|selected_fn| selected_fn.machine == function.machine)
             .or_else(|| machine.selected.function(function.machine));
-        let (call_shadow_bytes, writes_link_register, uses_uncommitted_stack, stable_address_loans) =
-            scan_function_frame_facts(
-                function,
-                selected_function,
-                &machine.selected,
-                stack_pointer_units,
-                link_units,
-            );
-        let private_windows_x64 = machine.selected.uses_private_windows_x64(function.machine);
-        let local_overlays = local_lifetimes::local_storage_overlays_with_scratch(
+        build_function_frame_demands(
+            machine.selected.target,
+            &machine.selected.contracts,
             function,
             selected_function,
+            stack_pointer_units,
+            link_units,
             overlay_scratch,
-        );
-        FunctionFrameDemands {
-            machine: function.machine,
-            call_shadow_bytes,
-            private_windows_x64,
-            writes_link_register,
-            uses_uncommitted_stack,
-            stable_address_loans,
-            local_overlays,
-            local_storage_slots: function.local_storage_slots.to_vec(),
-            outgoing_arguments: function.outgoing_arguments.to_vec(),
-        }
+        )
     };
     let function_count = machine.functions().len();
     let functions: Vec<FunctionFrameDemands> =

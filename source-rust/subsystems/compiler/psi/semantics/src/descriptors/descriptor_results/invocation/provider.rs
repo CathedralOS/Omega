@@ -153,11 +153,9 @@ fn provider_shape_matches(
     slot_kind: DescriptorSlotKind,
     declaration: &terminal_psi::BoundaryMachineDeclaration,
     actuals: &[StructuralArgument],
-    result: Option<&terminal_psi::StructuralOperationResult>,
 ) -> bool {
     slot_kind != DescriptorSlotKind::AccessOrigins
         && actuals.len() == declaration.structural_parameters.len()
-        && (declaration.result_reference_regions.is_empty() || result.is_some())
 }
 
 pub(crate) fn provider_invocation_with_write_effect(
@@ -170,7 +168,7 @@ pub(crate) fn provider_invocation_with_write_effect(
     place_type: impl Fn(PlaceId) -> Option<StructuralTypeId>,
     write_effect: ProviderWriteEffect,
 ) -> Option<DescriptorInvocation> {
-    if !provider_shape_matches(slot_kind, declaration, actuals, result) {
+    if !provider_shape_matches(slot_kind, declaration, actuals) {
         return None;
     }
     let type_index = StructuralTypeIndex::new(types);
@@ -196,7 +194,7 @@ pub(crate) fn provider_invocation_with_write_effect_indexed(
     place_type: impl Fn(PlaceId) -> Option<StructuralTypeId>,
     write_effect: ProviderWriteEffect,
 ) -> Option<DescriptorInvocation> {
-    if !provider_shape_matches(slot_kind, declaration, actuals, result) {
+    if !provider_shape_matches(slot_kind, declaration, actuals) {
         return None;
     }
     let mut arguments = Vec::with_capacity(actuals.len());
@@ -254,9 +252,7 @@ pub(crate) fn provider_invocation_with_write_effect_indexed(
             origins,
         });
     }
-    let results = if !declaration.result_reference_regions.is_empty() {
-        super::public_result_slots_indexed(types, slot_kind, declaration, result?.place)?
-    } else if let Some(result) = result {
+    let results = if let Some(result) = result {
         crate::references::boundary_results::boundary_result_slots_indexed(
             types,
             declaration,

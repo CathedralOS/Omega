@@ -66,14 +66,15 @@ public machine test_integer_leaf_operands()
     crashes? Trap
 {
     mutable bufs: FinalCodecsTestBufs;
-    let bytes: @[u8] = "\x01\0\0\0\x03\x02\x40\0\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x02\0\0\0\x03\x0b\0\0\0\0\0\0\0\x01\x1c\0\0\0\0\0\0\0\x02\x40\0";
+    let bytes: @[u8] = "\x01\0\0\0\x03\x02\x40\0\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x02\0\0\0\x03\x0b\0\0\0\0\0\0\0\x01\x1c\0\0\0\0\0\0\0\x02\x40\0";
     mutable reader: |wire|::WireReader = |wire|::reader_new();
     mutable term: |leaf|::IntegerLeaf;
     assert_check(|leaf|::decode_integer_leaf(@mutable reader, bytes, @mutable bufs.segments[..], @mutable term) == |err|::CODEC_OK);
     assert_check(reader.offset == 25 && term.tag == |leaf|::LITERAL && term.low == 1 && term.high == 0);
     assert_check(term.integer.sub_tag == 2 && term.integer.width_bits == 64 && term.segment_count == 0);
     assert_check(|leaf|::decode_integer_leaf(@mutable reader, bytes, @mutable bufs.segments[..], @mutable term) == |err|::CODEC_OK);
-    assert_check(reader.offset == bytes.length && term.tag == |leaf|::CURRENT_FIELD && term.root == 1 && term.segment_count == 2);
+    assert_check(reader.offset == bytes.length && term.tag == |leaf|::CURRENT_FIELD && term.version == |leaf|::VERSION_CURRENT && term.root == 1
+        && term.segment_count == 2);
     assert_check(term.integer.sub_tag == 2 && term.integer.width_bits == 64);
     assert_check(bufs.segments[0].tag == |structural_fields|::SEG_CASE && bufs.segments[0].value == 11);
     assert_check(bufs.segments[1].tag == |structural_fields|::SEG_FIELD && bufs.segments[1].value == 28);
@@ -143,12 +144,12 @@ public machine test_integer_leaf_paths_and_refusals()
     crashes? Trap
 {
     mutable bufs: FinalCodecsTestBufs;
-    let entry: @[u8] = "\x01\0\0\0\x2b\x09\0\0\0\0\0\0\0\x01\0\0\0\x04\x04";
+    let entry: @[u8] = "\x01\0\0\0\x23\x01\x09\0\0\0\0\0\0\0\x01\0\0\0\x04\x04";
     let extent: @[u8] = "\x01\0\0\0\x24\x09\0\0\0\0\0\0\0\0\0\0\0\x02\x40\0";
     mutable reader: |wire|::WireReader = |wire|::reader_new();
     mutable term: |leaf|::IntegerLeaf;
     assert_check(|leaf|::decode_integer_leaf(@mutable reader, entry, @mutable bufs.segments[..], @mutable term) == |err|::CODEC_OK);
-    assert_check(term.tag == |leaf|::ENTRY_FIELD && term.root == 9 && term.segment_count == 1 && reader.offset == entry.length);
+    assert_check(term.tag == |leaf|::CURRENT_FIELD && term.version == |leaf|::VERSION_ENTRY && term.root == 9 && term.segment_count == 1 && reader.offset == entry.length);
     assert_check(bufs.segments[0].tag == |structural_fields|::SEG_REFERENT && term.integer.sub_tag == 4);
     reader = |wire|::reader_new();
     assert_check(|leaf|::decode_integer_leaf(@mutable reader, extent, @mutable bufs.segments[..], @mutable term) == |err|::CODEC_OK);
@@ -159,10 +160,12 @@ public machine test_integer_leaf_paths_and_refusals()
     reject(@mutable bufs, "\0\0\0\0", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
     reject(@mutable bufs, "\x02\0\0\0\x03\x03", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
     reject(@mutable bufs, "\x01\0\0\0\xff", |err|::CODEC_ERR_INVALID_TAG);
+    reject(@mutable bufs, "\x01\0\0\0\x2b\x09\0\0\0\0\0\0\0\x01\0\0\0\x04\x04", |err|::CODEC_ERR_INVALID_TAG);
+    reject(@mutable bufs, "\x01\0\0\0\x23\x03\x01\0\0\0\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_INVALID_TAG);
     reject(@mutable bufs, "\x01\0\0\0\x03\x02\x08\0\x02\0", |err|::CODEC_ERR_UNEXPECTED_END);
-    reject(@mutable bufs, "\x01\0\0\0\x23\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_ZERO_IDENTITY);
-    reject(@mutable bufs, "\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\xff", |err|::CODEC_ERR_INVALID_TAG);
-    reject(@mutable bufs, "\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\0\0\0\0\x03\x81\0", |err|::CODEC_ERR_MALFORMED_PROPOSITION);
+    reject(@mutable bufs, "\x01\0\0\0\x23\x02\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_ZERO_IDENTITY);
+    reject(@mutable bufs, "\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\xff", |err|::CODEC_ERR_INVALID_TAG);
+    reject(@mutable bufs, "\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\0\0\0\0\x03\x81\0", |err|::CODEC_ERR_MALFORMED_PROPOSITION);
 
     machine reject(
         scratch: @mutable FinalCodecsTestBufs,
@@ -197,21 +200,21 @@ public machine test_encode_u64_field_bounds()
     satisfies FinalCodecsTests::run
     crashes? Trap
 {
-    let expected: @[u8] = "\x03\0\0\0\x01\0\0\0\x06\x01\0\0\0\x03\x02\x40\0\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x40\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    let expected: @[u8] = "\x03\0\0\0\x01\0\0\0\x06\x01\0\0\0\x03\x02\x40\0\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x06\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x40\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
     mutable bounds: [|clauses|::U64FieldBound; 3];
     bounds[0] = |clauses|::U64FieldBound::AtLeast { field: 3, limit: 1 };
     bounds[1] = |clauses|::U64FieldBound::AtMost { field: 3, limit: 16 };
     bounds[2] = |clauses|::U64FieldBound::AtMost { field: 4, limit: 64 };
-    mutable bytes: [u8; 183];
+    mutable bytes: [u8; 186];
     bytes[0] = 17;
-    bytes[182] = 18;
+    bytes[185] = 18;
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     writer.offset = 1;
-    assert_check(|clauses|::encode_u64_field_bounds(@mutable writer, @mutable bytes[..181], @bounds[..]) == |err|::CODEC_ERR_UNEXPECTED_END);
+    assert_check(|clauses|::encode_u64_field_bounds(@mutable writer, @mutable bytes[..184], @bounds[..]) == |err|::CODEC_ERR_UNEXPECTED_END);
     assert_check(writer.offset == 1);
-    assert_check(|clauses|::encode_u64_field_bounds(@mutable writer, @mutable bytes[..182], @bounds[..]) == |err|::CODEC_OK);
-    assert_check(writer.offset == 182 && bytes[0] == 17 && bytes[182] == 18);
-    assert_check(slices_equal(@bytes[1..182], expected));
+    assert_check(|clauses|::encode_u64_field_bounds(@mutable writer, @mutable bytes[..185], @bounds[..]) == |err|::CODEC_OK);
+    assert_check(writer.offset == 185 && bytes[0] == 17 && bytes[185] == 18);
+    assert_check(slices_equal(@bytes[1..185], expected));
 
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 1 };
     let span: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(@mutable reader, @bytes[..]);
@@ -275,9 +278,9 @@ public machine test_requirement_connectives_and_membership()
     check_list(nested);
     check_list(unary);
     // One LessOrEqual with a projected current field and a compact integer.
-    check_list("\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x48\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
+    check_list("\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x48\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
     // One Equal with a 1-row IntegerField on the left and a 3-row ExactIntegerMultiply (field * 4) on the right.
-    check_list("\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x40\0\x03\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x40\0\x03\x02\x40\0\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x1b\x02\x40\0\0\0\0\0\x01\0\0\0");
+    check_list("\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x40\0\x03\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x40\0\x03\x02\x40\0\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x1b\x02\x40\0\0\0\0\0\x01\0\0\0");
 }
 
 machine check_list(
@@ -297,7 +300,7 @@ public machine test_domain_guards()
     // Rust floor domain propositions. ValidUtf8(subject) == true, then
     // Extent::Granted's two projected integers summed and compared to 2^64.
     check_guard("\x01\0\0\0\x04\x01\0\0\0\x27\x01\x01\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02\x01");
-    check_guard("\x01\0\0\0\x10\x03\0\0\0\x07\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x03\x40\0\x07\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x40\0\x03\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0");
+    check_guard("\x01\0\0\0\x10\x03\0\0\0\x07\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x03\x40\0\x07\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x40\0\x03\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0");
     // IntegerMathLessThan with a negative literal and an unsigned MathValue.
     check_guard("\x01\0\0\0\x0f\x01\0\0\0\x01\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02\x02\x08\0\x01\0\0\0\0\0\0\0");
 

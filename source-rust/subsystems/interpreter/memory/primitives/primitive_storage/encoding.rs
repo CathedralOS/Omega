@@ -865,16 +865,23 @@ pub(crate) fn convert_scalar(
     if terminal_semantics::scalar_reference_view_is_total(value.scalar_type(), target) {
         return super::scalar_reference_observation(value, target);
     }
-    if let (TerminalScalarValue::Integer { scalar_type, value }, ScalarType::Boolean) =
-        (&value, target)
+    if let (
+        TerminalScalarValue::Integer { scalar_type, value },
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    ) = (&value, target)
         && let Some(pair) = terminal_semantics::ScalarRepresentationViewPair::classify(
             ScalarType::Integer(*scalar_type),
             target,
         )
-        && let Some(terminal_semantics::ScalarViewValue::Boolean(value)) =
-            pair.view_exact(terminal_semantics::ScalarViewValue::Integer(*value))
+        && let Some(terminal_semantics::ScalarViewValue::Boolean(
+            value,
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )) = pair.view_exact(terminal_semantics::ScalarViewValue::Integer(*value))
     {
-        return Ok(TerminalScalarValue::Boolean(value));
+        return Ok(TerminalScalarValue::BooleanBits(
+            value,
+            semantic_vocabulary::BooleanWidth::BYTE,
+        ));
     }
     let (TerminalScalarValue::Integer { value, .. }, ScalarType::Integer(integer)) =
         (value, target)
@@ -964,7 +971,10 @@ pub(super) fn decode_observation(
         terminal_semantics::ScalarRepresentationViewPair::classify(view, logical),
         Some(terminal_semantics::ScalarRepresentationViewPair::ByteBoolean { .. })
     ) {
-        return decode(ScalarType::Boolean, bits);
+        return decode(
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            bits,
+        );
     }
     convert_scalar(decode(view, bits)?, logical)
 }
@@ -1146,11 +1156,17 @@ mod tests {
 
     #[test]
     fn boolean_storage_reads_all_bytes_and_assigns_canonical_truth() {
-        let boolean = ScalarType::Boolean;
+        let boolean = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
         for byte in u8::MIN..=u8::MAX {
             let bits = u128::from(byte);
             let value = decode(boolean, bits).expect("Boolean byte");
-            assert_eq!(value, TerminalScalarValue::Boolean(byte != 0));
+            assert_eq!(
+                value,
+                TerminalScalarValue::BooleanBits(
+                    byte != 0,
+                    semantic_vocabulary::BooleanWidth::BYTE
+                )
+            );
             for sign in [IntegerSign::Unsigned, IntegerSign::Signed] {
                 let view = ScalarType::Integer(integer(sign, 8));
                 assert_eq!(
@@ -1168,7 +1184,7 @@ mod tests {
 
     #[test]
     fn boolean_storage_requires_exact_byte_view_writes() {
-        let boolean = ScalarType::Boolean;
+        let boolean = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
         let byte_type = integer(IntegerSign::Unsigned, 8);
         let codec = super::PrimitiveStorageEncoding {
             source: boolean,
@@ -1188,7 +1204,7 @@ mod tests {
         for byte in [0, 1] {
             assert_eq!(
                 encode(
-                    ScalarType::Boolean,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     TerminalScalarValue::Integer {
                         scalar_type: integer(IntegerSign::Unsigned, 8),
                         value: IntegerValue::Unsigned(byte),
@@ -1200,7 +1216,7 @@ mod tests {
         }
         assert!(
             encode(
-                ScalarType::Boolean,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 TerminalScalarValue::Integer {
                     scalar_type: integer(IntegerSign::Unsigned, 8),
                     value: IntegerValue::Unsigned(2),
@@ -1419,7 +1435,10 @@ mod tests {
         repeat.region.byte_length = 2;
         assert!(original.agrees_with(&repeat).is_err());
         repeat.region.byte_length = 1;
-        repeat.scalar = Some((ScalarType::Boolean, ScalarType::Boolean));
+        repeat.scalar = Some((
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ));
         assert!(!original.agrees_with(&repeat).unwrap());
         let PrimitiveStorageEndpoint::RepresentationByte(byte) = &original.region.endpoint else {
             panic!("expected a provider byte");

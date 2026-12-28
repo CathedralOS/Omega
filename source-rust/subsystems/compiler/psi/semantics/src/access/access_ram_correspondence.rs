@@ -438,8 +438,9 @@ fn ram_resident_descent_uses_the_catalog_and_preserves_full_ids() {
         Some((last, RegionResident::Structural(id(high))))
     );
     assert_eq!(resolve(&types, ObservationModel::External), None);
-    types[last].shape =
-        StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Boolean);
+    types[last].shape = StructuralTypeShape::PrimitiveScalar(
+        semantic_vocabulary::ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
     assert_eq!(
         resolve(&types, ObservationModel::External),
         Some((last, RegionResident::Scalar))

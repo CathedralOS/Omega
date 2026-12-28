@@ -50,8 +50,7 @@ public data FixedLayoutsPipelineOutcome [copy] {
     matched_site_count: u64;
     closed_group_count: u64;
     closed_plan_count: u64;
-    schema_recast_count: u64;
-    walker_recast_count: u64;
+    recast_count: u64;
 }
 
 machine empty_layouts_outcome(
@@ -68,8 +67,7 @@ machine empty_layouts_outcome(
         matched_site_count: 0u64,
         closed_group_count: 0u64,
         closed_plan_count: 0u64,
-        schema_recast_count: 0u64,
-        walker_recast_count: 0u64
+        recast_count: 0u64
     }
 }
 
@@ -189,7 +187,7 @@ machine copy_bit_spans(
 
 // Execute end-to-end fixed-layout geometry contract checks, inventory scope
 // facts & target installation, checked schema encoding, placement callback
-// closure & bit-span disjointness, and recast storage agreement over
+// closure & bit-span disjointness, and recast storage discovery over
 // caller-owned scratch slices.
 public machine orchestrate_fixed_layouts(
     geometry_contract: FixedLayoutGeometryContract,
@@ -207,12 +205,9 @@ public machine orchestrate_fixed_layouts(
     raw_field_plan: |layout_place_pkg|::RawFieldPlanInput,
     placement_receipts: @[|layout_place_pkg|::ReceiptRow],
     bit_spans: @[|layout_place_pkg|::BitSpanRow],
-    schema_recast_nodes: @[|layout_schema_pkg|::TypeRefNode],
-    schema_recast_members: @[|layout_schema_pkg|::DataMemberRef],
-    schema_recast_root: u64,
-    walker_recast_nodes: @[|layout_recast_pkg|::TypeRefNode],
-    walker_recast_members: @[|layout_recast_pkg|::MemberField],
-    walker_recast_root: u32,
+    recast_nodes: @[|layout_recast_pkg|::TypeRefNode],
+    recast_members: @[|layout_recast_pkg|::MemberField],
+    recast_root: u32,
     out_fields: @mutable [|layout_schema_pkg|::CheckedSchemaField],
     out_field_retirements: @mutable [u64],
     out_case_headers: @mutable [|layout_schema_pkg|::CheckedSchemaCaseHeader],
@@ -225,12 +220,9 @@ public machine orchestrate_fixed_layouts(
     closed_groups: @mutable [|layout_place_pkg|::ClosedSlotGroup],
     closed_plans: @mutable [|layout_place_pkg|::FieldLayoutPlan],
     working_spans: @mutable [|layout_place_pkg|::BitSpanRow],
-    schema_pending: @mutable [u64],
-    schema_visited: @mutable [|layout_schema_pkg|::VisitedTypeKey],
-    schema_storage: @mutable [u64],
-    walker_visited: @mutable [u8],
-    walker_pending: @mutable [u32],
-    walker_storage: @mutable [u32]
+    recast_visited: @mutable [u8],
+    recast_pending: @mutable [u32],
+    recast_storage: @mutable [u32]
 ) -> FixedLayoutsPipelineOutcome
     reaches none
 {
@@ -305,24 +297,18 @@ public machine orchestrate_fixed_layouts(
                                                         raw_field_plan,
                                                         placement_receipts,
                                                         bit_spans,
-                                                        schema_recast_nodes,
-                                                        schema_recast_members,
-                                                        schema_recast_root,
-                                                        walker_recast_nodes,
-                                                        walker_recast_members,
-                                                        walker_recast_root,
+                                                        recast_nodes,
+                                                        recast_members,
+                                                        recast_root,
                                                         filtered_calls,
                                                         sorted_receipts,
                                                         matched_sites,
                                                         closed_groups,
                                                         closed_plans,
                                                         working_spans,
-                                                        schema_pending,
-                                                        schema_visited,
-                                                        schema_storage,
-                                                        walker_visited,
-                                                        walker_pending,
-                                                        walker_storage
+                                                        recast_visited,
+                                                        recast_pending,
+                                                        recast_storage
                                                     )
                                             }
                                         }
@@ -349,24 +335,18 @@ machine check_placements_and_recasts(
     raw_field_plan: |layout_place_pkg|::RawFieldPlanInput,
     placement_receipts: @[|layout_place_pkg|::ReceiptRow],
     bit_spans: @[|layout_place_pkg|::BitSpanRow],
-    schema_recast_nodes: @[|layout_schema_pkg|::TypeRefNode],
-    schema_recast_members: @[|layout_schema_pkg|::DataMemberRef],
-    schema_recast_root: u64,
-    walker_recast_nodes: @[|layout_recast_pkg|::TypeRefNode],
-    walker_recast_members: @[|layout_recast_pkg|::MemberField],
-    walker_recast_root: u32,
+    recast_nodes: @[|layout_recast_pkg|::TypeRefNode],
+    recast_members: @[|layout_recast_pkg|::MemberField],
+    recast_root: u32,
     filtered_calls: @mutable [|layout_place_pkg|::EmittedCallRow],
     sorted_receipts: @mutable [|layout_place_pkg|::ReceiptRow],
     matched_sites: @mutable [|layout_place_pkg|::MatchedSiteRow],
     closed_groups: @mutable [|layout_place_pkg|::ClosedSlotGroup],
     closed_plans: @mutable [|layout_place_pkg|::FieldLayoutPlan],
     working_spans: @mutable [|layout_place_pkg|::BitSpanRow],
-    schema_pending: @mutable [u64],
-    schema_visited: @mutable [|layout_schema_pkg|::VisitedTypeKey],
-    schema_storage: @mutable [u64],
-    walker_visited: @mutable [u8],
-    walker_pending: @mutable [u32],
-    walker_storage: @mutable [u32]
+    recast_visited: @mutable [u8],
+    recast_pending: @mutable [u32],
+    recast_storage: @mutable [u32]
 ) -> FixedLayoutsPipelineOutcome
     reaches none
 {
@@ -432,68 +412,33 @@ machine check_placements_and_recasts(
                                                         bit_spans.length
                                                     )),
                                                 true -> {
-                                                    // 5. Cross-check recast storage collection between schema walker and recast walker.
-                                                    let schema_recast: |layout_schema_pkg|::RecastStorageOutcome = |layout_schema_pkg|::collect_recast_storage(
-                                                        schema_recast_nodes,
-                                                        schema_recast_members,
-                                                        schema_recast_root,
-                                                        schema_pending,
-                                                        schema_visited,
-                                                        schema_storage
+                                                    let recast: |layout_recast_pkg|::RecastOutcome = |layout_recast_pkg|::collect_recast_storage(
+                                                        recast_nodes,
+                                                        recast_members,
+                                                        recast_root,
+                                                        recast_visited,
+                                                        recast_pending,
+                                                        recast_storage
                                                     );
-                                                    match schema_recast.ok {
+                                                    match recast.status == |layout_recast_pkg|::RECAST_OK {
                                                         false ->
                                                             empty_layouts_outcome(|refusals|::refusal_with_detail(
                                                                 |refusals|::CTI_ERR_LAYOUT_RECAST_COLLECT_FAILED,
-                                                                1u8,
-                                                                schema_recast.count
+                                                                recast.status,
+                                                                recast.count
                                                             )),
-                                                        true -> {
-                                                            let unconstrained_root: u32 = |layout_recast_pkg|::unconstrained_type_ref(
-                                                                walker_recast_nodes,
-                                                                walker_recast_root
-                                                            );
-                                                            let walker_recast: |layout_recast_pkg|::RecastOutcome = |layout_recast_pkg|::collect_recast_storage(
-                                                                walker_recast_nodes,
-                                                                walker_recast_members,
-                                                                unconstrained_root,
-                                                                walker_visited,
-                                                                walker_pending,
-                                                                walker_storage
-                                                            );
-                                                            match walker_recast.status == |layout_recast_pkg|::RECAST_OK {
-                                                                false ->
-                                                                    empty_layouts_outcome(|refusals|::refusal_with_detail(
-                                                                        |refusals|::CTI_ERR_LAYOUT_RECAST_COLLECT_FAILED,
-                                                                        walker_recast.status,
-                                                                        walker_recast.count
-                                                                    )),
-                                                                true -> {
-                                                                    match schema_recast.count == walker_recast.count {
-                                                                        false ->
-                                                                            empty_layouts_outcome(|refusals|::refusal_with_detail(
-                                                                                |refusals|::CTI_ERR_LAYOUT_RECAST_MISMATCH,
-                                                                                0u8,
-                                                                                walker_recast.count
-                                                                            )),
-                                                                        true -> {
-                                                                            FixedLayoutsPipelineOutcome {
-                                                                                refusal: |refusals|::refusal_ok(),
-                                                                                requests_geometry: requests_geometry,
-                                                                                install_status: install_status,
-                                                                                schema_field_count: schema_field_count,
-                                                                                schema_case_count: schema_case_count,
-                                                                                matched_site_count: match_outcome.site_count,
-                                                                                closed_group_count: close_outcome.group_count,
-                                                                                closed_plan_count: close_outcome.plan_count,
-                                                                                schema_recast_count: schema_recast.count,
-                                                                                walker_recast_count: walker_recast.count
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
+                                                        true ->
+                                                            FixedLayoutsPipelineOutcome {
+                                                                refusal: |refusals|::refusal_ok(),
+                                                                requests_geometry: requests_geometry,
+                                                                install_status: install_status,
+                                                                schema_field_count: schema_field_count,
+                                                                schema_case_count: schema_case_count,
+                                                                matched_site_count: match_outcome.site_count,
+                                                                closed_group_count: close_outcome.group_count,
+                                                                closed_plan_count: close_outcome.plan_count,
+                                                                recast_count: recast.count
                                                             }
-                                                        }
                                                     }
                                                 }
                                             }

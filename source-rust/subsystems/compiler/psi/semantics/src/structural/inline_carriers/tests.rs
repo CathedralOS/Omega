@@ -23,7 +23,9 @@ fn scalar(raw: u64) -> StructuralTypeDeclaration {
         nominal_cleanup: None,
         quotient_carrier: None,
         scalar_restriction: None,
-        shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+        shape: StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
     }
 }
 
@@ -37,7 +39,9 @@ fn fixture() -> (Vec<StructuralTypeDeclaration>, Vec<StructuralPathSegment>) {
             identity: TerminalIdentityIndex(4),
             relevance: BindingRelevance::Relevant,
             storage: None,
-            field_type: StructuralFieldType::Scalar(ScalarType::Boolean),
+            field_type: StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
             inline_carrier: Some(StructuralTypeId::new(2).unwrap()),
         }],
     };
@@ -226,9 +230,12 @@ fn stronger_field_predicate_survives_a_weaker_declared_carrier() {
     let (mut declarations, path) = fixture();
     let restriction = StructuralFieldType::RefinedScalar(std::sync::Arc::new(
         ScalarRefinement::new(
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             Proposition::Equal(
-                ScalarTerm::value(ScalarRefinement::SUBJECT, ScalarType::Boolean),
+                ScalarTerm::value(
+                    ScalarRefinement::SUBJECT,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                ),
                 ScalarTerm::boolean(true),
             ),
         )
@@ -247,7 +254,9 @@ fn stronger_field_predicate_survives_a_weaker_declared_carrier() {
     let StructuralTypeShape::Record { fields, .. } = &mut declarations[0].shape else {
         panic!("record")
     };
-    fields[0].field_type = StructuralFieldType::Scalar(ScalarType::Boolean);
+    fields[0].field_type = StructuralFieldType::Scalar(ScalarType::BooleanBits(
+        semantic_vocabulary::BooleanWidth::BYTE,
+    ));
     assert!(validate_inline_carriers(&declarations, &declarations[0]).is_err());
 }
 
@@ -299,7 +308,9 @@ fn atomic_field_carrier_is_storage_but_never_a_plain_scalar_read() {
     let StructuralTypeShape::Record { fields, .. } = &mut declarations[0].shape else {
         panic!("record")
     };
-    fields[0].field_type = StructuralFieldType::Atomic(ScalarType::Boolean);
+    fields[0].field_type = StructuralFieldType::Atomic(ScalarType::BooleanBits(
+        semantic_vocabulary::BooleanWidth::BYTE,
+    ));
     validate_inline_carriers(&declarations, &declarations[0]).unwrap();
     assert!(
         crate::canonical_inline_region(declarations.iter(), declarations[0].id, &path).is_some()
@@ -315,7 +326,9 @@ fn atomic_field_carrier_is_storage_but_never_a_plain_scalar_read() {
         crate::canonical_primitive_read_path(declarations.iter(), declarations[0].id, &path)
             .is_none()
     );
-    declarations[1].shape = StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean);
+    declarations[1].shape = StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+        semantic_vocabulary::BooleanWidth::BYTE,
+    ));
     assert!(validate_inline_carriers(&declarations, &declarations[0]).is_err());
 }
 
@@ -327,7 +340,9 @@ fn inline_carrier_rejects_wrong_scalar_atomic_and_erased_fields() {
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
                 .unwrap(),
         )),
-        StructuralFieldType::Atomic(ScalarType::Boolean),
+        StructuralFieldType::Atomic(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
         StructuralFieldType::Structural(declarations[1].id),
         StructuralFieldType::Erased {
             type_identity: TerminalIdentityIndex(4),

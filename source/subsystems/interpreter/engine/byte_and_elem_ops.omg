@@ -592,8 +592,12 @@ machine exec_struct_byte_view_field_store(
                 true -> |wire|::read_id(reader, semantic),
                 false -> |wire|::ReadU64Result { status: field.status, value: 0u64 }
             };
+            let predicate_obligation: |wire|::ReadOptIdResult = match source_id.status == |codec|::CODEC_OK {
+                true -> |wire|::read_optional_id(reader, semantic),
+                false -> |wire|::ReadOptIdResult { status: source_id.status, present: false, value: 0u64 }
+            };
             let source_slot: |storage|::IndexLookupResult = |storage|::frame_get_place_slot(interpreter, source_id.value);
-            match source_id.status == |codec|::CODEC_OK && source_id.value != destination_id.value && source_slot.found && source_slot.index < places.length
+            match predicate_obligation.status == |codec|::CODEC_OK && source_id.value != destination_id.value && source_slot.found && source_slot.index < places.length
                     && places[source_slot.index].binding.path.len == 0u8 {
                 false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 192u8 }),
                 true -> {
@@ -622,38 +626,18 @@ machine exec_elem_view_read(
     semantic: @[u8],
     structural_types: @[|structural|::StructuralRow],
     interpreter: @mutable |storage|::InterpreterState,
-    projected_element: bool8,
     has_scalar_result: bool8,
     scalar_result_id: u64,
     scalar_result_type: |places|::ScalarTypeWire
 ) -> |engine|::OpOutcome {
-    let first_word: |wire|::ReadU64Result = |wire|::read_u64(reader, semantic);
-    let source_read: |paths|::StructArgRead = match first_word.status != |codec|::CODEC_OK {
-        true -> |paths|::StructArgRead { status: first_word.status, binding: |storage|::empty_place() },
-        false ->
-            match first_word.value != 0u64 {
-                true -> {
-                    let found_place: |storage|::PlaceLookupResult = |storage|::frame_get_place(interpreter, first_word.value);
-                    match found_place.found {
-                        true -> |paths|::StructArgRead { status: |codec|::CODEC_OK, binding: found_place.binding },
-                        false -> |paths|::StructArgRead {
-                                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                                binding: |storage|::empty_place()
-                            }
-                    }
-                },
-                false -> {
-                    let descriptor_count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
-                    match descriptor_count.status == |codec|::CODEC_OK && descriptor_count.value == 1u32 {
-                        true -> |paths|::eval_structural_argument(reader, semantic, structural_types, interpreter),
-                        false -> |paths|::StructArgRead {
-                                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                                binding: |storage|::empty_place()
-                            }
-                    }
-                }
-            }
-    };
+    let source_read: |paths|::StructArgRead = |paths|::eval_structural_argument_with_access(
+        reader,
+        semantic,
+        structural_types,
+        interpreter,
+        |tags|::ACCESS_SHARED_BORROW,
+        false
+    );
     let index_id: |wire|::ReadU64Result = match source_read.status == |codec|::CODEC_OK {
         true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: source_read.status, value: 0u64 }
@@ -672,15 +656,7 @@ machine exec_elem_view_read(
                 path: |storage|::empty_path(),
                 type_id: 0u64
             },
-        true ->
-            match projected_element {
-                false -> |paths|::PathRead {
-                        status: |codec|::CODEC_OK,
-                        path: |storage|::empty_path(),
-                        type_id: source_read.binding.type_id
-                    },
-                true -> |paths|::eval_structural_path(reader, semantic, structural_types, interpreter, source_read.binding.type_id)
-            }
+        true -> |paths|::eval_structural_path(reader, semantic, structural_types, interpreter, source_read.binding.type_id)
     };
     let index_value: |storage|::ScalarLookupResult = |paths|::view_count(interpreter, index_id.value);
     let length_value: |storage|::ScalarLookupResult = |paths|::view_count(interpreter, length_id.value);
@@ -729,7 +705,7 @@ machine exec_elem_view_read(
                     }
                 },
                 _ ->
-                    match !projected_element && (source_read.binding.kind == |storage|::PLACE_BYTES_SEMANTIC || source_read.binding.kind == |storage|::PLACE_BYTES_ARENA) {
+                    match inner_path.path.len == 0 && (source_read.binding.kind == |storage|::PLACE_BYTES_SEMANTIC || source_read.binding.kind == |storage|::PLACE_BYTES_ARENA) {
                         true -> {
                             let byte_res: |storage|::ScalarLookupResult = |storage|::read_place_byte_at(
                                 semantic,
@@ -744,10 +720,7 @@ machine exec_elem_view_read(
                         },
                         false -> {
                             let element_path: |storage|::PathKey = |storage|::path_append(source_read.binding.path, |storage|::SEG_KIND_INDEX, indexed.position);
-                            let full_path: |storage|::PathKey = match projected_element {
-                                true -> |storage|::path_concat_loop(element_path, inner_path.path, 0u64),
-                                false -> element_path
-                            };
+                            let full_path: |storage|::PathKey = |storage|::path_concat_loop(element_path, inner_path.path, 0u64);
                             let cell: |storage|::ScalarLookupResult = |storage|::cell_get(interpreter, source_read.binding.root_id, full_path);
                             let resolved_value: |scalar_values|::ScalarVal = match cell.found {
                                 true -> cell.val,

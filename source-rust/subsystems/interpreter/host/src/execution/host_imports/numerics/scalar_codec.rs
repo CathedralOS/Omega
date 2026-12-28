@@ -294,11 +294,17 @@ mod tests {
 
     #[test]
     fn boolean_byte_reads_use_all_bits_and_assignments_write_zero_or_one() {
-        let flag = ScalarType::Boolean;
+        let flag = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
         for byte in u8::MIN..=u8::MAX {
             let original = [byte];
             let value = decode(&original, flag, flag).unwrap();
-            assert_eq!(value, TerminalScalarValue::Boolean(byte != 0));
+            assert_eq!(
+                value,
+                TerminalScalarValue::BooleanBits(
+                    byte != 0,
+                    semantic_vocabulary::BooleanWidth::BYTE
+                )
+            );
             let assigned = encode(value, flag).unwrap();
             assert_eq!(assigned[0], u8::from(byte != 0));
             assert_eq!(original, [byte]);

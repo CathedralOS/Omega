@@ -327,7 +327,7 @@ fn make_bool_const(operation: OperationId, value: ValueId) -> LegalizedScalarIns
         operation,
         result: Some(LegalizedValueDefinition {
             value,
-            scalar_type: ClosedScalarType::Boolean,
+            scalar_type: ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             definition_site: ValueDefinitionSite::Node {
                 block: id(1),
                 node: 0,

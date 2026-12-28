@@ -174,7 +174,7 @@ public machine scalar_application_values_digest(
 }
 
 // Byte-for-byte mirror of the canonical unit-identity header prefix in `unit_encoding.rs`
-// (`omega.psi-optimization-unit-content.v64\0`).
+// (`omega.psi-optimization-unit-content.v67\0`).
 public machine optimization_unit_header_digest(
     encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     header: UnitIdentityHeader,
@@ -192,7 +192,7 @@ public machine optimization_unit_header_digest(
     requires out_digest.length >= 32u64
     reaches none
 {
-    let domain: [u8; 40] = "omega.psi-optimization-unit-content.v64\0";
+    let domain: [u8; 40] = "omega.psi-optimization-unit-content.v67\0";
     |digest_encoder|::dde_init(encoder, @domain[..]);
     |digest_encoder|::dde_u16(encoder, header.vocabulary_marker);
     |digest_encoder|::dde_raw(encoder, program_fingerprint);

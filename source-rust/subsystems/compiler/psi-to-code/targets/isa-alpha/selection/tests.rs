@@ -1308,10 +1308,22 @@ fn scalar_representation_view_handles_boolean_byte_and_rejects_invalid_pairs() {
 
     // Positive twins: bool -> u8, bool -> i8, u8 -> bool, i8 -> bool.
     for (from, to) in [
-        (ClosedScalarType::Boolean, u8_ty),
-        (ClosedScalarType::Boolean, i8_ty),
-        (u8_ty, ClosedScalarType::Boolean),
-        (i8_ty, ClosedScalarType::Boolean),
+        (
+            ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            u8_ty,
+        ),
+        (
+            ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            i8_ty,
+        ),
+        (
+            u8_ty,
+            ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            i8_ty,
+            ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ] {
         for bit in [0u64, 1u64] {
             let mut sel = selector();
@@ -1327,7 +1339,12 @@ fn scalar_representation_view_handles_boolean_byte_and_rejects_invalid_pairs() {
     // Negative twins: mismatched widths (bool -> u16, f32 -> u64).
     assert!(
         selector()
-            .scalar_representation_view(ClosedScalarType::Boolean, u16_ty, destination, source)
+            .scalar_representation_view(
+                ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                u16_ty,
+                destination,
+                source
+            )
             .is_err()
     );
     assert!(
@@ -1777,7 +1794,9 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
                 field_decl(
                     5,
                     BindingRelevance::Relevant,
-                    StructuralFieldType::Scalar(ScalarType::Boolean),
+                    StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )),
                 ),
                 field_decl(
                     6,
@@ -3880,7 +3899,11 @@ fn alpha_encoded_scalar_load_and_store_execute_on_alpha_vm() {
             u64::MAX,
             u64::MAX,
         ),
-        (ScalarStorageCodec::Boolean, 1, 1),
+        (
+            ScalarStorageCodec::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            1,
+            1,
+        ),
     ];
 
     for &(codec, input, expected) in cases {
@@ -5403,7 +5426,10 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
         sel.set_value_types(vec![
             (v(1), f32_closed),
             (v(2), f32_closed),
-            (v(3), ClosedScalarType::Boolean),
+            (
+                v(3),
+                ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
         ]);
         sel.ieee_float_compare(v(3), rel, IeeeFloatFormat::Binary32, v(1), v(2))
             .unwrap();
@@ -5445,7 +5471,10 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
         sel.set_value_types(vec![
             (v(1), f64_closed),
             (v(2), f64_closed),
-            (v(3), ClosedScalarType::Boolean),
+            (
+                v(3),
+                ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
         ]);
         sel.ieee_float_compare(v(3), rel, IeeeFloatFormat::Binary64, v(1), v(2))
             .unwrap();
@@ -5547,7 +5576,10 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
         let mut ssel = selector();
         ssel.set_value_types(vec![
             (v(1), f64_closed),
-            (v(2), ClosedScalarType::Boolean),
+            (
+                v(2),
+                ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             (v(3), f64_closed),
         ]);
         ssel.float_result_policy(v(3), IeeeFloatFormat::Binary64, sat_policy)
@@ -5724,7 +5756,13 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
     };
     for op in predicates {
         let mut s32 = selector();
-        s32.set_value_types(vec![(v(1), f32_closed), (v(2), ClosedScalarType::Boolean)]);
+        s32.set_value_types(vec![
+            (v(1), f32_closed),
+            (
+                v(2),
+                ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
+        ]);
         s32.nearest_ieee_float_arithmetic(
             v(2),
             float_realization(IeeeFloatFormat::Binary32, op),
@@ -5749,7 +5787,13 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
         }
 
         let mut s64 = selector();
-        s64.set_value_types(vec![(v(1), f64_closed), (v(2), ClosedScalarType::Boolean)]);
+        s64.set_value_types(vec![
+            (v(1), f64_closed),
+            (
+                v(2),
+                ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
+        ]);
         s64.nearest_ieee_float_arithmetic(
             v(2),
             float_realization(IeeeFloatFormat::Binary64, op),
@@ -5882,7 +5926,10 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
         sc.set_value_types(vec![
             (v(1), f64_closed),
             (v(2), f64_closed),
-            (v(3), ClosedScalarType::Boolean),
+            (
+                v(3),
+                ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
         ]);
         sc.nearest_ieee_float_arithmetic(
             v(3),
@@ -5958,7 +6005,10 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
         (v(1), u64_closed),
         (v(2), f64_closed),
         (v(3), f32_closed),
-        (v(4), ClosedScalarType::Boolean),
+        (
+            v(4),
+            ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ]);
     // Wrong arity.
     assert_binary64_rejected(&mut bad, v(4), Op::IsNan, &[v(2), v(2)]);
@@ -7845,7 +7895,10 @@ fn projected_case_membership_and_dispatch_follow_pointer_slots_and_indices() {
     s.set_locals(vec![(p(1), 0), (p(2), 2)]);
     s.set_value_types(vec![
         (v(1), u64_ty),
-        (v(2), ClosedScalarType::Boolean),
+        (
+            v(2),
+            ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
         (v(3), u64_ty),
     ]);
     // Write backing base address (&place 2) into place 1 word 0, and elem 1 into place 2.

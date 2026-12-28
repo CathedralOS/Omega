@@ -44,7 +44,6 @@ pub mod streaming;
 pub use optimization_output::SelectedInstructionOptimizationError;
 pub use selected_rewrites::StructuralRewriteError;
 pub use selected_rewrites::vector_promotion::simd_lowering_verifier;
-use simd_lowering_verifier::SimdLoweringRequest;
 
 #[cfg(test)]
 use crate::selected_rewrites::structural_rewrites::run_structural_rewrites;
@@ -101,36 +100,8 @@ pub fn loop_feature_probe_diagnostics(
 ///     let _ = selected_instructions_to_selected_instructions::optimize_selected_instructions(parts);
 /// }
 /// ```
-/// Verifies all plan invariants across worker threads with recycled per-thread
-/// scratch storage, matching `selected_instructions::verify_selected_plan_invariants`
-/// check for check.
-fn verify_selected_plan_invariants_parallel(
-    plan: &selected_instructions::SelectedInstructionPlan,
-) -> Result<(), selected_instructions::SelectedFunctionInvariantError> {
-    selected_instructions::verify_selected_plan_invariants(plan)
-}
-
 pub fn optimize_selected_instructions(
     selected: selected_instruction_body::SelectedInstructionBody,
-) -> Result<OptimizedSelection, SelectedInstructionOptimizationError> {
-    optimize_selected_instructions_strict(selected, &[])
-}
-
-/// Validate requested SIMD machines on every publication path, including identity runs.
-pub fn optimize_selected_instructions_strict(
-    selected: selected_instruction_body::SelectedInstructionBody,
-    requests: &[SimdLoweringRequest],
-) -> Result<OptimizedSelection, SelectedInstructionOptimizationError> {
-    optimize_selected_instructions_in::<optimization_core::function_ranges::SingleRange>(
-        selected, requests,
-    )
-}
-
-pub fn optimize_selected_instructions_in<
-    Workers: optimization_core::function_ranges::FunctionRanges,
->(
-    selected: selected_instruction_body::SelectedInstructionBody,
-    requests: &[SimdLoweringRequest],
 ) -> Result<OptimizedSelection, SelectedInstructionOptimizationError> {
     let selected_instruction_body::SelectedInstructionParts {
         body,
@@ -167,7 +138,7 @@ pub fn optimize_selected_instructions_in<
             selected_instructions::SelectedInstructionPlanHandle::of(&program.plan),
         );
     }
-    verify_selected_plan_invariants_parallel(&program.plan)
+    selected_instructions::verify_selected_plan_invariants(&program.plan)
         .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
     // Only retain the pre-rewrite plan when an explicit stage replay or dag-bytes
     // census needs it; ordinary builds verify the rewritten plan directly so
@@ -189,7 +160,10 @@ pub fn optimize_selected_instructions_in<
         stage_optimized_live_ranges(liveness)
             .map_err(SelectedInstructionOptimizationError::LiveRanges)?
     } else {
-        stage_optimized_live_ranges_compact::<Workers>(input).map_err(|error| match error {
+        stage_optimized_live_ranges_compact::<optimization_core::function_ranges::SingleRange>(
+            input,
+        )
+        .map_err(|error| match error {
             CompactLiveRangeStageError::Liveness(error) => {
                 SelectedInstructionOptimizationError::Liveness(error)
             }
@@ -199,8 +173,6 @@ pub fn optimize_selected_instructions_in<
         })?
     };
     let publish = |facts: selected_body::SelectedFactsParts| {
-        simd_lowering_verifier::verify_plan(&facts.selected.plan, requests)
-            .map_err(SelectedInstructionOptimizationError::SimdLowering)?;
         let loop_feature_probe_diagnostics = if retains_inputs {
             diagnose_loop_feature_probes(&facts.selected.plan)
         } else {
@@ -250,43 +222,44 @@ pub fn optimize_selected_instructions_in<
         return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
     }
     let availability = availability_for_phase(phase)?;
-    let legality =
-        match stage_optimized_allocation_legality_for_recovery::<Workers>(ranges, availability)
-            .map_err(SelectedInstructionOptimizationError::Legality)?
-        {
-            PreparedAllocationLegality::Ready(legality) => legality,
-            PreparedAllocationLegality::NoCandidateViews { ranges, .. } => {
-                // These rewrites require legal views. Preserve the unmodified live ranges
-                // so allocation must split or spill the conflicting range before emission.
-                #[cfg(feature = "dag-bytes")]
-                census.finish(
-                    verified_input_plan
-                        .as_ref()
-                        .expect("dag-bytes keeps verified input plan"),
-                );
-                let mut facts = publish_live_ranges(ranges);
-                // A phase with no admissible rewrite ends at its input plan. Record the
-                // exact handle without claiming a transformation or issuing legality.
-                let output =
-                    selected_instructions::SelectedInstructionPlanHandle::of(&facts.selected.plan);
-                match phase {
-                    OptimizationExecutionPhase::SelectedLowering => {
-                        facts.history.selected_lowering_output = Some(output)
-                    }
-                    OptimizationExecutionPhase::PreAllocation => {
-                        facts.history.pre_allocation_output = Some(output)
-                    }
-                    OptimizationExecutionPhase::Psi
-                    | OptimizationExecutionPhase::TargetOperations
-                    | OptimizationExecutionPhase::AllocationRecovery
-                    | OptimizationExecutionPhase::PostAllocationMachine
-                    | OptimizationExecutionPhase::FunctionRelativeLayout => {
-                        return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
-                    }
+    let legality = match stage_optimized_allocation_legality_for_recovery::<
+        optimization_core::function_ranges::SingleRange,
+    >(ranges, availability)
+    .map_err(SelectedInstructionOptimizationError::Legality)?
+    {
+        PreparedAllocationLegality::Ready(legality) => legality,
+        PreparedAllocationLegality::NoCandidateViews { ranges, .. } => {
+            // These rewrites require legal views. Preserve the unmodified live ranges
+            // so allocation must split or spill the conflicting range before emission.
+            #[cfg(feature = "dag-bytes")]
+            census.finish(
+                verified_input_plan
+                    .as_ref()
+                    .expect("dag-bytes keeps verified input plan"),
+            );
+            let mut facts = publish_live_ranges(ranges);
+            // A phase with no admissible rewrite ends at its input plan. Record the
+            // exact handle without claiming a transformation or issuing legality.
+            let output =
+                selected_instructions::SelectedInstructionPlanHandle::of(&facts.selected.plan);
+            match phase {
+                OptimizationExecutionPhase::SelectedLowering => {
+                    facts.history.selected_lowering_output = Some(output)
                 }
-                return publish(facts);
+                OptimizationExecutionPhase::PreAllocation => {
+                    facts.history.pre_allocation_output = Some(output)
+                }
+                OptimizationExecutionPhase::Psi
+                | OptimizationExecutionPhase::TargetOperations
+                | OptimizationExecutionPhase::AllocationRecovery
+                | OptimizationExecutionPhase::PostAllocationMachine
+                | OptimizationExecutionPhase::FunctionRelativeLayout => {
+                    return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
+                }
             }
-        };
+            return publish(facts);
+        }
+    };
     let current = match phase {
         OptimizationExecutionPhase::SelectedLowering => {
             let run = run_selected_lowering_optimizations(legality)
@@ -315,7 +288,7 @@ pub fn optimize_selected_instructions_in<
         )
         .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
     } else {
-        verify_selected_plan_invariants_parallel(current.selected().selected_plan())
+        selected_instructions::verify_selected_plan_invariants(current.selected().selected_plan())
             .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
     }
     #[cfg(feature = "dag-bytes")]

@@ -320,7 +320,9 @@ mod tests {
             },
             DescriptorPathSegment::RepresentationView {
                 structural_type: StructuralTypeId::new(1).unwrap(),
-                stored_scalar: Some(ScalarType::Boolean),
+                stored_scalar: Some(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
             },
             DescriptorPathSegment::Referent,
             DescriptorPathSegment::AnyElement,

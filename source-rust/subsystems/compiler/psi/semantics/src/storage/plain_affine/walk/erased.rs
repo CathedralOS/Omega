@@ -13,6 +13,7 @@ fn observations(terms: &[ScalarTerm]) -> impl Iterator<Item = (PlaceId, &[Segmen
                     root,
                     path,
                     version: ContentPlaceVersion::Current,
+                    ..
                 }
                 | ScalarTerm::IntegerField {
                     root,

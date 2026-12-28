@@ -36,9 +36,8 @@ pub use driver::parse_source_batch::{
     SourceImportTarget, SourceInput, SourceItems, SourceSyntax, scan_use_imports,
 };
 pub use driver::side_table_pipeline::{
-    DEFAULT_BUNDLED_CORE_FILES, SideTableCheckedProgram, SideTableLoweredCompilation,
-    SideTablePipelineRequest, append_bundled_core_files, check_syntax_via_side_tables,
-    publish_syntax_via_side_tables,
+    DEFAULT_BUNDLED_CORE_FILES, SideTableCheckedProgram, SideTablePipelineRequest,
+    append_bundled_core_files, check_syntax_via_side_tables, publish_syntax_via_side_tables,
 };
 pub use driver::stage_sources::ParsedStageSources;
 pub use driver::{compile_product, compile_time_invocations, registered_tests};

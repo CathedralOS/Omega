@@ -32,7 +32,10 @@ pub fn validate_numeric_intrinsic_signature(
                 == semantic_vocabulary::ScalarType::from_numeric_type(primitive)
         }
         (crate::BoundaryMachineResult::Scalar(result), NumericResult::Boolean) => {
-            result.scalar_type == semantic_vocabulary::ScalarType::Boolean
+            result.scalar_type
+                == semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )
         }
         (crate::BoundaryMachineResult::Structural(result), NumericResult::FloatClass) => {
             crate::find_structural_type(structural_types, result.structural_type)

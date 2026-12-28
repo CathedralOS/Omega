@@ -23,7 +23,8 @@ pub(crate) fn validate_structural_case_membership(operation: &Operation) -> Resu
         unreachable!("dispatched validate_structural_case_membership")
     };
     if !operation.result.scalar().is_some_and(|result| {
-        result.scalar_type == ScalarType::Boolean && result.qualifications.is_empty()
+        result.scalar_type == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+            && result.qualifications.is_empty()
     }) {
         return malformed("case membership requires an unqualified Boolean result");
     }
@@ -559,16 +560,11 @@ pub(crate) fn validate_scalar_structural_field(
     canonical_ids: bool,
 ) -> Result<(), CodecError> {
     let types = analyses.types();
-    let (OperationKind::ScalarStructuralField {
+    let OperationKind::ScalarStructuralField {
         source,
         path,
         field,
-    }
-    | OperationKind::BooleanStructuralField {
-        source,
-        path,
-        field,
-    }) = &operation.kind
+    } = &operation.kind
     else {
         unreachable!("dispatched validate_scalar_structural_field")
     };
@@ -576,14 +572,8 @@ pub(crate) fn validate_scalar_structural_field(
         return malformed("scalar structural field has no scalar result");
     };
     if !matches!(
-        (&operation.kind, result.scalar_type),
-        (
-            OperationKind::ScalarStructuralField { .. },
-            ScalarType::Integer(_) | ScalarType::IeeeFloat(_)
-        ) | (
-            OperationKind::BooleanStructuralField { .. },
-            ScalarType::Boolean
-        )
+        result.scalar_type,
+        ScalarType::Integer(_) | ScalarType::IeeeFloat(_) | ScalarType::BooleanBits(_)
     ) {
         return malformed("scalar structural field has an invalid result type");
     }

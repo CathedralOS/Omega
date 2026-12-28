@@ -25,11 +25,11 @@ public machine test_projected_loan_checks_the_owner_frame_and_restoration()
     satisfies ScalarLoansTests::run
     crashes? Trap
 {
-    mutable bound: [u8; 63];
+    mutable bound: [u8; 64];
     |support|::write_chunk(
         @mutable bound[..],
         0,
-        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     let word: |body|::ScalarType = |body|::signed_type(32);
     mutable store: |support|::ScalarBlockStore;
@@ -335,7 +335,7 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
 
     decode_store.layout.first[4] = 0u16;
     decode_store.layout.first[5] = 2u16;
-    decode_store.layout.fields[0] = |body|::boolean_type();
+    decode_store.layout.fields[0] = |body|::boolean_storage_type(8);
     decode_store.layout.fields[1] = |body|::unsigned_type(32);
     decode_store.layout.fields[2] = |body|::unsigned_type(64);
     decode_store.layout.field_count = 3;
@@ -862,18 +862,20 @@ public machine test_establish_reference_with_scalar_storage_view_twins()
     decode_store.layout.first[1] = 1u16;
     decode_store.layout.fields[1] = i8_type;
 
-    // Wire for OP_ESTABLISH_REFERENCE_WITH_STORAGE (111):
+    // Wire for OP_ESTABLISH_REFERENCE (69) with has_storage=true:
     //   source.place=1 (0..8), source.access=SHARED(8), path_len=0 (9..13),
-    //   byte_offset=ValueId(2) (13..21), view_form=STORAGE_VIEW_SCALAR(1) (21),
-    //   stored_scalar=(SCALAR_INTEGER=2, INT_WIRE_UNSIGNED=2, width=8u16 LE) (22..26).
-    mutable wire: [u8; 26];
+    //   has_storage=true (13), byte_offset=ValueId(2) (14..22),
+    //   view_form=STORAGE_VIEW_SCALAR(1) (22),
+    //   stored_scalar=(SCALAR_INTEGER=2, INT_WIRE_UNSIGNED=2, width=8u16 LE) (23..27).
+    mutable wire: [u8; 27];
     wire[0] = 1u8;
     wire[8] = |tags|::ACCESS_SHARED_BORROW;
-    wire[13] = 2u8;
-    wire[21] = |storage_ops|::STORAGE_VIEW_SCALAR;
-    wire[22] = |places|::SCALAR_INTEGER;
-    wire[23] = |places|::INT_WIRE_UNSIGNED;
-    wire[24] = 8u8;
+    wire[13] = 1u8;
+    wire[14] = 2u8;
+    wire[22] = |storage_ops|::STORAGE_VIEW_SCALAR;
+    wire[23] = |places|::SCALAR_INTEGER;
+    wire[24] = |places|::INT_WIRE_UNSIGNED;
+    wire[25] = 8u8;
 
     let produced: |results|::DecodeOperationResult = |support|::decoded_result(2u64, 56u64, |tags|::MULTIPLICITY_AFFINE);
 
@@ -881,8 +883,8 @@ public machine test_establish_reference_with_scalar_storage_view_twins()
     let empty_site: |body|::CallSite = |body|::CallSite { .. };
 
     // Negative twin 1: mismatched stored_scalar (u16 instead of u8) fails closed.
-    wire[24] = 16u8;
-    mutable bad_scalar_op: |body|::ScalarOperation = |support|::kind_operation(3u64, |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE);
+    wire[25] = 16u8;
+    mutable bad_scalar_op: |body|::ScalarOperation = |support|::kind_operation(3u64, |storage_ops|::OP_ESTABLISH_REFERENCE);
     |support|::require_true(!|support|::read_operands_at(
         @wire[..],
         @mutable cursor_position,
@@ -893,16 +895,16 @@ public machine test_establish_reference_with_scalar_storage_view_twins()
         @produced,
         true
     ));
-    wire[24] = 8u8;
+    wire[25] = 8u8;
     locals.slots[1].live = false;
     locals.slots[1].multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
     locals.established = 1;
     locals.roots = |sets|::PlaceSet { .. };
 
     // Negative twin 2: unsupported storage view form (0 = whole aggregate) fails closed.
-    wire[21] = 0u8;
+    wire[22] = 0u8;
     cursor_position.offset = 0;
-    mutable bad_form_op: |body|::ScalarOperation = |support|::kind_operation(3u64, |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE);
+    mutable bad_form_op: |body|::ScalarOperation = |support|::kind_operation(3u64, |storage_ops|::OP_ESTABLISH_REFERENCE);
     |support|::require_true(!|support|::read_operands_at(
         @wire[..],
         @mutable cursor_position,
@@ -913,12 +915,12 @@ public machine test_establish_reference_with_scalar_storage_view_twins()
         @produced,
         true
     ));
-    wire[21] = |storage_ops|::STORAGE_VIEW_SCALAR;
+    wire[22] = |storage_ops|::STORAGE_VIEW_SCALAR;
 
     // Negative twin 3: widening target (i32 target over u8 source) fails closed.
     decode_store.layout.fields[1] = |body|::signed_type(32);
     cursor_position.offset = 0;
-    mutable bad_widen_op: |body|::ScalarOperation = |support|::kind_operation(3u64, |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE);
+    mutable bad_widen_op: |body|::ScalarOperation = |support|::kind_operation(3u64, |storage_ops|::OP_ESTABLISH_REFERENCE);
     |support|::require_true(!|support|::read_operands_at(
         @wire[..],
         @mutable cursor_position,
@@ -935,11 +937,11 @@ public machine test_establish_reference_with_scalar_storage_view_twins()
     locals.established = 1;
     locals.roots = |sets|::PlaceSet { .. };
 
-    // Positive twin: u8 -> @i8 storage view decodes, normalizes to OP_ESTABLISH_REFERENCE,
+    // Positive twin: u8 -> @i8 storage view decodes via canonical OP_ESTABLISH_REFERENCE,
     // tracks affine loan root, and closes cleanly via finish_reference.
     cursor_position.offset = 0;
     decode_store.records.count = 0;
-    mutable ok_op: |body|::ScalarOperation = |support|::kind_operation(3u64, |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE);
+    mutable ok_op: |body|::ScalarOperation = |support|::kind_operation(3u64, |storage_ops|::OP_ESTABLISH_REFERENCE);
     |support|::require_true(|support|::read_operands_at(
         @wire[..],
         @mutable cursor_position,
@@ -962,7 +964,7 @@ public machine test_establish_reference_with_plain_storage_view_twins()
 {
     let u8_type: |body|::ScalarType = |body|::unsigned_type(8);
     let u16_type: |body|::ScalarType = |body|::unsigned_type(16);
-    let bool_type: |body|::ScalarType = |body|::boolean_type();
+    let bool_type: |body|::ScalarType = |body|::boolean_storage_type(8u64);
     let u8_wire: |places|::ScalarTypeWire = |body|::scalar_type_to_wire(u8_type);
 
     mutable locals: |homes|::Locals;
@@ -1004,19 +1006,20 @@ public machine test_establish_reference_with_plain_storage_view_twins()
     decode_store.layout.fields[0] = u8_type;
     decode_store.layout.fields[1] = u8_type;
 
-    // Wire for OP_ESTABLISH_REFERENCE_WITH_STORAGE (111) with STORAGE_VIEW_PLAIN (0):
+    // Wire for OP_ESTABLISH_REFERENCE with a present STORAGE_VIEW_PLAIN:
     //   source.place=1 (0..8), source.access=SHARED(8), path_len=1 (9..13),
     //   seg[0]=SEG_FIXED_RANGE(7) (13), start=1 (14..22), end=3 (22..30),
-    //   byte_offset=ValueId(8) (30..38), view_form=STORAGE_VIEW_PLAIN(0) (38).
-    mutable wire: [u8; 39];
+    //   storage=present (30), byte_offset=ValueId(8) (31..39), view_form=STORAGE_VIEW_PLAIN (39).
+    mutable wire: [u8; 40];
     wire[0] = 1u8;
     wire[8] = |tags|::ACCESS_SHARED_BORROW;
     wire[9] = 1u8;
     wire[13] = |places|::SEG_FIXED_RANGE;
     wire[14] = 1u8;
     wire[22] = 3u8;
-    wire[30] = 8u8;
-    wire[38] = |storage_ops|::STORAGE_VIEW_PLAIN;
+    wire[30] = 1u8;
+    wire[31] = 8u8;
+    wire[39] = |storage_ops|::STORAGE_VIEW_PLAIN;
 
     let produced: |results|::DecodeOperationResult = |support|::decoded_result(2u64, 42u64, |tags|::MULTIPLICITY_AFFINE);
     let empty_site: |body|::CallSite = |body|::CallSite { .. };
@@ -1024,7 +1027,7 @@ public machine test_establish_reference_with_plain_storage_view_twins()
 
     // Negative twin 1: oversized range [1..4] (3 bytes != 2-byte Pair) fails closed.
     wire[22] = 4u8;
-    mutable bad_size_op: |body|::ScalarOperation = |support|::kind_operation(9u64, |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE);
+    mutable bad_size_op: |body|::ScalarOperation = |support|::kind_operation(9u64, |storage_ops|::OP_ESTABLISH_REFERENCE);
     |support|::require_true(!|support|::read_operands_at(
         @wire[..],
         @mutable cursor_position,
@@ -1045,7 +1048,7 @@ public machine test_establish_reference_with_plain_storage_view_twins()
     wire[14] = 3u8;
     wire[22] = 5u8;
     cursor_position.offset = 0u64;
-    mutable bad_oob_op: |body|::ScalarOperation = |support|::kind_operation(9u64, |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE);
+    mutable bad_oob_op: |body|::ScalarOperation = |support|::kind_operation(9u64, |storage_ops|::OP_ESTABLISH_REFERENCE);
     |support|::require_true(!|support|::read_operands_at(
         @wire[..],
         @mutable cursor_position,
@@ -1063,7 +1066,7 @@ public machine test_establish_reference_with_plain_storage_view_twins()
     wire[14] = 3u8;
     wire[22] = 1u8;
     cursor_position.offset = 0u64;
-    mutable bad_inv_op: |body|::ScalarOperation = |support|::kind_operation(9u64, |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE);
+    mutable bad_inv_op: |body|::ScalarOperation = |support|::kind_operation(9u64, |storage_ops|::OP_ESTABLISH_REFERENCE);
     |support|::require_true(!|support|::read_operands_at(
         @wire[..],
         @mutable cursor_position,
@@ -1082,7 +1085,7 @@ public machine test_establish_reference_with_plain_storage_view_twins()
     locals.slots[1].count = 1u64;
     decode_store.layout.fields[0] = u16_type;
     cursor_position.offset = 0u64;
-    mutable bad_align_op: |body|::ScalarOperation = |support|::kind_operation(9u64, |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE);
+    mutable bad_align_op: |body|::ScalarOperation = |support|::kind_operation(9u64, |storage_ops|::OP_ESTABLISH_REFERENCE);
     |support|::require_true(!|support|::read_operands_at(
         @wire[..],
         @mutable cursor_position,
@@ -1104,7 +1107,7 @@ public machine test_establish_reference_with_plain_storage_view_twins()
     // Negative twin 5: target containing bool8 (not all-bits-valid) fails closed.
     decode_store.layout.fields[1] = bool_type;
     cursor_position.offset = 0u64;
-    mutable bad_bool_op: |body|::ScalarOperation = |support|::kind_operation(9u64, |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE);
+    mutable bad_bool_op: |body|::ScalarOperation = |support|::kind_operation(9u64, |storage_ops|::OP_ESTABLISH_REFERENCE);
     |support|::require_true(!|support|::read_operands_at(
         @wire[..],
         @mutable cursor_position,
@@ -1122,20 +1125,21 @@ public machine test_establish_reference_with_plain_storage_view_twins()
     locals.roots = |sets|::PlaceSet { .. };
 
     // Negative twin 6: STORAGE_VIEW_SCALAR with SEG_FIXED_RANGE fails closed.
-    mutable scalar_wire: [u8; 43];
+    mutable scalar_wire: [u8; 44];
     scalar_wire[0] = 1u8;
     scalar_wire[8] = |tags|::ACCESS_SHARED_BORROW;
     scalar_wire[9] = 1u8;
     scalar_wire[13] = |places|::SEG_FIXED_RANGE;
     scalar_wire[14] = 1u8;
     scalar_wire[22] = 3u8;
-    scalar_wire[30] = 8u8;
-    scalar_wire[38] = |storage_ops|::STORAGE_VIEW_SCALAR;
-    scalar_wire[39] = |places|::SCALAR_INTEGER;
-    scalar_wire[40] = |places|::INT_WIRE_UNSIGNED;
-    scalar_wire[41] = 8u8;
+    scalar_wire[30] = 1u8;
+    scalar_wire[31] = 8u8;
+    scalar_wire[39] = |storage_ops|::STORAGE_VIEW_SCALAR;
+    scalar_wire[40] = |places|::SCALAR_INTEGER;
+    scalar_wire[41] = |places|::INT_WIRE_UNSIGNED;
+    scalar_wire[42] = 8u8;
     cursor_position.offset = 0u64;
-    mutable bad_scalar_form_op: |body|::ScalarOperation = |support|::kind_operation(9u64, |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE);
+    mutable bad_scalar_form_op: |body|::ScalarOperation = |support|::kind_operation(9u64, |storage_ops|::OP_ESTABLISH_REFERENCE);
     |support|::require_true(!|support|::read_operands_at(
         @scalar_wire[..],
         @mutable cursor_position,
@@ -1150,7 +1154,7 @@ public machine test_establish_reference_with_plain_storage_view_twins()
     // Positive twin: @bytes[1..3] as @Pair with STORAGE_VIEW_PLAIN decodes, tracks loan + projection, and closes cleanly.
     cursor_position.offset = 0u64;
     decode_store.records.count = 0u64;
-    mutable ok_op: |body|::ScalarOperation = |support|::kind_operation(9u64, |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE);
+    mutable ok_op: |body|::ScalarOperation = |support|::kind_operation(9u64, |storage_ops|::OP_ESTABLISH_REFERENCE);
     |support|::require_true(|support|::read_operands_at(
         @wire[..],
         @mutable cursor_position,

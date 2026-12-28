@@ -331,13 +331,15 @@ fn covered<F: Fn(ValueId) -> bool, W: Fn(ValueId) -> bool>(
         Proposition::Implication { conclusion, .. } => covered(conclusion, fixed, width),
         Proposition::Equal(left, right) if byte_predicate_goal(left, right) => true,
         Proposition::Equal(left, right)
-            if matches!(left.scalar_type(), ScalarType::Boolean)
-                && matches!(
-                    (left, right),
-                    (ScalarTerm::Value { .. }, ScalarTerm::Boolean(_))
-                        | (ScalarTerm::Boolean(_), ScalarTerm::Value { .. })
-                        | (ScalarTerm::Boolean(_), ScalarTerm::Boolean(_))
-                ) =>
+            if matches!(
+                left.scalar_type(),
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+            ) && matches!(
+                (left, right),
+                (ScalarTerm::Value { .. }, ScalarTerm::Boolean(_))
+                    | (ScalarTerm::Boolean(_), ScalarTerm::Value { .. })
+                    | (ScalarTerm::Boolean(_), ScalarTerm::Boolean(_))
+            ) =>
         {
             true
         }
@@ -933,6 +935,9 @@ pub(crate) struct Prover<'a> {
     /// An interior-sum edge step is already searching for `output < end`;
     /// nesting another multiplies work by the offset rooms at each level.
     interior_sum_search: bool,
+    /// `linear_order_from_premise` is already searching for a residual bound;
+    /// re-entering from nested bound queries would multiply work without bound.
+    in_linear_order_premise: bool,
     /// Current nesting depth of `arithmetic_interval -> land -> prove_direct_subgoal`.
     /// Prevents cyclic or expanding open-term images from looping unboundedly across subgoals.
     landing_depth: u8,
@@ -1130,7 +1135,7 @@ fn boolean_value_literal(proposition: &Proposition) -> Option<(ValueId, bool)> {
         Proposition::Equal(
             ScalarTerm::Value {
                 id,
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             },
             ScalarTerm::Boolean(value),
         )
@@ -1138,7 +1143,7 @@ fn boolean_value_literal(proposition: &Proposition) -> Option<(ValueId, bool)> {
             ScalarTerm::Boolean(value),
             ScalarTerm::Value {
                 id,
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             },
         ) => Some((*id, *value)),
         Proposition::Truth
@@ -2093,6 +2098,7 @@ impl<'a> Prover<'a> {
             refuting: false,
             slack_search: false,
             interior_sum_search: false,
+            in_linear_order_premise: false,
             landing_depth: 0,
             subgoal_landing_truncated: false,
             remaining_steps: PROOF_STEP_BUDGET,

@@ -848,6 +848,58 @@ public machine line_in_test_ranges(
     }
 }
 
+machine is_retired_compat_prefix(
+    path: @[u8]
+) -> bool8
+    reaches none
+{
+    |byte_buffer|::bytes_starts_with(path, "tools/xtask/foundation/") || |byte_buffer|::bytes_starts_with(
+        path,
+        "source-rust/subsystems/compiler/build/inputs/build_execution/build_value/"
+    ) || |byte_buffer|::bytes_starts_with(path, "source/subsystems/compiler/build/inputs/build_execution/build-value/") || |byte_buffer|::bytes_starts_with(
+        path,
+        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_symbols/"
+    ) || |byte_buffer|::bytes_starts_with(path, "source/subsystems/package-manager/review/evidence/membership-and-acceptance/") || |byte_buffer|::bytes_starts_with(
+        path,
+        "source/subsystems/package-manager/review/evidence/rows-and-text/"
+    ) || |byte_buffer|::bytes_starts_with(path, "source/subsystems/package-manager/review/evidence/validation/baseline-and-external-checks/")
+        || |byte_buffer|::bytes_starts_with(path, "source/subsystems/package-manager/review/evidence/encoding/policy_rows_encoding/")
+}
+
+machine is_retired_compat_exact(
+    path: @[u8]
+) -> bool8
+    reaches none
+{
+    |byte_buffer|::bytes_equal(path, "source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/declarations/constant_preparation.rs")
+        || |byte_buffer|::bytes_equal(path, "source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/types/preparation.rs")
+        || |byte_buffer|::bytes_equal(path, "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/owner_rows.rs")
+        || |byte_buffer|::bytes_equal(path, "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/tables/owner_rows.omg")
+        || |byte_buffer|::bytes_equal(path, "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_tables.rs")
+        || |byte_buffer|::bytes_equal(
+        path,
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/tables/source_tables.omg"
+    ) || |byte_buffer|::bytes_equal(path, "source/subsystems/package-manager/review/compare/review-fingerprints-and-rendering/comparison_fingerprints.omg")
+}
+
+machine check_retired_compat_path(
+    path: @[u8],
+    output_violations: @mutable |text_list|::TextList
+)
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    match is_retired_compat_prefix(path) || is_retired_compat_exact(path) {
+        true ->
+            |dynamic_storage|::append_path_violation(
+                output_violations,
+                path,
+                "retired compatibility path cannot be reintroduced (AGENTS.md: no compatibility shims or legacy wrapper trees)"
+            ),
+        false -> {}
+    };
+}
+
 public machine diff_hygiene_violations(
     statuses: @[u8],
     paths: @|text_list|::TextList,
@@ -962,6 +1014,7 @@ public machine diff_hygiene_violations(
                         }
                 }
         };
+        check_retired_compat_path(path, output_violations);
     }
 }
 

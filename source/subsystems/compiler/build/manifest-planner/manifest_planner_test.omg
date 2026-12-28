@@ -7,6 +7,9 @@ use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as se
 use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as contracts;
 use {build_planning_product}/checked_product.omg as checked;
 use {backend_target}/target_profile.omg as target_prof;
+use {backend_target}/features/cpu_feature_policies.omg;
+use {backend_target}/features/x86_features.omg;
+use {backend_target}/image/elf_loader.omg;
 use {build_inputs}/dependency_graph.omg as dep_graph;
 use {build_inputs_declarations_and_library}/build_declarations.omg as build_decls;
 use {compiler_build_settings}/normalized_settings.omg as settings_norm;
@@ -353,8 +356,7 @@ public machine test_positive_package_and_application_manifests(
     require_true(root_span.ok);
     parsed_manifest.has_package_root = true;
     parsed_manifest.package_root = root_span.span;
-    parsed_manifest.has_proof_terms = true;
-    parsed_manifest.proof_index_expansion_terms = 128u64;
+    parsed_manifest.evaluated_settings.proof_index_expansion_terms = 128u64;
     require_true(|planner|::manifest_add_dependency(
         @mutable parsed_manifest,
         @mutable tb.manifest,
@@ -463,18 +465,14 @@ public machine test_positive_package_and_application_manifests(
 
     // 2. Application manifest with Build::bind targets, subsystem, identifier, and x86 claim.
     init_single_product_manifest(@mutable parsed_manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_APPLICATION, "omega_tool");
-    let subsystem_span: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable parsed_manifest, @mutable tb.manifest, "Gui");
-    require_true(subsystem_span.ok);
-    parsed_manifest.has_subsystem = true;
-    parsed_manifest.subsystem_variant = subsystem_span.span;
+    parsed_manifest.evaluated_settings.application_intent = |target_prof|::INTENT_GUI;
+    parsed_manifest.evaluated_settings.subsystem = 2u16;
     let identifier_span: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable parsed_manifest, @mutable tb.manifest, "org.omega.tool");
     require_true(identifier_span.ok);
-    parsed_manifest.has_identifier = true;
+    parsed_manifest.evaluated_settings.has_application_identifier = true;
+    parsed_manifest.evaluated_settings.application_identifier_len = identifier_span.span.length;
     parsed_manifest.identifier = identifier_span.span;
-    let claim_span: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable parsed_manifest, @mutable tb.manifest, "AvxFma3");
-    require_true(claim_span.ok);
-    parsed_manifest.has_x86_claim = true;
-    parsed_manifest.x86_claim_variant = claim_span.span;
+    parsed_manifest.evaluated_settings.x86_deployment_claim = |settings_norm|::X86_CLAIM_AVX_FMA3;
     require_true(|planner|::manifest_add_dependency(
         @mutable parsed_manifest,
         @mutable tb.manifest,
@@ -662,28 +660,111 @@ public machine test_settings_refusal_follows_build_value_order(
     mutable plan: |planner|::ValidatedBuildPlan;
     let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
     init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "unknown");
-    manifest.has_subsystem = true;
-    manifest.subsystem_variant = manifest.product_name;
-    manifest.has_x86_claim = true;
-    manifest.x86_claim_variant = manifest.product_name;
+
+    // Missing evaluated settings fails closed first (no silent defaulting).
+    manifest.has_evaluated_settings = false;
+    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
+    require_true(plan.status == |planner|::PLAN_ERR_MISSING_SETTINGS);
+
+    manifest.has_evaluated_settings = true;
+    manifest.evaluated_settings.application_intent = |target_prof|::INTENT_CONSOLE;
+    manifest.evaluated_settings.subsystem = 2u16;
+    manifest.evaluated_settings.x86_deployment_claim = 99u8;
     |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
     require_true(plan.status == |planner|::PLAN_ERR_INVALID_X86_CLAIM);
 
-    manifest.has_x86_claim = false;
+    manifest.evaluated_settings.x86_deployment_claim = |settings_norm|::X86_CLAIM_BASELINE;
     |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
     require_true(plan.status == |planner|::PLAN_ERR_INVALID_SUBSYSTEM);
 
-    manifest.has_subsystem = false;
-    manifest.has_subsystem_unspec_value = true;
-    manifest.subsystem_unspec_value = 2;
+    manifest.evaluated_settings.application_intent = 99u8;
+    manifest.evaluated_settings.subsystem = 3u16;
     |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
     require_true(plan.status == |planner|::PLAN_ERR_INVALID_SUBSYSTEM);
 
-    manifest.has_subsystem_unspec_value = false;
-    manifest.has_identifier = true;
-    manifest.identifier = |planner|::ManifestTextSpan { offset: manifest.text_len, length: 1 };
+    manifest.evaluated_settings.application_intent = |target_prof|::INTENT_CONSOLE;
+    manifest.evaluated_settings.subsystem = 3u16;
+    manifest.evaluated_settings.has_application_identifier = true;
+    manifest.evaluated_settings.application_identifier_len = 1u64;
+    manifest.identifier = |planner|::ManifestTextSpan { offset: manifest.text_len, length: 1u64 };
     |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
     require_true(plan.status == |planner|::PLAN_ERR_INVALID_IDENTIFIER);
+
+    manifest.evaluated_settings.has_application_identifier = false;
+    manifest.evaluated_settings.application_identifier_len = 0u64;
+    manifest.identifier = |planner|::ManifestTextSpan { offset: 0u64, length: 0u64 };
+    let bad_elf_span: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable manifest, @mutable tb.manifest, "relative/ld.so");
+    require_true(bad_elf_span.ok);
+    manifest.evaluated_settings.elf_interpreters.has_linux_x64 = true;
+    manifest.evaluated_settings.elf_interpreters.linux_x64 = |elf_loader|::NormalizedElfInterpreterPlan {
+        error: |elf_loader|::ELF_LOADER_OK,
+        nul_offset: 0u64,
+        target: |target_prof|::PROFILE_LINUX_X64,
+        path_len: bad_elf_span.span.length
+    };
+    manifest.elf_interpreter_x64 = bad_elf_span.span;
+    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
+    require_true(plan.status == |planner|::PLAN_ERR_INVALID_ELF_INTERPRETER);
+
+    manifest.evaluated_settings.elf_interpreters = |settings_norm|::elf_selections_empty();
+    manifest.elf_interpreter_x64 = |planner|::ManifestTextSpan { offset: 0u64, length: 0u64 };
+    manifest.evaluated_settings.optimizations.mask = ~|opt_catalog|::OPT_ALL_MASK;
+    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
+    require_true(plan.status == |planner|::PLAN_ERR_INVALID_OPTIMIZATION);
+}
+
+public machine test_cpu_feature_rows_preserved_and_validated(
+    tb: @mutable TestBuffers
+)
+    satisfies ManifestPlannerTests::run
+    crashes? Trap
+{
+    mutable manifest: |planner|::ParsedBuildManifest;
+    mutable plan: |planner|::ValidatedBuildPlan;
+    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+
+    init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_APPLICATION, "cpu_app");
+    manifest.evaluated_settings.x86_deployment_claim = |settings_norm|::X86_CLAIM_AVX_FMA3;
+    let x64_overrides: [|cpu_feature_policies|::CpuFeatureOverride; 1] = [|cpu_feature_policies|::cpu_feature_override(|cpu_feature_policies|::cpu_feature_x86(|x86_features|::X86_FEAT_AES_NI), |cpu_feature_policies|::CPU_POLICY_GUARANTEED)];
+    require_true(|planner|::manifest_add_cpu_feature_row(@mutable manifest, @mutable tb.manifest, |target_prof|::PROFILE_LINUX_X64, @x64_overrides[..]));
+
+    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
+    require_true(plan.status == |planner|::PLAN_OK);
+    require_true(plan.evaluated_settings.cpu_feature_row_count == 1u64 && plan.cpu_feature_override_count == 1u64);
+    let plan_rows: @[|settings_norm|::CpuFeatureRow] = |planner|::plan_cpu_feature_rows_slice(@tb.plan);
+    let plan_overrides: @[|cpu_feature_policies|::CpuFeatureOverride] = |planner|::plan_cpu_feature_overrides_slice(@tb.plan);
+    require_true(plan_rows.length >= 1u64 && plan_overrides.length >= 1u64);
+    let lookup: |settings_norm|::CpuFeaturePoliciesLookupResult = |settings_norm|::cpu_feature_policies_for(
+        @plan.evaluated_settings,
+        @plan_rows[0u64..1u64],
+        @plan_overrides[0u64..1u64],
+        |target_prof|::PROFILE_LINUX_X64
+    );
+    require_true(lookup.error == |cpu_feature_policies|::CPU_POLICY_ERR_NONE && lookup.has_policies);
+    require_true(|x86_features|::x86_set_contains(lookup.policies.x86_guaranteed, |x86_features|::X86_FEAT_AVX));
+    require_true(|x86_features|::x86_set_contains(lookup.policies.x86_guaranteed, |x86_features|::X86_FEAT_AES_NI));
+
+    // Negative twin: duplicate target profile row fails closed and scrubs plan buffers.
+    require_true(|planner|::manifest_add_cpu_feature_row(@mutable manifest, @mutable tb.manifest, |target_prof|::PROFILE_LINUX_X64, @x64_overrides[..]));
+    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
+    require_true(plan.status == |planner|::PLAN_ERR_INVALID_CPU_FEATURES);
+    require_true(plan.evaluated_settings.cpu_feature_row_count == 0u64 && plan.cpu_feature_override_count == 0u64);
+    require_true(|planner|::plan_cpu_feature_rows_slice(@tb.plan).length == 0u64);
+
+    // Negative twin: disabling AVX while preset requires AVX+FMA3 fails closed.
+    init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_APPLICATION, "cpu_conflict");
+    manifest.evaluated_settings.x86_deployment_claim = |settings_norm|::X86_CLAIM_AVX_FMA3;
+    let bad_overrides: [|cpu_feature_policies|::CpuFeatureOverride; 1] = [|cpu_feature_policies|::cpu_feature_override(|cpu_feature_policies|::cpu_feature_x86(|x86_features|::X86_FEAT_AVX), |cpu_feature_policies|::CPU_POLICY_DISABLED)];
+    require_true(|planner|::manifest_add_cpu_feature_row(@mutable manifest, @mutable tb.manifest, |target_prof|::PROFILE_LINUX_X64, @bad_overrides[..]));
+    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
+    require_true(plan.status == |planner|::PLAN_ERR_INVALID_CPU_FEATURES);
+
+    // Negative twin: empty override row fails closed.
+    init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_APPLICATION, "cpu_empty");
+    let no_overrides: [|cpu_feature_policies|::CpuFeatureOverride; 0] = [];
+    require_true(|planner|::manifest_add_cpu_feature_row(@mutable manifest, @mutable tb.manifest, |target_prof|::PROFILE_LINUX_X64, @no_overrides[..]));
+    |planner|::plan_build_manifest(@manifest, @tb.manifest, "build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
+    require_true(plan.status == |planner|::PLAN_ERR_INVALID_CPU_FEATURES);
 }
 
 public machine test_optimization_overrides_precede_rollback(
@@ -700,7 +781,7 @@ public machine test_optimization_overrides_precede_rollback(
     require_true(plan.status == |planner|::PLAN_OK);
     require_true(|selections|::opt_selections_eq(plan.evaluated_settings.optimizations, |selections|::opt_selections_default_enabled()));
 
-    manifest.optimization_slots.selected[0u64] = 2i64;
+    require_true(|planner|::manifest_disable_optimization(@mutable manifest, "ControlFlowCleanup"));
     require_true(|planner|::manifest_enable_optimization(@mutable manifest, "SelectedLoopOptimization"));
     require_true(|planner|::manifest_enable_optimization(@mutable manifest, "SelectedLoopOptimization"));
     |planner|::plan_build_manifest(@manifest, @tb.manifest, "pkg/build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
@@ -822,8 +903,7 @@ public machine test_negative_targets_paths_and_settings_twins(
 
     // Zero proof index expansion terms rejected.
     init_single_product_manifest(@mutable parsed_manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "bad_proof");
-    parsed_manifest.has_proof_terms = true;
-    parsed_manifest.proof_index_expansion_terms = 0u64;
+    parsed_manifest.evaluated_settings.proof_index_expansion_terms = 0u64;
     |planner|::plan_build_manifest(@parsed_manifest, @tb.manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan, @mutable tb.plan);
     require_true(validated_plan.status == |planner|::PLAN_ERR_INVALID_PROOF_POLICY);
 }

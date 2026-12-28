@@ -1514,7 +1514,9 @@ fn scalar_field_shape(
             u32::from(width.bytes()),
             width.bytes().next_power_of_two().min(16),
         )),
-        StructuralFieldType::Atomic(ScalarType::Boolean) => Ok(ValueShape::integer(1, 1)),
+        StructuralFieldType::Atomic(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )) => Ok(ValueShape::integer(1, 1)),
         StructuralFieldType::Atomic(ScalarType::BooleanBits(_)) => {
             Err(TerminalLayoutError::UnknownStructuralType(owner))
         }
@@ -1824,7 +1826,12 @@ mod storage_layout_tests {
             declaration(2, reference(id(1))),
             declaration(3, StructuralTypeShape::Opaque),
             declaration(4, reference(id(3))),
-            declaration(5, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+            declaration(
+                5,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
+            ),
             declaration(6, reference(id(5))),
         ];
         let witnesses = [id(1)];
@@ -1848,7 +1855,9 @@ mod storage_layout_tests {
         assert_eq!(
             geometry.package_reference_field(
                 &public,
-                &StructuralFieldType::Scalar(ScalarType::Boolean)
+                &StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE
+                ))
             ),
             Some(false)
         );

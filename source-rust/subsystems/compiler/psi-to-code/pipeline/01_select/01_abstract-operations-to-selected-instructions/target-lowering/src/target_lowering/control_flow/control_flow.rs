@@ -1020,8 +1020,7 @@ pub(crate) fn lower(
             | abstract_operations::bitwise_or_xor_pair_pattern!(result, ..)
             | AbstractOperation::IntegerBitwiseNot { result, .. }
             | AbstractOperation::IntegerBitOp { result, .. }
-            | AbstractOperation::IntegerShift { result, .. }
-            | AbstractOperation::Call { result, .. } => Some(*result),
+            | AbstractOperation::IntegerShift { result, .. } => Some(*result),
             AbstractOperation::ByteSequenceLength { result, .. }
             | AbstractOperation::ByteSequenceRead { result, .. }
             | AbstractOperation::ObserveStorageLocation { result, .. }

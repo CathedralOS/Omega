@@ -51,9 +51,6 @@ pub struct ExportedMachine {
     pub machine: semantic_vocabulary::MachineId,
 }
 
-const EXPORTED_DATA_EXTENSION_TAG: u8 = 1;
-const EXPORTED_MACHINE_EXTENSION_TAG: u8 = 2;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublishedEntryMetadata {
     provenance: crate::TerminalMachineProvenance,
@@ -76,16 +73,8 @@ impl record_storage::Record for PublishedEntryMetadata {
             record_storage::Record::write(&self.entry_custody, output)?;
             record_storage::Record::write(&self.calling_custody, output)?;
             record_storage::Record::write(&self.calling_locations, output)?;
-            // Omit the trailing extension when empty so saved Psi artifacts without
-            // shared-library data exports keep byte-identical canonical encoding.
-            if !self.exported_data.is_empty() {
-                record_storage::Record::write(&EXPORTED_DATA_EXTENSION_TAG, output)?;
-                record_storage::Record::write(&self.exported_data, output)?;
-            }
-            if !self.exported_machines.is_empty() {
-                record_storage::Record::write(&EXPORTED_MACHINE_EXTENSION_TAG, output)?;
-                record_storage::Record::write(&self.exported_machines, output)?;
-            }
+            record_storage::Record::write(&self.exported_data, output)?;
+            record_storage::Record::write(&self.exported_machines, output)?;
             Ok(())
         })
     }
@@ -114,31 +103,8 @@ impl record_storage::Record for PublishedEntryMetadata {
             {
                 return Err(reader.error("calling_locations rows are not strictly ascending"));
             }
-            let mut exported_data: Vec<ExportedDataObject> = Vec::new();
-            let mut exported_machines: Vec<ExportedMachine> = Vec::new();
-            // Extension tags appear in ascending order (`1`, then `2`) and are
-            // only valid when non-empty; empty extensions are rejected so each
-            // value has one canonical byte spelling.
-            if let Ok([tag]) = reader.take(1) {
-                let next = if *tag == EXPORTED_DATA_EXTENSION_TAG {
-                    exported_data = record_storage::Record::read(reader)?;
-                    if exported_data.is_empty() {
-                        return Err(reader.error("non-canonical empty exported_data extension"));
-                    }
-                    reader.take(1).ok().and_then(|bytes| bytes.first().copied())
-                } else {
-                    Some(*tag)
-                };
-                if let Some(tag) = next {
-                    if tag != EXPORTED_MACHINE_EXTENSION_TAG {
-                        return Err(reader.error("unknown PublishedEntryMetadata extension tag"));
-                    }
-                    exported_machines = record_storage::Record::read(reader)?;
-                    if exported_machines.is_empty() {
-                        return Err(reader.error("non-canonical empty exported_machines extension"));
-                    }
-                }
-            }
+            let exported_data: Vec<ExportedDataObject> = record_storage::Record::read(reader)?;
+            let exported_machines: Vec<ExportedMachine> = record_storage::Record::read(reader)?;
             let metadata = Self {
                 provenance,
                 has_bound_applications,
@@ -275,23 +241,6 @@ impl PublishedEntryMetadata {
             })
             .ok()?;
         Some(self.exported_machines[index].machine)
-    }
-
-    /// Older publications may carry an explicit machine selection without the
-    /// export table. Verify the entire provenance name before using that ID.
-    pub fn selected_export_machine(
-        &self,
-        target: &str,
-        path: &str,
-        explicit: Option<u64>,
-    ) -> Option<semantic_vocabulary::MachineId> {
-        if !self.exported_machines.is_empty() {
-            let selected = self.exported_machine(target, path)?;
-            return (!explicit.is_some_and(|machine| selected.get() != machine))
-                .then_some(selected);
-        }
-        let machine = semantic_vocabulary::MachineId::new(explicit?)?;
-        (self.provenance.exact_name(machine) == Some(path)).then_some(machine)
     }
 
     pub fn exported_object(&self, target: &str, path: &str) -> Option<&ExportedDataObject> {
@@ -717,7 +666,7 @@ mod tests {
     use semantic_vocabulary::MachineId;
 
     #[test]
-    fn exported_data_roundtrips_and_preserves_empty_wire_compatibility() {
+    fn exported_data_and_machines_roundtrip_unconditionally() {
         let empty = PublishedEntryMetadata::new(
             crate::TerminalMachineProvenance::default(),
             false,
@@ -730,15 +679,24 @@ mod tests {
             record_storage::decode(&empty_bytes, Default::default()).unwrap();
         assert_eq!(decoded_empty, empty);
         assert!(decoded_empty.exported_data().is_empty());
+        assert!(decoded_empty.exported_machines().is_empty());
 
-        // A non-canonical empty extension (tag 1 + length 0) must be rejected.
-        let mut non_canonical = empty_bytes.clone();
-        non_canonical.push(EXPORTED_DATA_EXTENSION_TAG);
-        non_canonical.extend_from_slice(&0u64.to_le_bytes());
+        // Trailing bytes after the unconditional exported tables must reject.
+        let mut with_trailing = empty_bytes.clone();
+        with_trailing.push(1);
         assert!(
-            record_storage::decode::<PublishedEntryMetadata>(&non_canonical, Default::default())
+            record_storage::decode::<PublishedEntryMetadata>(&with_trailing, Default::default())
                 .is_err(),
-            "empty trailing extension must be rejected as non-canonical"
+            "trailing bytes after exported tables must be rejected"
+        );
+        // Truncating the trailing empty exported_machines length must reject.
+        assert!(
+            record_storage::decode::<PublishedEntryMetadata>(
+                &empty_bytes[..empty_bytes.len() - 1],
+                Default::default()
+            )
+            .is_err(),
+            "truncated exported tables must be rejected"
         );
 
         let with_data = empty.with_exported_data(vec![ExportedDataObject {
@@ -752,11 +710,6 @@ mod tests {
             }],
         }]);
         let populated_bytes = record_storage::encode(&with_data, Default::default()).unwrap();
-        assert!(populated_bytes.starts_with(&empty_bytes));
-        assert_eq!(
-            populated_bytes[empty_bytes.len()],
-            EXPORTED_DATA_EXTENSION_TAG
-        );
         let decoded_populated: PublishedEntryMetadata =
             record_storage::decode(&populated_bytes, Default::default()).unwrap();
         assert_eq!(decoded_populated, with_data);

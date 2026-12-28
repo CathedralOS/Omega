@@ -474,6 +474,7 @@ fn clause_storage(term: &ScalarTerm) -> Option<(Version, PlaceId, &[Segment])> {
             version,
             root,
             path,
+            ..
         } => Some((*version, *root, path)),
         ScalarTerm::ViewExtent { root, path, .. } => Some((Version::Current, *root, path)),
         ScalarTerm::DeclarationApplication { .. }

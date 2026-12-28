@@ -662,57 +662,6 @@ public machine atom_symbol_name(
     outcome
 }
 
-// --- BuiltinType (`UInt` / `Int`) -------------------------------------------
-
-public const BUILTIN_TYPE_NONE: u8 = 0u8;
-public const BUILTIN_TYPE_UINT: u8 = 1u8;
-public const BUILTIN_TYPE_INT: u8 = 2u8;
-
-public machine builtin_type_from_name(
-    name: @[u8]
-) -> u8
-    reaches none
-{
-    let outcome: u8 = match name.length {
-        3u64 ->
-            match str_eq(name, "Int") {
-                true -> BUILTIN_TYPE_INT,
-                false -> BUILTIN_TYPE_NONE
-            },
-        4u64 ->
-            match str_eq(name, "UInt") {
-                true -> BUILTIN_TYPE_UINT,
-                false -> BUILTIN_TYPE_NONE
-            },
-        _ -> BUILTIN_TYPE_NONE
-    };
-    outcome
-}
-
-public machine builtin_type_name(
-    kind: u8
-) -> @[u8]
-    reaches none
-{
-    transition kind {
-        1u8 -> "UInt",
-        2u8 -> "Int",
-        _ -> ""
-    }
-}
-
-public machine builtin_type_ordinal(
-    kind: u8
-) -> OrdinalResult
-    reaches none
-{
-    transition kind {
-        1u8 -> OrdinalResult { found: true, ordinal: 15u64 },
-        2u8 -> OrdinalResult { found: true, ordinal: 16u64 },
-        _ -> OrdinalResult { found: false, ordinal: 0u64 }
-    }
-}
-
 // --- FixedCoreDeclaration (`core::Level` .. `core::Box`) --------------------
 
 public const CORE_DECL_COUNT: u64 = 6u64;

@@ -1,4 +1,4 @@
-use {compiler_build_inputs_build_value}/optimization.omg;
+use {compiler_build_settings}/settings.omg as build_settings;
 use {build_inputs}/package_construction.omg as bytes;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
@@ -91,14 +91,14 @@ machine capture(
     let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
         root_id: 2,
         receiver_type: 9,
-        optimization_slots: |optimization|::initial_optimization_slots(),
+        optimizations: |build_settings|::default_evaluated_optimizations(),
         tests_disabled: false,
-        proof: |receiver|::ProofLimit::Absent,
+        proof: 64,
         destination: |product|::Destination::Named {
             variant: |project|::PRODUCT_VARIANT_PACKAGE,
             length: name.length
         },
-        settings: |returned_settings|::defaults()
+        settings: |returned_settings|::Settings { application_intent: 1, subsystem: 3, .. }
     };
     mutable selection: |selected|::SourceSelection;
     selection.kind = |selected|::SEL_EXPLICIT;

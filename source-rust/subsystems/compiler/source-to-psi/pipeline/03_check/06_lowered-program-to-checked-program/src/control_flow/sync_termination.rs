@@ -1012,7 +1012,6 @@ mod tests {
                 crash_routes: Vec::new(),
                 structural_parameters: Vec::new(),
                 result: BoundaryMachineResult::Unit,
-                result_reference_regions: Vec::new(),
                 result_lifetimes: None,
                 requires: Vec::new(),
                 normal_qualifications: Vec::new(),
@@ -1335,7 +1334,7 @@ mod tests {
             id::<OperationId>(5),
             OperationResult::Scalar(ValueDeclaration {
                 id: id::<ValueId>(3),
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 qualifications: Default::default(),
             }),
             OperationKind::IntegerEqual {

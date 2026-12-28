@@ -1,6 +1,5 @@
 // Describes dynamic reference regions and claim paths carried on callable
 // contracts for indirect dispatch.
-use semantic_vocabulary::StructuralTypeId;
 
 use crate::{StructuralAccess, StructuralPathSegment};
 
@@ -15,7 +14,6 @@ pub struct TerminalDynamicReferenceRegion {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TerminalDynamicReferenceOrigin {
     Parameter { argument_index: u32 },
-    Invocation { carrier_type: StructuralTypeId },
 }
 
 pub type TerminalDynamicClaimPath =

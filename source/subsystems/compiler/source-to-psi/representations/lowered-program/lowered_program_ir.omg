@@ -226,9 +226,8 @@ public const EMBED_REL_MERGE_ADJ: u8 = 4u8;
 
 public const EMBED_GUARD_NONE: u8 = 0u8;
 public const EMBED_GUARD_RESULT_BOOL_TRUE: u8 = 1u8;
-public const EMBED_GUARD_SELF_ZERO: u8 = 2u8;
-public const EMBED_GUARD_ATOM_ZERO: u8 = 3u8;
-public const EMBED_GUARD_ATOM_NONZERO: u8 = 4u8;
+public const EMBED_GUARD_ATOM_ZERO: u8 = 2u8;
+public const EMBED_GUARD_ATOM_NONZERO: u8 = 3u8;
 
 public const MAX_EMBED_TERMS: u64 = 6u64;
 public const MAX_EMBED_EQUATIONS: u64 = MAX_ROW_COUNT;

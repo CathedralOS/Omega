@@ -13,49 +13,28 @@ pub(super) fn inline_call_site(
 ) -> Option<isize> {
     let block_index = site.block_index;
     let op_idx = site.operation_index;
-    #[allow(
-        clippy::wildcard_enum_match_arm,
-        reason = "only Call and StructuralCall operations can be spliced as inlined calls"
-    )]
-    let (scalar_args, structural_args, outcome) =
-        match &caller.blocks[block_index].operations[op_idx] {
-            AbstractOperation::Call {
-                result,
-                scalar_type,
-                arguments,
-                ..
-            } => (
-                arguments.clone(),
-                Vec::new(),
-                CallOutcome::Scalar {
-                    value: *result,
-                    scalar_type: *scalar_type,
-                },
-            ),
-            AbstractOperation::CallStructural {
-                psi_operation,
-                arguments,
-                structural_arguments,
-                result,
-                ..
-            } => {
-                let outcome = match result {
-                    AbstractStructuralCallResult::Unit => CallOutcome::Unit,
-                    AbstractStructuralCallResult::Scalar(scalar_result) => CallOutcome::Scalar {
-                        value: scalar_result.value,
-                        scalar_type: scalar_result.scalar_type,
-                    },
-                    AbstractStructuralCallResult::Structural { result, .. } => {
-                        CallOutcome::Structural {
-                            call_op: *psi_operation,
-                            result: result.clone(),
-                        }
-                    }
-                };
-                (arguments.clone(), structural_arguments.clone(), outcome)
-            }
-            _ => return None,
-        };
+    let AbstractOperation::CallStructural {
+        psi_operation,
+        arguments,
+        structural_arguments,
+        result,
+        ..
+    } = &caller.blocks[block_index].operations[op_idx]
+    else {
+        return None;
+    };
+    let outcome = match result {
+        AbstractStructuralCallResult::Unit => CallOutcome::Unit,
+        AbstractStructuralCallResult::Scalar(scalar_result) => CallOutcome::Scalar {
+            value: scalar_result.value,
+            scalar_type: scalar_result.scalar_type,
+        },
+        AbstractStructuralCallResult::Structural { result, .. } => CallOutcome::Structural {
+            call_op: *psi_operation,
+            result: result.clone(),
+        },
+    };
+    let (scalar_args, structural_args) = (arguments.clone(), structural_arguments.clone());
 
     let scalar_result_pinned = matches!(
         &outcome,
@@ -1342,11 +1321,6 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
                         sub_arg(structural_argument);
                     }
                 }
-                AbstractOperation::Call { arguments, .. } => {
-                    for argument in arguments {
-                        sub(argument);
-                    }
-                }
                 AbstractOperation::RegisterAccess { event, .. } => match event {
                     RegisterAccessEvent::Write { value, .. } => sub(value),
                     RegisterAccessEvent::PortRead { port }
@@ -1604,7 +1578,6 @@ fn operation_introduced_places(operation: &AbstractOperation, out: &mut Vec<Plac
         | AbstractOperation::SelectMachine { .. }
         | AbstractOperation::PortWrite { .. }
         | AbstractOperation::RegisterAccess { .. }
-        | AbstractOperation::Call { .. }
         | AbstractOperation::InvokeNoNormal { .. }
         | AbstractOperation::ExternalCompletion { .. }
         | AbstractOperation::PrivilegeExit { .. }

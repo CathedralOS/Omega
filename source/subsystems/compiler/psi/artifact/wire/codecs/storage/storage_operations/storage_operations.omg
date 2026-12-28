@@ -14,8 +14,7 @@ public const STORAGE_VIEW_PLAIN: u8 = 0u8;
 public const STORAGE_VIEW_SCALAR: u8 = 1u8;
 public const STORAGE_VIEW_WINDOW: u8 = 2u8;
 
-public const OP_ELEMENT_VIEW_READ: u8 = 81u8;
-public const OP_ELEMENT_VIEW_READ_PROJECTED: u8 = 92u8;
+public const OP_ELEMENT_VIEW_READ: u8 = 160u8;
 
 public const OP_WRITE_ONLY_PRIMITIVE_STORE: u8 = 43u8;
 public const OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED: u8 = 90u8;
@@ -48,10 +47,9 @@ public machine select_write_only_primitive_store_opcode(
     has_range_obligation: bool8,
     step_count: u32
 ) -> u8 {
-    transition has_range_obligation {
-        true -> OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED,
-        false -> select_optional_step_opcode(OP_WRITE_ONLY_PRIMITIVE_STORE, OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED, step_count)
-    }
+    let _unused_range: bool8 = has_range_obligation;
+    let _unused_steps: u32 = step_count;
+    OP_WRITE_ONLY_PRIMITIVE_STORE
 }
 
 public machine select_store_structural_field_opcode(
@@ -67,11 +65,7 @@ public machine select_store_structural_field_opcode(
         false ->
             match disposition == DISPOSITION_REPLACE_DISCARDABLE {
                 false -> OpcodeSelection { code: ERR_INVALID_DISPOSITION, opcode: 0u8 },
-                true ->
-                    match streaming {
-                        false -> OpcodeSelection { code: OK, opcode: OP_STORE_STRUCTURAL_FIELD_REPLACE },
-                        true -> OpcodeSelection { code: OK, opcode: OP_STORE_STRUCTURAL_FIELD_STREAMING }
-                    }
+                true -> OpcodeSelection { code: OK, opcode: OP_STORE_STRUCTURAL_FIELD_VACANT }
             }
     };
     outcome

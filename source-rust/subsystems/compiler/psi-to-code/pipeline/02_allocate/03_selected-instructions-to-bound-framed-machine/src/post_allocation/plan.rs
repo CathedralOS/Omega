@@ -24,7 +24,9 @@ use register_model::{
     PreparedRegisterConstraintCatalog, RegisterClassId, RegisterOperandAccess, RegisterUnitList,
     RegisterWriteSemantics, TargetRegisterEnvironmentIdentity, ValidatedPhysicalRegisterModel,
 };
-use selected_instruction_analyses::{MachineEffectDerivation, MachineEffectStageError};
+use selected_instruction_analyses::{
+    MachineEffectDerivation, MachineEffectStageError, PreparedFunctionEffects,
+};
 use selected_instructions::{
     MachineAlternative, MachineAlternativeApplicability, SelectedBlock, SelectedFunction,
     SelectedInstruction, SelectedInstructionPlan, VirtualRegisterId,
@@ -362,11 +364,12 @@ pub(crate) struct LoweringScratch {
 
 /// Lower one allocated function into its single-function `MachineRows` and run
 /// declared post-allocation form rules immediately while effects are hot.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_single_function_rows(
     function_index: usize,
     function: &SelectedFunction,
     homes: &FunctionRegisterHomes,
-    effects: &MachineEffectDerivation<'_>,
+    prepared_effects: &PreparedFunctionEffects<'_, '_>,
     physical: &ValidatedPhysicalRegisterModel,
     view_info: &[ViewInfo],
     rules: &DeclaredFormRules,
@@ -379,25 +382,21 @@ pub(crate) fn lower_single_function_rows(
         .map(|block| block.instructions.len() + 1)
         .sum();
     let mut rows = MachineRowsBuilder::with_capacity(1, function.blocks.len(), instruction_count);
-    let lowering = LoweringContext {
-        effects,
-        views: InstructionLoweringViews {
+    lower_prepared_function(
+        function_index,
+        function,
+        homes,
+        prepared_effects,
+        InstructionLoweringViews {
             physical,
             view_info,
         },
         rules,
-    };
-    lowering
-        .lower_function_with_effect_index(
-            function_index,
-            0,
-            function,
-            homes,
-            &mut rows,
-            candidates,
-            scratch,
-        )
-        .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
+        &mut rows,
+        candidates,
+        scratch,
+    )
+    .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
     let run = rules
         .run_with_candidates(function_index, function, &mut rows, candidates)
         .map_err(OptimizedPostAllocationMachinePipelineError::Optimization)?;
@@ -509,73 +508,79 @@ impl LoweringContext<'_> {
         candidates: &mut Vec<FormCandidate>,
         scratch: &mut LoweringScratch,
     ) -> Result<(), PostAllocationMachineError> {
-        self.lower_function_with_effect_index(
-            function_index,
+        let prepared_effects = self
+            .effects
+            .prepare_function(function_index)
+            .map_err(|error| {
+                PostAllocationMachineError::MachineEffects(MachineEffectStageError::Analysis(error))
+            })?;
+        lower_prepared_function(
             function_index,
             function,
             homes,
+            &prepared_effects,
+            self.views,
+            self.rules,
             rows,
             candidates,
             scratch,
         )
     }
+}
 
-    fn lower_function_with_effect_index(
-        &self,
-        function_index: usize,
-        effect_index: usize,
-        function: &SelectedFunction,
-        homes: &FunctionRegisterHomes,
-        rows: &mut MachineRowsBuilder,
-        candidates: &mut Vec<FormCandidate>,
-        scratch: &mut LoweringScratch,
-    ) -> Result<(), PostAllocationMachineError> {
-        let LoweringScratch {
-            home_lookup,
-            unions,
-        } = scratch;
-        candidates.clear();
-        let effect_error = |error| {
-            PostAllocationMachineError::MachineEffects(MachineEffectStageError::Analysis(error))
-        };
-        let prepared_effects = self
-            .effects
-            .prepare_function(effect_index)
-            .map_err(effect_error)?;
-        home_lookup.prepare(&homes.assignments);
-        rows.begin_function(
-            function.machine,
-            &function.local_storage_slots,
-            &function.outgoing_arguments,
-        )?;
-        for (block_index, block) in function.blocks.iter().enumerate() {
-            rows.begin_block(block.id)?;
-            for (instruction_index, instruction) in selected_instructions(block).enumerate() {
-                prepared_effects
-                    .for_instruction(instruction, |alternatives| {
-                        append_instruction(
-                            function_index,
-                            instruction,
-                            alternatives,
-                            home_lookup,
-                            self.views,
-                            rows,
-                            unions,
-                        )?;
-                        if self.rules.admits(instruction.kind) {
-                            candidates.push(FormCandidate {
-                                block: block_index,
-                                instruction: instruction_index,
-                                alternatives: Arc::clone(alternatives),
-                            });
-                        }
-                        Ok::<(), PostAllocationMachineError>(())
-                    })
-                    .map_err(effect_error)??;
-            }
+#[allow(clippy::too_many_arguments)]
+fn lower_prepared_function(
+    function_index: usize,
+    function: &SelectedFunction,
+    homes: &FunctionRegisterHomes,
+    prepared_effects: &PreparedFunctionEffects<'_, '_>,
+    views: InstructionLoweringViews<'_>,
+    rules: &DeclaredFormRules,
+    rows: &mut MachineRowsBuilder,
+    candidates: &mut Vec<FormCandidate>,
+    scratch: &mut LoweringScratch,
+) -> Result<(), PostAllocationMachineError> {
+    let LoweringScratch {
+        home_lookup,
+        unions,
+    } = scratch;
+    candidates.clear();
+    let effect_error = |error| {
+        PostAllocationMachineError::MachineEffects(MachineEffectStageError::Analysis(error))
+    };
+    home_lookup.prepare(&homes.assignments);
+    rows.begin_function(
+        function.machine,
+        &function.local_storage_slots,
+        &function.outgoing_arguments,
+    )?;
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        rows.begin_block(block.id)?;
+        for (instruction_index, instruction) in selected_instructions(block).enumerate() {
+            prepared_effects
+                .for_instruction(instruction, |alternatives| {
+                    append_instruction(
+                        function_index,
+                        instruction,
+                        alternatives,
+                        home_lookup,
+                        views,
+                        rows,
+                        unions,
+                    )?;
+                    if rules.admits(instruction.kind) {
+                        candidates.push(FormCandidate {
+                            block: block_index,
+                            instruction: instruction_index,
+                            alternatives: Arc::clone(alternatives),
+                        });
+                    }
+                    Ok::<(), PostAllocationMachineError>(())
+                })
+                .map_err(effect_error)??;
         }
-        Ok(())
     }
+    Ok(())
 }
 
 fn append_instruction(

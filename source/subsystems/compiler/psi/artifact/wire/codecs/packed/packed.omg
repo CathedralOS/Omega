@@ -1,4 +1,4 @@
-// Format 330 table framing. Lengths are checked against the caller's arena
+// Format 332 table framing. Lengths are checked against the caller's arena
 // before allocating any scratch. Only one page is live at a time.
 use {omega}/language/core/collections/slice.omg;
 use dictionary.omg as dict;
@@ -336,7 +336,7 @@ machine read_pages_epoch(
     outcome
 }
 
-// Borrowed zero-copy Format 330 table descriptor (mirrors `EncodedPsiTable`).
+// Borrowed zero-copy Format 332 table descriptor (mirrors `EncodedPsiTable`).
 // Validates uncompressed length, inline extent or every compressed page header
 // and minimum compressed length without decompressing or copying bytes.
 public data TableSpan [copy] {
@@ -419,7 +419,7 @@ machine inspect_pages(
     outcome
 }
 
-// Reads the first 4 little-endian bytes of a Format 330 table without
+// Reads the first 4 little-endian bytes of a Format 332 table without
 // allocating or expanding the full table (inline slice direct read when <= 128
 // bytes, or 4-byte early-stop interval decode on page 0).
 public machine read_u32_prefix(

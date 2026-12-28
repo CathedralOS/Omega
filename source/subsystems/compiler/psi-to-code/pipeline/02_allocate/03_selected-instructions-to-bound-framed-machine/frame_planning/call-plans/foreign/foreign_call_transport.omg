@@ -558,31 +558,27 @@ public machine scalar_result_normalization_kind(
     int_bits: u16,
     indirect: bool8
 ) -> u8 {
-    let outcome: u8 = match indirect && (scalar_kind == SCALAR_FLOAT32 || scalar_kind == SCALAR_FLOAT64) {
-        true -> NORM_COPY_I64,
-        false ->
-            match scalar_kind {
-                1u8 -> NORM_FLOAT32_TO_BITS,
-                2u8 -> NORM_FLOAT64_TO_BITS,
-                3u8 -> NORM_ZERO_EXTEND_U8,
-                4u8 ->
-                    match int_bits {
-                        8u16 -> NORM_ZERO_EXTEND_U8,
-                        16u16 -> NORM_ZERO_EXTEND_U16,
-                        32u16 -> NORM_ZERO_EXTEND_U32,
-                        64u16 -> NORM_COPY_I64,
-                        _ -> NORM_NONE
-                    },
-                5u8 ->
-                    match int_bits {
-                        8u16 -> NORM_SIGN_EXTEND_I8,
-                        16u16 -> NORM_SIGN_EXTEND_I16,
-                        32u16 -> NORM_SIGN_EXTEND_I32,
-                        64u16 -> NORM_COPY_I64,
-                        _ -> NORM_NONE
-                    },
+    let outcome: u8 = match {
+        indirect && (scalar_kind == SCALAR_FLOAT32 || scalar_kind == SCALAR_FLOAT64) -> NORM_COPY_I64,
+        scalar_kind == SCALAR_FLOAT32 -> NORM_FLOAT32_TO_BITS,
+        scalar_kind == SCALAR_FLOAT64 -> NORM_FLOAT64_TO_BITS,
+        scalar_kind == SCALAR_BOOL || scalar_kind == SCALAR_UNSIGNED_INT ->
+            match int_bits {
+                8u16 -> NORM_ZERO_EXTEND_U8,
+                16u16 -> NORM_ZERO_EXTEND_U16,
+                32u16 -> NORM_ZERO_EXTEND_U32,
+                64u16 -> NORM_COPY_I64,
                 _ -> NORM_NONE
-            }
+            },
+        scalar_kind == SCALAR_SIGNED_INT ->
+            match int_bits {
+                8u16 -> NORM_SIGN_EXTEND_I8,
+                16u16 -> NORM_SIGN_EXTEND_I16,
+                32u16 -> NORM_SIGN_EXTEND_I32,
+                64u16 -> NORM_COPY_I64,
+                _ -> NORM_NONE
+            },
+        _ -> NORM_NONE
     };
     outcome
 }

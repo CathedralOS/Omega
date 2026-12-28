@@ -170,7 +170,10 @@ fn case_name(names: &[CaseName], place: ExactPlaceId, case: StructuralCaseId) ->
 fn sum_case_premises(names: &[CaseName]) -> impl Iterator<Item = Proposition> {
     let holds = |name: &CaseName, value| {
         Proposition::Equal(
-            ScalarTerm::value(name.value, ScalarType::Boolean),
+            ScalarTerm::value(
+                name.value,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             ScalarTerm::Boolean(value),
         )
     };
@@ -981,7 +984,7 @@ impl<'a> Storage<'a> {
         .map(std::borrow::Cow::Owned)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn new(
         machine: MachineId,
         lowered: &'a TerminalMachine,

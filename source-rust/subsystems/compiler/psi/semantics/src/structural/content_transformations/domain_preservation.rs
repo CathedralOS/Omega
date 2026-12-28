@@ -55,13 +55,14 @@ fn visit_term_dependencies<'a>(
             version: semantic_vocabulary::ContentPlaceVersion::Current,
             root,
             path,
+            width,
         } => visit_field_dependency(
             types,
             carrier,
             subject,
             *root,
             path,
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(*width),
             on_dependency,
         ),
         ScalarTerm::IntegerField {

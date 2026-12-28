@@ -1,7 +1,9 @@
-// Canonical package policy row schema version, kinds, tags, and consent predicates.
-// Mirrors `source-rust/subsystems/package-manager/review/evidence/src/record/policy_rows/policy_rows.rs` 1:1.
-
-public const PACKAGE_POLICY_ROW_VERSION: u16 = 81u16;
+// Canonical package policy schema version, row kinds, tags, and consent predicates.
+// Mirrors `source-rust/subsystems/package-manager/review/evidence/src/encoding/mod.rs`
+// (`PACKAGE_POLICY_BASELINE_VERSION`) and `src/record/policy_rows/policy_rows.rs` 1:1.
+// Version 82 retains executed boundary acceptances independently of provider plans.
+public const PACKAGE_POLICY_BASELINE_VERSION: u16 = 82u16;
+public const PACKAGE_POLICY_ROW_VERSION: u16 = PACKAGE_POLICY_BASELINE_VERSION;
 
 // Canonical PackagePolicyRowKind wire tags (exact values from tag_and_name).
 public const ROW_KIND_HEADER: u8 = 0u8;
@@ -48,6 +50,14 @@ public data PackagePolicyRow [copy] {
 }
 
 // The runtime decisions retained for a locked root Product occurrence.
+public machine is_valid_row_kind_tag(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind <= ROW_KIND_PUBLIC_MATHEMATICAL_DEFINITION
+}
+
 public machine row_kind_requires_runtime_consent(
     kind: u8
 ) -> bool8

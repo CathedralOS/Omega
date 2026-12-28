@@ -50,8 +50,6 @@ pub enum ScalarStorageCodec {
 }
 
 impl ScalarStorageCodec {
-    #[allow(non_upper_case_globals)]
-    pub const Boolean: Self = Self::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     pub fn from_scalar(scalar: ScalarType) -> Option<Self> {
         Self::from_closed_scalar(scalar.try_into().ok()?)
     }
@@ -94,7 +92,7 @@ impl ScalarStorageCodec {
     // Bit-packed codec word: low byte carries `byte_size` (1..=8), bits 8..11
     // tag the kind (0 = unsigned int, 256 = signed int, 512 = IEEE float,
     // 1024 = bool, 2048 = address, 3072 = callable), and bits 12..64 hold the
-    // nonzero `CallableContractId` for callables or non-byte Boolean bit width.
+    // nonzero `CallableContractId` for callables or the Boolean bit width.
     pub const fn encode(self) -> Option<u64> {
         match self {
             Self::Integer {
@@ -106,7 +104,6 @@ impl ScalarStorageCodec {
                 sign: IntegerSign::Signed,
             } => Some(self.byte_size() as u64 | 256),
             Self::Integer { .. } => None,
-            Self::Boolean => Some(1025),
             Self::BooleanBits(width) if width.bits() <= 64 => {
                 Some((width.bits() as u64) << 12 | 1024 | self.byte_size() as u64)
             }
@@ -133,7 +130,6 @@ impl ScalarStorageCodec {
                 byte_size: (word - 256) as u8,
                 sign: IntegerSign::Signed,
             }),
-            1025 => Some(Self::Boolean),
             word if word & 0xf00 == 1024 => {
                 let codec = Self::BooleanBits(semantic_vocabulary::BooleanWidth::new(word >> 12)?);
                 (codec.encode() == Some(word)).then_some(codec)
@@ -165,15 +161,9 @@ mod tests {
             assert_eq!(u64::from(codec.byte_size()), bits.div_ceil(8));
             let encoded = codec.encode().unwrap();
             assert_eq!(ScalarStorageCodec::decode(encoded), Some(codec));
-            assert_eq!(encoded == 1025, bits == 8);
+            assert_eq!(encoded, (bits << 12) | 1024 | bits.div_ceil(8));
         }
-        for invalid in [
-            1024,
-            1026,
-            (8 << 12) | 1025,
-            (9 << 12) | 1025,
-            (65 << 12) | 1033,
-        ] {
+        for invalid in [1024, 1026, 1025, (9 << 12) | 1025, (65 << 12) | 1033] {
             assert_eq!(ScalarStorageCodec::decode(invalid), None);
         }
     }
@@ -217,7 +207,10 @@ mod tests {
             );
         }
         for (scalar, expected) in [
-            (ClosedScalarType::Boolean, ScalarStorageCodec::Boolean),
+            (
+                ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                ScalarStorageCodec::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             (
                 ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32),
                 ScalarStorageCodec::IeeeFloat(IeeeFloatFormat::Binary32),
@@ -278,7 +271,10 @@ mod tests {
         assert_eq!(ScalarStorageCodec::decode(0), None);
         assert_eq!(ScalarStorageCodec::decode(9), None);
         assert_eq!(ScalarStorageCodec::decode(768), None);
-        assert_ne!(ScalarStorageCodec::Boolean.encode(), Some(1));
+        assert_ne!(
+            ScalarStorageCodec::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE).encode(),
+            Some(1)
+        );
     }
 
     #[test]
@@ -291,7 +287,7 @@ mod tests {
                 assert!((1..=8).contains(&codec.byte_size()));
             }
         }
-        assert_eq!(admitted, 21);
+        assert_eq!(admitted, 20);
         assert_eq!(
             ScalarStorageCodec::decode(2052),
             Some(ScalarStorageCodec::Address { byte_size: 4 })

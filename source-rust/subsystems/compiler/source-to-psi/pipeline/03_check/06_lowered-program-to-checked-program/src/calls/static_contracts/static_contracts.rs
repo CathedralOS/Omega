@@ -2243,10 +2243,14 @@ mod provider_order_tests {
         );
         let place_prop = |place: u64| {
             Proposition::Equal(
-                ScalarTerm::boolean_field(
-                    PlaceId::new(place).unwrap(),
-                    StructuralFieldId::new(1).unwrap(),
-                ),
+                ScalarTerm::BooleanField {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    root: PlaceId::new(place).unwrap(),
+                    path: vec![semantic_vocabulary::CanonicalStructuralPathSegment::Field(
+                        StructuralFieldId::new(1).unwrap(),
+                    )],
+                    width: semantic_vocabulary::BooleanWidth::BYTE,
+                },
                 ScalarTerm::Boolean(true),
             )
         };

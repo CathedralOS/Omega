@@ -95,28 +95,6 @@ public machine review_validate_contract_domain_visibility(
     |declarations_and_callables_review|::validate_contract_domain_visibility(domain_is_public, same_owner_as_declaring, declaring_exposes_contract)
 }
 
-public machine review_expand_instruction_service_reach_indexed(
-    services: @[|declarations_and_callables_review|::ServiceParentNode],
-    parent_pool: @[u32],
-    direct_services: @[u32],
-    service_index_slots: @mutable [u64],
-    visited_services: @mutable [bool8],
-    pending_nodes: @mutable [u64],
-    staged_reach: @mutable [u32],
-    out_reach: @mutable [u32]
-) -> |declarations_and_callables_review|::ServiceReachOutcome {
-    |declarations_and_callables_review|::expand_instruction_service_reach_indexed(
-        services,
-        parent_pool,
-        direct_services,
-        service_index_slots,
-        visited_services,
-        pending_nodes,
-        staged_reach,
-        out_reach
-    )
-}
-
 public machine review_merge_declaration_scopes_indexed(
     product_rows: @[|declarations_and_callables_review|::ScopedPolicyRow],
     build_rows: @[|declarations_and_callables_review|::ScopedPolicyRow],

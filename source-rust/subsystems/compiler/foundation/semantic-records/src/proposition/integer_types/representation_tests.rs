@@ -1,7 +1,8 @@
 // Integer types occur inline in both scalar values and structural projections.
 // Check their layout and the externally visible record and inspection forms.
 use super::{
-    IntegerSign, IntegerType, IntegerWidth, MachineId, ScalarType, ValueId, WidthParameter,
+    IntegerKind, IntegerSign, IntegerType, IntegerWidth, MachineId, ScalarType, ValueId,
+    WidthParameter,
 };
 
 #[test]
@@ -41,8 +42,26 @@ fn integer_sign_and_width_survive_storage_and_inspection() {
     }
     let address = IntegerType::address(64).unwrap();
     assert_eq!(address.sign(), IntegerSign::Unsigned);
+    let bytes = record_storage::encode(&address, Default::default()).unwrap();
+    assert_eq!(
+        record_storage::decode::<IntegerType>(&bytes, Default::default()).unwrap(),
+        address
+    );
     assert_eq!(
         format!("{address:?}"),
         "IntegerType { kind: Address(64), sign: Unsigned }"
     );
+}
+
+#[test]
+fn integer_records_reject_invalid_widths() {
+    for kind in [
+        IntegerKind::Fixed(IntegerSign::Signed, IntegerWidth::Bits(0)),
+        IntegerKind::Fixed(IntegerSign::Unsigned, IntegerWidth::Bits(4097)),
+        IntegerKind::Address(0),
+        IntegerKind::Address(129),
+    ] {
+        let bytes = record_storage::encode(&kind, Default::default()).unwrap();
+        assert!(record_storage::decode::<IntegerType>(&bytes, Default::default()).is_err());
+    }
 }

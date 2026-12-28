@@ -2115,7 +2115,6 @@ fn fixed_refinement_reach(
                         | terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd {
                             ..
                         }
-                        | terminal_psi::OperationKind::BooleanStructuralField { .. }
                         | terminal_psi::OperationKind::ScalarStructuralField { .. }
                         | terminal_psi::OperationKind::BooleanNot { .. }
                         | terminal_psi::OperationKind::BooleanEqual { .. }

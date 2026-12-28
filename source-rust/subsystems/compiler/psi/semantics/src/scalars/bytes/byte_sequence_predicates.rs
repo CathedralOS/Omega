@@ -1380,9 +1380,13 @@ fn validate_known_scalar_literal(
 ) -> Option<KnownScalar> {
     use semantic_vocabulary::{IntegerValue, ScalarType};
     match (value_type, literal) {
-        (ScalarType::Boolean, IntegerValue::Unsigned(value @ 0..=1)) => {
-            Some((ScalarType::Boolean, IntegerValue::Unsigned(value)))
-        }
+        (
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            IntegerValue::Unsigned(value @ 0..=1),
+        ) => Some((
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            IntegerValue::Unsigned(value),
+        )),
         (ScalarType::Integer(integer), value)
             if integer.bits().is_some() && integer.admits(value) =>
         {
@@ -1689,7 +1693,7 @@ pub fn scalar_operation_literal(
         ) => *value,
         (
             terminal_psi::OperationKind::BooleanConstant { value },
-            semantic_vocabulary::ScalarType::Boolean,
+            semantic_vocabulary::ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         ) => semantic_vocabulary::IntegerValue::Unsigned(u128::from(u8::from(*value))),
         _ => return None,
     };

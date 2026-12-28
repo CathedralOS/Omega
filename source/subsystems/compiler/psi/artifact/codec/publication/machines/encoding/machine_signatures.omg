@@ -124,14 +124,10 @@ machine write_machine_signature(
                 false -> structural_parameter_count_write_result
             };
             match reference_origin_cache_write_result.ok && machine_index < scratch.empty_frame.length {
-                true ->
-                    write_contract_tail(
-                        input,
-                        @mutable scratch.encode_arena[..],
-                        reference_origin_cache_write_result.next_pos,
-                        spec,
-                        scratch.empty_frame[machine_index]
-                    ),
+                true -> {
+                    let empty_frame: bool8 = scratch.empty_frame[machine_index];
+                    write_contract_tail(input, scratch, reference_origin_cache_write_result.next_pos, spec, empty_frame)
+                },
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
             }
         }
@@ -925,7 +921,7 @@ machine write_sig_result(
 
 machine write_contract_tail(
     input: @|canon|::CanonicalPublishInput,
-    output_bytes: @mutable [u8],
+    scratch: @mutable |canon|::CanonicalPublishScratch,
     offset: u64,
     spec: |canon|::PublishedMachineSpec,
     empty_frame: bool8
@@ -943,15 +939,15 @@ machine write_contract_tail(
             // MachineContract wire order. An omitted service ceiling is open,
             // while a written ceiling encodes present(1) + counted sorted service IDs.
             let header: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8]; // no result lifetimes or entry claims
-            let start: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, offset, @header[..]);
+            let start: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable scratch.encode_arena[..], offset, @header[..]);
             let synchronous: @[u64] = @input.machine_service_ids[first..first + count];
-            let reach: |codec_bytes|::WriteResult = optional_id_list(output_bytes, start, promises.authored_reaches, svcs);
-            let entries: |codec_bytes|::WriteResult = optional_id_list(output_bytes, reach, promises.authored_invokes, synchronous);
+            let reach: |codec_bytes|::WriteResult = optional_id_list(@mutable scratch.encode_arena[..], start, promises.authored_reaches, svcs);
+            let entries: |codec_bytes|::WriteResult = optional_id_list(@mutable scratch.encode_arena[..], reach, promises.authored_invokes, synchronous);
             let crashes_present: |codec_bytes|::WriteResult = match entries.ok {
-                true -> |codec_bytes|::write_byte(output_bytes, entries.next_pos, 1u8),
+                true -> |codec_bytes|::write_byte(@mutable scratch.encode_arena[..], entries.next_pos, 1u8),
                 false -> entries
             };
-            let crashes: |codec_bytes|::WriteResult = |row_writer|::write_crash_routes(output_bytes, crashes_present, promises.crash_mask);
+            let crashes: |codec_bytes|::WriteResult = |row_writer|::write_crash_routes(@mutable scratch.encode_arena[..], crashes_present, promises.crash_mask);
             // Fields 13..20: declared_suspension, declared_blocking, must_{suspend,block,crash},
             // published_may_{suspend,block}, closed_reach_application (absent).
             let may_suspend_byte: u8 = match spec.may_suspend {
@@ -979,34 +975,38 @@ machine write_contract_tail(
                 0u8
             ];
             let fx: |codec_bytes|::WriteResult = match crashes.ok {
-                true -> |codec_bytes|::write_bytes(output_bytes, crashes.next_pos, @effects[..]),
+                true -> |codec_bytes|::write_bytes(@mutable scratch.encode_arena[..], crashes.next_pos, @effects[..]),
                 false -> crashes
             };
             // Published reach and synchronous entries include inferred rows.
             let pub_reach: |codec_bytes|::WriteResult = match fx.ok {
-                true -> |publication_lists|::write_u64_list(output_bytes, fx.next_pos, svcs),
+                true -> |publication_lists|::write_u64_list(@mutable scratch.encode_arena[..], fx.next_pos, svcs),
                 false -> fx
             };
             let published: |codec_bytes|::WriteResult = match pub_reach.ok {
-                true -> |publication_lists|::write_u64_list(output_bytes, pub_reach.next_pos, synchronous),
+                true -> |publication_lists|::write_u64_list(@mutable scratch.encode_arena[..], pub_reach.next_pos, synchronous),
                 false -> pub_reach
             };
             let empty: [u64; 0] = [];
-            let writes: |codec_bytes|::WriteResult = optional_id_list(output_bytes, published, empty_frame, @empty[..]);
+            let writes: |codec_bytes|::WriteResult = optional_id_list(@mutable scratch.encode_arena[..], published, empty_frame, @empty[..]);
             let term: u8 = match promises.termination {
                 true -> |contract|::TERMINATION_TERMINATES,
                 false -> |contract|::TERMINATION_NO_GUARANTEE
             };
             let end: |codec_bytes|::WriteResult = match writes.ok {
-                true -> |codec_bytes|::write_byte(output_bytes, writes.next_pos, term),
+                true -> |codec_bytes|::write_byte(@mutable scratch.encode_arena[..], writes.next_pos, term),
                 false -> writes
             };
             // Content claims (empty), published crash_routes, and 9 trailing empty lists.
             let content_claims: |codec_bytes|::WriteResult = match end.ok {
-                true -> |publication_lists|::write_zero_u32s(output_bytes, end.next_pos, 1),
+                true -> |publication_lists|::write_zero_u32s(@mutable scratch.encode_arena[..], end.next_pos, 1),
                 false -> end
             };
-            let pub_crashes: |codec_bytes|::WriteResult = |row_writer|::write_crash_routes(output_bytes, content_claims, promises.crash_mask);
+            let pub_crashes: |codec_bytes|::WriteResult = |row_writer|::write_crash_routes(
+                @mutable scratch.encode_arena[..],
+                content_claims,
+                promises.crash_mask
+            );
             match pub_crashes.ok {
                 false -> pub_crashes,
                 true -> {
@@ -1015,25 +1015,33 @@ machine write_contract_tail(
                     let ef: u64 = spec.first_contract_ensure as u64;
                     let ec: u64 = spec.contract_ensure_count as u64;
                     match rc == 0u64 && ec == 0u64 {
-                        true -> |publication_lists|::write_zero_u32s(output_bytes, pub_crashes.next_pos, 9),
+                        true -> |publication_lists|::write_zero_u32s(@mutable scratch.encode_arena[..], pub_crashes.next_pos, 9),
                         false -> {
                             // Fields 27..31: erased_scalar_formals, erased_proof_formals,
                             // membership_requires, membership_ensures, termination_premises (all empty).
-                            let before_requires: |codec_bytes|::WriteResult = |publication_lists|::write_zero_u32s(output_bytes, pub_crashes.next_pos, 5);
+                            let before_requires: |codec_bytes|::WriteResult = |publication_lists|::write_zero_u32s(
+                                @mutable scratch.encode_arena[..],
+                                pub_crashes.next_pos,
+                                5
+                            );
                             // Field 32: requires: List<Proposition> (canonically byte-sorted).
                             let r_end: u64 = rf +| rc;
                             let after_requires: |codec_bytes|::WriteResult = match before_requires.ok {
                                 false -> before_requires,
                                 true ->
                                     match rc == 0u64 {
-                                        true -> |codec_bytes|::write_u32(output_bytes, before_requires.next_pos, 0u32),
+                                        true -> |codec_bytes|::write_u32(@mutable scratch.encode_arena[..], before_requires.next_pos, 0u32),
                                         false ->
                                             match r_end >= rf && r_end <= input.contract_requires.length && r_end <= input.contract_require_count {
                                                 true ->
                                                     |evidence|::write_contract_requires_list(
-                                                        output_bytes,
+                                                        @mutable scratch.encode_arena[..],
                                                         before_requires.next_pos,
-                                                        @input.contract_requires[rf..r_end]
+                                                        @input.contract_requires[rf..r_end],
+                                                        @mutable scratch.contract_require_pool[..],
+                                                        @mutable scratch.contract_require_starts[..],
+                                                        @mutable scratch.contract_require_lengths[..],
+                                                        @mutable scratch.contract_require_order[..]
                                                     ),
                                                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: before_requires.next_pos }
                                             }
@@ -1041,7 +1049,7 @@ machine write_contract_tail(
                             };
                             // Field 33: source_checked_requires: List<Proposition> (empty).
                             let after_source_requires: |codec_bytes|::WriteResult = match after_requires.ok {
-                                true -> |codec_bytes|::write_u32(output_bytes, after_requires.next_pos, 0u32),
+                                true -> |codec_bytes|::write_u32(@mutable scratch.encode_arena[..], after_requires.next_pos, 0u32),
                                 false -> after_requires
                             };
                             // Field 34: ensures: List<Clause> + Field 35: outcome_specific_ensures (empty).
@@ -1054,18 +1062,18 @@ machine write_contract_tail(
                                             match e_end >= ef && e_end <= input.contract_ensures.length && e_end <= input.contract_ensure_count {
                                                 true -> {
                                                     let after_ens: |codec_bytes|::WriteResult = |evidence|::write_contract_ensures_list(
-                                                        output_bytes,
+                                                        @mutable scratch.encode_arena[..],
                                                         after_source_requires.next_pos,
                                                         @input.contract_ensures[ef..e_end]
                                                     );
                                                     match after_ens.ok {
-                                                        true -> |codec_bytes|::write_u32(output_bytes, after_ens.next_pos, 0u32),
+                                                        true -> |codec_bytes|::write_u32(@mutable scratch.encode_arena[..], after_ens.next_pos, 0u32),
                                                         false -> after_ens
                                                     }
                                                 },
                                                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: after_source_requires.next_pos }
                                             },
-                                        _ -> |publication_lists|::write_zero_u32s(output_bytes, after_source_requires.next_pos, 2)
+                                        _ -> |publication_lists|::write_zero_u32s(@mutable scratch.encode_arena[..], after_source_requires.next_pos, 2)
                                     }
                             }
                         }

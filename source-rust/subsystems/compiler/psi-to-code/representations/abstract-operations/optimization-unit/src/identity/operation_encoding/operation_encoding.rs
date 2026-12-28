@@ -1145,7 +1145,9 @@ fn package_operands_encode_the_field_types_and_parameter_positions() {
     let first = StructuralFieldId::new(1).unwrap();
     let second = StructuralFieldId::new(2).unwrap();
     let witness = StructuralTypeId::new(9).unwrap();
-    let scalar = StructuralFieldType::Scalar(ScalarType::Boolean);
+    let scalar = StructuralFieldType::Scalar(ScalarType::BooleanBits(
+        semantic_vocabulary::BooleanWidth::BYTE,
+    ));
     let reference = StructuralFieldType::Structural(witness);
     let fields = abstract_operations::InstantiatedFieldTypes::from_fields(vec![
         (second, reference.clone()),

@@ -515,11 +515,6 @@ public machine admit(
     $selected = |executed|::Executed { .. };
     let outcome: Admission = match invocation {
         |receiver|::Invocation::Completed { receiver_type, root_id, proof, destination,.. } -> {
-            let ordinary: bool8 = match
-            proof {
-                |receiver|::ProofLimit::Absent -> true, |receiver|::ProofLimit::Terms { value } -> value != 0u64
-            }
-            ;
             let named: bool8 = match destination {
                 |product|::Destination::Named { variant, length } -> variant == |role|::PRODUCT_VARIANT_APPLICATION && length > 0 && length <= text.length,
                 _ -> false
@@ -550,7 +545,7 @@ public machine admit(
             let local: bool8 = |installed|::pending(session) == 0;
             match {
                 !named -> Admission::NotApplication,
-                !ordinary -> Admission::UnsupportedProofLimit,
+                proof == 0 -> Admission::UnsupportedProofLimit,
                 receiver_type == 0 || root_id == 0 -> Admission::InvalidReceiver,
                 |installed|::request_free_receiver(companion, session, receiver_type) -> Admission::MissingBinding,
                 session.last_activation == 0 -> Admission::InvalidReceiver,

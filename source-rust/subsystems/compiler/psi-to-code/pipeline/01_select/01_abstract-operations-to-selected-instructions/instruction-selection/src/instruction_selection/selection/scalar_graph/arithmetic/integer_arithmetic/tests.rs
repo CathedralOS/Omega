@@ -551,7 +551,7 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 8).unwrap());
     let i32_type =
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 32).unwrap());
-    let bool_type = ClosedScalarType::Boolean;
+    let bool_type = ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     let ob = ObligationId::new(1).unwrap();
     let fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]);
 
@@ -783,7 +783,7 @@ fn branch_compare_folds_left_constant_less_than_and_right_constant_less_or_equal
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 64).unwrap());
     let u64_type =
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-    let bool_type = ClosedScalarType::Boolean;
+    let bool_type = ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     let v_x = ValueId::new(1).unwrap();
     let v_u = ValueId::new(2).unwrap();
     let v_k20 = ValueId::new(3).unwrap();
@@ -1407,7 +1407,7 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 64).unwrap());
     let i32_type =
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 32).unwrap());
-    let bool_type = ClosedScalarType::Boolean;
+    let bool_type = ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
 
     let v_nonneg = ValueId::new(1).unwrap();
     let v_signed = ValueId::new(2).unwrap();
@@ -1933,7 +1933,10 @@ fn scoped_ranges_fold_saturating_comparisons_only_inside_the_proved_bound() {
             ),
             inst(
                 5,
-                Some(def(5, ClosedScalarType::Boolean)),
+                Some(def(
+                    5,
+                    ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                )),
                 cmp_kind(
                     LegalizedScalarComparison::LessThan,
                     i64_type(),
@@ -1950,7 +1953,7 @@ fn scoped_ranges_fold_saturating_comparisons_only_inside_the_proved_bound() {
             terminator: return_term(
                 EdgeId::new(1).unwrap(),
                 comparison,
-                ClosedScalarType::Boolean,
+                ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             ),
         };
         let function = function_with_blocks(vec![(input, i64_type())], vec![block]);
@@ -2193,7 +2196,10 @@ fn a_sealed_index_order_applies_only_after_its_exact_access() {
     let compare = |number, predicate, left, right| {
         let mut instruction = inst(
             number,
-            Some(def(number, ClosedScalarType::Boolean)),
+            Some(def(
+                number,
+                ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            )),
             cmp_kind(predicate, u64_type(), left, right),
         );
         instruction.effect = EffectLink {
@@ -2691,7 +2697,10 @@ fn scoped_orders_follow_guarded_values_and_merge_all_arrivals() {
     let compare = |number, predicate, left, right| {
         inst(
             number,
-            Some(def(number, ClosedScalarType::Boolean)),
+            Some(def(
+                number,
+                ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            )),
             cmp_kind(predicate, i64_type(), value(left), value(right)),
         )
     };
@@ -2807,15 +2816,26 @@ fn scoped_orders_follow_guarded_values_and_merge_all_arrivals() {
         entry.instructions.extend([
             inst(
                 15,
-                Some(def(15, ClosedScalarType::Boolean)),
+                Some(def(
+                    15,
+                    ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                )),
                 LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(u128::from(
                     literal,
                 ))),
             ),
             inst(
                 16,
-                Some(def(16, ClosedScalarType::Boolean)),
-                cmp_kind(Equal, ClosedScalarType::Boolean, value(left), value(right)),
+                Some(def(
+                    16,
+                    ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                )),
+                cmp_kind(
+                    Equal,
+                    ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                    value(left),
+                    value(right),
+                ),
             ),
         ]);
         let LegalizedScalarTerminator::Conditional { condition, .. } = &mut entry.terminator else {
@@ -2840,7 +2860,7 @@ fn scoped_boolean_outcomes_cross_parallel_bindings_only_when_every_edge_agrees()
     use legalized_operations::LegalizedScalarComparison::Equal;
     use semantic_vocabulary::ScalarType;
 
-    let boolean = ClosedScalarType::Boolean;
+    let boolean = ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     let value = |number| ValueId::new(number).unwrap();
     let flag = value(1);
     let inverted = value(2);
@@ -2850,7 +2870,7 @@ fn scoped_boolean_outcomes_cross_parallel_bindings_only_when_every_edge_agrees()
     let successor = |edge, source| {
         let mut successor = succ(edge, 2, vec![(agreed, source), (mixed, flag)]);
         for binding in &mut successor.bindings {
-            binding.scalar_type = ScalarType::Boolean;
+            binding.scalar_type = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
         }
         successor
     };
@@ -2926,7 +2946,7 @@ fn widening_refreshes_outgoing_boolean_bindings_before_replaying_consumers() {
     use super::super::scoped_ranges::ScopedValueRanges;
     use semantic_vocabulary::ScalarType;
 
-    let boolean = ClosedScalarType::Boolean;
+    let boolean = ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     let value = |number| ValueId::new(number).unwrap();
     let literal = |number, bit| {
         inst(
@@ -2938,7 +2958,7 @@ fn widening_refreshes_outgoing_boolean_bindings_before_replaying_consumers() {
     let edge = |number, target, bindings| {
         let mut successor = succ(number, target, bindings);
         for binding in &mut successor.bindings {
-            binding.scalar_type = ScalarType::Boolean;
+            binding.scalar_type = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
         }
         successor
     };
@@ -3030,7 +3050,7 @@ fn widening_refreshes_outgoing_boolean_bindings_before_replaying_consumers() {
 
 #[test]
 fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
-    let bool_type = ClosedScalarType::Boolean;
+    let bool_type = ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     let v_x = ValueId::new(1).unwrap();
     let v_c0_b1 = ValueId::new(2).unwrap();
     let v_cond_ge0 = ValueId::new(3).unwrap();
@@ -3355,7 +3375,7 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
 fn scoped_ranges_loop_induction_variable_unlocks_div_rem_in_body() {
     use legalized_operations::LegalizedExactIntegerOperator;
 
-    let bool_type = ClosedScalarType::Boolean;
+    let bool_type = ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     let v_zero = ValueId::new(1).unwrap();
     let v_i_phi = ValueId::new(2).unwrap();
     let v_c64 = ValueId::new(3).unwrap();
@@ -3520,7 +3540,7 @@ fn scoped_ranges_cfg_join_uses_union_not_intersection() {
     use legalized_operations::LegalizedExactIntegerOperator;
     use operation_evidence::value_ranges::{MachineValueRanges, ValueRange};
 
-    let bool_type = ClosedScalarType::Boolean;
+    let bool_type = ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     let v_cond = ValueId::new(1).unwrap();
     let v_x = ValueId::new(2).unwrap();
     let v_y = ValueId::new(3).unwrap();
@@ -3659,7 +3679,7 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
     use operation_evidence::value_ranges::{MachineValueRanges, ValueRange};
     use semantic_vocabulary::{BlockId, EdgeId, ObligationId, ValueId};
 
-    let bool_type = ClosedScalarType::Boolean;
+    let bool_type = ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     let v_param = ValueId::new(1).unwrap();
     let v_eight = ValueId::new(2).unwrap();
     let v_mul = ValueId::new(3).unwrap();
@@ -3995,7 +4015,7 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
     // Case 2: Boolean constant used in an earlier foldable Compare and also as
     // `guard.operand` of a branch-suffix BooleanGuard (`c_false == c_true`)
     // must be retained so branch lowering can resolve `guard.operand`.
-    let bool_type = ClosedScalarType::Boolean;
+    let bool_type = ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     let v_false = ValueId::new(10).unwrap();
     let v_true = ValueId::new(11).unwrap();
     let v_cmp_other = ValueId::new(12).unwrap();

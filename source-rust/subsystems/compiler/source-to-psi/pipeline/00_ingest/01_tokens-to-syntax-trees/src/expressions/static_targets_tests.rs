@@ -291,7 +291,13 @@ fn structural_static_argument_probe_preserves_indexed_comparisons() {
         );
         let syntax = crate::tests::parse_source(&source);
         assert!(
-            syntax.type_references.generic_nodes().is_empty(),
+            !syntax
+                .type_references
+                .iter_type_references()
+                .any(|(_, node)| matches!(
+                    node,
+                    syntax_trees::types::TypeReferenceNode::Generic { .. }
+                )),
             "abandoned static argument probes publish no generic types"
         );
         assert!(!syntax.expressions.iter_expressions().any(|(_, expression)| matches!(expression, ExpressionNode::Call(call) if !call.machine_arguments.is_empty())));
@@ -575,7 +581,15 @@ fn boolean_type_operands_preserve_constructor_and_value_contexts() {
                     && matches!(syntax.expressions.expression(binary.right), ExpressionNode::TypeExpression(_)))).count(),
             "constructor" => assert!(syntax.expressions.iter_expressions().any(|(_, node)| matches!(node, ExpressionNode::StructLiteral(_)))),
             "call" => assert!(syntax.expressions.iter_expressions().any(|(_, node)| matches!(node, ExpressionNode::Call(call) if call.machine_arguments.len() == 1))),
-            "comparison" => assert!(syntax.type_references.generic_nodes().is_empty()),
+            "comparison" => assert!(
+                !syntax
+                    .type_references
+                    .iter_type_references()
+                    .any(|(_, node)| matches!(
+                        node,
+                        syntax_trees::types::TypeReferenceNode::Generic { .. }
+                    ))
+            ),
             _ => unreachable!(),
         }
     }

@@ -497,9 +497,7 @@ fn verify_wasm_shadow_stack_wcsu(
         let mut callees = Vec::new();
         for block in &func.blocks {
             for operation in &block.operations {
-                if let AbstractOperation::Call { callee, .. } = operation {
-                    callees.push(*callee);
-                } else if let AbstractOperation::CallStructural {
+                if let AbstractOperation::CallStructural {
                     callee: AbstractCallTarget::Machine(callee),
                     ..
                 } = operation

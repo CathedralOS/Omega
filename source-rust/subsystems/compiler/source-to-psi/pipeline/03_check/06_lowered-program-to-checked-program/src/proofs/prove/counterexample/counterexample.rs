@@ -1519,26 +1519,6 @@ impl Prover<'_> {
 
     /// A feasible value disproves every proposed bound that excludes it.
     /// Replay the original premises for each assignment before exposing the value.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(super) fn validated_endpoint_values(
-        &self,
-        id: ValueId,
-        subject: &ScalarTerm,
-        integer: IntegerType,
-        minimum: IntegerValue,
-        maximum: IntegerValue,
-        candidates: &[IntegerValue],
-    ) -> [Option<IntegerValue>; 2] {
-        self.validated_endpoint_values_for_targets(
-            id,
-            subject,
-            integer,
-            (minimum, maximum),
-            candidates,
-            [candidates.first().copied(), candidates.last().copied()],
-        )
-    }
-
     pub(super) fn validated_endpoint_values_for_targets(
         &self,
         id: ValueId,

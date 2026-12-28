@@ -29,7 +29,11 @@ pub(crate) fn projected_storage_region(
             StructuralPathSegment::RuntimeIndex { .. } => {
                 static_length = static_length.min(position);
             }
-            _ => {}
+            StructuralPathSegment::AllElements
+            | StructuralPathSegment::Case(_)
+            | StructuralPathSegment::Field(_)
+            | StructuralPathSegment::FixedIndex(_)
+            | StructuralPathSegment::FixedRange { .. } => {}
         }
     }
 

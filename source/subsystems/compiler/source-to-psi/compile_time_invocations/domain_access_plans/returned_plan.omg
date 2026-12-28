@@ -20,7 +20,6 @@ plus canonical `access_admission::normalize_access_plan`:
 use reflection.omg;
 
 public const PLAN_CONSTRUCTION_CAPACITY: u64 = 32u64;
-public const PLAN_EQUALITY_MAX_DEPTH: u64 = 32u64;
 
 public const EXPOSURE_EXPORTED: u8 = 1u8;
 public const EXPOSURE_BINDING_PRIVATE: u8 = 2u8;
@@ -1636,7 +1635,9 @@ machine decode_region_subject(
     fields: @[|reflection|::NamedFieldSlot],
     array_elements: @[u32],
     byte_pool: @[u8],
-    output_regions: @mutable [u32]
+    output_regions: @mutable [u32],
+    comparison_stack: @mutable [|reflection|::ValuePair],
+    comparison_steps: u64
 ) -> DecodeRegionsOutcome
     reaches none
     requires case_node.payload_start <= fields.length && case_node.payload_length <= fields.length - case_node.payload_start
@@ -1655,7 +1656,7 @@ machine decode_region_subject(
     };
     let outcome: DecodeRegionsOutcome = match true {
         _ if schema_field.status != PLAN_STATUS_OK -> failed_regions(schema_field.status),
-        _ if !|reflection|::values_equal(nodes, fields, array_elements, byte_pool, schema_field.value_node, schema_value_node, PLAN_EQUALITY_MAX_DEPTH) ->
+        _ if !|reflection|::values_equal(nodes, fields, array_elements, byte_pool, schema_field.value_node, schema_value_node, comparison_stack, comparison_steps) ->
             failed_regions(PLAN_ERR_SUBJECT_SCHEMA_MISMATCH),
         _ if output_regions.length > 0u64 -> {
             output_regions[0u64] = root_handle;
@@ -1852,7 +1853,9 @@ machine decode_regions(
     array_elements: @[u32],
     byte_pool: @[u8],
     region_node_index: u32,
-    output_regions: @mutable [u32]
+    output_regions: @mutable [u32],
+    comparison_stack: @mutable [|reflection|::ValuePair],
+    comparison_steps: u64
 ) -> DecodeRegionsOutcome
     reaches none
     requires member_count <= sorted_members.length
@@ -1876,7 +1879,9 @@ machine decode_regions(
                                 fields,
                                 array_elements,
                                 byte_pool,
-                                output_regions
+                                output_regions,
+                                comparison_stack,
+                                comparison_steps
                             ),
                         _ if |reflection|::byte_span_equals_slice(byte_pool, case_node.tag, @NAME_FIELD[..]) ->
                             decode_region_field(
@@ -2743,7 +2748,9 @@ machine decode_one_rule_set_entry(
     pool_cursor: u64,
     output_rows: @mutable [CallerRuleRow],
     row_cursor: u64,
-    scratch_regions: @mutable [u32]
+    scratch_regions: @mutable [u32],
+    comparison_stack: @mutable [|reflection|::ValuePair],
+    comparison_steps: u64
 ) -> DecodeRuleSetOutcome
     reaches none
     requires member_count <= sorted_members.length
@@ -2817,7 +2824,9 @@ machine decode_one_rule_set_entry(
                                         array_elements,
                                         byte_pool,
                                         region_lookup.value_node,
-                                        scratch_regions
+                                        scratch_regions,
+                                        comparison_stack,
+                                        comparison_steps
                                     )
                             };
                             match true {
@@ -2876,7 +2885,9 @@ machine decode_rule_set_loop(
     pool_cursor: u64,
     output_rows: @mutable [CallerRuleRow],
     row_cursor: u64,
-    scratch_regions: @mutable [u32]
+    scratch_regions: @mutable [u32],
+    comparison_stack: @mutable [|reflection|::ValuePair],
+    comparison_steps: u64
 ) -> DecodeRuleSetOutcome
     reaches none
     requires member_count <= sorted_members.length
@@ -2914,7 +2925,9 @@ machine decode_rule_set_loop(
                 pool_cursor,
                 output_rows,
                 row_cursor,
-                scratch_regions
+                scratch_regions,
+                comparison_stack,
+                comparison_steps
             );
             match appended.status != PLAN_STATUS_OK {
                 true -> appended,
@@ -2940,7 +2953,9 @@ machine decode_rule_set_loop(
                         appended.next_caller_pool_count,
                         output_rows,
                         appended.row_count,
-                        scratch_regions
+                        scratch_regions,
+                        comparison_stack,
+                        comparison_steps
                     )
             }
         }
@@ -4711,7 +4726,9 @@ machine validate_and_decode_plan_node(
     consumers: @mutable [CallerRuleRow],
     observations: @mutable [ObservationRow],
     reach_services: @mutable [u64],
-    scratch_regions: @mutable [u32]
+    scratch_regions: @mutable [u32],
+    comparison_stack: @mutable [|reflection|::ValuePair],
+    comparison_steps: u64
 ) -> NormalizedAccessPlan
     reaches none
     requires member_count <= sorted_members.length
@@ -4736,7 +4753,7 @@ machine validate_and_decode_plan_node(
                             );
                             match true {
                                 _ if returned_schema.status != PLAN_STATUS_OK -> empty_normalized_access_plan(returned_schema.status),
-                                _ if !|reflection|::values_equal(nodes, fields, array_elements, byte_pool, returned_schema.value_node, schema_value_node, PLAN_EQUALITY_MAX_DEPTH) ->
+                                _ if !|reflection|::values_equal(nodes, fields, array_elements, byte_pool, returned_schema.value_node, schema_value_node, comparison_stack, comparison_steps) ->
                                     empty_normalized_access_plan(PLAN_ERR_RETURNED_SCHEMA_MISMATCH),
                                 _ ->
                                     decode_plan_body(
@@ -4764,7 +4781,9 @@ machine validate_and_decode_plan_node(
                                         consumers,
                                         observations,
                                         reach_services,
-                                        scratch_regions
+                                        scratch_regions,
+                                        comparison_stack,
+                                        comparison_steps
                                     )
                             }
                         }
@@ -4800,7 +4819,9 @@ public machine normalize_for_schema(
     consumers: @mutable [CallerRuleRow],
     observations: @mutable [ObservationRow],
     reach_services: @mutable [u64],
-    scratch_regions: @mutable [u32]
+    scratch_regions: @mutable [u32],
+    comparison_stack: @mutable [|reflection|::ValuePair],
+    comparison_steps: u64
 ) -> NormalizedAccessPlan
     reaches none
 {
@@ -4811,7 +4832,7 @@ public machine normalize_for_schema(
             let schema_argument: UniqueTypeSchemaArgOutcome = find_unique_type_schema_arg_loop(call_arguments, 0u64, false, 0u32);
             match true {
                 _ if schema_argument.status != PLAN_STATUS_OK -> empty_normalized_access_plan(schema_argument.status),
-                _ if !|reflection|::values_equal(nodes, fields, array_elements, byte_pool, schema_argument.schema_value_node, schema_value_node, PLAN_EQUALITY_MAX_DEPTH) ->
+                _ if !|reflection|::values_equal(nodes, fields, array_elements, byte_pool, schema_argument.schema_value_node, schema_value_node, comparison_stack, comparison_steps) ->
                     empty_normalized_access_plan(PLAN_ERR_SCHEMA_ARG_MISMATCH),
                 _ if schema_header.fields_start <= schema_fields_pool.length && schema_header.fields_length <= schema_fields_pool.length - schema_header.fields_start && schema_header.fields_length <= sorted_members.length -> {
                     let member_count: u64 = schema_header.fields_length;
@@ -4843,7 +4864,9 @@ public machine normalize_for_schema(
                                 consumers,
                                 observations,
                                 reach_services,
-                                scratch_regions
+                                scratch_regions,
+                                comparison_stack,
+                                comparison_steps
                             )
                     }
                 },
@@ -4983,7 +5006,9 @@ machine decode_plan_body(
     consumers: @mutable [CallerRuleRow],
     observations: @mutable [ObservationRow],
     reach_services: @mutable [u64],
-    scratch_regions: @mutable [u32]
+    scratch_regions: @mutable [u32],
+    comparison_stack: @mutable [|reflection|::ValuePair],
+    comparison_steps: u64
 ) -> NormalizedAccessPlan
     reaches none
     requires member_count <= sorted_members.length
@@ -5022,7 +5047,9 @@ machine decode_plan_body(
                 consumers,
                 observations,
                 reach_services,
-                scratch_regions
+                scratch_regions,
+                comparison_stack,
+                comparison_steps
             )
     }
 }
@@ -5047,7 +5074,9 @@ machine decode_plan_rule_section(
     caller_pool: @mutable [|reflection|::CallableDescription],
     initial_pool_count: u64,
     output_rows: @mutable [CallerRuleRow],
-    scratch_regions: @mutable [u32]
+    scratch_regions: @mutable [u32],
+    comparison_stack: @mutable [|reflection|::ValuePair],
+    comparison_steps: u64
 ) -> DecodeRuleSetOutcome
     reaches none
     requires member_count <= sorted_members.length
@@ -5094,7 +5123,9 @@ machine decode_plan_rule_section(
                 initial_pool_count,
                 output_rows,
                 0u64,
-                scratch_regions
+                scratch_regions,
+                comparison_stack,
+                comparison_steps
             ),
         _ -> DecodeRuleSetOutcome {
                 status: PLAN_ERR_STORAGE_NOT_32,
@@ -5400,7 +5431,9 @@ machine decode_plan_rules_and_finalize(
     consumers: @mutable [CallerRuleRow],
     observations: @mutable [ObservationRow],
     reach_services: @mutable [u64],
-    scratch_regions: @mutable [u32]
+    scratch_regions: @mutable [u32],
+    comparison_stack: @mutable [|reflection|::ValuePair],
+    comparison_steps: u64
 ) -> NormalizedAccessPlan
     reaches none
     requires member_count <= sorted_members.length
@@ -5427,7 +5460,9 @@ machine decode_plan_rules_and_finalize(
         caller_pool,
         initial_caller_pool_count,
         readers,
-        scratch_regions
+        scratch_regions,
+        comparison_stack,
+        comparison_steps
     );
     let outcome: NormalizedAccessPlan = match decoded_readers.status != PLAN_STATUS_OK {
         true -> empty_normalized_access_plan(decoded_readers.status),
@@ -5452,7 +5487,9 @@ machine decode_plan_rules_and_finalize(
                 caller_pool,
                 decoded_readers.next_caller_pool_count,
                 writers,
-                scratch_regions
+                scratch_regions,
+                comparison_stack,
+                comparison_steps
             );
             match decoded_writers.status != PLAN_STATUS_OK {
                 true -> empty_normalized_access_plan(decoded_writers.status),

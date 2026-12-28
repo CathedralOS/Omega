@@ -1,4 +1,4 @@
-use {compiler_build_inputs_build_value}/optimization.omg;
+use {compiler_build_settings}/settings.omg as build_settings;
 use activation/returned_optimizations.omg;
 use activation/returned_settings.omg as settings_read;
 // Application bridge for build/evaluation/activation/activation.rs::instantiate.
@@ -49,17 +49,12 @@ public data Invocation [copy] {
     case Completed(
         receiver_type: u64,
         root_id: u64,
-        proof: ProofLimit,
+        proof: u64,
         destination: |product|::Destination,
         tests_disabled: bool8,
-        optimization_slots: |optimization|::OptimizationSlots,
+        optimizations: |build_settings|::EvaluatedOptimizations,
         settings: |settings_read|::Settings
     );
-}
-
-public data ProofLimit [copy] {
-    case Absent;
-    case Terms(value: u64);
 }
 
 data InitialRecord [copy] {
@@ -84,21 +79,7 @@ machine finish(
 ) -> Invocation {
     let outcome: Invocation = match {
         !(result.event in |engine|::RunEvent::CompleteUnit) -> Invocation::Stopped { event: result.event },
-        result.root_id == 0 -> Invocation::InvalidReceiver,
-        proof_path.len == 0 ->
-            completed(
-                interpreter,
-                receiver,
-                result.root_id,
-                ProofLimit::Absent,
-                selection,
-                optimizations,
-                settings_selection,
-                semantic,
-                identities,
-                types,
-                product_text
-            ),
+        result.root_id == 0 || proof_path.len == 0 -> Invocation::InvalidReceiver,
         _ -> {
             let terms: |storage|::ScalarLookupResult = |storage|::cell_get(interpreter, result.root_id, proof_path);
             match {
@@ -110,7 +91,7 @@ machine finish(
                         interpreter,
                         receiver,
                         result.root_id,
-                        ProofLimit::Terms { value: terms.val.lo },
+                        terms.val.lo,
                         selection,
                         optimizations,
                         settings_selection,
@@ -129,7 +110,7 @@ machine completed(
     interpreter: @|storage|::InterpreterState,
     receiver: u64,
     root: u64,
-    proof: ProofLimit,
+    proof: u64,
     selection: |tests|::Selection,
     optimizations: |returned_optimizations|::Selection,
     settings_selection: |settings_read|::Selection,
@@ -139,8 +120,13 @@ machine completed(
     product_text: @mutable [u8]
 ) -> Invocation {
     let setting: |tests|::Setting = |tests|::read(interpreter, root, selection);
-    mutable slots: |optimization|::OptimizationSlots = |optimization|::initial_optimization_slots();
-    let outcome: Invocation = match setting in |tests|::Setting::Invalid || !|returned_optimizations|::read(interpreter, root, optimizations, @mutable slots) {
+    mutable evaluated_optimizations: |build_settings|::EvaluatedOptimizations = |build_settings|::default_evaluated_optimizations();
+    let outcome: Invocation = match setting in |tests|::Setting::Invalid || !|returned_optimizations|::read(
+            interpreter,
+            root,
+            optimizations,
+            @mutable evaluated_optimizations
+        ) {
         true -> Invocation::InvalidReceiver,
         false -> {
             let destination: |product|::Destination = |product|::complete_closed(semantic, identities, types, interpreter, receiver, root, product_text);
@@ -150,7 +136,7 @@ machine completed(
                 |product|::Destination::InvalidProjectName { length } -> length,
                 _ -> 0u64
             };
-            mutable read_settings: |settings_read|::Settings = |settings_read|::defaults();
+            mutable read_settings: |settings_read|::Settings;
             let settings_status: u8 = |settings_read|::read(
                 interpreter,
                 semantic,
@@ -168,7 +154,7 @@ machine completed(
                         receiver_type: receiver,
                         root_id: root,
                         proof: proof,
-                        optimization_slots: slots,
+                        optimizations: evaluated_optimizations,
                         tests_disabled: setting in |tests|::Setting::Set,
                         destination: destination,
                         settings: read_settings
@@ -222,7 +208,6 @@ machine initial_contents(
 ) -> |arguments|::InitialValues {
     let outcome: |arguments|::InitialValues = match |policy|::default_proof_policy_override(semantic, identities, types, receiver) {
         |policy|::ProofPolicyOverride::Invalid -> |arguments|::InitialValues::InvalidReceiver,
-        |policy|::ProofPolicyOverride::Absent -> sequence(semantic, identities, types, receiver, spans, bytes),
         |policy|::ProofPolicyOverride::Scalar { argument_index, parent_identity, field_id, leaf_identity, value } -> {
             let parent: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, parent_identity as u64);
             initial.proof_path = |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, leaf_identity as u64);

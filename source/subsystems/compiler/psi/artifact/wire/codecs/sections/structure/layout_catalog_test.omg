@@ -221,10 +221,12 @@ public machine test_target_layout_applications_abi_four_five_six()
     |support|::put_id(@mutable writer, @mutable buffer[..], 101u64);
     |support|::put_u8(@mutable writer, @mutable buffer[..], |layouts|::FIELD_STORAGE_SCALAR_PLAIN);
     |support|::put_u64(@mutable writer, @mutable buffer[..], 0u64);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], false);
     // Variant 2: Scalar stored (Fixed Unsigned 32-bit integer)
     |support|::put_id(@mutable writer, @mutable buffer[..], 102u64);
-    |support|::put_u8(@mutable writer, @mutable buffer[..], |layouts|::FIELD_STORAGE_SCALAR_STORED);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], |layouts|::FIELD_STORAGE_SCALAR_PLAIN);
     |support|::put_u64(@mutable writer, @mutable buffer[..], 4u64);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], true);
     let stored_u32: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_INTEGER,
         sub_tag: 2u8,
@@ -268,8 +270,9 @@ public machine test_target_layout_applications_abi_four_five_six()
     |support|::put_u64(@mutable writer, @mutable buffer[..], 8u64);
     |support|::put_u32(@mutable writer, @mutable buffer[..], 1u32); // FieldStorage count
     |support|::put_id(@mutable writer, @mutable buffer[..], 301u64);
-    |support|::put_u8(@mutable writer, @mutable buffer[..], |layouts|::FIELD_STORAGE_SCALAR_STORED);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], |layouts|::FIELD_STORAGE_SCALAR_PLAIN);
     |support|::put_u64(@mutable writer, @mutable buffer[..], 8u64);
+    |support|::put_bool(@mutable writer, @mutable buffer[..], true);
     let stored_callable: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_CALLABLE,
         sub_tag: 0u8,
@@ -589,15 +592,16 @@ public machine test_target_record_fragment_coverage()
     bytes[52] = 2;
     bytes[54] = 3;
     bytes[55] = 5;
-    bytes[59] = 101;
-    bytes[67] = 3;
-    bytes[75] = 1;
-    bytes[77] = 1;
-    // A single high bit requires an explicit width. The compact Boolean tag
-    // describes a full byte, even when the storage is fragmented.
-    bytes[78] = |places|::SCALAR_BOOLEAN_BITS;
-    bytes[79] = 1;
-    bytes[80] = 0;
+    bytes[59] = 0; // erased without scalar witness
+    bytes[60] = 101;
+    bytes[68] = 3;
+    bytes[76] = 1;
+    bytes[78] = 1;
+    // The high bit is the only value bit in this fragment.
+    bytes[79] = |places|::SCALAR_BOOLEAN_BITS;
+    bytes[80] = 1;
+    bytes[81] = 0;
+    // Trailing 4-byte empty requires list occupies bytes[82..86].
     mutable records: [|structural|::StructuralRow; 1];
     mutable names: [|prefix|::IdentitySlot; 6];
     mutable paths: [|paths|::CanonicalStructuralSegment; 1];
@@ -610,7 +614,7 @@ public machine test_target_record_fragment_coverage()
         @mutable names[..],
         @mutable identities[..]
     );
-    |support|::require_true(decoded.status == |codec|::CODEC_OK && decoded.next == 81 && decoded.type_count == 1);
+    |support|::require_true(decoded.status == |codec|::CODEC_OK && decoded.next == 86 && decoded.type_count == 1);
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     writer.offset = decoded.next;
     |support|::put_u32(@mutable writer, @mutable bytes[..], 1);
@@ -659,7 +663,7 @@ public machine test_target_record_fragment_coverage()
     // and the target realization. Compare the complete layout section.
     mutable encoded: [u8; 768];
     mutable cursor: |wire|::WireWriter = |wire|::writer_new();
-    |support|::put_raw_bytes(@mutable cursor, @mutable encoded[..], @bytes[..81]);
+    |support|::put_raw_bytes(@mutable cursor, @mutable encoded[..], @bytes[..86]);
     |support|::put_u32(@mutable cursor, @mutable encoded[..], 1);
     let application: |selected|::RecordApplication = |selected|::RecordApplication {
         id: 3,
@@ -716,7 +720,7 @@ public machine test_target_record_fragment_coverage()
         @storage[..],
         @fragments[..]
     );
-    |support|::require_true(short == |codec|::CODEC_ERR_UNEXPECTED_END && cursor.offset == 85);
+    |support|::require_true(short == |codec|::CODEC_ERR_UNEXPECTED_END && cursor.offset == 90);
     let missing: u8 = |selected|::encode_record_application(
         @mutable cursor,
         @mutable encoded[..],
@@ -728,7 +732,7 @@ public machine test_target_record_fragment_coverage()
         @storage[..],
         @fragments[..1]
     );
-    |support|::require_true(missing == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && cursor.offset == 85);
+    |support|::require_true(missing == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && cursor.offset == 90);
     let written: u8 = |selected|::encode_record_application(
         @mutable cursor,
         @mutable encoded[..],
@@ -747,7 +751,7 @@ public machine test_target_record_fragment_coverage()
 
     // A second target has a different transfer container. Retain the
     // identity roster and only use the selected storage slice for each.
-    cursor.offset = 85;
+    cursor.offset = 90;
     fields[0].has_identity = true;
     fields[0].identity = 8;
     retired[0] = 5;

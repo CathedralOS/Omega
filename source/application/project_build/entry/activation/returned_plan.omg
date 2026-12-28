@@ -1,5 +1,5 @@
-// Commit the executed product and settings before the caller reuses its
-// activation buffers. Keep the source selection and any registered rows.
+// Commit the executed product and canonical settings before the caller reuses
+// its activation buffers. Keep the source selection and any registered rows.
 // Only the planner can validate the resulting manifest for a target.
 use {system}/virtual_memory/virtual_memory.omg;
 use activation/receiver_inputs.omg as receiver;
@@ -8,6 +8,9 @@ use activation/returned_settings.omg as settings_read;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_build_settings}/normalized_settings.omg as settings;
+use {compiler_build_settings}/optimization_requests.omg as opt_requests;
+use {compiler_build_settings}/settings.omg as build_settings;
+use {compiler_foundation}/optimization-selections/catalog.omg as opt_catalog;
 
 public machine apply(
     result: |receiver|::Invocation,
@@ -18,29 +21,18 @@ public machine apply(
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match result {
-        |receiver|::Invocation::Completed { receiver_type, root_id, destination, proof, tests_disabled, optimization_slots, settings as read_settings } -> {
+        |receiver|::Invocation::Completed { receiver_type, root_id, destination, proof, tests_disabled, optimizations, settings as read_settings } -> {
             match {
                 receiver_type == 0 || root_id == 0 || manifest.free_build_machine_count != 1 -> false,
                 manifest.product_count != 0 || manifest.has_malformed_statement || manifest.has_capacity_overflow -> false,
+                proof == 0 -> false,
+                optimizations.report_request > |opt_requests|::OPT_REPORT_EMIT_HUMAN_TEXT -> false,
+                (optimizations.selections.mask & (~|opt_catalog|::OPT_ALL_MASK)) != 0u128 -> false,
+                !retain_product(destination, text, manifest, manifest_buffers) -> false,
+                !retain_settings(@read_settings, text, proof, tests_disabled, optimizations, manifest, manifest_buffers) -> false,
                 _ -> {
-                    let terms: u64 = match
-                    proof {
-                        |receiver|::ProofLimit::Terms { value } -> value, _ -> 0
-                    }
-                    ;
-                    match {
-                        terms == 0 && proof in |receiver|::ProofLimit::Terms -> false,
-                        !retain_product(destination, text, manifest, manifest_buffers) -> false,
-                        !retain_settings(read_settings, text, manifest, manifest_buffers) -> false,
-                        _ -> {
-                            manifest.has_proof_terms = terms != 0;
-                            manifest.proof_index_expansion_terms = terms;
-                            manifest.tests_disabled = tests_disabled;
-                            manifest.optimization_slots = optimization_slots;
-                            manifest.product_count = 1;
-                            true
-                        }
-                    }
+                    manifest.product_count = 1;
+                    true
                 }
             }
         },
@@ -50,101 +42,81 @@ public machine apply(
 }
 
 machine retain_settings(
-    read_settings: |settings_read|::Settings,
+    read_settings: @|settings_read|::Settings,
     text: @[u8],
+    proof: u64,
+    tests_disabled: bool8,
+    optimizations: |build_settings|::EvaluatedOptimizations,
     manifest: @mutable |planner|::ParsedBuildManifest,
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let x86_ok: bool8 = match read_settings.has_x86_claim {
-        false -> true,
-        true -> {
-            let variant: @[u8] = |settings_read|::x86_claim_variant_name(read_settings.x86_claim);
-            match variant.length == 0u64 {
-                true -> false,
-                false -> {
-                    let stored: |planner|::TextAppendResult = |planner|::manifest_append_text(manifest, manifest_buffers, variant);
-                    match stored.ok {
+    let outcome: bool8 = match {
+        read_settings.x86_claim > |settings|::X86_CLAIM_AVX512F -> false,
+        !|build_settings|::subsystem_is_valid(read_settings.application_intent, read_settings.subsystem) -> false,
+        !read_settings.has_identifier && read_settings.identifier.length != 0u64 -> false,
+        !read_settings.elf_interpreters.has_linux_arm64 && read_settings.elf_interpreter_arm64.length != 0u64 -> false,
+        !read_settings.elf_interpreters.has_linux_x64 && read_settings.elf_interpreter_x64.length != 0u64 -> false,
+        read_settings.cpu_feature_row_count > read_settings.cpu_feature_rows.length || read_settings.cpu_feature_override_count > read_settings.cpu_feature_overrides.length ->
+            false,
+        _ -> {
+            let id_result: |planner|::TextAppendResult = match read_settings.has_identifier {
+                false -> |planner|::TextAppendResult {
+                        ok: true,
+                        span: |planner|::ManifestTextSpan { offset: 0u64, length: 0u64 }
+                    },
+                true -> copy_span(read_settings.identifier, text, manifest, manifest_buffers)
+            };
+            match id_result.ok {
+                false -> false,
+                true -> {
+                    let arm_result: |planner|::TextAppendResult = match read_settings.elf_interpreters.has_linux_arm64 {
+                        false -> |planner|::TextAppendResult {
+                                ok: true,
+                                span: |planner|::ManifestTextSpan { offset: 0u64, length: 0u64 }
+                            },
+                        true -> copy_span(read_settings.elf_interpreter_arm64, text, manifest, manifest_buffers)
+                    };
+                    match arm_result.ok {
+                        false -> false,
                         true -> {
-                            manifest.has_x86_claim = true;
-                            manifest.x86_claim_variant = stored.span;
-                            true
-                        },
-                        false -> false
+                            let x64_result: |planner|::TextAppendResult = match read_settings.elf_interpreters.has_linux_x64 {
+                                false -> |planner|::TextAppendResult {
+                                        ok: true,
+                                        span: |planner|::ManifestTextSpan { offset: 0u64, length: 0u64 }
+                                    },
+                                true -> copy_span(read_settings.elf_interpreter_x64, text, manifest, manifest_buffers)
+                            };
+                            match x64_result.ok {
+                                false -> false,
+                                true -> {
+                                    manifest.has_evaluated_settings = true;
+                                    manifest.evaluated_settings = |settings|::EvaluatedBuildSettings {
+                                        application_intent: read_settings.application_intent,
+                                        has_application_identifier: read_settings.has_identifier,
+                                        application_identifier_len: id_result.span.length,
+                                        subsystem: read_settings.subsystem,
+                                        optimizations: optimizations.selections,
+                                        x86_deployment_claim: read_settings.x86_claim,
+                                        cpu_feature_row_count: 0u64,
+                                        elf_interpreters: read_settings.elf_interpreters,
+                                        tests_disabled: tests_disabled,
+                                        proof_index_expansion_terms: proof
+                                    };
+                                    manifest.optimization_report_request = optimizations.report_request;
+                                    manifest.has_duplicate_optimization_report = false;
+                                    manifest.identifier = id_result.span;
+                                    manifest.elf_interpreter_arm64 = arm_result.span;
+                                    manifest.elf_interpreter_x64 = x64_result.span;
+                                    manifest.cpu_feature_override_count = 0u64;
+                                    retain_cpu_rows(read_settings, manifest, manifest_buffers, 0u64)
+                                }
+                            }
+                        }
                     }
                 }
             }
-        }
-    };
-    let sub_ok: bool8 = match !x86_ok || !read_settings.has_subsystem {
-        true -> x86_ok,
-        false -> {
-            let variant: @[u8] = |settings_read|::subsystem_variant_name(read_settings.application_intent, read_settings.subsystem);
-            let stored: |planner|::TextAppendResult = |planner|::manifest_append_text(manifest, manifest_buffers, variant);
-            match stored.ok {
-                true -> {
-                    manifest.has_subsystem = true;
-                    manifest.subsystem_variant = stored.span;
-                    let is_unspecified: bool8 = variant.length == 11u64;
-                    manifest.has_subsystem_unspec_value = is_unspecified;
-                    manifest.subsystem_unspec_value = match is_unspecified {
-                        true -> read_settings.subsystem as i64,
-                        false -> 0i64
-                    };
-                    true
-                },
-                false -> false
-            }
-        }
-    };
-    let id_ok: bool8 = match !sub_ok || !read_settings.has_identifier {
-        true -> sub_ok,
-        false -> {
-            let stored: |planner|::TextAppendResult = copy_span(read_settings.identifier, text, manifest, manifest_buffers);
-            match stored.ok {
-                true -> {
-                    manifest.has_identifier = true;
-                    manifest.identifier = stored.span;
-                    true
-                },
-                false -> false
-            }
-        }
-    };
-    let arm_ok: bool8 = match !id_ok || !read_settings.has_elf_interpreter_arm64 {
-        true -> id_ok,
-        false -> {
-            let stored: |planner|::TextAppendResult = copy_span(read_settings.elf_interpreter_arm64, text, manifest, manifest_buffers);
-            match stored.ok {
-                true -> {
-                    manifest.has_elf_interpreter_arm64 = true;
-                    manifest.elf_interpreter_arm64 = stored.span;
-                    true
-                },
-                false -> false
-            }
-        }
-    };
-    let x64_ok: bool8 = match !arm_ok || !read_settings.has_elf_interpreter_x64 {
-        true -> arm_ok,
-        false -> {
-            let stored: |planner|::TextAppendResult = copy_span(read_settings.elf_interpreter_x64, text, manifest, manifest_buffers);
-            match stored.ok {
-                true -> {
-                    manifest.has_elf_interpreter_x64 = true;
-                    manifest.elf_interpreter_x64 = stored.span;
-                    true
-                },
-                false -> false
-            }
-        }
-    };
-    let outcome: bool8 = match x64_ok {
-        false -> false,
-        true -> {
-            manifest.cpu_feature_row_count = read_settings.cpu_feature_row_count;
-            true
         }
     };
     outcome
@@ -161,6 +133,38 @@ machine retain_settings(
             true -> |planner|::TextAppendResult { .. },
             false -> |planner|::manifest_append_text(manifest, manifest_buffers, @source_text[span.offset..span.offset + span.length])
         }
+    }
+
+    machine retain_cpu_rows(
+        read_settings: @|settings_read|::Settings,
+        manifest: @mutable |planner|::ParsedBuildManifest,
+        manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
+        row_index: u64
+    ) -> bool8
+        requires read_settings.cpu_feature_row_count <= read_settings.cpu_feature_rows.length
+        requires read_settings.cpu_feature_override_count <= read_settings.cpu_feature_overrides.length
+        requires row_index <= read_settings.cpu_feature_row_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by read_settings.cpu_feature_row_count - row_index
+    {
+        let outcome: bool8 = match row_index == read_settings.cpu_feature_row_count {
+            true -> true,
+            false -> {
+                let row: |settings|::CpuFeatureRow = read_settings.cpu_feature_rows[row_index];
+                match row.override_count > read_settings.cpu_feature_override_count || row.override_start > read_settings.cpu_feature_override_count - row.override_count {
+                    true -> false,
+                    false -> {
+                        let start: u64 = row.override_start;
+                        let end: u64 = start + row.override_count;
+                        match |planner|::manifest_add_cpu_feature_row(manifest, manifest_buffers, row.profile, @read_settings.cpu_feature_overrides[start..end]) {
+                            false -> false,
+                            true -> retain_cpu_rows(read_settings, manifest, manifest_buffers, row_index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
     }
 }
 

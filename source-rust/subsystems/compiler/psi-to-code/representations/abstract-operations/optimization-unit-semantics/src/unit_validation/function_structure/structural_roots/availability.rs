@@ -205,7 +205,6 @@ pub(crate) fn visit_operation_place_accesses(operation: &O, mut visit: impl FnMu
         | O::MachineAddress { .. }
         | O::PortWrite { .. }
         | O::RegisterAccess { .. }
-        | O::Call { .. }
         | O::IntegerConstant { .. }
         | O::IeeeFloatConstant { .. }
         | O::FloatResultPolicy { .. }

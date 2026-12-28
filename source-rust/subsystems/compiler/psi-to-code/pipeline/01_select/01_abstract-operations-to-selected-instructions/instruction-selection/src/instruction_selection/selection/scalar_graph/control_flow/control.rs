@@ -512,7 +512,9 @@ pub(crate) fn build(
                         semantic_vocabulary::IeeeFloatComparisonOperation::Equal,
                     ) => (
                         BranchPredicate::Equal,
-                        semantic_vocabulary::ClosedScalarType::Boolean,
+                        semantic_vocabulary::ClosedScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
                     ),
                     (
                         target::Architecture::Aarch64,
@@ -521,7 +523,9 @@ pub(crate) fn build(
                         inverted = !inverted;
                         (
                             BranchPredicate::Equal,
-                            semantic_vocabulary::ClosedScalarType::Boolean,
+                            semantic_vocabulary::ClosedScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            ),
                         )
                     }
                     (
@@ -591,7 +595,7 @@ pub(crate) fn build(
                     match last.kind {
                         SelectedInstructionKind::MaterializeBooleanEqual => Some((
                             BranchPredicate::Equal,
-                            semantic_vocabulary::ClosedScalarType::Boolean,
+                            semantic_vocabulary::ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                         )),
                         SelectedInstructionKind::MaterializeBooleanU64LessThan => Some((
                             BranchPredicate::LessThan,
@@ -638,7 +642,9 @@ pub(crate) fn build(
                     inverted = !inverted;
                     (
                         BranchPredicate::Equal,
-                        semantic_vocabulary::ClosedScalarType::Boolean,
+                        semantic_vocabulary::ClosedScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
                     )
                 }
             };

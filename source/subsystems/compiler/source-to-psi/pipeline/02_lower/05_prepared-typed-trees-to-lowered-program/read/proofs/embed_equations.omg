@@ -2236,52 +2236,6 @@ machine negated_result_bool_field(
     outcome
 }
 
-machine self_field_eq_zero(
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-    record_sym: u32,
-    record_subject: u32,
-    generation: u32,
-    slot: u64
-) -> u32 {
-    let outcome: u32 = match record_sym == 0u32 || slot >= tables.expressions.nodes.length {
-        true -> 0u32,
-        false ->
-            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
-                |exprs|::ExpressionNode::Binary { expression } -> {
-                    let left_index: u64 = expression.left.arena_index as u64;
-                    let right_index: u64 = expression.right.arena_index as u64;
-                    match expression.negation || !(expression.operator in |exprs|::BinaryOperator::Equal) || expression.left.generation != generation
-                            || expression.right.generation != generation || left_index == 0u64 || right_index == 0u64 || left_index > slot || right_index > slot {
-                        true -> 0u32,
-                        false -> {
-                            let field_slot: u64 = match {
-                                natural_const(prepared, right_index - 1u64) == 0i128 -> left_index,
-                                natural_const(prepared, left_index - 1u64) == 0i128 -> right_index,
-                                _ -> 0u64
-                            };
-                            match field_slot == 0u64 {
-                                true -> 0u32,
-                                false -> {
-                                    mutable path: |lowered_program|::FieldBound = |lowered_program|::FieldBound { owner: record_sym, .. };
-                                    match |data_bounds|::projection(tables, resolved, typed, prepared, field_slot - 1u64, record_subject, @mutable path)
-                                            && path.depth == 1u64 && path.offsets[0] < 4294967295u32 {
-                                        true -> path.offsets[0] + 1u32,
-                                        false -> 0u32
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                _ -> 0u32
-            }
-    };
-    outcome
-}
-
 data AtomZeroGuard [copy] {
     valid: bool8;
     guard_kind: u8;
@@ -2380,19 +2334,13 @@ machine try_guarded_disjunction(
     eq_slot: u64,
     program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
-    let legacy_guard_kind: u8 = match {
-        owner_is_machine && is_postcondition -> |lowered_program|::EMBED_GUARD_RESULT_BOOL_TRUE,
-        !owner_is_machine && record_sym != 0u32 -> |lowered_program|::EMBED_GUARD_SELF_ZERO,
-        _ -> |lowered_program|::EMBED_GUARD_NONE
-    };
-    let legacy_guard_field: u32 = match {
-        legacy_guard_kind == |lowered_program|::EMBED_GUARD_RESULT_BOOL_TRUE && machine_index < program.machines.length && machine_index < (program.machine_count as u64) ->
+    let result_bool_field: u32 = match owner_is_machine && is_postcondition && machine_index < program.machines.length && machine_index < (program.machine_count as u64) {
+        true ->
             negated_result_bool_field(tables, resolved, typed, prepared, |lowered_program|::machines_at(program, machine_index).sym_id, generation, guard_slot),
-        legacy_guard_kind == |lowered_program|::EMBED_GUARD_SELF_ZERO ->
-            self_field_eq_zero(tables, resolved, typed, prepared, record_sym, record_subject, generation, guard_slot),
-        _ -> 0u32
+        false -> 0u32
     };
-    let atom_guard: AtomZeroGuard = match legacy_guard_field == 0u32 && ((owner_is_machine && is_postcondition) || (!owner_is_machine && record_sym != 0u32)) {
+    let is_result_bool_guard: bool8 = result_bool_field != 0u32;
+    let atom_guard: AtomZeroGuard = match !is_result_bool_guard && ((owner_is_machine && is_postcondition) || (!owner_is_machine && record_sym != 0u32)) {
         true ->
             parse_atom_zero_guard(
                 tables,
@@ -2410,20 +2358,19 @@ machine try_guarded_disjunction(
             ),
         false -> AtomZeroGuard { .. }
     };
-    let use_legacy: bool8 = legacy_guard_field != 0u32;
-    let effective_guard_kind: u8 = match use_legacy {
-        true -> legacy_guard_kind,
+    let effective_guard_kind: u8 = match is_result_bool_guard {
+        true -> |lowered_program|::EMBED_GUARD_RESULT_BOOL_TRUE,
         false -> atom_guard.guard_kind
     };
-    let effective_guard_field: u32 = match use_legacy {
-        true -> legacy_guard_field,
+    let effective_guard_field: u32 = match is_result_bool_guard {
+        true -> result_bool_field,
         false -> 0u32
     };
-    let effective_guard_atom: |lowered_program|::EmbedAtom = match use_legacy {
+    let effective_guard_atom: |lowered_program|::EmbedAtom = match is_result_bool_guard {
         true -> |lowered_program|::EmbedAtom { .. },
         false -> atom_guard.atom
     };
-    let outcome: bool8 = match (!use_legacy && !atom_guard.valid) || eq_slot >= tables.expressions.nodes.length || eq_slot >= typed.call_targets.length
+    let outcome: bool8 = match (!is_result_bool_guard && !atom_guard.valid) || eq_slot >= tables.expressions.nodes.length || eq_slot >= typed.call_targets.length
             || |typed_syntax_side_table|::call_targets_get(typed, eq_slot) != 0u32 {
         true -> false,
         false ->
@@ -2458,7 +2405,7 @@ machine try_guarded_disjunction(
                                         program
                                     ),
                                 false ->
-                                    !use_legacy && retain_plain_field_comparison_guarded(
+                                    !is_result_bool_guard && retain_plain_field_comparison_guarded(
                                         tables,
                                         resolved,
                                         typed,

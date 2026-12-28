@@ -317,7 +317,7 @@ pub(crate) mod tests {
         program_mut.fixture_module_mut().machines[0].result =
             TerminalMachineResult::Scalar(ValueDeclaration {
                 id: ValueId::new(1).unwrap(),
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 qualifications: Default::default(),
             });
         program_mut.fixture_module_mut().machines[0].blocks[0].terminator = returned();
@@ -327,7 +327,7 @@ pub(crate) mod tests {
                 OperationId::new(1).unwrap(),
                 OperationResult::Scalar(ValueDeclaration {
                     id: ValueId::new(1).unwrap(),
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     qualifications: Default::default(),
                 }),
                 OperationKind::BooleanConstant { value: true },
@@ -346,7 +346,10 @@ pub(crate) mod tests {
         execution
             .request_entry_results(TerminalEntryResultRequest {
                 machine: MachineId::new(1).unwrap(),
-                results: &[(ValueId::new(1).unwrap(), ScalarType::Boolean)],
+                results: &[(
+                    ValueId::new(1).unwrap(),
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                )],
             })
             .unwrap();
     }
@@ -381,15 +384,18 @@ pub(crate) mod tests {
         ));
         assert_eq!(
             execution.observed_entry_result(machine, result).unwrap(),
-            TerminalScalarValue::Boolean(true)
+            TerminalScalarValue::BooleanBits(true, semantic_vocabulary::BooleanWidth::BYTE)
         );
         execution
             .values
-            .insert(result, TerminalScalarValue::Boolean(false))
+            .insert(
+                result,
+                TerminalScalarValue::BooleanBits(false, semantic_vocabulary::BooleanWidth::BYTE),
+            )
             .unwrap();
         assert_eq!(
             execution.observed_entry_result(machine, result).unwrap(),
-            TerminalScalarValue::Boolean(true)
+            TerminalScalarValue::BooleanBits(true, semantic_vocabulary::BooleanWidth::BYTE)
         );
     }
 
@@ -403,13 +409,19 @@ pub(crate) mod tests {
             .unwrap();
         execution
             .values
-            .insert(result, TerminalScalarValue::Boolean(false))
+            .insert(
+                result,
+                TerminalScalarValue::BooleanBits(false, semantic_vocabulary::BooleanWidth::BYTE),
+            )
             .unwrap();
         execution.observe_completed_entry_result(result).unwrap();
         assert!(execution.require_entry_results_complete().is_err());
         execution
             .values
-            .insert(result, TerminalScalarValue::Boolean(true))
+            .insert(
+                result,
+                TerminalScalarValue::BooleanBits(true, semantic_vocabulary::BooleanWidth::BYTE),
+            )
             .unwrap();
         assert!(
             execution
@@ -426,7 +438,7 @@ pub(crate) mod tests {
             execution
                 .observed_entry_result(MachineId::new(1).unwrap(), result)
                 .unwrap(),
-            TerminalScalarValue::Boolean(true)
+            TerminalScalarValue::BooleanBits(true, semantic_vocabulary::BooleanWidth::BYTE)
         );
     }
 
@@ -460,7 +472,10 @@ pub(crate) mod tests {
         execution.next_operation = 1;
         execution
             .values
-            .insert(ValueId::new(1).unwrap(), TerminalScalarValue::Boolean(true))
+            .insert(
+                ValueId::new(1).unwrap(),
+                TerminalScalarValue::BooleanBits(true, semantic_vocabulary::BooleanWidth::BYTE),
+            )
             .unwrap();
         let failure = execution
             .resume(&mut WorkMeter::unbounded(), &mut NoEffects)
@@ -474,11 +489,17 @@ pub(crate) mod tests {
         for (machine, results) in [
             (
                 MachineId::new(2).unwrap(),
-                vec![(ValueId::new(1).unwrap(), ScalarType::Boolean)],
+                vec![(
+                    ValueId::new(1).unwrap(),
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                )],
             ),
             (
                 MachineId::new(1).unwrap(),
-                vec![(ValueId::new(2).unwrap(), ScalarType::Boolean)],
+                vec![(
+                    ValueId::new(2).unwrap(),
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                )],
             ),
             (
                 MachineId::new(1).unwrap(),
@@ -489,7 +510,13 @@ pub(crate) mod tests {
             ),
             (
                 MachineId::new(1).unwrap(),
-                vec![(ValueId::new(1).unwrap(), ScalarType::Boolean); 2],
+                vec![
+                    (
+                        ValueId::new(1).unwrap(),
+                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                    );
+                    2
+                ],
             ),
         ] {
             let mut execution = execution();

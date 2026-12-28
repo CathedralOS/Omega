@@ -37,15 +37,19 @@ impl ScalarRepresentationViewPair {
             {
                 Some(Self::BitsFloat { integer, format })
             }
-            (ScalarType::Boolean, ScalarType::Integer(integer))
-                if !integer.is_address()
-                    && matches!(integer.bits(), Some(ScalarType::BOOLEAN_STORAGE_BITS)) =>
+            (
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                ScalarType::Integer(integer),
+            ) if !integer.is_address()
+                && matches!(integer.bits(), Some(ScalarType::BOOLEAN_STORAGE_BITS)) =>
             {
                 Some(Self::BooleanByte { integer })
             }
-            (ScalarType::Integer(integer), ScalarType::Boolean)
-                if !integer.is_address()
-                    && matches!(integer.bits(), Some(ScalarType::BOOLEAN_STORAGE_BITS)) =>
+            (
+                ScalarType::Integer(integer),
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ) if !integer.is_address()
+                && matches!(integer.bits(), Some(ScalarType::BOOLEAN_STORAGE_BITS)) =>
             {
                 Some(Self::ByteBoolean { integer })
             }
@@ -83,9 +87,11 @@ impl ScalarRepresentationViewPair {
                     IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(bits),
                 }))
             }
-            (Self::BooleanByte { integer }, ScalarViewValue::Boolean(value))
-                if !integer.is_address()
-                    && integer.bits() == Some(ScalarType::BOOLEAN_STORAGE_BITS) =>
+            (
+                Self::BooleanByte { integer },
+                ScalarViewValue::Boolean(value, semantic_vocabulary::BooleanWidth::BYTE),
+            ) if !integer.is_address()
+                && integer.bits() == Some(ScalarType::BOOLEAN_STORAGE_BITS) =>
             {
                 Some(ScalarViewValue::Integer(integer_from_bits(
                     integer,
@@ -96,7 +102,10 @@ impl ScalarRepresentationViewPair {
                 if !integer.is_address()
                     && integer.bits() == Some(ScalarType::BOOLEAN_STORAGE_BITS) =>
             {
-                Some(ScalarViewValue::Boolean(integer_bits(integer, value)? != 0))
+                Some(ScalarViewValue::Boolean(
+                    integer_bits(integer, value)? != 0,
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ))
             }
             _ => None,
         }
@@ -106,7 +115,10 @@ impl ScalarRepresentationViewPair {
     /// when the backing scalar is encoded again.
     pub fn view_exact(self, value: ScalarViewValue) -> Option<ScalarViewValue> {
         let viewed = self.view(value)?;
-        if let (Self::ByteBoolean { integer }, ScalarViewValue::Boolean(truth)) = (self, viewed)
+        if let (
+            Self::ByteBoolean { integer },
+            ScalarViewValue::Boolean(truth, semantic_vocabulary::BooleanWidth::BYTE),
+        ) = (self, viewed)
             && value != ScalarViewValue::Integer(integer_from_bits(integer, u64::from(truth))?)
         {
             return None;
@@ -117,7 +129,7 @@ impl ScalarRepresentationViewPair {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScalarViewValue {
-    Boolean(bool),
+    Boolean(bool, semantic_vocabulary::BooleanWidth),
     Integer(IntegerValue),
     IeeeFloat(IeeeFloatValue),
 }
@@ -247,7 +259,10 @@ pub fn scalar_reference_view_value(
 ) -> Option<ScalarViewValue> {
     if source == target {
         return match (source, value) {
-            (ScalarType::BooleanBits(_), ScalarViewValue::Boolean(_)) => Some(value),
+            (
+                ScalarType::BooleanBits(expected_width),
+                ScalarViewValue::Boolean(_, actual_width),
+            ) if expected_width == actual_width => Some(value),
             (ScalarType::Integer(integer), ScalarViewValue::Integer(value))
                 if integer.admits(value) =>
             {
@@ -293,7 +308,7 @@ mod tests {
         for sign in [IntegerSign::Unsigned, IntegerSign::Signed] {
             let integer = IntegerType::new(sign, 8).unwrap();
             let byte = ScalarType::Integer(integer);
-            let boolean = ScalarType::Boolean;
+            let boolean = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
             let read = ScalarRepresentationViewPair::classify(byte, boolean).unwrap();
             let write = ScalarRepresentationViewPair::classify(boolean, byte).unwrap();
             for bits in u8::MIN..=u8::MAX {
@@ -303,7 +318,10 @@ mod tests {
                 };
                 let value = ScalarViewValue::Integer(input);
                 let observed = read.view(value).expect("valid byte");
-                assert_eq!(observed, ScalarViewValue::Boolean(bits != 0));
+                assert_eq!(
+                    observed,
+                    ScalarViewValue::Boolean(bits != 0, semantic_vocabulary::BooleanWidth::BYTE)
+                );
                 assert_eq!(read.view_exact(value), (bits <= 1).then_some(observed));
                 let assigned = IntegerValue::for_sign(sign, i128::from(bits != 0)).unwrap();
                 assert_eq!(
@@ -324,15 +342,34 @@ mod tests {
     #[test]
     fn sized_boolean_identity_views_and_malformed_view_pairs_behave_soundly() {
         for bits in [1u64, 8, 16, 32, 64] {
+            let width = semantic_vocabulary::BooleanWidth::new(bits).unwrap();
             let bool_type = ScalarType::boolean_storage_type(bits).unwrap();
             assert!(scalar_reference_view_is_total(bool_type, bool_type));
             assert_eq!(
-                scalar_reference_view_value(bool_type, bool_type, ScalarViewValue::Boolean(true)),
-                Some(ScalarViewValue::Boolean(true))
+                scalar_reference_view_value(
+                    bool_type,
+                    bool_type,
+                    ScalarViewValue::Boolean(true, width)
+                ),
+                Some(ScalarViewValue::Boolean(true, width))
             );
             assert_eq!(
-                scalar_reference_view_value(bool_type, bool_type, ScalarViewValue::Boolean(false)),
-                Some(ScalarViewValue::Boolean(false))
+                scalar_reference_view_value(
+                    bool_type,
+                    bool_type,
+                    ScalarViewValue::Boolean(false, width)
+                ),
+                Some(ScalarViewValue::Boolean(false, width))
+            );
+            let mismatched_width =
+                semantic_vocabulary::BooleanWidth::new(if bits == 8 { 16 } else { 8 }).unwrap();
+            assert_eq!(
+                scalar_reference_view_value(
+                    bool_type,
+                    bool_type,
+                    ScalarViewValue::Boolean(true, mismatched_width)
+                ),
+                None
             );
         }
 
@@ -365,8 +402,9 @@ mod tests {
             None
         );
         assert_eq!(
-            ScalarRepresentationViewPair::BooleanByte { integer: u16_type }
-                .view(ScalarViewValue::Boolean(true)),
+            ScalarRepresentationViewPair::BooleanByte { integer: u16_type }.view(
+                ScalarViewValue::Boolean(true, semantic_vocabulary::BooleanWidth::BYTE)
+            ),
             None
         );
     }

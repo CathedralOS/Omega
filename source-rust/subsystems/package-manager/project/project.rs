@@ -1788,7 +1788,7 @@ fn open_products_with_scoped(
 /// Opens a bundled `omega::` package (`Source::Bundled { name }`) as a full
 /// Product with its canonical bundled `PackageKeyIdentity` and `capture_member`
 /// source tree, matching every downstream consumer that imports that bundled
-/// package. Used exclusively by explicit Format 330 stdlib `.psi` emission.
+/// package. Used exclusively by explicit Format 332 stdlib `.psi` emission.
 pub fn open_bundled_package_whole_product(
     package_name: &str,
     target: TargetProfile,

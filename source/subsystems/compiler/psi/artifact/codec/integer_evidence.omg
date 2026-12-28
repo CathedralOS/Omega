@@ -88,9 +88,8 @@ public data Payload {
 }
 
 // =========================================================================
-// Legacy DAG-table primitives retained strictly for Format 330 `PSITERM\0`
-// contract writers below (`encode_scalar_contract_prop`) and `0xFF` fallback
-// encoding of >64-bit scalar literals / `ExactIntegerShiftLeft` witnesses.
+// Scalar contracts use DAG tables. Oracle-PCC v3 also uses these tables
+// under tag 0xFF for literals wider than 64 bits and exact left shifts.
 // =========================================================================
 
 machine tag(
@@ -2589,6 +2588,9 @@ public const SCALAR_PROP_EQUAL: u8 = 4u8;
 public const SCALAR_PROP_LESS_THAN: u8 = 5u8;
 public const SCALAR_PROP_LESS_OR_EQUAL: u8 = 6u8;
 public const SCALAR_PROP_MATH_LESS_OR_EQUAL: u8 = 16u8;
+// The largest proposition is an embedded sum with two value terms,
+// two literals and two binary operations across two term tables.
+public const SCALAR_CONTRACT_PROP_BYTE_BOUND: u64 = 91u64;
 
 public data ScalarContractProp [copy] {
     relation_tag: u8;
@@ -3036,11 +3038,9 @@ machine write_sorted_props_slice_loop(
     outcome
 }
 
-// Unbounded canonical contract-requires writer using caller-provided scratch
-// slices, an O(N) already-sorted fast path, and O(N log N) heapsort fallback.
-// Lifts both `MAX_MACHINE_CONTRACT_PROPS = 32` and the fixed 2048-byte pool cap
-// while rejecting duplicate encoded propositions and undersized scratch buffers.
-public machine write_contract_requires_list_with_scratch(
+// Encode each proposition once, then order the slices by their wire bytes.
+// Strictly ascending input requires no sorting. Duplicate encodings are invalid.
+public machine write_contract_requires_list(
     output_writer: @mutable [u8],
     offset: u64,
     props: @[ScalarContractProp],
@@ -3104,33 +3104,6 @@ public machine write_contract_requires_list_with_scratch(
     outcome
 }
 
-public machine write_contract_requires_list(
-    output_writer: @mutable [u8],
-    offset: u64,
-    props: @[ScalarContractProp]
-) -> |bytes|::WriteResult {
-    let outcome: |bytes|::WriteResult = match {
-        props.length == 0u64 -> |bytes|::write_u32(output_writer, offset, 0u32),
-        props.length > 32u64 -> |bytes|::WriteResult { ok: false, next_pos: offset },
-        _ -> {
-            mutable pool: [u8; 2048];
-            mutable starts: [u64; 32];
-            mutable lengths: [u64; 32];
-            mutable order: [u64; 32];
-            write_contract_requires_list_with_scratch(
-                output_writer,
-                offset,
-                props,
-                @mutable pool[..],
-                @mutable starts[..],
-                @mutable lengths[..],
-                @mutable order[..]
-            )
-        }
-    };
-    outcome
-}
-
 machine write_contract_ensures_loop(
     output_writer: @mutable [u8],
     offset: u64,
@@ -3168,9 +3141,8 @@ machine write_contract_ensures_loop(
     outcome
 }
 
-// Unbounded canonical contract-ensures writer, lifting `MAX_MACHINE_CONTRACT_PROPS = 32`
-// up to `u32::MAX` while reusing a single stack `Payload` scratch buffer across propositions.
-public machine write_contract_ensures_list_unbounded(
+// Ensures retain source order so each obligation ID names its original clause.
+public machine write_contract_ensures_list(
     output_writer: @mutable [u8],
     offset: u64,
     props: @[ScalarContractProp]
@@ -3190,12 +3162,4 @@ public machine write_contract_ensures_list_unbounded(
         }
     };
     outcome
-}
-
-public machine write_contract_ensures_list(
-    output_writer: @mutable [u8],
-    offset: u64,
-    props: @[ScalarContractProp]
-) -> |bytes|::WriteResult {
-    write_contract_ensures_list_unbounded(output_writer, offset, props)
 }

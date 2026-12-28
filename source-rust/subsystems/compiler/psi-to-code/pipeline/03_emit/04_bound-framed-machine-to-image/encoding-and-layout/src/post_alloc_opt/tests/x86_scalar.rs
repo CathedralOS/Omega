@@ -1724,11 +1724,11 @@ fn x86_folded_rm_rmw_and_vex_decoder_models_exact_classes_and_fails_closed() {
     use super::super::cost::estimate;
     use super::super::x86::decode::decode_x86_64_for_model;
     use crate::pgo_layout::PgoProfile;
-    use selected_instruction_analyses::simd_cost::MicroarchModel;
+    use selected_instruction_analyses::simd_cost::SimdProfile;
     use selected_instructions::InstructionSchedulingClass;
 
-    let zen4 = MicroarchModel::X86_64_ZEN4;
-    let skylake = MicroarchModel::X86_64_SKYLAKE;
+    let zen4 = SimdProfile::X86_64_ZEN4;
+    let skylake = SimdProfile::X86_64_SKYLAKE;
 
     // 1. All 4 folded R, M sites carry true load+op latency and dual-port classes (never bare ScalarLoad).
     for model in [&zen4, &skylake] {

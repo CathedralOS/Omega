@@ -139,16 +139,14 @@ machine make_field_seg(
 
 machine test_slots12_14_suspensions(
 ) -> bool8 {
-    let sites: [|mid_susp|::SuspensionCallSiteEntry; 4] = [
+    let sites: [|mid_susp|::SuspensionCallSiteEntry; 3] = [
         |mid_susp|::SuspensionCallSiteEntry {
             operation_id: 1u64,
             crossing_id: 1u64,
             target: |mid_susp|::SuspensionCallTargetEntry {
                 tag: |mid_susp|::SUSP_TARGET_MACHINE,
                 first_id: 10u64,
-                second_id: 0u64,
-                interface_index: 0u32,
-                slot_index: 0u32
+                second_id: 0u64
             },
             frontier_commitment: make_digest(1u8)
         },
@@ -158,23 +156,9 @@ machine test_slots12_14_suspensions(
             target: |mid_susp|::SuspensionCallTargetEntry {
                 tag: |mid_susp|::SUSP_TARGET_BOUNDARY,
                 first_id: 11u64,
-                second_id: 0u64,
-                interface_index: 0u32,
-                slot_index: 0u32
+                second_id: 0u64
             },
             frontier_commitment: make_digest(0u8)
-        },
-        |mid_susp|::SuspensionCallSiteEntry {
-            operation_id: 2u64,
-            crossing_id: 1u64,
-            target: |mid_susp|::SuspensionCallTargetEntry {
-                tag: |mid_susp|::SUSP_TARGET_DYNAMIC,
-                first_id: 0u64,
-                second_id: 0u64,
-                interface_index: 3u32,
-                slot_index: 4u32
-            },
-            frontier_commitment: make_digest(2u8)
         },
         |mid_susp|::SuspensionCallSiteEntry {
             operation_id: 3u64,
@@ -182,9 +166,7 @@ machine test_slots12_14_suspensions(
             target: |mid_susp|::SuspensionCallTargetEntry {
                 tag: |mid_susp|::SUSP_TARGET_CALLABLE,
                 first_id: 20u64,
-                second_id: 21u64,
-                interface_index: 0u32,
-                slot_index: 0u32
+                second_id: 21u64
             },
             frontier_commitment: make_digest(3u8)
         }
@@ -282,7 +264,7 @@ machine test_slots12_14_suspensions(
     let value_links: [|mid_susp|::ArenaHandleEntry; 1] = [make_handle(1u32)];
     let supplier_links: [|mid_susp|::ArenaHandleEntry; 1] = [make_handle(1u32)];
     let input_links: [|mid_susp|::ArenaHandleEntry; 1] = [make_handle(2u32)];
-    let plans: [|mid_susp|::SuspensionCallPlanEntry; 1] = [|mid_susp|::SuspensionCallPlanEntry { operation_id: 1u64, crossing_id: 1u64, target: |mid_susp|::SuspensionCallTargetEntry { tag: |mid_susp|::SUSP_TARGET_MACHINE, first_id: 10u64, second_id: 0u64, interface_index: 0u32, slot_index: 0u32 }, live_value_count_declared: 3u32, live_value_start: 0u64, live_value_len: 3u64, loan_path_start: 0u64, loan_path_len: 1u64, value_link_start: 0u64, value_link_len: 1u64, supplier_link_start: 0u64, supplier_link_len: 1u64, input_link_start: 0u64, input_link_len: 1u64, loan_start: 0u64, loan_len: 4u64 }];
+    let plans: [|mid_susp|::SuspensionCallPlanEntry; 1] = [|mid_susp|::SuspensionCallPlanEntry { operation_id: 1u64, crossing_id: 1u64, target: |mid_susp|::SuspensionCallTargetEntry { tag: |mid_susp|::SUSP_TARGET_MACHINE, first_id: 10u64, second_id: 0u64 }, live_value_count_declared: 3u32, live_value_start: 0u64, live_value_len: 3u64, loan_path_start: 0u64, loan_path_len: 1u64, value_link_start: 0u64, value_link_len: 1u64, supplier_link_start: 0u64, supplier_link_len: 1u64, input_link_start: 0u64, input_link_len: 1u64, loan_start: 0u64, loan_len: 4u64 }];
     mutable buf: [u8; 1024];
     let suspension_call_plan_count_section_write_status: |semantic_extension_tables|::ExtensionWriteStatus = |mid_susp|::encode_suspension_call_plan_count_section(
         @mutable buf[..],
@@ -309,18 +291,12 @@ machine test_slots12_14_suspensions(
     let suspension_catalogs_result: |proof_and_crash_catalog|::SuspensionCatalogsResult = |proof_and_crash_catalog|::decode_suspension_catalogs(@buf[..], 0u64);
     let position_ok: bool8 = suspension_call_plan_count_section_write_status.code == |semantic_extension_tables|::EXT_OK && sites_write_status.code == |semantic_extension_tables|::EXT_OK
         && suspension_plan_write_status.code == |semantic_extension_tables|::EXT_OK && suspension_catalogs_result.status == |decl_err|::CODEC_OK
-        && suspension_catalogs_result.declared_plan_count == 2u32 && suspension_catalogs_result.call_site_count == 4u64 && suspension_catalogs_result.call_plan_count == 1u64
+        && suspension_catalogs_result.declared_plan_count == 2u32 && suspension_catalogs_result.call_site_count == 3u64 && suspension_catalogs_result.call_plan_count == 1u64
         && suspension_catalogs_result.next_offset == suspension_plan_write_status.next_pos;
     let bad_sites: [|mid_susp|::SuspensionCallSiteEntry; 2] = [sites[1u64], sites[0u64]];
     let rej_order: |semantic_extension_tables|::ExtensionWriteStatus = |mid_susp|::encode_suspension_call_sites_section(@mutable buf[..], 0u64, @bad_sites[..]);
     mutable bad_site: |mid_susp|::SuspensionCallSiteEntry = sites[0u64];
-    bad_site.target = |mid_susp|::SuspensionCallTargetEntry {
-        tag: 9u8,
-        first_id: 1u64,
-        second_id: 0u64,
-        interface_index: 0u32,
-        slot_index: 0u32
-    };
+    bad_site.target = |mid_susp|::SuspensionCallTargetEntry { tag: 5u8, first_id: 1u64, second_id: 0u64 };
     let bad_target_site: [|mid_susp|::SuspensionCallSiteEntry; 1] = [bad_site];
     let rej_tag: |semantic_extension_tables|::ExtensionWriteStatus = |mid_susp|::encode_suspension_call_sites_section(
         @mutable buf[..],

@@ -913,10 +913,9 @@ impl TerminalBuildBindingAdapter {
                         let mode = match (tail, provider_option, group) {
                             ([], Some(ProviderSelectionOption::Mode(mode)), None) => mode,
                             ([], None, Some(_)) => CompositionMode::Fused,
-                            // @Cleanup: earlier Build publications passed the checked enum as a boolean.
-                            ([TerminalScalarValue::BooleanBits(true, _)], None, None) => {
-                                CompositionMode::Independent
-                            }
+                            // Two-argument `Build::select_provider(builder, target)` lowers through
+                            // `select_provider<bool8>(ticket, target, false)` as the canonical Fused
+                            // sentinel; `BooleanBits(true, _)` (legacy Independent bool) fails closed.
                             ([TerminalScalarValue::BooleanBits(false, _)], None, None) => {
                                 CompositionMode::Fused
                             }

@@ -818,6 +818,10 @@ public machine test_boolean_geometry_preserves_explicit_widths()
             |side|::init_typed_side_table(@mutable typed);
             require_true(|side|::intern_boolean(@mutable typed.pool, 0) == |side|::TYPE_NONE);
             require_true(|side|::boolean_width(@typed.pool, |side|::TYPE_BOOL) == 0 && |side|::boolean_width(@typed.pool, |side|::TYPE_U8) == 0);
+            require_true(!|side|::primitive_layout_query(@typed.pool, |side|::TYPE_BOOL, false).known);
+            require_true(!|side|::primitive_layout_query(@typed.pool, |side|::TYPE_BOOL, true).known);
+            require_true(|side|::primitive_geometry(@typed.pool, |side|::TYPE_BOOL, false) in |side|::PrimitiveGeometry::Unknown);
+            require_true(|side|::primitive_geometry(@typed.pool, |side|::TYPE_BOOL, true) in |side|::PrimitiveGeometry::Unknown);
             let bit: u32 = |side|::intern_boolean(@mutable typed.pool, 1);
             let byte: u32 = |side|::intern_boolean(@mutable typed.pool, 8);
             require_true(bit != 0 && byte != 0 && bit != byte && byte != |side|::TYPE_U8 && byte != |side|::TYPE_BOOL);

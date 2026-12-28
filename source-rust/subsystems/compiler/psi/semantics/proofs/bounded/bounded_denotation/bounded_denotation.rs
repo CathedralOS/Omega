@@ -1530,13 +1530,19 @@ mod tier_tests {
         let bool_id = ValueId::new(2).unwrap();
         let context = PropositionContext::from_value_types([
             (int_id, ScalarType::Integer(i32_ty)),
-            (bool_id, ScalarType::Boolean),
+            (
+                bool_id,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
         ])
         .unwrap();
 
         // Tier None: pure boolean assumption.
         let bool_goal = Proposition::Equal(
-            ScalarTerm::value(bool_id, ScalarType::Boolean),
+            ScalarTerm::value(
+                bool_id,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             ScalarTerm::Boolean(true),
         );
         let bool_proof = ProofNode {

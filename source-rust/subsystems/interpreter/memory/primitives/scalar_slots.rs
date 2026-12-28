@@ -464,10 +464,19 @@ mod tests {
             let mut frame = ScalarSlots::new(None);
             let slot = if depth == 65 { 4096 } else { 0 };
             frame
-                .set_dense(slot, TerminalScalarValue::Boolean(true))
+                .set_dense(
+                    slot,
+                    TerminalScalarValue::BooleanBits(true, semantic_vocabulary::BooleanWidth::BYTE),
+                )
                 .unwrap();
             frame
-                .insert(high, TerminalScalarValue::Boolean(false))
+                .insert(
+                    high,
+                    TerminalScalarValue::BooleanBits(
+                        false,
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ),
+                )
                 .unwrap();
             frame.recycle_into(&mut pool);
         }
@@ -479,8 +488,17 @@ mod tests {
         assert!(reused.get(&high).is_none());
         assert!(reused.get_dense(4096).is_none());
         reused
-            .insert(high, TerminalScalarValue::Boolean(true))
+            .insert(
+                high,
+                TerminalScalarValue::BooleanBits(true, semantic_vocabulary::BooleanWidth::BYTE),
+            )
             .unwrap();
-        assert_eq!(reused.get(&high), Some(&TerminalScalarValue::Boolean(true)));
+        assert_eq!(
+            reused.get(&high),
+            Some(&TerminalScalarValue::BooleanBits(
+                true,
+                semantic_vocabulary::BooleanWidth::BYTE
+            ))
+        );
     }
 }

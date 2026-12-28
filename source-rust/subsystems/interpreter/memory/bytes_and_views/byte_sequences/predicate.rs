@@ -14,6 +14,9 @@ impl TerminalExecution<'_> {
         self.require_boolean_result(operation)?;
         let bytes = self.byte_sequence_operand_view(operand)?;
         let verdict = predicate.holds_for(bytes.bytes());
-        self.store_scalar(operation, TerminalScalarValue::Boolean(verdict))
+        self.store_scalar(
+            operation,
+            TerminalScalarValue::BooleanBits(verdict, semantic_vocabulary::BooleanWidth::BYTE),
+        )
     }
 }

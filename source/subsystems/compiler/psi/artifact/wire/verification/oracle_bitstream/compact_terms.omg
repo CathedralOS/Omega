@@ -2226,7 +2226,7 @@ machine single_row_scalar_fallback_is_compact(
                                 true -> false,
                                 false ->
                                     match {
-                                        ty_res.value.tag == |places|::SCALAR_BOOLEAN || ty_res.value.tag == |places|::SCALAR_BOOLEAN_BITS -> true,
+                                        ty_res.value.tag == |places|::SCALAR_BOOLEAN_BITS -> true,
                                         ty_res.value.tag == |places|::SCALAR_INTEGER -> scalar_type_wire_to_compact(ty_res.value).present,
                                         _ -> false
                                     }

@@ -20,12 +20,12 @@ public machine test_policy_paths_grow_and_reuse_storage()
             crash Trap;
         },
         |policy|::StorageOutcome::Ready { storage as owned } -> {
-            mutable storage: |policy|::EncodingStorage = move owned;
+            mutable storage: |policy|::Receiver = move owned;
             mutable prefix: [u8; 8193];
-            let large: |policy|::Encoded = |policy|::encode_growing(@prefix[..], "Policy", @mutable storage);
-            let complete: bool8 = large.ok && storage.proof.length > prefix.length && storage.argument.length > prefix.length && storage.applied.length > prefix.length;
-            let small: |policy|::Encoded = |policy|::encode_growing("mod::", "Policy", @mutable storage);
-            let reused: bool8 = small.ok && small.callable_length > 0 && storage.proof.length < prefix.length && storage.applied.length < prefix.length;
+            let large: bool8 = |policy|::encode(@prefix[..], "Policy", @mutable storage);
+            let complete: bool8 = large && storage.proof.length > prefix.length && storage.argument.length > prefix.length && storage.applied.length > prefix.length;
+            let small: bool8 = |policy|::encode("mod::", "Policy", @mutable storage);
+            let reused: bool8 = small && storage.callable_length > 0 && storage.proof.length < prefix.length && storage.applied.length < prefix.length;
             |policy|::release_storage(move storage);
             match complete && reused {
                 false -> {

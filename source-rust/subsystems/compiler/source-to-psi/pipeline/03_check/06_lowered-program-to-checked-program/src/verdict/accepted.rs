@@ -1,7 +1,7 @@
 // Formats advisory diagnostics for accepted closures, bridges `AcceptedClosure` to publication, and marks discharged proof-callable bodies as accepted.
 
 #[cfg(any(test, feature = "test-support"))]
-use checked_program::{CheckedPublicationModule, PublicationError, RoutePublication};
+use checked_program::{CheckedPublicationModule, PublicationError};
 use diagnostics::Diagnostic;
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::Checked;
@@ -351,16 +351,6 @@ impl AcceptedClosure {
             &self.seals,
             self.optimization.as_ref(),
         )
-    }
-
-    pub fn publish(&self) -> Result<RoutePublication, PublicationError> {
-        self.prepare_publication()?.publish()
-    }
-
-    pub fn publish_invocation(
-        &self,
-    ) -> Result<RoutePublication<terminal_codec::InvocationTerminalCode>, PublicationError> {
-        self.prepare_publication()?.publish_invocation()
     }
 }
 

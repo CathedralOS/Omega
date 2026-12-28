@@ -1620,9 +1620,20 @@ machine exec_call_op(
     requires frame_index < |dynamic_buffer|::len::<|storage|::CallFrame>(@interpreter.frames)
 {
     let tag: u8 = site.tag;
-    let has_scalars: bool8 = tag != 41u8;
-    let has_structs: bool8 = tag != 33u8;
-    let operand: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    let call_kind: |wire|::ReadU8Result = match tag == 33u8 {
+        true -> |wire|::read_u8(reader, semantic),
+        false -> |wire|::ReadU8Result { status: |codec|::CODEC_OK, value: 0u8 }
+    };
+    let call_kind_ok: bool8 = match tag == 33u8 {
+        true -> call_kind.status == |codec|::CODEC_OK && call_kind.value >= 1u8 && call_kind.value <= 5u8,
+        false -> tag == 139u8
+    };
+    let has_scalars: bool8 = tag == 139u8 || call_kind.value != 4u8;
+    let has_structs: bool8 = tag == 139u8 || call_kind.value != 1u8;
+    let operand: |wire|::ReadU64Result = match call_kind_ok {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u64 }
+    };
     let contract: |wire|::ReadU64Result = match tag == 139u8 && operand.status == |codec|::CODEC_OK {
         true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: operand.status, value: 0 }

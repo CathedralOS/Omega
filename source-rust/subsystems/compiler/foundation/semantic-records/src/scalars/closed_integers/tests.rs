@@ -1,5 +1,5 @@
 // Unit tests for `ClosedIntegerType` and `ClosedScalarType` covering
-// record-storage compatibility, hash parity with `IntegerType`, rigid
+// hash parity with `IntegerType`, rigid
 // width-parameter rejection, and address, 1-bit, and wide boundaries.
 
 use super::*;
@@ -16,42 +16,6 @@ impl Hasher for HashBytes {
 
     fn write(&mut self, bytes: &[u8]) {
         self.0.extend_from_slice(bytes);
-    }
-}
-
-#[test]
-fn unbounded_integer_types_preserve_existing_compiler_records() {
-    #[derive(record_storage::Record)]
-    struct StoredInteger {
-        carrier: IntegerCarrier,
-        sign: IntegerSign,
-        width: IntegerWidth,
-    }
-    for integer in [
-        IntegerType::new(IntegerSign::Signed, 31).unwrap(),
-        IntegerType::address(64).unwrap(),
-        IntegerType::parameterized(
-            IntegerSign::Unsigned,
-            WidthParameter {
-                owner: MachineId::new(1).unwrap(),
-                value: ValueId::new(1).unwrap(),
-            },
-        ),
-    ] {
-        let previous = StoredInteger {
-            carrier: integer.carrier(),
-            sign: integer.sign(),
-            width: integer.width().unwrap(),
-        };
-        let bytes = record_storage::encode(&previous, Default::default()).unwrap();
-        assert_eq!(
-            record_storage::encode(&integer, Default::default()).unwrap(),
-            bytes
-        );
-        assert_eq!(
-            record_storage::decode::<IntegerType>(&bytes, Default::default()).unwrap(),
-            integer
-        );
     }
 }
 
@@ -74,7 +38,7 @@ fn closed_callable_descriptors_preserve_exact_contract_ids_without_integer_autho
 }
 
 #[test]
-fn closed_descriptors_preserve_legacy_hash_and_width_identity() {
+fn closed_and_checking_integers_share_hash_and_width_identity() {
     for sign in [IntegerSign::Signed, IntegerSign::Unsigned] {
         for bits in [1, 8, 13, 32, 64, 128] {
             let raw = IntegerType::new(sign, bits).unwrap();
@@ -82,12 +46,7 @@ fn closed_descriptors_preserve_legacy_hash_and_width_identity() {
             assert_eq!(closed.as_checking(), raw);
             assert_eq!(closed.bits(), bits);
             let mut expected = HashBytes::default();
-            IntegerCarrier::Fixed.hash(&mut expected);
-            sign.hash(&mut expected);
-            bits.hash(&mut expected);
-            let mut actual = HashBytes::default();
-            raw.hash(&mut actual);
-            assert_eq!(actual.0, expected.0);
+            raw.hash(&mut expected);
             let mut projected = HashBytes::default();
             closed.hash(&mut projected);
             assert_eq!(projected.0, expected.0);

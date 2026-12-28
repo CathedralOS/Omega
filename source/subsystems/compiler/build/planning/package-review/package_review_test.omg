@@ -2222,18 +2222,22 @@ public machine test_instruction_service_reach_closure_and_missing_decl(
         |declarations_and_callables_review|::ServiceParentNode { service_id: 50u32, parents_start: 4u64, parents_len: 2u64 }
     ];
     let parent_pool: [u32; 6] = [20u32, 30u32, 40u32, 40u32, 10u32, 50u32];
-    mutable pending: [u32; 16] = [
-        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
-    ];
+    mutable slots: [u64; 8];
+    mutable visited: [bool8; 5];
+    mutable pending: [u64; 5];
+    mutable staged: [u32; 8];
     mutable out_reach: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
 
     // 1. Positive twin: diamond + duplicate direct inputs produce sorted deduplicated closure [10, 20, 30, 40].
     let direct_diamond: [u32; 3] = [30u32, 10u32, 30u32];
-    let ok_diamond: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach(
+    let ok_diamond: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach_indexed(
         @services[..],
         @parent_pool[..],
         @direct_diamond[..],
+        @mutable slots[..],
+        @mutable visited[..],
         @mutable pending[..],
+        @mutable staged[..],
         @mutable out_reach[..]
     );
     require_true(ok_diamond.status == |declarations_and_callables_review|::DC_OK && ok_diamond.reach_count == 4u64);
@@ -2241,11 +2245,14 @@ public machine test_instruction_service_reach_closure_and_missing_decl(
 
     // 2. Cyclic parent graph (50 -> [10, 50]) terminates cleanly and produces [10, 20, 30, 40, 50].
     let direct_cycle: [u32; 1] = [50u32];
-    let ok_cycle: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach(
+    let ok_cycle: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach_indexed(
         @services[..],
         @parent_pool[..],
         @direct_cycle[..],
+        @mutable slots[..],
+        @mutable visited[..],
         @mutable pending[..],
+        @mutable staged[..],
         @mutable out_reach[..]
     );
     require_true(ok_cycle.status == |declarations_and_callables_review|::DC_OK && ok_cycle.reach_count == 5u64);
@@ -2253,11 +2260,14 @@ public machine test_instruction_service_reach_closure_and_missing_decl(
 
     // 3. Negative twin: missing service declaration refuses with DC_ERR_MISSING_SERVICE_DECL.
     let direct_missing: [u32; 2] = [10u32, 99u32];
-    let err_missing: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach(
+    let err_missing: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach_indexed(
         @services[..],
         @parent_pool[..],
         @direct_missing[..],
+        @mutable slots[..],
+        @mutable visited[..],
         @mutable pending[..],
+        @mutable staged[..],
         @mutable out_reach[..]
     );
     require_true(err_missing.status == |declarations_and_callables_review|::DC_ERR_MISSING_SERVICE_DECL && err_missing.reach_count == 0u64);
@@ -2451,13 +2461,19 @@ public machine test_package_review_fail_closed_soundness(
     let svc_nodes: [|declarations_and_callables_review|::ServiceParentNode; 1] = [|declarations_and_callables_review|::ServiceParentNode { service_id: 10u32, parents_start: 0u64, parents_len: 1u64 }];
     let svc_parents: [u32; 1] = [99u32];
     let svc_direct: [u32; 1] = [10u32];
-    mutable svc_pending: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable svc_slots: [u64; 1];
+    mutable svc_visited: [bool8; 1];
+    mutable svc_pending: [u64; 1];
+    mutable svc_staged: [u32; 4];
     mutable svc_out: [u32; 4] = [777u32, 888u32, 0u32, 0u32];
-    let svc_err: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach(
+    let svc_err: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach_indexed(
         @svc_nodes[..],
         @svc_parents[..],
         @svc_direct[..],
+        @mutable svc_slots[..],
+        @mutable svc_visited[..],
         @mutable svc_pending[..],
+        @mutable svc_staged[..],
         @mutable svc_out[..]
     );
     require_true(svc_err.status == |declarations_and_callables_review|::DC_ERR_MISSING_SERVICE_DECL && svc_err.reach_count == 0u64 && svc_out[0u64] == 777u32);
@@ -4440,7 +4456,7 @@ public machine test_expand_service_reach_and_merge_scopes_indexed(
     poison_u64_slice_pr(@mutable pending_300[..], 999u64, 0u64);
     poison_u32_slice_pr(@mutable staged_300[..], 888u32, 0u64);
 
-    let r_prime: |declarations_and_callables_review|::ServiceReachOutcome = |package_review|::review_expand_instruction_service_reach_indexed(
+    let r_prime: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach_indexed(
         @services_300[..],
         @parent_pool_600[..],
         @direct_leaf[..],
@@ -4457,7 +4473,7 @@ public machine test_expand_service_reach_and_merge_scopes_indexed(
     mutable slots_exact: [u64; 300];
     poison_u64_slice_pr(@mutable slots_exact[..], 555u64, 0u64);
     poison_u32_slice_pr(@mutable out_300[..], 0u32, 0u64);
-    let r_exact: |declarations_and_callables_review|::ServiceReachOutcome = |package_review|::review_expand_instruction_service_reach_indexed(
+    let r_exact: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach_indexed(
         @services_300[..],
         @parent_pool_600[..],
         @direct_leaf[..],
@@ -4470,7 +4486,7 @@ public machine test_expand_service_reach_and_merge_scopes_indexed(
     require_true(r_exact.status == |declarations_and_callables_review|::DC_OK && r_exact.reach_count == 300u64);
     verify_service_reach_300(@out_300[..], 0u64);
 
-    // 1c. Legacy parity on duplicate service_id (first declaration wins) + diamond + cycle.
+    // 1c. A duplicate service keeps the first declaration in a cycle.
     let dup_services: [|declarations_and_callables_review|::ServiceParentNode; 4] = [
         |declarations_and_callables_review|::ServiceParentNode { service_id: 20u32, parents_start: 0u64, parents_len: 1u64 },
         |declarations_and_callables_review|::ServiceParentNode { service_id: 10u32, parents_start: 1u64, parents_len: 1u64 },
@@ -4479,17 +4495,8 @@ public machine test_expand_service_reach_and_merge_scopes_indexed(
     ];
     let dup_parents: [u32; 3] = [10u32, 20u32, 30u32];
     let dup_direct: [u32; 1] = [20u32];
-    mutable leg_pend: [u32; 16];
-    mutable leg_out: [u32; 8];
     mutable idx_out: [u32; 8];
-    let leg_result: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach(
-        @dup_services[..],
-        @dup_parents[..],
-        @dup_direct[..],
-        @mutable leg_pend[..],
-        @mutable leg_out[..]
-    );
-    let index_result: |declarations_and_callables_review|::ServiceReachOutcome = |package_review|::review_expand_instruction_service_reach_indexed(
+    let index_result: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach_indexed(
         @dup_services[..],
         @dup_parents[..],
         @dup_direct[..],
@@ -4499,14 +4506,13 @@ public machine test_expand_service_reach_and_merge_scopes_indexed(
         @mutable staged_300[..],
         @mutable idx_out[..]
     );
-    require_true(leg_result.status == |declarations_and_callables_review|::DC_OK && index_result.status == |declarations_and_callables_review|::DC_OK
-        && leg_result.reach_count == 2u64 && index_result.reach_count == 2u64);
-    require_true(leg_out[0u64] == 10u32 && idx_out[0u64] == 10u32 && leg_out[1u64] == 20u32 && idx_out[1u64] == 20u32);
+    require_true(index_result.status == |declarations_and_callables_review|::DC_OK && index_result.reach_count == 2u64);
+    require_true(idx_out[0u64] == 10u32 && idx_out[1u64] == 20u32);
 
     // 1d. Fail-closed negative twins for expand_instruction_service_reach_indexed (out_reach untouched on refusal).
     out_300[0u64] = 424242u32;
     let missing_direct: [u32; 1] = [9999u32];
-    let r_miss: |declarations_and_callables_review|::ServiceReachOutcome = |package_review|::review_expand_instruction_service_reach_indexed(
+    let r_miss: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach_indexed(
         @services_300[..],
         @parent_pool_600[..],
         @missing_direct[..],
@@ -4518,7 +4524,7 @@ public machine test_expand_service_reach_and_merge_scopes_indexed(
     );
     require_true(r_miss.status == |declarations_and_callables_review|::DC_ERR_MISSING_SERVICE_DECL && r_miss.reach_count == 0u64 && out_300[0u64] == 424242u32);
 
-    let r_short_out: |declarations_and_callables_review|::ServiceReachOutcome = |package_review|::review_expand_instruction_service_reach_indexed(
+    let r_short_out: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach_indexed(
         @services_300[..],
         @parent_pool_600[..],
         @direct_leaf[..],
@@ -4530,7 +4536,7 @@ public machine test_expand_service_reach_and_merge_scopes_indexed(
     );
     require_true(r_short_out.status == |declarations_and_callables_review|::DC_ERR_CAPACITY && r_short_out.reach_count == 0u64 && out_300[0u64] == 424242u32);
 
-    let r_short_slots: |declarations_and_callables_review|::ServiceReachOutcome = |package_review|::review_expand_instruction_service_reach_indexed(
+    let r_short_slots: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach_indexed(
         @services_300[..],
         @parent_pool_600[..],
         @direct_leaf[..],
@@ -4541,29 +4547,6 @@ public machine test_expand_service_reach_and_merge_scopes_indexed(
         @mutable out_300[..]
     );
     require_true(r_short_slots.status == |declarations_and_callables_review|::DC_ERR_CAPACITY && out_300[0u64] == 424242u32);
-
-    // 1e. Unbounded expand_instruction_service_reach beyond legacy 256/512 caps (300 services, 600 pending).
-    mutable pending_600: [u32; 600];
-    mutable out_dfs_300: [u32; 300];
-    let r_dfs_300: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach(
-        @services_300[..],
-        @parent_pool_600[..],
-        @direct_leaf[..],
-        @mutable pending_600[..],
-        @mutable out_dfs_300[..]
-    );
-    require_true(r_dfs_300.status == |declarations_and_callables_review|::DC_OK && r_dfs_300.reach_count == 300u64);
-    require_true(out_dfs_300[0u64] == 1000u32 && out_dfs_300[299u64] == 1299u32);
-    // Negative twin beyond 256: missing declaration leaves out_dfs_300 untouched.
-    out_dfs_300[0u64] = 515151u32;
-    let r_dfs_miss: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach(
-        @services_300[..],
-        @parent_pool_600[..],
-        @missing_direct[..],
-        @mutable pending_600[..],
-        @mutable out_dfs_300[..]
-    );
-    require_true(r_dfs_miss.status == |declarations_and_callables_review|::DC_ERR_MISSING_SERVICE_DECL && r_dfs_miss.reach_count == 0u64 && out_dfs_300[0u64] == 515151u32);
 
     // 2. Indexed O((P+B) log(P+B)) merge_declaration_scopes_indexed on 120 product + 120 build (60 shared -> 180).
     mutable prod_120: [|declarations_and_callables_review|::ScopedPolicyRow; 120];

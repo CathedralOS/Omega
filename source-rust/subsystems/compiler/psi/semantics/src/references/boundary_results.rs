@@ -667,9 +667,6 @@ pub fn mutable_result_capture_candidate<'types>(
         semantic_vocabulary::StructuralTypeId,
     ) -> Option<&'types StructuralTypeDeclaration>,
 ) -> Option<terminal_psi::TerminalDynamicReferenceRegion> {
-    if !boundary.result_reference_regions.is_empty() {
-        return None;
-    }
     let [DeclaredResultLifetime { inputs, results }] = boundary.result_lifetimes.as_deref()? else {
         return None;
     };
@@ -733,11 +730,6 @@ fn boundary_result_lifetimes_and_leaves_indexed<'boundary>(
     ),
     &'static str,
 > {
-    // The spatial completion protocol does not carry independent keepalive
-    // debts. Neither contract may silently replace the other in its replay.
-    if !boundary.result_reference_regions.is_empty() {
-        return Err("boundary result needs joint spatial and logical lifetime completion");
-    }
     let groups = match boundary.result_lifetimes.as_deref() {
         Some(groups) => groups,
         None => {
@@ -988,7 +980,12 @@ mod tests {
     fn provider_lifetime_debts_validate_referent_and_stored_formal_access() {
         let scalar = StructuralTypeId::new(1).unwrap();
         let types = vec![
-            type_decl(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+            type_decl(
+                1,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
+            ),
             type_decl(
                 2,
                 StructuralTypeShape::Reference {

@@ -249,12 +249,14 @@ public machine preserves_range(
             },
             kind.value != 35 || place == 0 || place > locals.slots.length -> RangeOperand::Invalid,
             _ -> {
+                let version_read: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
                 let receiver: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
                 mutable path: |homes|::FieldPath;
                 let status: u8 = |homes|::read_field_path(@mutable reader, bytes, false, @mutable path);
                 let integer_type_read: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable reader, bytes);
                 let depth: u64 = path.len;
                 match {
+                    version_read.status != |err|::CODEC_OK || version_read.value != 2u8 -> RangeOperand::Invalid,
                     receiver.status != |err|::CODEC_OK || receiver.value != 1 || status != |err|::CODEC_OK -> RangeOperand::Invalid,
                     integer_type_read.status != |err|::CODEC_OK || reader.offset != bytes.length -> RangeOperand::Invalid,
                     depth == 0 || depth > path.segments.length -> RangeOperand::Invalid,
@@ -671,5 +673,5 @@ machine single_field(
     bytes: @[u8]
 ) -> bool8 {
     mutable reader: |wire|::WireReader;
-    bytes.length > 4 && bytes[4] == 35 && |wire|::read_u32(@mutable reader, bytes).value == 1
+    bytes.length > 5 && bytes[4] == 35 && bytes[5] == 2 && |wire|::read_u32(@mutable reader, bytes).value == 1
 }

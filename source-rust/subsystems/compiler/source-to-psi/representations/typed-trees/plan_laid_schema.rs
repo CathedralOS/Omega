@@ -51,7 +51,7 @@ impl PlanLaidSchemaField {
                     Err("layout mixes or repeats whole-field placements")
                 };
             }
-            _ => {}
+            Some(LayoutPlacementReport::Bits { .. }) => {}
         }
         let fragments = placements
             .map(|placement| match placement {
@@ -68,7 +68,9 @@ impl PlanLaidSchemaField {
                     source_lsb,
                     width,
                 }),
-                _ => Err("layout mixes or repeats whole-field placements"),
+                LayoutPlacementReport::At { .. } => {
+                    Err("layout mixes or repeats whole-field placements")
+                }
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new(

@@ -1,10 +1,9 @@
 // `TypeReferenceTable` owns all syntactic type references for a syntax forest: the
-// `TypeReferenceNode` arena, flat handle-span slices for generic arguments and domain
-// constraints, and declaration-preparation provenance in `preparation.rs`. We estimate
-// initial arena capacities from source byte length (~1 type node per 60 bytes, ~1 handle
-// element per 160 bytes) to avoid repeated page growth while parsing, and expose
-// `TypeReferenceFrontier` watermarks so generic substitution can scan only the nodes it
-// freshly inserted rather than walking the entire forest.
+// `TypeReferenceNode` arena and flat handle-span slices for generic arguments and domain
+// constraints. We estimate initial arena capacities from source byte length (~1 type node
+// per 60 bytes, ~1 handle element per 160 bytes) to avoid repeated page growth while
+// parsing, and expose `TypeReferenceFrontier` watermarks so callers can scan only freshly
+// inserted nodes rather than walking the entire forest.
 
 // Scope boundary: this module stores syntactic type references only — names, paths,
 // lifetimes, and constant expressions stay unresolved here. `StaticSelection` and
@@ -12,18 +11,12 @@
 // resolution assigns kinds and strips trailing case names; canonical interned types live
 // in `typed-trees`.
 
-// Provenance: preparation-time origin tracking lives in `preparation.rs`; watermark
-// isolation tests live in `tests.rs`.
+// Provenance: watermark isolation tests live in `tests.rs`.
 
 use crate::expression::ExpressionHandle;
 use crate::identifier::Identifier;
-mod preparation;
 use crate::paged_roster::paged_roster;
 use arena::{Handle, HandleSpan, PagedArenaFrontier};
-pub use preparation::{
-    ConstArgumentNormalization, ConstArgumentOrigin, TypeAliasApplicationOrigin,
-};
-use preparation::{TypePreparation, TypePreparationAppendCheckpoint};
 
 pub type TypeReferenceHandle = Handle<TypeReferenceNode>;
 pub type TypeReferenceFrontier = PagedArenaFrontier<TypeReferenceNode>;
@@ -33,7 +26,6 @@ paged_roster! {
         arena type_references: TypeReferenceNode,
         arena type_reference_handles: TypeReferenceHandle,
         arena constraints: DomainConstraint,
-        roster preparation: TypePreparation => TypePreparationAppendCheckpoint,
     }
 }
 
@@ -85,11 +77,7 @@ impl TypeReferenceTable {
         self.type_references
             .iter()
             .filter_map(|(handle, node)| match node {
-                TypeReferenceNode::ConstExpression(expression)
-                    if !self.is_alias_header_reference(handle) =>
-                {
-                    Some((handle, *expression))
-                }
+                TypeReferenceNode::ConstExpression(expression) => Some((handle, *expression)),
                 TypeReferenceNode::Reference { .. }
                 | TypeReferenceNode::Constrained { .. }
                 | TypeReferenceNode::FixedArray { .. }
@@ -98,7 +86,6 @@ impl TypeReferenceTable {
                 | TypeReferenceNode::StaticSelection(_)
                 | TypeReferenceNode::ConstructorCarrier(_)
                 | TypeReferenceNode::Callable { .. }
-                | TypeReferenceNode::ConstExpression(_)
                 | TypeReferenceNode::Named(_)
                 | TypeReferenceNode::SomeOpening(_)
                 | TypeReferenceNode::Unit => None,
@@ -384,7 +371,7 @@ pub enum FixedArrayLength {
     ConstParameter(Identifier),
     ConstCall(Identifier),
     // Stored as a `TypeReferenceHandle` (pointing to `TypeReferenceNode::ConstExpression`)
-    // so array lengths participate in type-reference relocation and preparation tracking.
+    // so array lengths participate in type-reference relocation.
     Expression(TypeReferenceHandle),
 }
 

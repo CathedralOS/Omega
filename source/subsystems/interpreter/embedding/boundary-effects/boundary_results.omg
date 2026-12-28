@@ -46,7 +46,6 @@ public const FIELD_ERASED: u32 = 8u32;
 public const FIELD_ATOMIC_BOUNDED_INTEGER: u32 = 9u32;
 
 public const REGION_ORIGIN_PARAMETER: u32 = 0u32;
-public const REGION_ORIGIN_INVOCATION: u32 = 1u32;
 public const REGION_ORIGIN_OTHER: u32 = 2u32;
 
 public const OPERATION_RESULT_UNIT: u32 = 0u32;
@@ -58,7 +57,6 @@ public const EFFECT_RESULT_SCALAR: u32 = 1u32;
 public const EFFECT_RESULT_BYTE_SEQUENCE: u32 = 2u32;
 public const EFFECT_RESULT_AGGREGATE: u32 = 3u32;
 public const EFFECT_RESULT_STRUCTURAL: u32 = 4u32;
-public const EFFECT_RESULT_REFERENCE_AGGREGATE: u32 = 5u32;
 public const EFFECT_RESULT_REFERENCE_RESIDENT: u32 = 6u32;
 public const EFFECT_RESULT_REFERENCE_ZEROED: u32 = 7u32;
 
@@ -518,27 +516,6 @@ machine all_regions_capture_root_parameter(
     outcome
 }
 
-machine any_region_is_root_invocation(
-    regions: @[ResultReferenceRegionEntry],
-    region_index: u64,
-    region_count: u64
-) -> bool8
-    requires region_index <= region_count
-    terminates by region_count - region_index
-{
-    let outcome: bool8 = match region_index == region_count || region_index >= regions.length {
-        true -> false,
-        false -> {
-            let region: ResultReferenceRegionEntry = regions[region_index];
-            match region.path_is_empty && region.origin_kind == REGION_ORIGIN_INVOCATION {
-                true -> true,
-                false -> any_region_is_root_invocation(regions, region_index + 1u64, region_count)
-            }
-        }
-    };
-    outcome
-}
-
 public machine supports_captured_reference_result(
     type_table: @[StructuralTypeEntry],
     regions: @[ResultReferenceRegionEntry],
@@ -641,15 +618,11 @@ public machine preflight_boundary_result(
                                     match needs_custody {
                                         false -> RESULT_OK,
                                         true -> {
-                                            let has_invocation_root_region: bool8 = match region_count <= regions.length {
-                                                true -> any_region_is_root_invocation(regions, 0u64, region_count),
-                                                false -> false
-                                            };
                                             let supported: bool8 = supports_boundary_aggregate_result(facts) || supports_byte_sequence_result(type_table, facts)
                                                 || supports_captured_reference_result(type_table, regions, region_count, facts) || (supports_host_reference_result(
                                                 type_table,
                                                 facts
-                                            ) && (has_provider_reference_result_slot(type_table, facts) || has_invocation_root_region));
+                                            ) && has_provider_reference_result_slot(type_table, facts));
                                             match supported {
                                                 true -> RESULT_OK,
                                                 false -> RESULT_ERR_MALFORMED
@@ -722,8 +695,7 @@ public machine validate_commit_host_boundary_result(
                                                                         false -> RESULT_ERR_MALFORMED
                                                                     },
                                                                 false ->
-                                                                    match request.effect_result_kind == EFFECT_RESULT_REFERENCE_AGGREGATE || request.effect_result_kind == EFFECT_RESULT_REFERENCE_RESIDENT
-                                                                            || request.effect_result_kind == EFFECT_RESULT_REFERENCE_ZEROED {
+                                                                    match request.effect_result_kind == EFFECT_RESULT_REFERENCE_RESIDENT || request.effect_result_kind == EFFECT_RESULT_REFERENCE_ZEROED {
                                                                         true ->
                                                                             match facts.claims_count == 0u64 && supports_host_reference_result(
                                                                                     type_table,

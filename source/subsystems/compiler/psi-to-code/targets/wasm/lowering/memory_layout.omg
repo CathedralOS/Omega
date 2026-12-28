@@ -129,13 +129,38 @@ public machine fat_descriptor_size_align(
     }
 }
 
+public machine boolean_storage_size(
+    bits: u32
+) -> u64 {
+    transition {
+        bits == 0u32 || bits > 4096u32 -> 0u64,
+        bits <= 8u32 -> 1u64,
+        bits <= 16u32 -> 2u64,
+        bits <= 32u32 -> 4u64,
+        bits <= 64u32 -> 8u64,
+        bits <= 128u32 -> 16u64,
+        bits <= 256u32 -> 32u64,
+        bits <= 512u32 -> 64u64,
+        bits <= 1024u32 -> 128u64,
+        bits <= 2048u32 -> 256u64,
+        _ -> 512u64
+    }
+}
+
 public machine scalar_size_align(
     config: WasmTargetLayoutConfig,
     scalar_kind: u8,
     bit_width: u32
 ) -> SizeAlign {
     let outcome: SizeAlign = match scalar_kind == SCALAR_KIND_BOOL {
-        true -> SizeAlign { byte_size: 1u64, byte_align: 1u64 },
+        true -> {
+            let size: u64 = boolean_storage_size(bit_width);
+            let alignment: u64 = match size > 8u64 {
+                true -> 8u64,
+                false -> size
+            };
+            SizeAlign { byte_size: size, byte_align: alignment }
+        },
         false ->
             match scalar_kind == SCALAR_KIND_ADDRESS {
                 true -> SizeAlign {

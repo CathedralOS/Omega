@@ -359,7 +359,7 @@ fn literal_boolean_width(
     else {
         return Ok(None);
     };
-    if !text.starts_with("bool") || !is_builtin_type_spelling(text) {
+    if !text.starts_with("bool") || !symbols::BuiltinTypeAtom::is_builtin_type_spelling(text) {
         return Ok(None);
     }
     let invalid = ResolveRefusalKind::InvalidConstructorApplication;
@@ -680,7 +680,7 @@ fn resolve_reference_inner(
             resolve_expression(ast, sink, symbols, scope, source_id, *expr, false)
         }
         TypeReferenceNode::SomeOpening(ident) => {
-            if is_builtin_type_spelling(ident.as_str(ast)) {
+            if symbols::BuiltinTypeAtom::is_builtin_type_spelling(ident.as_str(ast)) {
                 sink.side_table.record_refusal(ResolveRefusal {
                     kind: ResolveRefusalKind::BindingNameConflict,
                     span: ident.source_span(),

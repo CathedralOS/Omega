@@ -343,11 +343,14 @@ impl BodyLowerer<'_, '_> {
                     ty: ScalarType,
                 ) -> Result<semantic_vocabulary::ScalarTerm, Self::Error> {
                     Ok(match ty {
-                        ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
-                            version,
-                            root,
-                            path: path.to_vec(),
-                        },
+                        ScalarType::BooleanBits(width) => {
+                            semantic_vocabulary::ScalarTerm::BooleanField {
+                                version,
+                                root,
+                                path: path.to_vec(),
+                                width,
+                            }
+                        }
                         ScalarType::Integer(scalar_type) => {
                             semantic_vocabulary::ScalarTerm::IntegerField {
                                 version,
@@ -690,11 +693,14 @@ impl BodyLowerer<'_, '_> {
                 ) -> Result<semantic_vocabulary::ScalarTerm, Self::Error> {
                     let mapped = self.remap_path(root, path);
                     Ok(match ty {
-                        ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
-                            version,
-                            root,
-                            path: mapped,
-                        },
+                        ScalarType::BooleanBits(width) => {
+                            semantic_vocabulary::ScalarTerm::BooleanField {
+                                version,
+                                root,
+                                path: mapped,
+                                width,
+                            }
+                        }
                         ScalarType::Integer(scalar_type) => {
                             semantic_vocabulary::ScalarTerm::IntegerField {
                                 version,

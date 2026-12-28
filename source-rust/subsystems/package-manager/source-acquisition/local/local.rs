@@ -70,7 +70,7 @@ use crate::source_acquisition::tree::capture::{
 };
 use crate::source_acquisition::tree::filesystem::open_absolute_directory_nofollow;
 use resolution_observations::{
-    CapturedLocalSource, ResolvedLocalSnapshot, ResolvedLocalSource, VerifiedPackageSourceEntry,
+    CapturedLocalSource, ResolvedLocalSnapshot, ResolvedSourceTree, VerifiedPackageSourceEntry,
     VerifiedPackageSourceEntryKind,
 };
 use snapshot::publish_local_snapshot_in_lane;
@@ -78,7 +78,7 @@ use snapshot::publish_local_snapshot_in_lane;
 pub fn resolve_local_source(
     root: impl AsRef<Path>,
     limits: LocalSourceLimits,
-) -> Result<ResolvedLocalSource, SourceResolveError> {
+) -> Result<ResolvedSourceTree, SourceResolveError> {
     let limits = limits.compiler_bounded();
     Ok(capture_local_source(root.as_ref(), limits, SourceTreePolicy::LocalPackage)?.normalized)
 }

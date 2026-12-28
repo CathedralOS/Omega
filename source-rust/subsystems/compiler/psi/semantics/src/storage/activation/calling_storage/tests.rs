@@ -35,7 +35,12 @@ fn declaration(value: u64, shape: StructuralTypeShape) -> StructuralTypeDeclarat
 fn array_module() -> TerminalModule {
     let mut module = TerminalModule::declarations();
     module.types.structural_types = vec![
-        declaration(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+        declaration(
+            1,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+        ),
         declaration(
             2,
             StructuralTypeShape::FixedArray {
@@ -85,8 +90,9 @@ fn boundary_tag_requires_a_single_case_without_payload_storage() {
             .sole_case_tag(|id| module.structural_type(id))
             .is_some()
     );
-    module.types.structural_types[0].shape =
-        StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean);
+    module.types.structural_types[0].shape = StructuralTypeShape::PrimitiveScalar(
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
     assert!(
         module.types.structural_types[1]
             .shape
@@ -139,7 +145,9 @@ fn sparse_foreign_extents_follow_catalog_rows_across_visit_blocks() {
     };
     let leaf = declaration(
         type_id(0),
-        StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+        StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
     );
     module.types.structural_types.push(leaf);
     for position in 1..=64 {
@@ -280,7 +288,9 @@ fn target_array_module() -> TerminalModule {
                     field,
                     storage: AuthoredFieldStorage::Scalar {
                         byte_offset: 0,
-                        stored_scalar: Some(ScalarType::Boolean),
+                        stored_scalar: Some(ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        )),
                     },
                 }],
             }],
@@ -374,7 +384,9 @@ fn nested_target_masks_preserve_fields_across_word_boundaries() {
             field: field.id,
             storage: AuthoredFieldStorage::Scalar {
                 byte_offset: value - 1,
-                stored_scalar: Some(ScalarType::Boolean),
+                stored_scalar: Some(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
             },
         });
         fields.push(field);

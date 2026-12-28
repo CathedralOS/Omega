@@ -2,20 +2,11 @@
 // the next Build can reuse its receiver. Only executed selections count.
 // Provider selections belong to the later library and provider join.
 use host/dependencies/dependency_requests.omg as requests;
-use activation/receiver_inputs.omg as receiver;
 
 public machine supports(
     host: @|requests|::Host,
-    proof: |receiver|::ProofLimit,
+    proof: u64,
     tests_disabled: bool8
 ) -> bool8 {
-    let outcome: bool8 = match {
-        host.roots.committed != 0 || host.roots.native_count != 0 || host.roots.group_count != 0 || tests_disabled -> false,
-        _ ->
-            match proof {
-                |receiver|::ProofLimit::Absent -> true,
-                |receiver|::ProofLimit::Terms { value } -> value != 0u64
-            }
-    };
-    outcome
+    host.roots.committed == 0 && host.roots.native_count == 0 && host.roots.group_count == 0 && !tests_disabled && proof != 0
 }

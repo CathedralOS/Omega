@@ -24,9 +24,6 @@ public const CUSTODY_UNOWNED_USER: u8 = 2u8;
 public const CUSTODY_MISSING: u8 = 3u8;
 public const CUSTODY_TOOLCHAIN_CONTRACT: u8 = 4u8;
 
-public const EXPORTED_DATA_EXTENSION_TAG: u8 = 1u8;
-public const EXPORTED_MACHINE_EXTENSION_TAG: u8 = 2u8;
-
 public data DeclarationCustody [copy] {
     kind: u8;
     package_digest: [u8; 32];
@@ -2185,27 +2182,13 @@ machine write_declarations_slices(
         false -> st_3,
         true -> write_locations(header, calling_locations, pool, writer, output)
     };
-    let exported_data_extension_tag_write_status: |record_limits|::RecordStatus = match {
-        st_4.code != |record_limits|::REC_OK -> st_4,
-        header.exported_data_count > 0u64 -> {
-            let st_tag_data: |record_limits|::RecordStatus = |record_writer|::rw_write_u8(writer, output, EXPORTED_DATA_EXTENSION_TAG);
-            match st_tag_data.code != |record_limits|::REC_OK {
-                true -> st_tag_data,
-                false -> write_exports(header, exported_data, relocs, pool, writer, output)
-            }
-        },
-        _ -> |record_limits|::status_ok(writer.pos)
+    let st_5: |record_limits|::RecordStatus = match st_4.code == |record_limits|::REC_OK {
+        false -> st_4,
+        true -> write_exports(header, exported_data, relocs, pool, writer, output)
     };
-    let outcome: |record_limits|::RecordStatus = match {
-        exported_data_extension_tag_write_status.code != |record_limits|::REC_OK -> exported_data_extension_tag_write_status,
-        header.exported_machine_count > 0u64 -> {
-            let st_tag_machine: |record_limits|::RecordStatus = |record_writer|::rw_write_u8(writer, output, EXPORTED_MACHINE_EXTENSION_TAG);
-            match st_tag_machine.code != |record_limits|::REC_OK {
-                true -> st_tag_machine,
-                false -> write_exported_machines(header, exported_machines, pool, writer, output)
-            }
-        },
-        _ -> |record_limits|::status_ok(writer.pos)
+    let outcome: |record_limits|::RecordStatus = match st_5.code == |record_limits|::REC_OK {
+        false -> st_5,
+        true -> write_exported_machines(header, exported_machines, pool, writer, output)
     };
     outcome
 
@@ -2722,31 +2705,19 @@ machine read_declarations_slices(
                 false -> calling,
                 true -> read_locations(reader, bytes, header, calling_locations, pool)
             };
-            let extension_status: |record_limits|::RecordStatus = match {
-                locations.code != |record_limits|::REC_OK -> locations,
-                reader.position == bytes.length -> |record_limits|::status_ok(reader.position),
-                _ -> {
-                    let extension: |record_reader|::ReadU8Res = |record_reader|::rr_read_u8(reader, bytes);
-                    match {
-                        extension.status.code != |record_limits|::REC_OK -> extension.status,
-                        extension.value == EXPORTED_DATA_EXTENSION_TAG -> {
-                            let exports_status: |record_limits|::RecordStatus = read_exports(reader, bytes, header, exported_data, relocs, pool);
-                            match {
-                                exports_status.code != |record_limits|::REC_OK -> exports_status,
-                                reader.position == bytes.length -> |record_limits|::status_ok(reader.position),
-                                _ -> read_optional_exported_machines_tag(reader, bytes, header, exported_machines, pool)
-                            }
-                        },
-                        extension.value == EXPORTED_MACHINE_EXTENSION_TAG -> read_exported_machines(reader, bytes, header, exported_machines, pool),
-                        _ -> |record_limits|::status_err(|record_limits|::REC_ERR_INVALID_TAG, reader.position)
-                    }
-                }
+            let exports_status: |record_limits|::RecordStatus = match locations.code == |record_limits|::REC_OK {
+                false -> locations,
+                true -> read_exports(reader, bytes, header, exported_data, relocs, pool)
             };
-            match extension_status.code == |record_limits|::REC_OK && (header.exported_data_count > 0u64 || header.exported_machine_count > 0u64) {
-                false -> extension_status,
+            let machines_status: |record_limits|::RecordStatus = match exports_status.code == |record_limits|::REC_OK {
+                false -> exports_status,
+                true -> read_exported_machines(reader, bytes, header, exported_machines, pool)
+            };
+            match machines_status.code == |record_limits|::REC_OK && (header.exported_data_count > 0u64 || header.exported_machine_count > 0u64) {
+                false -> machines_status,
                 true ->
                     match exported_tables_structure_valid_slices(header, exported_data, exported_machines, relocs, pool) {
-                        true -> extension_status,
+                        true -> machines_status,
                         false -> |record_limits|::status_err(|record_limits|::REC_ERR_INVALID_TAG, reader.position)
                     }
             }
@@ -3136,7 +3107,6 @@ machine read_declarations_slices(
         let sequence_header: |record_reader|::ReadU64Res = |record_reader|::rr_sequence(reader, bytes, 64u64);
         transition {
             sequence_header.status.code != |record_limits|::REC_OK -> sequence_header.status,
-            sequence_header.value == 0u64 -> |record_limits|::status_err(|record_limits|::REC_ERR_INVALID_TAG, reader.position),
             sequence_header.value <= exported_data.length -> read_exports_loop(reader, bytes, header, exported_data, relocs, pool, sequence_header.value, 0u64),
             _ -> |record_limits|::status_err(|record_limits|::REC_ERR_BUFFER_CAP, reader.position)
         }
@@ -3262,21 +3232,6 @@ machine read_declarations_slices(
         outcome
     }
 
-    machine read_optional_exported_machines_tag(
-        reader: @mutable |record_reader|::RecordReader,
-        bytes: @[u8],
-        header: @mutable PublishedEntryHeader,
-        exported_machines: @mutable [ExportedMachine],
-        pool: @mutable [u8]
-    ) -> |record_limits|::RecordStatus {
-        let second_tag: |record_reader|::ReadU8Res = |record_reader|::rr_read_u8(reader, bytes);
-        transition {
-            second_tag.status.code != |record_limits|::REC_OK -> second_tag.status,
-            second_tag.value != EXPORTED_MACHINE_EXTENSION_TAG -> |record_limits|::status_err(|record_limits|::REC_ERR_INVALID_TAG, reader.position),
-            _ -> read_exported_machines(reader, bytes, header, exported_machines, pool)
-        }
-    }
-
     machine read_exported_machines(
         reader: @mutable |record_reader|::RecordReader,
         bytes: @[u8],
@@ -3287,7 +3242,6 @@ machine read_declarations_slices(
         let sequence_header: |record_reader|::ReadU64Res = |record_reader|::rr_sequence(reader, bytes, 56u64);
         transition {
             sequence_header.status.code != |record_limits|::REC_OK -> sequence_header.status,
-            sequence_header.value == 0u64 -> |record_limits|::status_err(|record_limits|::REC_ERR_INVALID_TAG, reader.position),
             sequence_header.value <= exported_machines.length ->
                 read_exported_machines_loop(reader, bytes, header, exported_machines, pool, sequence_header.value, 0u64),
             _ -> |record_limits|::status_err(|record_limits|::REC_ERR_BUFFER_CAP, reader.position)

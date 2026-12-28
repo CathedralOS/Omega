@@ -350,7 +350,9 @@ mod tests {
         Proposition::Equal(
             semantic_vocabulary::ScalarTerm::value(
                 value(raw),
-                semantic_vocabulary::ScalarType::Boolean,
+                semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
             ),
             semantic_vocabulary::ScalarTerm::Boolean(true),
         )

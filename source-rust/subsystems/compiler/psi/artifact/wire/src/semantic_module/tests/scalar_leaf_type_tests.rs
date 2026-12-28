@@ -44,7 +44,10 @@ fn scalar_leaf_rows_resolve_operands_and_check_the_declared_result() {
         ),
         Operation::unsuspended(
             OperationId::new(3).unwrap(),
-            result(3, ScalarType::Boolean),
+            result(
+                3,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             OperationKind::IntegerEqual { left, right },
         ),
         Operation::unsuspended(
@@ -67,7 +70,7 @@ fn scalar_leaf_rows_resolve_operands_and_check_the_declared_result() {
                 left,
                 right: ValueId::new(99).unwrap(),
             },
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             "no unique declared value",
         ),
         (
@@ -77,7 +80,7 @@ fn scalar_leaf_rows_resolve_operands_and_check_the_declared_result() {
         ),
         (
             OperationKind::WrappingIntegerAdd { left, right },
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             "result type",
         ),
         (
@@ -87,7 +90,7 @@ fn scalar_leaf_rows_resolve_operands_and_check_the_declared_result() {
         ),
         (
             OperationKind::BooleanEqual { left, right },
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             "operand types",
         ),
     ] {

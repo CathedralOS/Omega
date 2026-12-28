@@ -608,7 +608,6 @@ fn prove_token_free_entry_progress(
                     | terminal_psi::OperationKind::IeeeFloatCompare { .. }
                     | terminal_psi::OperationKind::ScalarRepresentationView { .. }
                     | terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | terminal_psi::OperationKind::BooleanStructuralField { .. }
                     | terminal_psi::OperationKind::ScalarStructuralField { .. }
                     | terminal_psi::OperationKind::BooleanNot { .. }
                     | terminal_psi::OperationKind::BooleanEqual { .. }
@@ -766,7 +765,6 @@ mod tests {
                 crash_routes: Vec::new(),
                 structural_parameters: Vec::new(),
                 result: BoundaryMachineResult::Unit,
-                result_reference_regions: Vec::new(),
                 result_lifetimes: None,
                 requires: Vec::new(),
                 normal_qualifications: Vec::new(),

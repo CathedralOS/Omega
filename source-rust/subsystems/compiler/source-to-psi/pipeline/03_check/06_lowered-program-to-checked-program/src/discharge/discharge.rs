@@ -60,8 +60,6 @@ pub(crate) use knowledge_index::{
     search_proof_evidence, search_proof_evidence_speculative_status, unproved,
 };
 use machine::machine;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use preparation::prepare;
 pub(crate) use preparation::{
     BranchWarningInputs, FormedMachine, InferenceAnalyses, MachineStructures, ModuleCheckContext,
     prepare_inhabitation, with_prepared_machine,

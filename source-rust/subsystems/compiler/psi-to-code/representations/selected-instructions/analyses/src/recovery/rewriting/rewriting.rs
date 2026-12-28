@@ -36,17 +36,26 @@ pub fn rewrite_scan(plan: &SelectedInstructionPlan, function: &SelectedFunction)
     function_scan(function)?.checked_add(plan.functions.len())
 }
 
+pub fn required_function_rewrite_budget(
+    function_count: usize,
+    function: &SelectedFunction,
+    budget: OptimizationWorkBudget,
+) -> Option<OptimizationWorkBudget> {
+    let operands = function.blocks.total_operand_count()?;
+    let extent = function_scan(function)?
+        .checked_add(function_count)?
+        .checked_add(operands)?
+        .checked_add(function.memory_accesses.len())?
+        .checked_add(function_transports(function)?)?;
+    Some(budget.for_extent(u64::try_from(extent).ok()?))
+}
+
 pub fn required_rewrite_budget(
     plan: &SelectedInstructionPlan,
     function: &SelectedFunction,
     budget: OptimizationWorkBudget,
 ) -> Option<OptimizationWorkBudget> {
-    let operands = function.blocks.total_operand_count()?;
-    let extent = rewrite_scan(plan, function)?
-        .checked_add(operands)?
-        .checked_add(function.memory_accesses.len())?
-        .checked_add(function_transports(function)?)?;
-    Some(budget.for_extent(u64::try_from(extent).ok()?))
+    required_function_rewrite_budget(plan.functions.len(), function, budget)
 }
 
 pub fn function_transports(function: &SelectedFunction) -> Option<usize> {

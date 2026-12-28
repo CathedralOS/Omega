@@ -85,7 +85,7 @@ pub(super) fn needs_closed_normalization(proposition: &Proposition) -> bool {
         |term: &ScalarTerm| matches!(term, semantic_vocabulary::scalar_integer_literal!());
     match proposition {
         Proposition::Equal(left, right) => {
-            left.scalar_type() == ScalarType::Boolean
+            left.scalar_type() == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
                 || left > right
                 || (is_int_lit(left) && is_int_lit(right))
         }
@@ -419,7 +419,7 @@ pub(crate) fn is_branch_fact(proposition: &Proposition) -> bool {
         proposition,
         Proposition::Equal(
             ScalarTerm::Value {
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 ..
             },
             ScalarTerm::Boolean(_),

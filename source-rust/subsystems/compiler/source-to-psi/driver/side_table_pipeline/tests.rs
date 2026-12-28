@@ -202,7 +202,10 @@ fn assert_artifact_returns_true(artifact: &CanonicalTerminalArtifact) {
         SealedPsiExecutionOutcome::Executed(
             terminal_interpreter::TerminalExecutionStatus::Complete(
                 terminal_interpreter::TerminalExecutionResult::Scalar(
-                    terminal_interpreter::TerminalScalarValue::Boolean(true)
+                    terminal_interpreter::TerminalScalarValue::BooleanBits(
+                        true,
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )
                 )
             )
         )
@@ -1933,7 +1936,10 @@ fn assert_main_returns_true(source: &str) {
     assert_eq!(
         execute_sealed_psi_artifact(&artifact),
         SealedPsiExecutionOutcome::Executed(TerminalExecutionStatus::Complete(
-            TerminalExecutionResult::Scalar(TerminalScalarValue::Boolean(true))
+            TerminalExecutionResult::Scalar(TerminalScalarValue::BooleanBits(
+                true,
+                semantic_vocabulary::BooleanWidth::BYTE
+            ))
         ))
     );
 }

@@ -968,6 +968,43 @@ public machine encode_access_view_plans(
 public machine init_abstract_functions_digest(
     enc: @mutable |digest_encoder|::DomainDigestEncoder
 ) {
-    let domain: [u8; 28] = "omega.abstract-functions.v1\0";
+    let domain: [u8; 28] = "omega.abstract-functions.v2\0";
     |digest_encoder|::dde_init(enc, @domain[..]);
+}
+
+public machine init_abstract_function_row_digest(
+    enc: @mutable |digest_encoder|::DomainDigestEncoder
+) {
+    let domain: [u8; 31] = "omega.abstract-function-row.v3\0";
+    |digest_encoder|::dde_init(enc, @domain[..]);
+}
+
+// Mirrors `unit_encoding.rs::combine_function_digests` (`omega.abstract-functions.v2\0`):
+// domain-separates the count and raw 32-byte per-function row digests.
+public machine combine_abstract_function_digests(
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
+    row_digests: @[[u8; 32]]
+) -> [u8; 32] {
+    init_abstract_functions_digest(enc);
+    |digest_encoder|::dde_u64(enc, row_digests.length);
+    append_row_digests(enc, row_digests, 0u64);
+    |digest_encoder|::dde_finish(enc)
+
+    machine append_row_digests(
+        encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+        digests: @[[u8; 32]],
+        row_index: u64
+    )
+        requires row_index <= digests.length
+        terminates by digests.length - row_index
+    {
+        match row_index < digests.length {
+            true -> {
+                let row: [u8; 32] = digests[row_index];
+                |digest_encoder|::dde_raw(encoder, @row[..]);
+                append_row_digests(encoder, digests, row_index + 1u64)
+            },
+            false -> {}
+        };
+    }
 }

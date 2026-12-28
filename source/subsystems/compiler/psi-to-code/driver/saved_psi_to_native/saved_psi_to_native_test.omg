@@ -701,7 +701,7 @@ public machine test_saved_psi_arithmetic_bitwise_and_unit_return(
     let u32_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32u16);
     let i32_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(32u16);
     let i64_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
 
     |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
     buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
@@ -1012,7 +1012,7 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         crashes? Trap
     {
         let wtype: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-        let btype: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+        let btype: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
         |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
         bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
         let diamond_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::diam");
@@ -1136,7 +1136,7 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         crashes? Trap
     {
         let wtype: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-        let btype: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+        let btype: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
         |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
         bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
         let par_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::pmov");
@@ -2210,7 +2210,7 @@ machine verify_narrow_integer_semantics(
     let u8_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8u16);
     let i16_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(16u16);
     let u24_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(24u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
     let all_targets: [u8; 6] = [
         |target_profile_mod|::PROFILE_LINUX_X64,
         |target_profile_mod|::PROFILE_WINDOWS_X64,

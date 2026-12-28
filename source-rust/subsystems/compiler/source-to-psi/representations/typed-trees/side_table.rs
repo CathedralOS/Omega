@@ -385,7 +385,6 @@ impl TypePool {
     pub fn scalar_name(&self, carrier: TypeId) -> Option<String> {
         let row = self.row(carrier)?;
         match row.kind {
-            TypeKind::Bool if row.is_truth_only_boolean() => Some("bool".into()),
             TypeKind::Bool => row.boolean_width().map(|width| format!("bool{width}")),
             TypeKind::Int if row.data_second > 0 && row.data_third == 0 => {
                 let sign = if row.data_first == 0 { 'u' } else { 'i' };

@@ -67,7 +67,6 @@ wire_enum! {
     CallTarget: TerminalSuspensionCallTarget, "TerminalSuspensionCallTarget" {
         1 => Machine(machine: Id),
         2 => Boundary(boundary: Id),
-        5 => Dynamic { interface: U32, slot: U32 },
         6 => Callable { callee: Id, contract: Id },
     }
     Capture: TerminalSuspensionLoanCapture, "TerminalSuspensionLoanCapture" {
@@ -496,29 +495,8 @@ mod tests {
     }
 
     #[test]
-    fn dynamic_suspension_target_keeps_its_slot_and_rejects_retired_tags() {
-        for target in [
-            TerminalSuspensionCallTarget::Dynamic {
-                interface: 0,
-                slot: 0,
-            },
-            TerminalSuspensionCallTarget::Dynamic {
-                interface: 7,
-                slot: 13,
-            },
-        ] {
-            let mut writer = Writer::default();
-            CallTarget::write(&mut writer, &target).unwrap();
-            let bytes = writer.finish();
-            let mut reader = Reader::new(&bytes);
-            assert_eq!(
-                CallTarget::read(&mut reader).expect("selector target"),
-                target
-            );
-            assert_eq!(reader.remaining(), 0);
-            assert_eq!(bytes[0], 5);
-        }
-        for retired in [3, 4] {
+    fn suspension_target_rejects_retired_tags() {
+        for retired in [3, 4, 5] {
             assert!(matches!(
                 CallTarget::read(&mut Reader::new(&[retired])),
                 Err(CodecError::InvalidTag("TerminalSuspensionCallTarget", tag)) if tag == retired
@@ -551,7 +529,9 @@ mod tests {
             live_values: vec![TerminalSuspensionLiveValue {
                 place: TerminalSuspensionPlace::Scalar(ValueId::new(4).unwrap()),
                 value_type: TerminalSuspensionValueType::Scalar(
-                    semantic_vocabulary::ScalarType::Boolean,
+                    semantic_vocabulary::ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ),
                 ),
                 storage: TerminalSuspensionStorage::Local,
                 claim_count: 0,
@@ -569,7 +549,9 @@ mod tests {
         expected.extend(1u32.to_le_bytes()); // One value follows
         expected.push(1); // Scalar place
         expected.extend(4u64.to_le_bytes());
-        expected.extend([1, 1, 3]); // Scalar value type, Boolean, local storage
+        expected.extend([1, 5]); // Scalar value type, width-indexed Boolean
+        expected.extend(8u16.to_le_bytes());
+        expected.push(3); // Local storage
         expected.extend([0; 8]); // Declared claim count and empty claim list
         expected.push(1); // View-free value
         expected.extend([0; 20]); // Five empty loan tables

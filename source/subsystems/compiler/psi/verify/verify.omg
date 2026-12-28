@@ -391,7 +391,7 @@ machine verify_psiart_v4_module_large(
     verify_psiart_v4_module_with_slots(artifact_bytes, policy, @mutable ids[..], @mutable declaration_scratch[..], @mutable goals[..], workspace)
 }
 
-// Verify a `PSIART` v3/v4 (`PSITERM\0`) artifact across all trust-boundary
+// Verify a `PSIART` v4 (`PSITERM\0`) artifact across all trust-boundary
 // checks: envelope framing, load limits, full catalog/declaration/evidence-seal
 // inspection, vocabulary currency, BLAKE3 manifest custody, portable scope,
 // Host/Contained admission transition, entry root validity, scalar body closure,

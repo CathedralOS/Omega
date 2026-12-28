@@ -28,7 +28,7 @@ machine check(
     }
 }
 
-// Field vectors taken from the Rust compiler's format 330 unit fixture.
+// Field vectors taken from the Rust compiler's Format 332 unit fixture.
 // Isolate the first machine, its return block and a scalar operation to
 // exercise both split points without depending on package owner identities.
 public machine test_machine_columns(
@@ -41,7 +41,7 @@ public machine test_machine_columns(
     |test_storage|::require_test_scratch(@buffers.scratch);
     let machines: @[u8] = "\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\x5e\x01\0\0\x5f\x01\0\0\x5d\x01\0\0\0\0\0\0\x60\x01\0\0\x61\x01\0\0\x2a\xb5\xcd\x2c\xd5\x62\xf6\xd6\xb3\x16\x89\x90\x72\x8a\xea\x9b\x19\x8d\x63\xe3\xbf\x43\x19\x56\x2d\x78\x13\x65\xe1\x5b\xc9\x33\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
     let blocks: @[u8] = "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\0";
-    let operations: @[u8] = "\x01\x01\x03\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x27\x03\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    let operations: @[u8] = "\x01\x01\x03\0\0\0\0\0\0\0\x05\x08\0\0\0\0\0\0\0\0\0\x21\x03\x03\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
     let length: u64 = |rows|::join(machines, blocks, operations, @mutable buffers.artifact[..]);
     check(length > 0 && length <= buffers.artifact.length);
     let sizes: |rows|::Rows = |rows|::split(

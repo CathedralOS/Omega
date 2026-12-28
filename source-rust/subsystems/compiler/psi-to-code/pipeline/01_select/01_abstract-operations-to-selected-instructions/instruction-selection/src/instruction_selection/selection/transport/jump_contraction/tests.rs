@@ -243,7 +243,7 @@ fn threads_short_circuit_boolean_join_and_fuses_trailing_materialized_branch() {
     let virtual_registers = vec![
         make_vreg(
             virtual_register_0,
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             gpr_class,
             VirtualRegisterOrigin::EntryParameter {
                 source_value: ValueId::new(1).unwrap(),
@@ -252,25 +252,25 @@ fn threads_short_circuit_boolean_join_and_fuses_trailing_materialized_branch() {
         ),
         make_vreg(
             virtual_register_1,
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             gpr_class,
             scratch_origin(2, 0),
         ),
         make_vreg(
             virtual_register_2,
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             gpr_class,
             res_origin(3, 2),
         ),
         make_vreg(
             virtual_register_3,
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             gpr_class,
             res_origin(6, 3),
         ),
         make_vreg(
             virtual_register_4,
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             gpr_class,
             VirtualRegisterOrigin::BlockParameter {
                 source_value: ValueId::new(4).unwrap(),
@@ -286,7 +286,7 @@ fn threads_short_circuit_boolean_join_and_fuses_trailing_materialized_branch() {
         semantic: ValueBinding {
             parameter: ValueId::new(4).unwrap(),
             argument: ValueId::new(2).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         },
         transport: SelectedValueTransport::Registers {
             argument: virtual_register_2,
@@ -298,7 +298,7 @@ fn threads_short_circuit_boolean_join_and_fuses_trailing_materialized_branch() {
         semantic: ValueBinding {
             parameter: ValueId::new(4).unwrap(),
             argument: ValueId::new(3).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         },
         transport: SelectedValueTransport::Registers {
             argument: virtual_register_3,
@@ -508,7 +508,7 @@ fn preserves_fallthrough_polarity_and_live_boolean_uses_when_fusing() {
         contracts: empty_contracts(vec![
             make_vreg(
                 virtual_register_0,
-                ScalarType::Boolean,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 gpr_class,
                 VirtualRegisterOrigin::EntryParameter {
                     source_value: ValueId::new(1).unwrap(),
@@ -517,7 +517,7 @@ fn preserves_fallthrough_polarity_and_live_boolean_uses_when_fusing() {
             ),
             make_vreg(
                 virtual_register_1,
-                ScalarType::Boolean,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 gpr_class,
                 res_origin(1, 2),
             ),
@@ -607,7 +607,7 @@ fn preserves_fallthrough_polarity_and_live_boolean_uses_when_fusing() {
         semantic: ValueBinding {
             parameter: ValueId::new(3).unwrap(),
             argument: ValueId::new(2).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         },
         transport: SelectedValueTransport::Registers {
             argument: virtual_register_1,
@@ -618,7 +618,7 @@ fn preserves_fallthrough_polarity_and_live_boolean_uses_when_fusing() {
         contracts: empty_contracts(vec![
             make_vreg(
                 virtual_register_0,
-                ScalarType::Boolean,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 gpr_class,
                 VirtualRegisterOrigin::EntryParameter {
                     source_value: ValueId::new(1).unwrap(),
@@ -627,13 +627,13 @@ fn preserves_fallthrough_polarity_and_live_boolean_uses_when_fusing() {
             ),
             make_vreg(
                 virtual_register_1,
-                ScalarType::Boolean,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 gpr_class,
                 res_origin(1, 2),
             ),
             make_vreg(
                 virtual_register_2,
-                ScalarType::Boolean,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 gpr_class,
                 VirtualRegisterOrigin::BlockParameter {
                     source_value: ValueId::new(3).unwrap(),
@@ -1913,12 +1913,27 @@ fn promotes_surviving_threaded_edge_transfer_to_source_and_skips_case_dispatch_f
                 parameter_index: 0,
             },
         ),
-        make_vreg(v1, ScalarType::Boolean, gpr_class, scratch_origin(2, 0)),
-        make_vreg(v2, ScalarType::Boolean, gpr_class, res_origin(3, 2)),
-        make_vreg(v3, ScalarType::Boolean, gpr_class, res_origin(6, 3)),
+        make_vreg(
+            v1,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            gpr_class,
+            scratch_origin(2, 0),
+        ),
+        make_vreg(
+            v2,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            gpr_class,
+            res_origin(3, 2),
+        ),
+        make_vreg(
+            v3,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            gpr_class,
+            res_origin(6, 3),
+        ),
         make_vreg(
             v4,
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             gpr_class,
             VirtualRegisterOrigin::BlockParameter {
                 source_value: ValueId::new(4).unwrap(),
@@ -1943,7 +1958,7 @@ fn promotes_surviving_threaded_edge_transfer_to_source_and_skips_case_dispatch_f
         semantic: ValueBinding {
             parameter: ValueId::new(4).unwrap(),
             argument: ValueId::new(2).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         },
         transport: SelectedValueTransport::Registers {
             argument: v2,
@@ -1955,7 +1970,7 @@ fn promotes_surviving_threaded_edge_transfer_to_source_and_skips_case_dispatch_f
         semantic: ValueBinding {
             parameter: ValueId::new(4).unwrap(),
             argument: ValueId::new(3).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         },
         transport: SelectedValueTransport::Registers {
             argument: v3,
@@ -2121,7 +2136,12 @@ fn promotes_surviving_threaded_edge_transfer_to_source_and_skips_case_dispatch_f
                     parameter_index: 0,
                 },
             ),
-            make_vreg(v1, ScalarType::Boolean, gpr_class, res_origin(1, 2)),
+            make_vreg(
+                v1,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                gpr_class,
+                res_origin(1, 2),
+            ),
         ]),
         entry_block: SelectedBlockId(0),
         blocks: vec![

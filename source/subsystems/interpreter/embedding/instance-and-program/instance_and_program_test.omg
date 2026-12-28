@@ -1883,11 +1883,6 @@ public machine test_program_execution_trust_context_scalar_inputs_and_field_rema
         @expected[..],
         1u64
     ) == |pexec|::EXEC_ERR_UNSUPPORTED_VARIANT);
-
-    // 6. Boolean-field error remapping.
-    require_true(|pexec|::remap_start_execution_field_error(|pexec|::FIELD_ERR_SCALAR_FIELD_INVALID, true) == |pexec|::FIELD_ERR_BOOLEAN_FIELD_INVALID);
-    require_true(|pexec|::remap_start_execution_field_error(|pexec|::FIELD_ERR_SCALAR_FIELD_INVALID, false) == |pexec|::FIELD_ERR_SCALAR_FIELD_INVALID);
-    require_true(|pexec|::remap_start_execution_field_error(|pexec|::FIELD_ERR_OTHER, true) == |pexec|::FIELD_ERR_OTHER);
 }
 
 public machine test_wired_all_instance_and_program_entrypoints()
@@ -1991,30 +1986,6 @@ public machine test_storage_observation_zeroed_byte_array_support()
     require_true(leaf_zeroed.status == |storage_observation|::OBS_OK && leaf_zeroed.is_zeroed_view && leaf_zeroed.byte_length == 64u64);
     let leaf_opaque: |storage_observation|::ByteLeafObservationOutcome = |storage_observation|::observe_byte_array_leaf_storage(false, 0u64, false, 0u64, false);
     require_true(leaf_opaque.status == |storage_observation|::OBS_ERR_OPAQUE_CONTENTS);
-}
-
-public machine test_entry_scalar_and_boolean_field_merge_and_error_attribution()
-    satisfies InterpreterEmbeddingInstanceAndProgramTests::run
-    crashes? Trap
-{
-    let scalars: [|pexec|::EntryScalarFieldSpec; 1] = [|pexec|::EntryScalarFieldSpec { argument_index: 0u64, field_id: 1u64, is_boolean: false, value: 42u64 }];
-    let booleans: [|pexec|::EntryBooleanFieldSpec; 1] = [|pexec|::EntryBooleanFieldSpec { argument_index: 0u64, field_id: 2u64, value: true }];
-
-    // 1. Merging retains both scalar and boolean fields in order.
-    mutable merged: [|pexec|::EntryScalarFieldSpec; 2];
-    let outcome: |pexec|::MergeEntryFieldsResult = |iap_ep|::iap_merge_entry_scalar_fields(@scalars[..], @booleans[..], @mutable merged[..]);
-    require_true(outcome.ok && outcome.written == 2u64);
-    require_true(merged[0u64].field_id == 1u64 && !merged[0u64].is_boolean && merged[0u64].value == 42u64);
-    require_true(merged[1u64].field_id == 2u64 && merged[1u64].is_boolean && merged[1u64].value == 1u64);
-
-    // 2. Source-attributed error classification distinguishes scalar vs boolean origins.
-    require_true(|iap_ep|::iap_classify_scalar_field_argument_error(|pexec|::FIELD_ERR_SCALAR_FIELD_INVALID, 0u64, 1u64, @booleans[..]) == |pexec|::FIELD_ERR_SCALAR_FIELD_INVALID);
-    require_true(|iap_ep|::iap_classify_scalar_field_argument_error(|pexec|::FIELD_ERR_SCALAR_FIELD_INVALID, 0u64, 2u64, @booleans[..]) == |pexec|::FIELD_ERR_BOOLEAN_FIELD_INVALID);
-    require_true(|iap_ep|::iap_classify_scalar_field_argument_error(|pexec|::FIELD_ERR_OTHER, 0u64, 2u64, @booleans[..]) == |pexec|::FIELD_ERR_OTHER);
-
-    // 3. Negative twin: undersized output slice fails closed (`ok == false`).
-    let tiny_res: |pexec|::MergeEntryFieldsResult = |iap_ep|::iap_merge_entry_scalar_fields(@scalars[..], @booleans[..], @mutable merged[0u64..1u64]);
-    require_true(!tiny_res.ok && tiny_res.written == 0u64);
 }
 
 public machine test_instance_and_program_enum_overlay_and_observation_hardening()

@@ -12,7 +12,10 @@ fn value(index: u64) -> ValueId {
     ValueId::new(index).unwrap()
 }
 fn boolean(index: u64) -> ScalarTerm {
-    ScalarTerm::value(value(index), ScalarType::Boolean)
+    ScalarTerm::value(
+        value(index),
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    )
 }
 fn selected(index: u64, polarity: bool) -> Option<Proposition> {
     Some(Proposition::Equal(

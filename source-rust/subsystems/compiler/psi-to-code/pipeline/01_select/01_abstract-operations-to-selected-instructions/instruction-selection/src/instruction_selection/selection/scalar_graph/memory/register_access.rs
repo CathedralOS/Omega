@@ -202,7 +202,10 @@ pub(crate) fn emit(
         (None, None) => None,
         (Some(carrier), Some(result))
             if matches!(operation, RegisterOperation::CpuFeatureProbe(_))
-                && result.scalar_type == semantic_vocabulary::ClosedScalarType::Boolean
+                && result.scalar_type
+                    == semantic_vocabulary::ClosedScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )
                 || matches_carrier(result.scalar_type, carrier.bits()) =>
         {
             let register =

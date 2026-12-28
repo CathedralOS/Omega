@@ -218,69 +218,68 @@ pub fn reverify_specialization(
             "no such machine",
         )
     })?;
-    let prepared = crate::prepare(formed, specialization, tables)?;
-    let tables = &*tables;
-    let lowered = crate::terminal_machine(&module.machines, specialization, specialization)?;
-    let mut references = prepared.references(&module.types.structural_types);
-    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
-        &module.types.structural_types,
-    );
-    let storage = crate::places::Storage::new(
+    let inhabitation = crate::discharge::prepare_inhabitation(module, specialization)?;
+    crate::discharge::with_prepared_machine(
+        formed,
+        None,
+        None,
+        None,
+        false,
         specialization,
-        lowered,
-        module,
-        formed.nominal_calls(),
-        &prepared.branch_inputs.graph,
         tables,
-        &prepared.types,
-        &type_index,
-        &mut references,
-    )?;
-    let carry = Carry::new(
-        generic,
-        found,
-        template,
-        specialization,
-        selections,
-        tables,
-        lowered,
-        module,
-    )?;
-    let mut verdicts = Vec::new();
-    for (obligation, row) in tables.obligations.iter() {
-        // Ownership checks handle borrows and claims; replay only checks proof
-        // goals.
-        if row.kind.is_conserved() || matches!(row.kind, ObligationKind::PublishedGuarantee { .. })
-        {
-            continue;
-        }
-        let verdict = {
-            let mut goal_ctx = crate::discharge::GoalBuildContext {
-                module,
-                lowered,
-                storage: &storage,
-                references: &mut references,
-                id: specialization,
+        &inhabitation,
+        crate::minted::ClaimRows::Alone,
+        |prepared, tables| {
+            let tables = &*tables;
+            let carry = Carry::new(
+                generic,
+                found,
+                template,
+                specialization,
+                selections,
                 tables,
-                types: &prepared.types,
-                ranking_bindings: &prepared.ranking_bindings,
-                join_predicates: None,
-            };
-            crate::goal(&mut goal_ctx, obligation, &row.kind)
-        }
-        .and_then(|goal| {
-            carry.certify(
-                &prepared.branch_inputs.context,
-                &prepared.branch_inputs.graph,
-                obligation,
-                &row.kind,
-                row.created_at,
-                goal,
-            )
-        });
-        verdicts.push((obligation, verdict));
-    }
-    Ok(verdicts)
+                prepared.lowered,
+                prepared.module,
+            )?;
+            let mut verdicts = Vec::new();
+            for (obligation, row) in tables.obligations.iter() {
+                // Ownership checks handle borrows and claims; replay only checks proof
+                // goals.
+                if row.kind.is_conserved()
+                    || matches!(row.kind, ObligationKind::PublishedGuarantee { .. })
+                {
+                    continue;
+                }
+                let verdict = {
+                    let mut goal_ctx = crate::discharge::GoalBuildContext {
+                        module: prepared.module,
+                        lowered: prepared.lowered,
+                        storage: prepared.storage,
+                        references: &mut *prepared.references,
+                        id: specialization,
+                        tables,
+                        types: prepared.types,
+                        ranking_bindings: prepared.ranking_bindings,
+                        join_predicates: None,
+                    };
+                    crate::goal(&mut goal_ctx, obligation, &row.kind)
+                }
+                .and_then(|goal| {
+                    carry.certify(
+                        prepared.context,
+                        prepared.graph,
+                        obligation,
+                        &row.kind,
+                        row.created_at,
+                        goal,
+                    )
+                });
+                verdicts.push((obligation, verdict));
+            }
+            Ok(verdicts)
+        },
+    )
+    .map(|(verdicts, _)| verdicts)
 }
 
 /// Maps value IDs from a generic body to one specialization. The generic body

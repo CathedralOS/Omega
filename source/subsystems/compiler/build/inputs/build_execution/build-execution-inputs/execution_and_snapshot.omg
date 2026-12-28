@@ -1,11 +1,9 @@
 // Pre-execution Build inputs, snapshot request defaults, canonical product
-// source directory validation, and unique Build entry admission.
+// source directory validation, and typed Build entry results.
 //
 // Mirrors `source-rust/subsystems/compiler/build/inputs/build_execution/`:
 //   - `execution_inputs.rs`
 //   - `snapshot_request.rs`
-//   - `build_admission.rs`
-
 public const NETWORK_OFFLINE: u8 = 0u8;
 public const NETWORK_GRANTED: u8 = 1u8;
 
@@ -253,67 +251,4 @@ public machine validate_product_source_dir(
         false -> ADMIT_ERR_INVALID_PRODUCT_DIR
     };
     outcome
-}
-
-// Mirrors `build_admission.rs::select_build_machine`: requires exactly one
-// selected typed machine matching `entry`'s source span.
-public machine select_unique_build_machine(
-    candidates: @[TypedMachineCandidate],
-    cand_len: u64,
-    expected_source_id: u64,
-    expected_span_start: u64,
-    expected_span_end: u64
-) -> BuildMachineSelectResult
-    requires cand_len <= candidates.length
-{
-    walk(candidates, cand_len, expected_source_id, expected_span_start, expected_span_end, 0u64, false, 0u64)
-
-    machine walk(
-        candidates: @[TypedMachineCandidate],
-        cand_len: u64,
-        src_id: u64,
-        s_start: u64,
-        s_end: u64,
-        index: u64,
-        found_one: bool8,
-        matched_sym: u64
-    ) -> BuildMachineSelectResult
-        requires cand_len <= candidates.length
-        requires index <= cand_len
-        terminates by cand_len - index
-    {
-        let outcome: BuildMachineSelectResult = match index == cand_len {
-            true -> {
-                match found_one {
-                    true -> BuildMachineSelectResult { status: ADMIT_OK, symbol_id: matched_sym },
-                    false -> BuildMachineSelectResult { status: ADMIT_ERR_NO_MATCH, symbol_id: 0u64 }
-                }
-            },
-            false -> {
-                let count: TypedMachineCandidate = candidates[index];
-                let matches: bool8 = count.source_is_selected && count.has_source_span && count.source_id == src_id && count.span_start == s_start
-                    && count.span_end == s_end;
-                match !matches {
-                    true -> walk(candidates, cand_len, src_id, s_start, s_end, index + 1u64, found_one, matched_sym),
-                    false -> {
-                        match found_one {
-                            true -> BuildMachineSelectResult { status: ADMIT_ERR_AMBIGUOUS, symbol_id: 0u64 },
-                            false -> walk(candidates, cand_len, src_id, s_start, s_end, index + 1u64, true, count.symbol_id)
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-}
-
-// Mirrors `build_admission.rs::admit_build_machine_with_timings` execution mode selection.
-public machine decide_build_execution_mode(
-    filesystem_reachable: bool8
-) -> u8 {
-    transition filesystem_reachable {
-        true -> MODE_GRANTED,
-        false -> MODE_PURE
-    }
 }

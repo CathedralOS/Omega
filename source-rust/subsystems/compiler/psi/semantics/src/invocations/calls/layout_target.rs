@@ -151,7 +151,10 @@ pub fn snapshot_fields(
         .is_some_and(|bytes| bytes.is_shared_readable_view())
         || size.field_type != StructuralFieldType::Scalar(word)
         || alignment.field_type != StructuralFieldType::Scalar(word)
-        || endian.field_type != StructuralFieldType::Scalar(ScalarType::Boolean)
+        || endian.field_type
+            != StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ))
     {
         return Err("layout target snapshot changed its field carriers");
     }

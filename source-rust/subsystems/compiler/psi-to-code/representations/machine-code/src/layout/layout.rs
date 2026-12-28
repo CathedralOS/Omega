@@ -444,10 +444,27 @@ impl<Publication> BoundEncodingRequirements<Publication> {
         program: &EncodedMachineProgram,
         original: Option<std::sync::Arc<post_allocation_machine::PostAllocationMachineProgram>>,
     ) -> Result<EncodedBodyContracts<EncodedBodyPublication<Publication>>, &'static str> {
-        let encoded = crate::program_context::BoundEncodingSubject::from_encoded(
+        let placement = self.finish_for_placement(
             &program.context,
-            Arc::clone(&program.frame),
+            &program.frame,
+            &program.encoding,
+            original,
         )?;
+        Ok(EncodedBodyContracts::new(program, placement))
+    }
+
+    /// Validate bound encoding roots directly into [`FramePlacementContracts`]
+    /// without constructing synthetic whole-program `EncodedMachineProgram` or
+    /// `ResolvedMachineProgram` wrappers on the streamed publication path.
+    pub fn finish_for_placement(
+        self,
+        context: &crate::program_context::EncodedProgramContext,
+        frame: &Arc<TargetFrameLayoutPlan>,
+        encoding: &Arc<crate::SelectedFormEncoding>,
+        original: Option<std::sync::Arc<post_allocation_machine::PostAllocationMachineProgram>>,
+    ) -> Result<FramePlacementContracts<EncodedBodyPublication<Publication>>, &'static str> {
+        let encoded =
+            crate::program_context::BoundEncodingSubject::from_encoded(context, Arc::clone(frame))?;
         if self.subject.contracts != encoded.contracts
             || self.subject.target != encoded.target
             || self.subject.physical != encoded.physical
@@ -460,16 +477,13 @@ impl<Publication> BoundEncodingRequirements<Publication> {
             return Err("instruction readback differs from the bound body's audit request");
         }
         let publication =
-            EncodedBodyPublication::from_encoding(self.publication, program, original)?;
-        Ok(EncodedBodyContracts::new(
-            program,
-            FramePlacementContracts {
-                encoded,
-                retain_original: self.retain_original,
-                publication: std::sync::Arc::new(publication),
-                check_installed_branches: self.check_installed_branches,
-            },
-        ))
+            EncodedBodyPublication::from_parts(self.publication, context, encoding, original)?;
+        Ok(FramePlacementContracts {
+            encoded,
+            retain_original: self.retain_original,
+            publication: std::sync::Arc::new(publication),
+            check_installed_branches: self.check_installed_branches,
+        })
     }
 }
 
@@ -535,14 +549,14 @@ pub struct EncodedBodyPublication<Contracts> {
 }
 
 impl<Contracts> EncodedBodyPublication<Contracts> {
-    fn from_encoding(
+    fn from_parts(
         body: Contracts,
-        program: &EncodedMachineProgram,
+        context: &crate::program_context::EncodedProgramContext,
+        encoding: &Arc<crate::SelectedFormEncoding>,
         physical: Option<std::sync::Arc<post_allocation_machine::PostAllocationMachineProgram>>,
     ) -> Result<Self, &'static str> {
         if physical.as_ref().is_some_and(|original| {
-            original.identity != program.context.identity
-                || !program.context.plan.names(&original.machine)
+            original.identity != context.identity || !context.plan.names(&original.machine)
         }) {
             return Err("original physical instructions differ from the encoded program");
         }
@@ -550,7 +564,7 @@ impl<Contracts> EncodedBodyPublication<Contracts> {
             body,
             original: physical.map(|physical| PhysicalEncodingReadback {
                 physical,
-                encoding: program.encoding.clone(),
+                encoding: Arc::clone(encoding),
             }),
         })
     }

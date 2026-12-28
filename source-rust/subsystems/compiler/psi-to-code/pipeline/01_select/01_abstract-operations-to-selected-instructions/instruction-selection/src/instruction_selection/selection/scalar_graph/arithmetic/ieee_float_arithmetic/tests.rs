@@ -16,7 +16,7 @@ fn f64_ty() -> ClosedScalarType {
 }
 
 fn bool_ty() -> ClosedScalarType {
-    ClosedScalarType::Boolean
+    ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
 }
 
 fn def(id: u64, block: u64, node: u32, scalar_type: ClosedScalarType) -> LegalizedValueDefinition {

@@ -40,7 +40,9 @@ fn empty_fixed_array_contains_no_reference() {
             scalar_restriction: None,
             id: referent,
             identity: crate::TerminalIdentityIndex(2),
-            shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+            shape: StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
         },
         StructuralTypeDeclaration {
             declaration_identity: Default::default(),

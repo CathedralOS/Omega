@@ -38,11 +38,12 @@ public machine test_tags_handles_spans_and_empty_fast_path()
     crashes? Trap
 {
     assert_eq_u32(|suspension_wire|::validate_call_target_tag(|suspension_wire|::TARGET_MACHINE), |suspension_wire|::OK);
-    assert_eq_u32(|suspension_wire|::validate_call_target_tag(|suspension_wire|::TARGET_DYNAMIC), |suspension_wire|::OK);
+    assert_eq_u32(|suspension_wire|::validate_call_target_tag(|suspension_wire|::TARGET_BOUNDARY), |suspension_wire|::OK);
     assert_eq_u32(|suspension_wire|::validate_call_target_tag(|suspension_wire|::TARGET_CALLABLE), |suspension_wire|::OK);
-    // Retired tags 3 and 4 reject.
+    // Retired tags 3, 4, and 5 reject.
     assert_eq_u32(|suspension_wire|::validate_call_target_tag(3u8), |suspension_wire|::ERR_INVALID_TAG);
     assert_eq_u32(|suspension_wire|::validate_call_target_tag(4u8), |suspension_wire|::ERR_INVALID_TAG);
+    assert_eq_u32(|suspension_wire|::validate_call_target_tag(5u8), |suspension_wire|::ERR_INVALID_TAG);
 
     assert_eq_u32(|suspension_wire|::validate_storage_tag(|suspension_wire|::STORAGE_PARAMETER), |suspension_wire|::OK);
     assert_eq_u32(|suspension_wire|::validate_storage_tag(1u8), |suspension_wire|::ERR_INVALID_TAG);

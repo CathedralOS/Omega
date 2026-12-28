@@ -43,7 +43,7 @@ pub(crate) fn lower(
     let kind = language_core::static_interrupts::StaticInterruptOperation::Install;
     if declaration.id != *boundary
         || !arguments.is_empty()
-        || result.scalar_type != ScalarType::Boolean
+        || result.scalar_type != ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
         || declaration
             .declaration
             .as_ref()

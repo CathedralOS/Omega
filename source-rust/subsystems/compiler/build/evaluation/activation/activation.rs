@@ -71,20 +71,26 @@ pub(crate) fn measurement() -> build_model::contracts::EvaluationMeasurementIden
 fn default_proof_policy_override(
     program: &TerminalProgram<'_>,
     root_type: semantic_vocabulary::StructuralTypeId,
-) -> Result<Option<terminal_interpreter::TerminalStructuralScalarFieldValue>, String> {
+) -> Result<terminal_interpreter::TerminalStructuralScalarFieldValue, String> {
     let identities = &program.module().identities;
     let Some(declaration) = program.structural_type(root_type) else {
-        return Ok(None);
+        return Err("BuildPlan receiver has no structural declaration".into());
     };
     let terminal_psi::StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
-        return Ok(None);
+        return Err("BuildPlan receiver is not a record".into());
     };
-    let Some(proof_field) = fields
+    let mut proof_fields = fields
         .iter()
-        .find(|field| identities.text(field.identity) == Some("proof"))
-    else {
-        return Ok(None);
+        .filter(|field| identities.text(field.identity) == Some("proof"));
+    let Some(proof_field) = proof_fields.next() else {
+        return Err("BuildPlan has no `proof` field".into());
     };
+    if proof_fields.next().is_some() {
+        return Err("BuildPlan has ambiguous `proof` fields".into());
+    }
+    if proof_field.relevance.is_erased() {
+        return Err("BuildPlan.proof cannot be an erased field".into());
+    }
     let terminal_psi::StructuralFieldType::Structural(proof_type) = proof_field.field_type else {
         return Err("BuildPlan.proof is not a structural record".to_owned());
     };
@@ -94,30 +100,40 @@ fn default_proof_policy_override(
     let terminal_psi::StructuralTypeShape::Record { fields, .. } = &proof_decl.shape else {
         return Err("BuildPlan.proof is not a record".to_owned());
     };
-    let Some(terms_field) = fields
-        .iter()
-        .find(|field| identities.text(field.identity) == Some("index_expansion_terms"))
-    else {
+    let mut terms_field = None;
+    for field in fields {
+        if field.relevance.is_erased() {
+            return Err("BuildPlan.proof cannot carry an erased field".to_owned());
+        }
+        let name = identities
+            .text(field.identity)
+            .ok_or_else(|| "BuildPlan.proof field has no descriptor label".to_owned())?;
+        if name != "index_expansion_terms" {
+            return Err(format!("BuildPlan.proof has unknown field `{name}`"));
+        }
+        if terms_field.replace(field).is_some() {
+            return Err("BuildPlan.proof has ambiguous `index_expansion_terms` fields".to_owned());
+        }
+    }
+    let Some(terms_field) = terms_field else {
         return Err("BuildPlan.proof has no `index_expansion_terms` field".to_owned());
     };
     let scalar_type =
         semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
             .map_err(|_| "u64 integer type for BuildPlan.proof.index_expansion_terms".to_owned())?;
-    Ok(Some(
-        terminal_interpreter::TerminalStructuralScalarFieldValue {
-            argument_index: 0,
-            path: vec![terminal_psi::StructuralPathSegment::Field(
-                proof_field.identity,
-            )],
-            field: terms_field.id,
-            value: terminal_interpreter::TerminalScalarValue::Integer {
-                scalar_type,
-                value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(
-                    package_compilation::normalized_build_settings::DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
-                )),
-            },
+    Ok(terminal_interpreter::TerminalStructuralScalarFieldValue {
+        argument_index: 0,
+        path: vec![terminal_psi::StructuralPathSegment::Field(
+            proof_field.identity,
+        )],
+        field: terms_field.id,
+        value: terminal_interpreter::TerminalScalarValue::Integer {
+            scalar_type,
+            value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(
+                package_compilation::normalized_build_settings::DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
+            )),
         },
-    ))
+    })
 }
 
 fn require_source_acquisition<'a>(
@@ -508,7 +524,7 @@ impl TerminalBuildHost {
                     arguments: std::slice::from_ref(&self.original),
                     zero_initialized_arguments: &[0],
                     zero_initialized_sequence_overrides: argument_override.as_slice(),
-                    zero_initialized_scalar_overrides: proof_override.as_slice(),
+                    zero_initialized_scalar_overrides: std::slice::from_ref(&proof_override),
                     ..Default::default()
                 },
                 installation: Some(&self.providers.supplies),
@@ -925,8 +941,6 @@ impl TerminalBuildActivation {
                 | TerminalInterpretError::StructuralIdentityExhausted
                 | TerminalInterpretError::StructuralScalarFieldMissing { .. }
                 | TerminalInterpretError::StructuralScalarFieldArgumentInvalid { .. }
-                | TerminalInterpretError::StructuralBooleanFieldArgumentInvalid { .. }
-                | TerminalInterpretError::StructuralBooleanFieldMissing { .. }
                 | TerminalInterpretError::BoundaryQualificationMissing { .. }
                 | TerminalInterpretError::ClaimTransferMismatch
                 | TerminalInterpretError::OwnedValueCustodyMismatch { .. }

@@ -333,7 +333,7 @@ machine term(
         size.value == 1 && (tag.value == 34 || tag.value == 35 || tag.value == 36) -> {
             mutable stored: |scalar|::ScalarType;
             let field: Term = read_field(bytes, @mutable reader, locals, formals, field_end, tag.value, @mutable stored);
-            match |scalar|::same_type(scalar_type, stored) {
+            match reader.offset == bytes.length && |scalar|::same_type(scalar_type, stored) {
                 true -> field,
                 false -> Term::Invalid
             }
@@ -352,22 +352,47 @@ machine read_field(
     tag: u8,
     stored: @mutable |scalar|::ScalarType
 ) -> Term {
+    let version_read: |wire|::ReadU8Result = match tag == 34 || tag == 35 {
+        true -> |wire|::read_u8(reader, bytes),
+        false -> |wire|::ReadU8Result { status: |err|::CODEC_OK, value: 2u8 }
+    };
     let root: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     let place: u64 = |homes|::local_id(locals, root.value);
     mutable path: |homes|::FieldPath;
     let status: u8 = |homes|::read_field_path(reader, bytes, false, @mutable path);
-    match tag == 34 {
+    let type_ok: bool8 = match tag == 34 {
         true -> {
-            $stored = |scalar|::boolean_type();
+            let width_read: |wire|::ReadU16Result = |wire|::read_u16(reader, bytes);
+            match width_read.status == |err|::CODEC_OK && (width_read.value == 8u16 || width_read.value == 16u16 || width_read.value == 32u16
+                    || width_read.value == 64u16) {
+                true -> {
+                    $stored = |scalar|::boolean_storage_type(width_read.value as u64);
+                    true
+                },
+                false -> {
+                    $stored = |scalar|::unknown_type();
+                    false
+                }
+            }
         },
         false -> {
             let input: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
-            $stored = |scalar|::admitted_type(input.value);
+            match input.status == |err|::CODEC_OK {
+                true -> {
+                    $stored = |scalar|::admitted_type(input.value);
+                    true
+                },
+                false -> {
+                    $stored = |scalar|::unknown_type();
+                    false
+                }
+            }
         }
     };
     let scalar_type: |scalar|::ScalarType = $stored;
     let depth: u64 = path.len;
     let outcome: Term = match {
+        version_read.status != |err|::CODEC_OK || version_read.value != 2u8 || !type_ok -> Term::Invalid,
         root.status != |err|::CODEC_OK || place == 0 || place > formals || place > locals.slots.length -> Term::Invalid,
         status != |err|::CODEC_OK || depth > path.segments.length -> Term::Invalid,
         // The same length field selected by OP_BYTE_SEQUENCE_LENGTH.
@@ -916,7 +941,7 @@ public machine read_formula(
                     cursor_position.offset = reader.offset;
                     Comparison {
                         relation: |proposition|::EQUAL,
-                        ty: |scalar|::boolean_type(),
+                        ty: |scalar|::boolean_storage_type(8),
                         left: Term::Formula { first: first, count: count },
                         right: Term::Constant { bits: 1 }
                     }
@@ -968,7 +993,7 @@ public machine read_formula(
                     (combine && children >= 2) || ((tag == |proposition|::TRUTH || tag == |proposition|::FALSEHOOD) && children == 0) ->
                         Comparison {
                             relation: tag,
-                            ty: |scalar|::boolean_type(),
+                            ty: |scalar|::boolean_storage_type(8),
                             left: Term::Children { count: children },
                             right: Term::Constant { bits: 1 }
                         },
@@ -1002,7 +1027,7 @@ public machine read_entry(
             match |guarantees|::predicate(bytes, locals, cursor_position, |guarantees|::Witness { .. }) {
                 true -> Comparison {
                         relation: |proposition|::TRUTH,
-                        ty: |scalar|::boolean_type(),
+                        ty: |scalar|::boolean_storage_type(8),
                         ..
                     },
                 false -> Comparison { .. }
@@ -1128,7 +1153,7 @@ machine read_predicate(
                             locals.slots[place - 1].view_predicates = view.view_predicates | claim.mask;
                             Comparison {
                                 relation: |proposition|::EQUAL,
-                                ty: |scalar|::boolean_type(),
+                                ty: |scalar|::boolean_storage_type(8),
                                 left: Term::Constant { bits: 1 },
                                 right: Term::BytePredicate { place: place, mask: claim.mask }
                             }
@@ -1351,7 +1376,7 @@ machine scoped_comparison(
         !row.operands.boolean && ((ty != 1 && ty != 2) || width == 0 || width > 64) -> Comparison { .. },
         _ -> {
             let carrier: |scalar|::ScalarType = match {
-                row.operands.boolean -> |scalar|::boolean_type(),
+                row.operands.boolean -> |scalar|::boolean_storage_type(8),
                 ty == 1 -> |scalar|::signed_type(width),
                 _ -> |scalar|::unsigned_type(width)
             };

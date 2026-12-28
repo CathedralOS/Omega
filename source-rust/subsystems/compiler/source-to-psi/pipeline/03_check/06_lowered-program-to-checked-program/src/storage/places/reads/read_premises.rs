@@ -662,7 +662,6 @@ impl<'a> Storage<'a> {
                 | OperationKind::IeeeFloatCompare { .. }
                 | OperationKind::ScalarRepresentationView { .. }
                 | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                | OperationKind::BooleanStructuralField { .. }
                 | OperationKind::ScalarStructuralField { .. }
                 | OperationKind::BooleanNot { .. }
                 | OperationKind::BooleanEqual { .. }
@@ -904,7 +903,10 @@ impl<'a> Storage<'a> {
             return Ok(None);
         };
         let observed = match answer {
-            CaseAnswer::Named(name) => ScalarTerm::value(name, ScalarType::Boolean),
+            CaseAnswer::Named(name) => ScalarTerm::value(
+                name,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             CaseAnswer::Holds(truth) => ScalarTerm::Boolean(truth),
         };
         Ok(Some(Proposition::Equal(
@@ -1169,7 +1171,6 @@ impl<'a> Storage<'a> {
                 | OperationKind::StructuralCaseLeafCopy { .. }
                 | OperationKind::ElementViewRead { .. }
                 | OperationKind::ScalarStructuralField { .. }
-                | OperationKind::BooleanStructuralField { .. }
                 | OperationKind::AtomicAccess { .. }
         ) {
             return Ok(Vec::new());
@@ -1667,7 +1668,12 @@ impl<'a> Storage<'a> {
                             (
                                 edge.edge,
                                 Proposition::Equal(
-                                    ScalarTerm::value(name, ScalarType::Boolean),
+                                    ScalarTerm::value(
+                                        name,
+                                        ScalarType::BooleanBits(
+                                            semantic_vocabulary::BooleanWidth::BYTE,
+                                        ),
+                                    ),
                                     ScalarTerm::Boolean(true),
                                 ),
                             )
@@ -2163,14 +2169,16 @@ impl<'a> Storage<'a> {
                 || prefix != single.segments.as_slice()
                 || *stored_scalar != result_type
                 || self.declaration(*structural_type, concerns)?.shape
-                    != StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)
+                    != StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ))
             {
                 return Ok(None);
             }
             let Some(terminal_semantics::ScalarRepresentationViewPair::ByteBoolean { integer }) =
                 terminal_semantics::ScalarRepresentationViewPair::classify(
                     *stored_scalar,
-                    ScalarType::Boolean,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 )
             else {
                 return Ok(None);
@@ -2194,10 +2202,15 @@ impl<'a> Storage<'a> {
                         .values
                         .checked(value, self.machine, concerns)?
                         .scalar_type;
-                    if stored_type != ScalarType::Boolean {
+                    if stored_type
+                        != ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                    {
                         return Ok(None);
                     }
-                    let bool_term = ScalarTerm::value(value, ScalarType::Boolean);
+                    let bool_term = ScalarTerm::value(
+                        value,
+                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                    );
                     let is_zero = Proposition::Equal(int_term.clone(), zero_term.clone());
                     let is_one = Proposition::Equal(int_term.clone(), one_term.clone());
                     let is_false =

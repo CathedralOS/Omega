@@ -854,7 +854,7 @@ fn propagate_equalities(
         for (subject, expression) in [(left, right), (right, left)] {
             if let ScalarTerm::Value {
                 id,
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             } = subject
                 && let Some(ScalarTerm::Boolean(bool_value)) =
                     known_scalar_literal_with(expression, |value_id| table.full_constant(value_id))
@@ -1094,7 +1094,7 @@ fn boolean_input_equality(
     for (subject, literal) in [(left, right), (right, left)] {
         if let ScalarTerm::Value {
             id,
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         } = subject
             && let ScalarTerm::Boolean(bool_value) = literal
             && values.is_scalar_input(*id)
@@ -1279,7 +1279,7 @@ mod tests {
         // Boolean input and the `false` arm flips bit 6, `(joined & 64) == 64`
         // is refuted; constraining `branch == true` excludes that arm.
         let branch = values.push(ValueRow {
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             origin: ValueOrigin::MachineParameter { position: 5 },
             rigid: None,
         });
@@ -1292,7 +1292,10 @@ mod tests {
             values.iter().map(|(id, row)| (id, row.scalar_type)),
         )
         .unwrap();
-        let b_var = ScalarTerm::value(branch, ScalarType::Boolean);
+        let b_var = ScalarTerm::value(
+            branch,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        );
         let join_disj = Proposition::Disjunction(vec![
             Proposition::Conjunction(vec![
                 Proposition::Equal(b_var.clone(), ScalarTerm::Boolean(true)),

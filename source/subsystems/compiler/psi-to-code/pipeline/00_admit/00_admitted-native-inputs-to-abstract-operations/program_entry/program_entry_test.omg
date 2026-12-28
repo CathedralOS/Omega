@@ -36,18 +36,16 @@ public machine test_linux_cli_and_uefi_entry_validation()
         all_params_structural: true,
         checked_param_count: 0u64,
         method_has_result: false,
-        method_param_count: 0u64,
+        method_has_entry_claims: false,
         machine_result_is_unit: true,
         machine_result_size: 0u64,
-        machine_result_align: 1u64,
-        granted_declared_type: 0u32
+        machine_result_align: 1u64
     };
     require_ok(|pe|::validate_entry_result(hosted_ok_header) == |pe|::VERDICT_OK);
 
     let empty_slots: [|pe|::EntrySlotArg; 0] = [];
     let empty_parameters: [|pe|::EntryStructuralParam; 0] = [];
     let empty_mclaims: [|pe|::MachineEntryClaim; 0] = [];
-    let empty_fclaims: [|pe|::MethodEntryClaim; 0] = [];
     mutable sp: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable sc: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable sm: [bool8; 4] = [false, false, false, false];
@@ -56,7 +54,6 @@ public machine test_linux_cli_and_uefi_entry_validation()
         @empty_slots[..],
         @empty_parameters[..],
         @empty_mclaims[..],
-        @empty_fclaims[..],
         @mutable sp[..],
         @mutable sc[..],
         @mutable sm[..]
@@ -69,20 +66,18 @@ public machine test_linux_cli_and_uefi_entry_validation()
         all_params_structural: true,
         checked_param_count: 1u64,
         method_has_result: false,
-        method_param_count: 1u64,
+        method_has_entry_claims: false,
         machine_result_is_unit: true,
         machine_result_size: 0u64,
-        machine_result_align: 1u64,
-        granted_declared_type: 0u32
+        machine_result_align: 1u64
     };
     let cli_slots: [|pe|::EntrySlotArg; 1] = [|pe|::EntrySlotArg { role: |pe|::ROLE_PROCESS_ARGUMENTS, requirement_parameter: 0u32 }];
-    let cli_parameters: [|pe|::EntryStructuralParam; 1] = [|pe|::EntryStructuralParam { place_id: 1u32, position: 0u32, access: |pe|::ACCESS_SHARED_BORROW, param_is_linear: false, carrier_is_linear: false, declared_type_id: 10u32, carrier_identity: 10u32, byte_size: 16u64, alignment: 8u64, is_shared_byte_slice_of_slices: true, base_offset: 0u64, base_size: 8u64, length_offset: 8u64, length_size: 8u64, is_acquired_region_record: false, has_base_address_field: false, has_length_u64_field: false, has_erased_region_field: false, region_field_is_structural: false, region_owns_linear_claim: false, region_is_linear: false, region_byte_size: 0u64, has_ticket_field: false, ticket_field_is_structural: false, ticket_byte_size: 0u64, has_unexpected_runtime_field: false }];
+    let cli_parameters: [|pe|::EntryStructuralParam; 1] = [|pe|::EntryStructuralParam { place_id: 1u32, position: 0u32, access: |pe|::ACCESS_SHARED_BORROW, param_is_linear: false, carrier_is_linear: false, byte_size: 16u64, alignment: 8u64, is_shared_byte_slice_of_slices: true, base_offset: 0u64, base_size: 8u64, length_offset: 8u64, length_size: 8u64, is_acquired_region_record: false, has_base_address_field: false, has_length_u64_field: false, has_erased_region_field: false, region_field_is_structural: false, region_owns_linear_claim: false, region_is_linear: false, region_byte_size: 0u64, has_ticket_field: false, ticket_field_is_structural: false, ticket_byte_size: 0u64, has_unexpected_runtime_field: false }];
     let cli_res: |pe|::VisibleParameterSummary = |pe|::validate_visible_parameters(
         cli_header,
         @cli_slots[..],
         @cli_parameters[..],
         @empty_mclaims[..],
-        @empty_fclaims[..],
         @mutable sp[..],
         @mutable sc[..],
         @mutable sm[..]
@@ -97,11 +92,10 @@ public machine test_linux_cli_and_uefi_entry_validation()
         all_params_structural: true,
         checked_param_count: 2u64,
         method_has_result: true,
-        method_param_count: 2u64,
+        method_has_entry_claims: false,
         machine_result_is_unit: false,
         machine_result_size: 8u64,
-        machine_result_align: 8u64,
-        granted_declared_type: 0u32
+        machine_result_align: 8u64
     };
     require_ok(|pe|::validate_entry_result(uefi_header) == |pe|::VERDICT_OK);
 
@@ -122,8 +116,6 @@ public machine test_linux_cli_and_uefi_entry_validation()
             access: |pe|::ACCESS_OWNED,
             param_is_linear: true,
             carrier_is_linear: true,
-            declared_type_id: 20u32,
-            carrier_identity: 20u32,
             byte_size: 8u64,
             alignment: 8u64,
             is_shared_byte_slice_of_slices: false,
@@ -150,8 +142,6 @@ public machine test_linux_cli_and_uefi_entry_validation()
             access: |pe|::ACCESS_SHARED_BORROW,
             param_is_linear: false,
             carrier_is_linear: false,
-            declared_type_id: 21u32,
-            carrier_identity: 21u32,
             byte_size: 8u64,
             alignment: 8u64,
             is_shared_byte_slice_of_slices: false,
@@ -179,7 +169,6 @@ public machine test_linux_cli_and_uefi_entry_validation()
         @uefi_slots[..],
         @uefi_parameters[..],
         @uefi_claims[..],
-        @empty_fclaims[..],
         @mutable sp[..],
         @mutable sc[..],
         @mutable sm[..]
@@ -193,7 +182,6 @@ public machine test_linux_cli_and_uefi_entry_validation()
         @uefi_slots[..],
         @uefi_parameters[..],
         @bad_uefi_claims[..],
-        @empty_fclaims[..],
         @mutable sp[..],
         @mutable sc[..],
         @mutable sm[..]
@@ -206,7 +194,6 @@ public machine test_linux_cli_and_uefi_entry_validation()
         @cli_slots[..],
         @cli_parameters[..],
         @empty_mclaims[..],
-        @empty_fclaims[..],
         @mutable sp[..],
         @mutable sc[..],
         @mutable sm[..]
@@ -219,11 +206,10 @@ public machine test_linux_cli_and_uefi_entry_validation()
         all_params_structural: true,
         checked_param_count: 1u64,
         method_has_result: false,
-        method_param_count: 1u64,
+        method_has_entry_claims: false,
         machine_result_is_unit: true,
         machine_result_size: 0u64,
-        machine_result_align: 1u64,
-        granted_declared_type: 0u32
+        machine_result_align: 1u64
     };
     require_ok(|pe|::validate_entry_result(unknown_schema_header) == |pe|::VERDICT_RESULT_SHAPE);
     let unknown_schema_res: |pe|::VisibleParameterSummary = |pe|::validate_visible_parameters(
@@ -231,20 +217,18 @@ public machine test_linux_cli_and_uefi_entry_validation()
         @cli_slots[..],
         @cli_parameters[..],
         @empty_mclaims[..],
-        @empty_fclaims[..],
         @mutable sp[..],
         @mutable sc[..],
         @mutable sm[..]
     );
     require_ok(unknown_schema_res.verdict == |pe|::VERDICT_SCHEMA_CUSTODY);
 
-    let wrong_cli_slots: [|pe|::EntrySlotArg; 1] = [|pe|::EntrySlotArg { role: |pe|::ROLE_STORAGE_EXTENT, requirement_parameter: 0u32 }];
+    let wrong_cli_slots: [|pe|::EntrySlotArg; 1] = [|pe|::EntrySlotArg { role: |pe|::ROLE_IMAGE, requirement_parameter: 0u32 }];
     let wrong_cli_res: |pe|::VisibleParameterSummary = |pe|::validate_visible_parameters(
         cli_header,
         @wrong_cli_slots[..],
         @cli_parameters[..],
         @empty_mclaims[..],
-        @empty_fclaims[..],
         @mutable sp[..],
         @mutable sc[..],
         @mutable sm[..]
@@ -262,11 +246,10 @@ public machine test_storage_entry_flat_claim_dedup_and_extent_layout()
         all_params_structural: true,
         checked_param_count: 2u64,
         method_has_result: false,
-        method_param_count: 2u64,
+        method_has_entry_claims: false,
         machine_result_is_unit: true,
         machine_result_size: 0u64,
-        machine_result_align: 1u64,
-        granted_declared_type: 77u32
+        machine_result_align: 1u64
     };
     let slots: [|pe|::EntrySlotArg; 2] = [
         |pe|::EntrySlotArg { role: |pe|::ROLE_IMAGE, requirement_parameter: 0u32 },
@@ -282,8 +265,6 @@ public machine test_storage_entry_flat_claim_dedup_and_extent_layout()
             access: |pe|::ACCESS_OWNED,
             param_is_linear: true,
             carrier_is_linear: true,
-            declared_type_id: 77u32,
-            carrier_identity: 88u32,
             byte_size: 16u64,
             alignment: 8u64,
             is_shared_byte_slice_of_slices: false,
@@ -310,8 +291,6 @@ public machine test_storage_entry_flat_claim_dedup_and_extent_layout()
             access: |pe|::ACCESS_OWNED,
             param_is_linear: true,
             carrier_is_linear: true,
-            declared_type_id: 77u32,
-            carrier_identity: 88u32,
             byte_size: 16u64,
             alignment: 8u64,
             is_shared_byte_slice_of_slices: false,
@@ -347,7 +326,6 @@ public machine test_storage_entry_flat_claim_dedup_and_extent_layout()
             is_region_field: true
         }
     ];
-    let empty_method_claims: [|pe|::MethodEntryClaim; 0] = [];
     mutable sp: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable sc: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable sm: [bool8; 4] = [false, false, false, false];
@@ -356,7 +334,6 @@ public machine test_storage_entry_flat_claim_dedup_and_extent_layout()
         @slots[..],
         @parameters[..],
         @mclaims[..],
-        @empty_method_claims[..],
         @mutable sp[..],
         @mutable sc[..],
         @mutable sm[..]
@@ -377,19 +354,31 @@ public machine test_storage_entry_flat_claim_dedup_and_extent_layout()
     malformed.base_size = 4;
     require_ok(|pe|::validate_acquired_region_layout(malformed) == |pe|::VERDICT_ACQUIRED_REGION_FIELD_LAYOUT);
 
-    // Negative twin: legacy ProgramStorageGrant method_claims are retired and refused.
-    let legacy_method_claims: [|pe|::MethodEntryClaim; 1] = [|pe|::MethodEntryClaim { parameter_index: 0u32, carrier_identity: 88u32, domain: |pe|::DOMAIN_SURFACE_GRANT, authority_flow: |pe|::FLOW_ACCEPTS }];
-    let retired_grant_res: |pe|::VisibleParameterSummary = |pe|::validate_visible_parameters(
-        header,
+    mutable claimed_method: |pe|::EntryMachineHeader = header;
+    claimed_method.method_has_entry_claims = true;
+    let invalid_claims: |pe|::VisibleParameterSummary = |pe|::validate_visible_parameters(
+        claimed_method,
         @slots[..],
         @parameters[..],
         @mclaims[..],
-        @legacy_method_claims[..],
         @mutable sp[..],
         @mutable sc[..],
         @mutable sm[..]
     );
-    require_ok(retired_grant_res.verdict == |pe|::VERDICT_STORAGE_SHAPE);
+    require_ok(invalid_claims.verdict == |pe|::VERDICT_STORAGE_SHAPE);
+
+    mutable invalid_slots: [|pe|::EntrySlotArg; 2] = slots;
+    invalid_slots[0u64].role = 4u32;
+    let invalid_role: |pe|::VisibleParameterSummary = |pe|::validate_visible_parameters(
+        header,
+        @invalid_slots[..],
+        @parameters[..],
+        @mclaims[..],
+        @mutable sp[..],
+        @mutable sc[..],
+        @mutable sm[..]
+    );
+    require_ok(invalid_role.verdict == |pe|::VERDICT_STORAGE_SHAPE);
 
     // Negative twin: non-zero `region` field bytes and non-zero `ticket` field bytes fail closed.
     mutable nonzero_region_parameters: [|pe|::EntryStructuralParam; 2] = parameters;
@@ -399,7 +388,6 @@ public machine test_storage_entry_flat_claim_dedup_and_extent_layout()
         @slots[..],
         @nonzero_region_parameters[..],
         @mclaims[..],
-        @empty_method_claims[..],
         @mutable sp[..],
         @mutable sc[..],
         @mutable sm[..]
@@ -413,7 +401,6 @@ public machine test_storage_entry_flat_claim_dedup_and_extent_layout()
         @slots[..],
         @nonzero_ticket_parameters[..],
         @mclaims[..],
-        @empty_method_claims[..],
         @mutable sp[..],
         @mutable sc[..],
         @mutable sm[..]
@@ -441,7 +428,6 @@ public machine test_storage_entry_flat_claim_dedup_and_extent_layout()
         @slots[..],
         @parameters[..],
         @dup_mclaims[..],
-        @empty_method_claims[..],
         @mutable sp[..],
         @mutable sc[..],
         @mutable sm2[..]
@@ -467,7 +453,6 @@ public machine test_storage_entry_flat_claim_dedup_and_extent_layout()
         @slots[..],
         @parameters[..],
         @whole_path_claims[..],
-        @empty_method_claims[..],
         @mutable sp[..],
         @mutable sc[..],
         @mutable sm2[..]
@@ -481,7 +466,6 @@ public machine test_storage_entry_flat_claim_dedup_and_extent_layout()
         @slots[..],
         @dup_place_parameters[..],
         @mclaims[..],
-        @empty_method_claims[..],
         @mutable sp[..],
         @mutable sc[..],
         @mutable sm3[..]
@@ -696,13 +680,20 @@ public machine test_calling_plans_attachment_and_physical_adapter_binding()
     require_ok(uefi_skip.verdict == |pe|::VERDICT_OK && !uefi_skip.found);
 
     // Unique valid row binds cleanly even when adapter_declaration_id == 0u32.
-    let bound_ok: |pe|::PhysicalAdapterBindingOutcome = |pe|::bind_physical_entry_adapter(|pe|::SCHEMA_HOSTED_UNIT, true, true, true, 200u32, @single_rows[..]);
+    let bound_ok: |pe|::PhysicalAdapterBindingOutcome = |pe|::bind_physical_entry_adapter(
+        |pe|::SCHEMA_HOSTED_PROGRAM_ENTRY,
+        true,
+        true,
+        true,
+        200u32,
+        @single_rows[..]
+    );
     require_ok(bound_ok.verdict == |pe|::VERDICT_OK && bound_ok.found && bound_ok.adapter_declaration_id == 0u32);
 
     // Two matching physical adapters refuse competing.
     let competing_rows: [|pe|::PhysicalAdapterRow; 2] = [good_row, good_row];
     let competing_result: |pe|::PhysicalAdapterBindingOutcome = |pe|::bind_physical_entry_adapter(
-        |pe|::SCHEMA_HOSTED_UNIT,
+        |pe|::SCHEMA_HOSTED_PROGRAM_ENTRY,
         true,
         true,
         true,
@@ -727,7 +718,7 @@ public machine test_calling_plans_attachment_and_physical_adapter_binding()
         adapter_declaration_id: 5u32
     };
     let bad_choice_arr: [|pe|::PhysicalAdapterRow; 1] = [bad_choice_row];
-    require_ok(|pe|::bind_physical_entry_adapter(|pe|::SCHEMA_HOSTED_UNIT, true, true, true, 200u32, @bad_choice_arr[..]).verdict == |pe|::VERDICT_ADAPTER_NON_UNIQUE_CHOICE);
+    require_ok(|pe|::bind_physical_entry_adapter(|pe|::SCHEMA_HOSTED_PROGRAM_ENTRY, true, true, true, 200u32, @bad_choice_arr[..]).verdict == |pe|::VERDICT_ADAPTER_NON_UNIQUE_CHOICE);
 
     let generic_adapter_row: |pe|::PhysicalAdapterRow = |pe|::PhysicalAdapterRow {
         requirement_identity_id: 200u32,
@@ -744,12 +735,12 @@ public machine test_calling_plans_attachment_and_physical_adapter_binding()
         adapter_declaration_id: 5u32
     };
     let generic_arr: [|pe|::PhysicalAdapterRow; 1] = [generic_adapter_row];
-    require_ok(|pe|::bind_physical_entry_adapter(|pe|::SCHEMA_HOSTED_UNIT, true, true, true, 200u32, @generic_arr[..]).verdict == |pe|::VERDICT_ADAPTER_NO_CHECKED_BODY);
+    require_ok(|pe|::bind_physical_entry_adapter(|pe|::SCHEMA_HOSTED_PROGRAM_ENTRY, true, true, true, 200u32, @generic_arr[..]).verdict == |pe|::VERDICT_ADAPTER_NO_CHECKED_BODY);
 
     mutable missing_declaration_row: |pe|::PhysicalAdapterRow = good_row;
     missing_declaration_row.has_nominal_declaration = false;
     let missing_declaration_arr: [|pe|::PhysicalAdapterRow; 1] = [missing_declaration_row];
-    require_ok(|pe|::bind_physical_entry_adapter(|pe|::SCHEMA_HOSTED_UNIT, true, true, true, 200u32, @missing_declaration_arr[..]).verdict == |pe|::VERDICT_ADAPTER_LOST_DECLARATION);
+    require_ok(|pe|::bind_physical_entry_adapter(|pe|::SCHEMA_HOSTED_PROGRAM_ENTRY, true, true, true, 200u32, @missing_declaration_arr[..]).verdict == |pe|::VERDICT_ADAPTER_LOST_DECLARATION);
 
     // Published entry identity validation positive and negative twins.
     let all_ids_ok: |pe|::PublishedEntryIdentityCheck = |pe|::PublishedEntryIdentityCheck {

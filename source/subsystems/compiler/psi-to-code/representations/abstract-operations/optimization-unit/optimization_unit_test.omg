@@ -759,6 +759,24 @@ public machine test_proposition_and_scalar_term_identity_codecs(
     let unsigned_64: |proposition_identity|::WireIntType = |test_support|::fixed_int_type(false, 64u16);
     let signed_64: |proposition_identity|::WireIntType = |test_support|::fixed_int_type(true, 64u16);
     let scalar_u64: |proposition_identity|::WireScalarType = |test_support|::scalar_int_type(unsigned_64);
+    let boolean: |proposition_identity|::WireScalarType = |proposition_identity|::WireScalarType {
+        kind: |proposition_identity|::SCALAR_BOOL,
+        int_type: |proposition_identity|::WireIntType {
+            carrier: |identity_and_unoptimized|::CARRIER_FIXED,
+            is_signed: false,
+            bits: 8u16
+        },
+        float_fmt: 0u8,
+        callable_contract: 0u64
+    };
+    |digest_encoder|::dde_init(@mutable buffers.enc, @domain[..]);
+    |test_support|::require_true(|proposition_identity|::encode_scalar_type(@mutable buffers.enc, boolean));
+    let boolean_digest: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
+    |digest_encoder|::dde_init(@mutable buffers.enc, @domain[..]);
+    let boolean_bytes: [u8; 3] = [5u8, 8u8, 0u8];
+    |digest_encoder|::dde_raw(@mutable buffers.enc, @boolean_bytes[..]);
+    |test_support|::require_true(|proof_and_graph|::bytes32_eq(boolean_digest, |digest_encoder|::dde_finish(@buffers.enc)));
+
     let clause_decl: |proposition_identity|::WireClauseDecl = |proposition_identity|::WireClauseDecl {
         kind: |proposition_identity|::CLAUSE_DECL_SOURCE_NONE,
         member_0: 1u32,
@@ -1230,6 +1248,29 @@ public machine test_unit_facts_and_access_view_plans_codecs(
         @bad_fields[..],
         @invalid_operations[..]
     ));
+
+    // Per-function row v3 digest and Merkle v2 function-digest combination.
+    |operation_and_unit_identity|::init_abstract_function_row_digest(@mutable buffers.enc);
+    |digest_encoder|::dde_u64(@mutable buffers.enc, 1u64);
+    let row_one: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
+    |operation_and_unit_identity|::init_abstract_function_row_digest(@mutable buffers.enc);
+    |digest_encoder|::dde_u64(@mutable buffers.enc, 2u64);
+    let row_two: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
+    |test_support|::require_true(!|proof_and_graph|::bytes32_eq(row_one, row_two));
+
+    let ordered_rows: [[u8; 32]; 2] = [row_one, row_two];
+    let reversed_rows: [[u8; 32]; 2] = [row_two, row_one];
+    let single_row: [[u8; 32]; 1] = [row_one];
+    let empty_rows: [[u8; 32]; 0] = [];
+    let combined_a: [u8; 32] = |operation_and_unit_identity|::combine_abstract_function_digests(@mutable buffers.enc, @ordered_rows[..]);
+    let combined_a_repeat: [u8; 32] = |operation_and_unit_identity|::combine_abstract_function_digests(@mutable buffers.enc, @ordered_rows[..]);
+    let combined_reversed: [u8; 32] = |operation_and_unit_identity|::combine_abstract_function_digests(@mutable buffers.enc, @reversed_rows[..]);
+    let combined_single: [u8; 32] = |operation_and_unit_identity|::combine_abstract_function_digests(@mutable buffers.enc, @single_row[..]);
+    let combined_empty: [u8; 32] = |operation_and_unit_identity|::combine_abstract_function_digests(@mutable buffers.enc, @empty_rows[..]);
+    |test_support|::require_true(|proof_and_graph|::bytes32_eq(combined_a, combined_a_repeat));
+    |test_support|::require_true(!|proof_and_graph|::bytes32_eq(combined_a, combined_reversed));
+    |test_support|::require_true(!|proof_and_graph|::bytes32_eq(combined_a, combined_single));
+    |test_support|::require_true(!|proof_and_graph|::bytes32_eq(combined_single, combined_empty));
 }
 
 public machine test_wired_all_optimization_unit_entrypoints(

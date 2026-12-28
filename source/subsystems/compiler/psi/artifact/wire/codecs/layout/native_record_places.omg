@@ -148,10 +148,12 @@ machine shared_record_view(
 machine local_scalar(
     value: |places|::ScalarTypeWire
 ) -> bool8 {
-    let bits: u16 = value.width_bits;
+    let bits: u16 = match value.tag {
+        |places|::SCALAR_BOOLEAN_BITS -> |places|::boolean_width(value),
+        _ -> value.width_bits
+    };
     transition {
-        value.tag == |places|::SCALAR_BOOLEAN -> true,
-        value.tag == |places|::SCALAR_BOOLEAN_BITS -> bits > 0 && bits <= 64 && bits != |places|::BOOLEAN_STORAGE_BITS,
+        value.tag == |places|::SCALAR_BOOLEAN_BITS -> bits > 0 && bits <= 64,
         value.tag == |places|::SCALAR_IEEE_FLOAT -> value.sub_tag == |places|::FLOAT_BINARY32 || value.sub_tag == |places|::FLOAT_BINARY64,
         value.tag != |places|::SCALAR_INTEGER -> false,
         value.sub_tag == |places|::INT_WIRE_UNSIGNED || value.sub_tag == |places|::INT_WIRE_SIGNED -> bits > 0 && bits <= 64,
@@ -953,10 +955,7 @@ machine view_align_up(
 machine view_scalar_bytes(
     scalar: |places|::ScalarTypeWire
 ) -> u64 {
-    let bits: u16 = match scalar.tag == |places|::SCALAR_BOOLEAN {
-        true -> |places|::BOOLEAN_STORAGE_BITS,
-        false -> scalar.width_bits
-    };
+    let bits: u16 = scalar.width_bits;
     transition bits == 0 || bits > 64 {
         true -> 0,
         false -> ((bits as u64) +| 7u64) / 8u64
@@ -2263,10 +2262,7 @@ machine repeat_fields(
 machine sum_storage(
     row: @|catalog|::StructuralRow
 ) -> bool8 {
-    let shape: u8 = row.header.shape.shape_tag;
-    let constrained: bool8 = shape == |types|::TAG_SUM_WITH_REQUIRES;
-    (shape == |types|::TAG_SUM || constrained) && row.case_count > 0 && row.header.shape.declares_requires == constrained && (row.clause_count != 0) == constrained
-        && passive_cleanup(row)
+    row.header.shape.shape_tag == |types|::TAG_SUM && row.case_count > 0 && row.header.shape.declares_requires == (row.clause_count != 0) && passive_cleanup(row)
 }
 
 // A nested payload has no independent constructor proof.

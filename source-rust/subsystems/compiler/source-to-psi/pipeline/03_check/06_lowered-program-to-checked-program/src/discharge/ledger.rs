@@ -8,9 +8,7 @@ use std::sync::{
     Arc, Mutex, OnceLock,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
-use terminal_codec::proof_ledger::{
-    MachineKey, MappedProofLedger, MappedStdlibLedger, ProofIndex, ProofLedger,
-};
+use terminal_codec::proof_ledger::{MachineKey, MappedProofLedger, ProofIndex, ProofLedger};
 use wire::crypto::{blake3, sha256::Sha256};
 
 const MACHINE_IDENTITY_DOMAIN: &[u8] = b"omega-psi-machine-identity-v1\0";
@@ -114,7 +112,7 @@ impl ProofSession {
     }
 
     /// Binds a live source digest into the emitted `ProofLedger` header (used
-    /// only when emitting explicit shipped stdlib Format 330 artifacts).
+    /// only when emitting explicit shipped stdlib Format 332 artifacts).
     pub fn with_source_digest(mut self, source_digest: [u8; 32]) -> Self {
         self.source_digest = source_digest;
         self
@@ -122,7 +120,7 @@ impl ProofSession {
 
     /// Attaches verified shipped stdlib ledgers for cross-program candidate
     /// lookup while still emitting this invocation's own ledger.
-    pub fn with_stdlib_ledgers(mut self, stdlib_ledgers: Vec<Arc<MappedStdlibLedger>>) -> Self {
+    pub fn with_stdlib_ledgers(mut self, stdlib_ledgers: Vec<Arc<MappedProofLedger>>) -> Self {
         let added = extend_external_indices(
             self.compiler_binary_identity,
             stdlib_ledgers,
@@ -173,7 +171,7 @@ impl ProofSession {
     /// records no output ledger, so ordinary builds never hash or retain seals.
     pub fn for_stdlib_reuse(
         compiler_binary_identity: [u8; 32],
-        stdlib_ledgers: Vec<Arc<MappedStdlibLedger>>,
+        stdlib_ledgers: Vec<Arc<MappedProofLedger>>,
     ) -> Self {
         Self {
             record_output: false,
@@ -2092,7 +2090,7 @@ mod tests {
         source_digest: [u8; 32],
         identity_hash: [u8; 32],
         seal: ObligationEvidenceSeal,
-    ) -> Option<Arc<MappedStdlibLedger>> {
+    ) -> Option<Arc<MappedProofLedger>> {
         let prefix = b"stdlib-ledger-test";
         let module = terminal_psi::TerminalPsiIdentity {
             vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
@@ -2115,7 +2113,7 @@ mod tests {
         );
         let mut full = prefix.to_vec();
         full.extend(ledger.encode(&[prefix], module).unwrap());
-        MappedStdlibLedger::from_owned_verified(
+        MappedProofLedger::from_owned_verified(
             Arc::from(full.as_slice()),
             prefix.len(),
             module,
@@ -2481,7 +2479,7 @@ mod tests {
         use terminal_psi::{ProofEvidenceEnvelope, ProofSystemMarker};
 
         let u64_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-        let bool_type = ScalarType::Boolean;
+        let bool_type = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
         let left_id = ValueId::new(1).unwrap();
         let right_id = ValueId::new(2).unwrap();
         let cmp_id = ValueId::new(8).unwrap();

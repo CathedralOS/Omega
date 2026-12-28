@@ -234,7 +234,10 @@ pub(crate) fn pi_domains(arena: &TermArena, mut body: TermHandle) -> (Vec<TermHa
 }
 
 pub(crate) fn value(identity: u64) -> ScalarTerm {
-    ScalarTerm::value(value_id(identity), ScalarType::Boolean)
+    ScalarTerm::value(
+        value_id(identity),
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    )
 }
 
 /// The `Nat`, `zeroN`, and `succN` assumptions shared by Nat-indexed test

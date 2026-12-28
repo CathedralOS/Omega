@@ -2,6 +2,7 @@
 // Keep the target selection and publication policy identical for all clients.
 use {compiler_source_to_psi}/driver/source_batch/machine_selection.omg as selection;
 use {compiler_source_to_psi}/driver/source_batch/complexity.omg;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {compiler_source_to_psi}/driver/source_batch/inspection.omg as driver;
 
 public data InspectionRequest [copy] {
@@ -94,15 +95,6 @@ public machine first_product_machine(
     selected(|driver|::first_product_machine(checked))
 }
 
-public machine pack_display_names(
-    checked: @|driver|::CheckedSource,
-    bytes: @mutable [u8],
-    starts: @mutable [u64],
-    lengths: @mutable [u64]
-) -> bool8 {
-    |driver|::pack_display_names(checked, bytes, starts, lengths)
-}
-
 public data ExtractionWorkspace = |complexity|::ExtractionWorkspace;
 
 public data Extraction [copy] {
@@ -113,9 +105,9 @@ public data Extraction [copy] {
 }
 
 public machine extract_complexity(
-    output: @ExtractionWorkspace
+    checked: @|driver|::CheckedSource
 ) -> Extraction {
-    let outcome: Extraction = match output.state {
+    let outcome: Extraction = match |frontend|::complexity_result(checked) {
         |complexity|::Extraction::Invalid -> Extraction::Invalid,
         |complexity|::Extraction::Capacity -> Extraction::Capacity,
         |complexity|::Extraction::Names -> Extraction::Names,

@@ -11,7 +11,16 @@ use semantic_vocabulary::{
 };
 
 fn boolean_context() -> PropositionContext {
-    typed_context(&[(1, ScalarType::Boolean), (2, ScalarType::Boolean)])
+    typed_context(&[
+        (
+            1,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            2,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+    ])
 }
 
 fn observe(term: ScalarTerm, positive: bool) -> Proposition {

@@ -368,7 +368,9 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
     match &operation.kind {
         OperationKind::CpuSupports { .. } => {
             if operation.result.scalar().map(|result| result.scalar_type)
-                != Some(semantic_vocabulary::ScalarType::Boolean)
+                != Some(semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ))
             {
                 return malformed("CPU feature query must produce a Boolean scalar");
             }
@@ -658,8 +660,7 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
                 canonical_ids,
             )?
         }
-        OperationKind::ScalarStructuralField { .. }
-        | OperationKind::BooleanStructuralField { .. } => {
+        OperationKind::ScalarStructuralField { .. } => {
             storage_foundations::validate_scalar_structural_field(
                 analyses,
                 machine,

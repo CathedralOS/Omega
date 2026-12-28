@@ -324,7 +324,7 @@ fn ensures_with_path_check(
         let result = Proposition::Equal(
             ScalarTerm::value(
                 ValueId::new(2).expect("fixed scalar result"),
-                ScalarType::Boolean,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             ),
             ScalarTerm::Boolean(true),
         );
@@ -352,7 +352,7 @@ fn ensures_with_path_check(
     let result = Proposition::Equal(
         ScalarTerm::value(
             ValueId::new(3).expect("fixed scalar result"),
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         ),
         ScalarTerm::Boolean(true),
     );
@@ -631,7 +631,9 @@ pub fn result_scalar_type(meaning: NumericIntrinsic) -> Result<ScalarType, &'sta
         .signature()
         .ok_or("numeric primitive has no scalar signature")?;
     match signature.result {
-        NumericResult::Boolean => Ok(ScalarType::Boolean),
+        NumericResult::Boolean => Ok(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
         NumericResult::Primitive(carrier) => {
             ScalarType::from_numeric_type(carrier).ok_or("numeric primitive has no scalar result")
         }
@@ -804,11 +806,10 @@ pub fn validate_boundary(
         "attachment or service owner"
     );
     require!(
-        boundary.result_reference_regions.is_empty()
-            && boundary
-                .result_lifetimes
-                .as_ref()
-                .is_some_and(|groups| groups.is_empty()),
+        boundary
+            .result_lifetimes
+            .as_ref()
+            .is_some_and(|groups| groups.is_empty()),
         "result lifetime declaration"
     );
     require!(
@@ -926,7 +927,6 @@ pub fn populate_canonical_boundary(
             scalar_type: expected_result,
             qualifications: semantic_vocabulary::ScalarQualificationSetId::default(),
         });
-    boundary.result_reference_regions.clear();
     boundary.result_lifetimes = Some(Vec::new());
     boundary.crash_routes = expected_crashes;
     boundary.scalar_requires = expected_requires;

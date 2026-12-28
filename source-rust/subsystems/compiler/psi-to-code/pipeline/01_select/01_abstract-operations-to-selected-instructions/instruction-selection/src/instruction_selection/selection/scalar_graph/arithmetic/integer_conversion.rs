@@ -431,7 +431,9 @@ mod tests {
                                 block: BlockId::new(1).unwrap(),
                                 node: 0,
                             },
-                            scalar_type: ClosedScalarType::Boolean,
+                            scalar_type: ClosedScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            ),
                         }),
                         ..row.clone()
                     };

@@ -674,7 +674,7 @@ fn scalar_schedule_keeps_edge_transfer_argument_defs_as_barriers() {
 
 #[test]
 fn hot_loop_latency_schedule_hoists_critical_chain_without_churning_warm_blocks() {
-    use selected_instruction_analyses::{BlockHotness, simd_cost::MicroarchModel};
+    use selected_instruction_analyses::{BlockHotness, simd_cost::SimdProfile};
 
     let target = NativeTarget::linux_x64();
     let environment = baseline_target_register_environment(target).unwrap();
@@ -748,7 +748,7 @@ fn hot_loop_latency_schedule_hoists_critical_chain_without_churning_warm_blocks(
     // Warm single-block twin must not churn when registers already fit.
     let mut warm = base.clone();
     let warm_hotness = BlockHotness::analyze(&warm, None);
-    let warm_capacity = Capacity::scalar_for_model(14, &MicroarchModel::X86_64_ZEN4, warm_hotness);
+    let warm_capacity = Capacity::scalar_for_model(14, &SimdProfile::X86_64_ZEN4, warm_hotness);
     assert!(!dag::schedule(
         &mut warm,
         &warm_capacity,
@@ -768,7 +768,7 @@ fn hot_loop_latency_schedule_hoists_critical_chain_without_churning_warm_blocks(
     assert_eq!(first_mul_before, 8);
     let hot_hotness = BlockHotness::analyze(&hot_loop, None);
     assert!(hot_hotness.is_hot(1));
-    let hot_capacity = Capacity::scalar_for_model(14, &MicroarchModel::X86_64_ZEN4, hot_hotness);
+    let hot_capacity = Capacity::scalar_for_model(14, &SimdProfile::X86_64_ZEN4, hot_hotness);
     assert!(dag::schedule(
         &mut hot_loop,
         &hot_capacity,
@@ -875,7 +875,7 @@ fn microarch_port_schedule_interleaves_skylake_lea_and_shift_without_churning_ze
     let hotness = BlockHotness::analyze(&skylake_fn, None);
     let skylake_cap = Capacity::scalar_for_model(
         24,
-        selected_instruction_analyses::simd_cost::MicroarchModel::for_microarch(
+        selected_instruction_analyses::simd_cost::SimdProfile::for_microarch(
             MicroarchProfile::X86_64Skylake,
         ),
         hotness.clone(),
@@ -902,7 +902,7 @@ fn microarch_port_schedule_interleaves_skylake_lea_and_shift_without_churning_ze
     let mut zen4_fn = looped.clone();
     let zen4_cap = Capacity::scalar_for_model(
         24,
-        selected_instruction_analyses::simd_cost::MicroarchModel::for_microarch(
+        selected_instruction_analyses::simd_cost::SimdProfile::for_microarch(
             MicroarchProfile::X86_64Zen4,
         ),
         hotness.clone(),
@@ -921,7 +921,7 @@ fn microarch_port_schedule_interleaves_skylake_lea_and_shift_without_churning_ze
     let mut tight_fn = looped;
     let tight_cap = Capacity::scalar_for_model(
         3,
-        selected_instruction_analyses::simd_cost::MicroarchModel::for_microarch(
+        selected_instruction_analyses::simd_cost::SimdProfile::for_microarch(
             MicroarchProfile::X86_64Skylake,
         ),
         hotness,

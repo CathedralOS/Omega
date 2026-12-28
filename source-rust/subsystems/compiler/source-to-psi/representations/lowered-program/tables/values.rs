@@ -40,7 +40,8 @@ pub struct RigidType(pub u32);
 impl RigidType {
     /// What the lowered form declares a rigid value with. It is a stand-in
     /// for a missing sort, not a type: nothing may be concluded from it.
-    pub const DECLARED_AS: ScalarType = ScalarType::Boolean;
+    pub const DECLARED_AS: ScalarType =
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
 }
 
 /// Where a value is evaluated. Exactly one origin per value.
@@ -108,7 +109,7 @@ impl ValueOrigin {
 /// the crate README, "Open".
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct KnowledgeRow {
-    pub proposition: super::FactId, // Indexes `MachineTables::propositions`.
+    pub proposition: super::PropId, // Indexes `MachineTables::propositions`.
     pub available_from: ProgramPoint,
     pub justification: Justification,
     pub premises: Vec<KnowledgeId>, // Transitive closure down to non-`Derived` rows gives the assumption set.

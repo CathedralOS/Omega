@@ -38,19 +38,13 @@ impl SyntaxStageCounts {
     }
 }
 
-/// Stage 02 symbol-resolution counts captured from `SymbolTable`.
+/// Stage 02 symbol-resolution counts captured from `ResolvedSideTable`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ResolvedStageCounts {
     pub symbol_count: u64,
 }
 
 impl ResolvedStageCounts {
-    pub fn from_symbol_table(symbols: &source_symbol_table::source_symbols::SymbolTable) -> Self {
-        Self {
-            symbol_count: symbols.symbols().nodes().len() as u64,
-        }
-    }
-
     /// Captures resolved symbol count from Stage 02's additive [`symbol_resolved_trees::side_table::ResolvedSideTable`].
     pub fn from_side_table(
         resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
@@ -228,13 +222,6 @@ pub struct FrontendStageStats {
 impl FrontendStageStats {
     pub fn record_syntax(&mut self, syntax: &syntax_trees::SyntaxTrees) {
         self.syntax = SyntaxStageCounts::from_syntax_trees(syntax);
-    }
-
-    pub fn record_resolved_table(
-        &mut self,
-        symbols: &source_symbol_table::source_symbols::SymbolTable,
-    ) {
-        self.resolved = ResolvedStageCounts::from_symbol_table(symbols);
     }
 
     pub fn record_resolved_side_table(

@@ -428,7 +428,7 @@ pub enum TargetScalarImmediate {
 impl TargetScalarImmediate {
     pub const fn scalar_type(self) -> ScalarType {
         match self {
-            Self::Boolean(_) => ScalarType::Boolean,
+            Self::Boolean(_) => ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             Self::Integer { scalar_type, .. } => ScalarType::Integer(scalar_type),
         }
     }
@@ -461,7 +461,7 @@ impl TargetScalarExpression {
         match self {
             Self::Source(source) => source.scalar_type(),
             Self::IeeeFloatElementViewRead { format, .. } => ScalarType::IeeeFloat(*format),
-            Self::Boolean(_) => ScalarType::Boolean,
+            Self::Boolean(_) => ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             Self::Integer { scalar_type, .. } => ScalarType::Integer(*scalar_type),
         }
     }

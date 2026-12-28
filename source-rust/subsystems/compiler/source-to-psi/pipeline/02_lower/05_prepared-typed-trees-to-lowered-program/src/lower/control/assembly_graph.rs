@@ -1092,6 +1092,7 @@ impl Lowering<'_> {
                         version,
                         root,
                         path,
+                        ..
                     }
                     | ScalarTerm::IeeeFloatField {
                         version,

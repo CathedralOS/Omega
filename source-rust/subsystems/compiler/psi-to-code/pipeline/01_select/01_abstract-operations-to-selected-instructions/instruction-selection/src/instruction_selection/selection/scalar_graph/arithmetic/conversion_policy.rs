@@ -151,7 +151,10 @@ mod tests {
             None
         );
         assert_eq!(
-            view(ClosedScalarType::Boolean, ClosedScalarType::Boolean),
+            view(
+                ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+            ),
             None
         );
         assert_eq!(view(binary64, binary64), None);
@@ -254,7 +257,9 @@ mod tests {
             normalization(
                 &LegalizedScalarInstructionKind::ScalarRepresentationView {
                     operand,
-                    source_type: ClosedScalarType::Boolean,
+                    source_type: ClosedScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE
+                    ),
                 },
                 ClosedScalarType::Integer(i8_ty),
             ),
@@ -267,7 +272,7 @@ mod tests {
                         operand,
                         source_type: ClosedScalarType::Integer(byte),
                     },
-                    ClosedScalarType::Boolean,
+                    ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 ),
                 Some(SelectedInstructionKind::MaterializeBooleanNotEqual)
             );

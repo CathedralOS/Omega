@@ -1221,21 +1221,7 @@ mod tests {
         source_text: &str,
         entry_name: &str,
     ) -> BuildStageSource {
-        let prelude = r#"
-public data BuildProduct<'storage> {
-    case Unselected;
-    case Package(name: @'storage [u8]);
-}
-public data BuildPackageRoot {
-    case Current;
-}
-public data BuildDirectories {}
-public data BuildPlan<'storage> {
-    product: BuildProduct<'storage>;
-    package_root: BuildPackageRoot;
-    directories: BuildDirectories;
-}
-"#;
+        let prelude = crate::build_execution::fixture_build_prelude();
         let mut files = SourceMap::default();
         let prelude_id = files
             .add_checked_instance(

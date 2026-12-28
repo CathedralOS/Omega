@@ -1,9 +1,9 @@
-// Integration tests for `SyntaxTrees` page adoption, constant normalization custody, retained text, and contextual equality.
+// Integration tests for `SyntaxTrees` page adoption, retained text, and contextual equality.
 
 use crate::SyntaxEquivalent;
 use crate::SyntaxTrees;
 use crate::expression::{
-    ExpressionHandle, ExpressionNode, TableCallExpression, TableMemberExpression,
+    self, ExpressionHandle, ExpressionNode, TableCallExpression, TableMemberExpression,
 };
 use crate::identifier::Identifier;
 use crate::item::{
@@ -100,7 +100,7 @@ fn single_state_machine(state: arena::Handle<StateHandle>) -> Machine {
 }
 
 #[test]
-fn constant_initializer_normalization_survives_record_roundtrip_clone_and_adopt() {
+fn constant_declaration_survives_record_roundtrip_clone_and_adopt() {
     let span = |start| SourceSpan::new(SourceId(3), Span::new(start, start + 4));
     let mut source = SyntaxTrees::new_with_generation(Default::default(), 2);
     let operand = source.expressions.insert(ExpressionNode::Boolean(false));
@@ -114,31 +114,12 @@ fn constant_initializer_normalization_survives_record_roundtrip_clone_and_adopt(
     source
         .expressions
         .set_source_span(authored_expression, span(20));
-    let value = source.expressions.insert(ExpressionNode::Boolean(true));
-    source.expressions.set_source_span(value, span(20));
-    let normalization = crate::item::ConstInitializerNormalization {
-        authored_custody: Default::default(),
-        declaration_custody: Default::default(),
-        authored_expression,
-        result_value: "boolean4:true".to_owned().into(),
-        selections: vec![crate::types::ConstArgumentOrigin {
-            reference: span(24),
-            declaration: span(4),
-            initializer: span(12),
-            evaluated_value: "boolean5:false".to_owned().into(),
-        }],
-        builtin_operators: vec![span(20)],
-        call_selections: Vec::new(),
-    };
-    let mut definition = crate::item::ConstDefinition::from(crate::item::ConstSyntax {
+    let definition = crate::item::ConstDefinition::from(crate::item::ConstSyntax {
         name: Identifier::generated("ENABLED"),
         initializer: authored_expression,
         ..Default::default()
     });
-    definition.preparation_mut().materialized_initializer = Some(value);
-    definition.preparation_mut().normalization = Some(normalization.clone());
-    let constant = Item::Const(definition);
-    source.push_root_item(constant);
+    source.push_root_item(Item::Const(definition));
     let bytes = record_storage::encode(&source, record_storage::RecordLimits::default()).unwrap();
     let restored: SyntaxTrees =
         record_storage::decode(&bytes, record_storage::RecordLimits::default()).unwrap();
@@ -147,6 +128,7 @@ fn constant_initializer_normalization_survives_record_roundtrip_clone_and_adopt(
     else {
         panic!("expected constant root item")
     };
+    assert_eq!(restored_constant.value(), authored_expression);
     assert!(matches!(
         restored
             .expressions
@@ -174,41 +156,13 @@ fn constant_initializer_normalization_survives_record_roundtrip_clone_and_adopt(
     let Item::Const(adopted) = destination.root_items().next().expect("adopted constant") else {
         panic!("adopted constant");
     };
-    let receipt = adopted
-        .preparation()
-        .normalization
-        .as_ref()
-        .expect("retained normalization");
-    assert_eq!(receipt.result_value, normalization.result_value);
-    assert_eq!(receipt.selections, normalization.selections);
-    assert_eq!(receipt.builtin_operators, normalization.builtin_operators);
-    assert_eq!(adopted.value(), value);
-    assert_eq!(receipt.authored_expression, authored_expression);
-    assert_eq!(receipt.authored_expression, adopted.initializer);
-    assert_ne!(receipt.authored_expression, adopted.value());
-    assert!(
-        destination
-            .expressions
-            .expression(adopted.value())
-            .same_syntax(
-                &ExpressionNode::Boolean(true),
-                &destination.text,
-                &destination.text
-            )
-    );
+    assert_eq!(adopted.value(), authored_expression);
+    assert_eq!(adopted.initializer, authored_expression);
     assert_eq!(
         destination.expressions.source_span(adopted.value()),
         span(20)
     );
-    assert_eq!(
-        destination
-            .expressions
-            .source_span(receipt.authored_expression),
-        span(20)
-    );
-    let ExpressionNode::Unary(unary) = destination
-        .expressions
-        .expression(receipt.authored_expression)
+    let ExpressionNode::Unary(unary) = destination.expressions.expression(adopted.initializer)
     else {
         panic!("retained authored unary expression");
     };
@@ -229,22 +183,16 @@ fn constant_initializer_normalization_survives_record_roundtrip_clone_and_adopt(
 
 #[test]
 fn semantic_nan_declaration_survives_page_adoption_without_encoding() {
-    use numeric_literals::{EvaluatedConstant, FloatFormat};
+    use numeric_literals::FloatFormat;
     for format in [FloatFormat::F32, FloatFormat::F64] {
         let mut source = SyntaxTrees::new_with_generation(Default::default(), 2);
         let value = source
             .expressions
             .insert(ExpressionNode::UndeterminedNaN(format));
-        let mut definition = crate::item::ConstDefinition::from(crate::item::ConstSyntax {
+        let definition = crate::item::ConstDefinition::from(crate::item::ConstSyntax {
             initializer: value,
             ..Default::default()
         });
-        definition.preparation_mut().normalization =
-            Some(crate::item::ConstInitializerNormalization {
-                authored_expression: value,
-                result_value: EvaluatedConstant::UndeterminedNaN(format),
-                ..Default::default()
-            });
         source.push_root_item(Item::Const(definition));
         let mut destination = SyntaxTrees::new(Default::default());
         destination.adopt_page(source);
@@ -262,238 +210,7 @@ fn semantic_nan_declaration_survives_page_adoption_without_encoding() {
                     &destination.text
                 )
         );
-        let receipt = adopted
-            .preparation()
-            .normalization
-            .as_ref()
-            .expect("retained semantic result");
-        assert_eq!(
-            receipt.result_value,
-            EvaluatedConstant::UndeterminedNaN(format)
-        );
-        assert_eq!(receipt.result_value.encoding(), None);
     }
-}
-
-#[test]
-fn constant_argument_origin_survives_page_adoption() {
-    let span = |source_id, start| SourceSpan::new(SourceId(source_id), Span::new(start, start + 4));
-    let origin = crate::types::ConstArgumentOrigin {
-        reference: span(1, 40),
-        declaration: span(2, 12),
-        initializer: span(2, 24),
-        evaluated_value: "integer3:u641:2".to_owned().into(),
-    };
-    let mut source = SyntaxTrees::new_with_generation(Default::default(), 2);
-    let second = crate::types::ConstArgumentOrigin {
-        reference: span(1, 48),
-        ..origin.clone()
-    };
-    let origins = [origin.clone(), second];
-    let operators = [span(1, 44), span(1, 52)];
-    let result_encoding = "integer3:u641:4";
-    let authored = source.expressions.insert(ExpressionNode::Boolean(true));
-    let materialized = source.expressions.insert(ExpressionNode::Boolean(false));
-    let argument = source
-        .type_references
-        .insert_named(Identifier::generated("4"));
-    source.type_references.retain_const_argument_normalization(
-        argument,
-        span(1, 40),
-        Box::from(result_encoding),
-        origins.clone(),
-        operators,
-    );
-    source
-        .type_references
-        .retain_const_argument_expression(argument, authored);
-    source
-        .type_references
-        .retain_const_argument_materialized_expression(argument, materialized);
-    let arguments = source
-        .type_references
-        .insert_type_reference_handles([argument]);
-    let application = source
-        .type_references
-        .insert_generic(Identifier::generated("Buffer"), arguments);
-    let instance = source
-        .type_references
-        .insert_named(Identifier::generated("Buffer<2>"));
-    source
-        .type_references
-        .retain_generic_application_origin(instance, application);
-    source.push_root_item(Item::Data(DataDefinition {
-        access_policy: None,
-        name: Identifier::generated("Buffer<2>"),
-        is_public: false,
-        supply_mode: language_core::DataSupplyMode::CheckedShape,
-        lifetime_parameters: Vec::new(),
-        type_parameters: HandleSpan::empty(),
-        conformance_bounds: Vec::new(),
-        generic_instance: Some(application),
-        properties: Default::default(),
-        quotient: None,
-        requires_facts: HandleSpan::empty(),
-        members: HandleSpan::empty(),
-    }));
-
-    let mut destination = SyntaxTrees::new(Default::default());
-    for _ in 0..16 {
-        destination.type_references.insert_unit();
-    }
-    destination.adopt_page(source);
-    let adopted_application = destination
-        .type_references
-        .generic_application_origin(instance);
-    assert_eq!(adopted_application, application);
-    let Item::Data(data) = destination.root_items().next().expect("adopted data") else {
-        panic!("adopted data");
-    };
-    let TypeReferenceNode::Generic { arguments, .. } = destination
-        .type_references
-        .type_reference(data.generic_instance.expect("instance application"))
-    else {
-        panic!("adopted application");
-    };
-    let adopted_argument = destination
-        .type_references
-        .type_reference_handles(*arguments)[0];
-    assert_eq!(adopted_argument, argument);
-    let adopted_normalization = destination
-        .type_references
-        .const_argument_normalization(adopted_argument)
-        .expect("adopted normalization");
-    assert_eq!(
-        adopted_normalization.canonical_result_encoding.as_ref(),
-        result_encoding
-    );
-    assert_eq!(adopted_normalization.authored_expression, authored);
-    assert_eq!(adopted_normalization.materialized_expression, materialized);
-    assert!(matches!(
-        destination
-            .expressions
-            .expression(adopted_normalization.authored_expression),
-        ExpressionNode::Boolean(true)
-    ));
-    assert!(matches!(
-        destination
-            .expressions
-            .expression(adopted_normalization.materialized_expression),
-        ExpressionNode::Boolean(false)
-    ));
-    assert_eq!(
-        destination
-            .type_references
-            .const_argument_builtin_operators(adopted_normalization.builtin_operators),
-        &operators
-    );
-    assert_eq!(
-        destination
-            .type_references
-            .const_argument_origins(adopted_normalization.selections),
-        &origins
-    );
-}
-
-#[test]
-#[should_panic]
-fn duplicate_constant_argument_origin_cannot_overwrite_custody() {
-    let mut syntax = SyntaxTrees::new(Default::default());
-    let argument = syntax
-        .type_references
-        .insert_named(Identifier::generated("2"));
-    syntax.type_references.retain_const_argument_normalization(
-        argument,
-        Default::default(),
-        Box::from(""),
-        [],
-        [],
-    );
-    syntax.type_references.retain_const_argument_normalization(
-        argument,
-        Default::default(),
-        Box::from(""),
-        [],
-        [],
-    );
-}
-
-#[test]
-fn nested_generic_origins_preserve_occurrence_tokens_through_page_adoption() {
-    let token = |name: &str, start| {
-        Identifier::new(
-            name,
-            SourceSpan::new(Default::default(), Span::new(start, start + name.len())),
-        )
-    };
-    let mut source = SyntaxTrees::new_with_generation(Default::default(), 2);
-    let secret = source.type_references.insert_named(token("Secret", 40));
-    let arguments = source
-        .type_references
-        .insert_type_reference_handles([secret]);
-    let inner_application = source
-        .type_references
-        .insert_generic(token("Envelope", 30), arguments);
-    let inner = source
-        .type_references
-        .insert_named(token("Envelope<Secret>", 30));
-    source
-        .type_references
-        .retain_generic_application_origin(inner, inner_application);
-    let arguments = source
-        .type_references
-        .insert_type_reference_handles([inner]);
-    let outer_application = source
-        .type_references
-        .insert_generic(token("Envelope", 20), arguments);
-    let outer = source
-        .type_references
-        .insert_named(token("Envelope<Envelope<Secret>>", 20));
-    source
-        .type_references
-        .retain_generic_application_origin(outer, outer_application);
-
-    let mut destination = SyntaxTrees::new(Default::default());
-    for _ in 0..16 {
-        destination.type_references.insert_unit();
-    }
-    destination.adopt_page(source);
-    let application = destination
-        .type_references
-        .generic_application_origin(outer);
-    let TypeReferenceNode::Generic {
-        base_name,
-        arguments,
-        ..
-    } = destination.type_references.type_reference(application)
-    else {
-        panic!("outer application");
-    };
-    assert_eq!(base_name.source_span(), token("Envelope", 20).source_span());
-    let adopted_inner = destination
-        .type_references
-        .type_reference_handles(*arguments)[0];
-    let application = destination
-        .type_references
-        .generic_application_origin(adopted_inner);
-    let TypeReferenceNode::Generic {
-        base_name,
-        arguments,
-        ..
-    } = destination.type_references.type_reference(application)
-    else {
-        panic!("inner application");
-    };
-    assert_eq!(base_name.source_span(), token("Envelope", 30).source_span());
-    let adopted_secret = destination
-        .type_references
-        .type_reference_handles(*arguments)[0];
-    let TypeReferenceNode::Named(name) = destination.type_references.type_reference(adopted_secret)
-    else {
-        panic!("exact private payload");
-    };
-    assert_eq!(name.as_str(&destination), "Secret");
-    assert_eq!(name.source_span(), token("Secret", 40).source_span());
 }
 
 #[test]
@@ -744,7 +461,7 @@ fn syntax_trees_adopt_page_preserves_statement_call_arguments() {
         .append_identifier_path_member(Identifier::generated("non_negative"));
     let expression = file
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
+        .insert(ExpressionNode::Call(expression::CallRow::new(
             TableCallExpression {
                 callee,
                 target_is_static: false,
@@ -844,7 +561,7 @@ fn syntax_trees_adopt_page_preserves_nested_expression_argument_spans() {
     );
     let nested_call = file
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
+        .insert(ExpressionNode::Call(expression::CallRow::new(
             TableCallExpression {
                 callee: nested_callee,
                 target_is_static: false,
@@ -874,7 +591,7 @@ fn syntax_trees_adopt_page_preserves_nested_expression_argument_spans() {
     });
     let max_call = file
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
+        .insert(ExpressionNode::Call(expression::CallRow::new(
             TableCallExpression {
                 callee: max_callee,
                 target_is_static: false,
@@ -1268,7 +985,7 @@ fn compact_identifier_and_float_spelling_roundtrip_all_variants_and_relocation()
 }
 
 #[test]
-fn lazy_assembly_and_type_preparation_preserve_checkpoint_adopt_and_record_roundtrip() {
+fn lazy_assembly_preserves_checkpoint_adopt_and_record_roundtrip() {
     use record_storage::{RecordLimits, decode, encode};
 
     let mut left = SyntaxTrees::new_with_generation(SourceId(1), 1);
@@ -1284,19 +1001,18 @@ fn lazy_assembly_and_type_preparation_preserve_checkpoint_adopt_and_record_round
     let value_type = right
         .type_references
         .insert_named(Identifier::generated("Alias"));
-    right
-        .type_references
-        .retain_alias_header_reference(value_type);
     left.adopt_page(right);
-    assert!(left.type_references.is_alias_header_reference(value_type));
+    assert!(matches!(
+        left.type_references.type_reference(value_type),
+        TypeReferenceNode::Named(_)
+    ));
 
     let bytes = encode(&left, RecordLimits::default()).unwrap();
     let decoded: SyntaxTrees = decode(&bytes, RecordLimits::default()).unwrap();
     assert_eq!(decoded, left);
-    assert!(
-        decoded
-            .type_references
-            .is_alias_header_reference(value_type)
-    );
+    assert!(matches!(
+        decoded.type_references.type_reference(value_type),
+        TypeReferenceNode::Named(_)
+    ));
     assert!(!decoded.statements.has_authored_assemblies());
 }

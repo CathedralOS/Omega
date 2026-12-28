@@ -113,9 +113,9 @@ machine u32_scalar_type(
 machine bool_scalar_type(
 ) -> |places|::ScalarTypeWire {
     |places|::ScalarTypeWire {
-        tag: |places|::SCALAR_BOOLEAN,
+        tag: |places|::SCALAR_BOOLEAN_BITS,
         sub_tag: 0u8,
-        width_bits: 0u16,
+        width_bits: 8u16,
         contract_id: 0u64
     }
 }
@@ -781,14 +781,14 @@ public machine test_structural_aggregate_field_ref_view_ops_roundtrip()
     mut_arg.access = |tags|::ACCESS_MUTABLE_BORROW;
     mut_arg.path = empty_path;
 
-    // Op 1: BooleanStructuralField (tag 38)
+    // Op 1: ScalarStructuralField reading BooleanBits (canonical tag 47)
     write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 1u64, 201u64, bool_scalar_type());
-    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable buffer[..], true, 2u64, @canon_path[..2], 15u64));
+    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable buffer[..], 2u64, @canon_path[..2], 15u64));
     write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Op 2: ScalarStructuralField (tag 47)
     write_op_prefix_scalar(@mutable writer, @mutable buffer[..], 2u64, 202u64, u32_scalar_type());
-    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable buffer[..], false, 2u64, @canon_path[..], 16u64));
+    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable buffer[..], 2u64, @canon_path[..], 16u64));
     write_op_suffix_none(@mutable writer, @mutable buffer[..]);
 
     // Op 3: StructuralScalarFieldStore unchecked (tag 46)
@@ -1435,8 +1435,8 @@ public machine test_encoder_refusals_zero_partial_writes()
     require_true(|structural_operation_encode|::encode_integer_bit_op(@mutable writer, @mutable buffer[..12], 0u8, 1u64) == |codec|::CODEC_ERR_UNEXPECTED_END);
 
     // --- Group 3: Structural Aggregate / Field / Reference / Element-View refusals ---
-    require_true(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable buffer[..], false, 1u64, @bad_canon_tag[..], 2u64) == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable buffer[..], true, 1u64, @zero_canon_id[..], 2u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable buffer[..], 1u64, @bad_canon_tag[..], 2u64) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable buffer[..], 1u64, @zero_canon_id[..], 2u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
     require_true(|structural_operation_encode|::encode_structural_scalar_field_store(
         @mutable writer,
         @mutable buffer[..],
@@ -1779,12 +1779,12 @@ public machine test_decoder_refusals_malformed_machine_bodies()
     write_op_suffix_none(@mutable writer, @mutable buffer[..]);
     let end_6: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buffer[..], 15u64);
     verify_decoded_machine_body(@buffer[..], end_6, 26u64, 1u64, 1u64);
-    // Layout of tag 89: tag(1) + source(8) + path_len(4) + seg_tag(1) + field_idx(4)
+    // Layout of canonical tag 62: tag(1) + source(8) + path_len(4) + seg_tag(1) + field_idx(4)
     patch_byte_at(@mutable buffer[..], read_offset, 13u64, |places|::SEG_ALL_ELEMENTS);
     assert_decode_fails(@buffer[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     patch_byte_at(@mutable buffer[..], read_offset, 13u64, |places|::SEG_FIELD);
-    patch_byte_at(@mutable buffer[..], read_offset, 9u64, 0u8); // path_len = 0 on projected opcode 89
-    assert_decode_fails(@buffer[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    patch_byte_at(@mutable buffer[..], read_offset, 0u64, 89u8); // retired legacy projected tag 89 fails closed
+    assert_decode_fails(@buffer[..], |codec|::CODEC_ERR_INVALID_TAG);
 
     // 7. EstablishElementView (79): invalid region tag 3 fails closed
     mutable view_src: |operands|::StructuralArgument;

@@ -1168,7 +1168,6 @@ fn publish_access_lifecycles(
                     "view lifecycle backing lost its unique Backed domain",
                 ));
             };
-            let (vacant, resident) = (None, None);
             let base = extent_fields
                 .iter()
                 .find(|field| field.identity.as_ref() == "base")
@@ -1198,8 +1197,6 @@ fn publish_access_lifecycles(
                         base,
                         length,
                         granted,
-                        vacant,
-                        resident,
                     },
                     schema: view.schema,
                     image_fields: view.image_fields.clone(),
@@ -1319,8 +1316,6 @@ fn publish_access_lifecycles(
                             base,
                             length,
                             granted,
-                            vacant,
-                            resident,
                         },
                         schema,
                         image_fields: image_fields.clone(),

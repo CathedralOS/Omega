@@ -274,12 +274,8 @@ public machine resolve_targeted_provider_composition_mode(
                     }
             },
         false ->
-            match tail_length == 1u64 && tail_is_boolean && !has_explicit_mode && !has_test_group {
-                true ->
-                    match tail_boolean_value {
-                        true -> COMPOSITION_MODE_INDEPENDENT,
-                        false -> COMPOSITION_MODE_FUSED
-                    },
+            match tail_length == 1u64 && tail_is_boolean && !tail_boolean_value && !has_explicit_mode && !has_test_group {
+                true -> COMPOSITION_MODE_FUSED,
                 false -> COMPOSITION_MODE_INVALID
             }
     };

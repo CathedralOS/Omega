@@ -256,20 +256,6 @@ machine append_direct_blocks_for_operand(
     }
 }
 
-// Pre-scan a statement slice's operands for direct block expressions using a
-// 16-word (1024-node) stack bitmap wrapper over `discover_outer_statement_blocks_with_visited`.
-public machine discover_outer_statement_blocks(
-    statements: @[StatementOperandRange],
-    statement_operands: @[u32],
-    expressions: @[BlockExpressionNode],
-    child_indices: @[u32],
-    work_stack: @mutable [u32],
-    output_blocks: @mutable [DiscoveredStatementBlock]
-) -> u32 {
-    mutable visited: [u64; 16];
-    discover_outer_statement_blocks_with_visited(statements, statement_operands, expressions, child_indices, work_stack, @mutable visited[..], output_blocks)
-}
-
 // Pre-scan a statement slice's operands for direct block expressions without cloning
 // the statement slice when zero blocks exist, using caller-supplied `visited` bitmap
 // words (`visited.length <= 16384`, covering up to `1048576` expression nodes).

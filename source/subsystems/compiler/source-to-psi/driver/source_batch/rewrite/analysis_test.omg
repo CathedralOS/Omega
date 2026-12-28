@@ -20,7 +20,6 @@ public data TestWorkspace [linear] {
     parsed: |syntax|::ParsedText;
     resolved: |symbols|::ResolvedSyntaxSideTable;
     program: |lowered|::LoweredProgram;
-    scratch: |analysis|::Workspace;
     planned: [|edits|::PlannedEditRow; 64];
     replacement: [u8; 128];
 }
@@ -116,7 +115,6 @@ machine plan_helper(
         @workspace.parsed.roots,
         @workspace.resolved,
         @workspace.program,
-        @mutable workspace.scratch,
         @mutable workspace.planned[..],
         @mutable workspace.replacement[..]
     )
@@ -379,7 +377,6 @@ machine plan_header(
         @workspace.parsed.roots,
         @workspace.resolved,
         @workspace.program,
-        @mutable workspace.scratch,
         @mutable workspace.planned[..],
         @mutable workspace.replacement[..]
     )
@@ -413,7 +410,6 @@ machine plan_marker(
         @workspace.parsed.roots,
         @workspace.resolved,
         @workspace.program,
-        @mutable workspace.scratch,
         @mutable workspace.planned[..],
         @mutable workspace.replacement[..]
     )
@@ -474,7 +470,6 @@ public machine test_free_call_uses_resolved_callee(
         @workspace.parsed.roots,
         @workspace.resolved,
         @workspace.program,
-        @mutable workspace.scratch,
         @mutable workspace.planned[..],
         @mutable workspace.replacement[..]
     );
@@ -733,7 +728,7 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
     prepare_helper(workspace);
     mutable header: [u8; 640];
     let start: u64 = |source_text|::append_bytes(@mutable header[..], 0, "machine helper() ");
-    let count: u64 = 65u64;
+    let count: u64 = workspace.planned.length + 1;
     // The shared page already contains the original helper's terminates clause.
     let first: u32 = workspace.parsed.roots.clauses.used;
     let end: u64 = repeat_clause(@mutable header[..], @mutable workspace.parsed.roots.clauses, start, count);
@@ -750,7 +745,6 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
         @workspace.parsed.roots,
         @workspace.resolved,
         @workspace.program,
-        @mutable workspace.scratch,
         @mutable workspace.planned[..],
         @mutable workspace.replacement[..]
     );

@@ -50,6 +50,8 @@ machine empty_decl(
         id: id,
         identity: 40u32,
         shape_kind: shape,
+        multiplicity: |schema|::MULT_UNRESTRICTED,
+        owns_linear_claim: false,
         members_range: |schema|::PoolRange { start: 0u64, end: 0u64 },
         target_type: 0u64,
         extent: 0u64,
@@ -109,6 +111,8 @@ public machine test_owner_loans_and_shared_view_carriers()
             id: 1u64,
             identity: 11u32,
             shape_kind: |schema|::SHAPE_BYTE_BOUNDED_OWNED,
+            multiplicity: |schema|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
             members_range: |schema|::PoolRange { start: 0u64, end: 0u64 },
             target_type: 0u64,
             extent: 32u64,
@@ -118,6 +122,8 @@ public machine test_owner_loans_and_shared_view_carriers()
             id: 2u64,
             identity: 12u32,
             shape_kind: |schema|::SHAPE_RECORD,
+            multiplicity: |schema|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
             members_range: |schema|::PoolRange { start: 0u64, end: 3u64 },
             target_type: 0u64,
             extent: 0u64,
@@ -127,6 +133,8 @@ public machine test_owner_loans_and_shared_view_carriers()
             id: 3u64,
             identity: 13u32,
             shape_kind: |schema|::SHAPE_BYTE_BORROWED_VIEW,
+            multiplicity: |schema|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
             members_range: |schema|::PoolRange { start: 0u64, end: 0u64 },
             target_type: 0u64,
             extent: 0u64,
@@ -136,6 +144,8 @@ public machine test_owner_loans_and_shared_view_carriers()
             id: 4u64,
             identity: 14u32,
             shape_kind: |schema|::SHAPE_RECORD,
+            multiplicity: |schema|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
             members_range: |schema|::PoolRange { start: 3u64, end: 4u64 },
             target_type: 0u64,
             extent: 0u64,
@@ -240,6 +250,8 @@ public machine test_address_joins_and_referent_access()
             id: 1u64,
             identity: 11u32,
             shape_kind: |schema|::SHAPE_RECORD,
+            multiplicity: |schema|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
             members_range: |schema|::PoolRange { start: 0u64, end: 2u64 },
             target_type: 0u64,
             extent: 0u64,
@@ -249,6 +261,8 @@ public machine test_address_joins_and_referent_access()
             id: 2u64,
             identity: 12u32,
             shape_kind: |schema|::SHAPE_BYTE_BOUNDED_OWNED,
+            multiplicity: |schema|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
             members_range: |schema|::PoolRange { start: 0u64, end: 0u64 },
             target_type: 0u64,
             extent: 32u64,
@@ -258,6 +272,8 @@ public machine test_address_joins_and_referent_access()
             id: 3u64,
             identity: 13u32,
             shape_kind: |schema|::SHAPE_BYTE_BORROWED_VIEW,
+            multiplicity: |schema|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
             members_range: |schema|::PoolRange { start: 0u64, end: 0u64 },
             target_type: 0u64,
             extent: 0u64,
@@ -267,6 +283,8 @@ public machine test_address_joins_and_referent_access()
             id: 5u64,
             identity: 15u32,
             shape_kind: |schema|::SHAPE_REFERENCE,
+            multiplicity: |schema|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
             members_range: |schema|::PoolRange { start: 0u64, end: 0u64 },
             target_type: 1u64,
             extent: 0u64,
@@ -276,6 +294,8 @@ public machine test_address_joins_and_referent_access()
             id: 7u64,
             identity: 17u32,
             shape_kind: |schema|::SHAPE_PRIMITIVE_SCALAR,
+            multiplicity: |schema|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
             members_range: |schema|::PoolRange { start: 0u64, end: 0u64 },
             target_type: 0u64,
             extent: 0u64,
@@ -420,7 +440,7 @@ public machine test_address_joins_and_referent_access()
     require_true(!|address_joins|::is_descriptor_join(p_addr, @declarations[0u64..5u64]));
 
     // Unknown structural shape kind fails closed in is_address_join.
-    let bad_declarations: [|schema|::StructuralTypeDesc; 1] = [|schema|::StructuralTypeDesc { id: 5u64, identity: 15u32, shape_kind: 99u8, members_range: |schema|::PoolRange { start: 0u64, end: 0u64 }, target_type: 0u64, extent: 0u64, access_or_scalar: 0u8 }];
+    let bad_declarations: [|schema|::StructuralTypeDesc; 1] = [|schema|::StructuralTypeDesc { id: 5u64, identity: 15u32, shape_kind: 99u8, multiplicity: |schema|::MULT_UNRESTRICTED, owns_linear_claim: false, members_range: |schema|::PoolRange { start: 0u64, end: 0u64 }, target_type: 0u64, extent: 0u64, access_or_scalar: 0u8 }];
     require_true(!|address_joins|::is_address_join(p_addr, @bad_declarations[0u64..1u64]));
 }
 
@@ -431,9 +451,15 @@ public machine test_storage_projection_and_access_validation()
     // Mirrors storage_projection.rs tests:
     // Record 1: field 1 ("text") = BoundedOwned(16) utf8, field 2 ("name") = BorrowedView(Shared) utf8, field 3 ("proof") = erased
     // Sum 2: Case 1 (Empty), Case 2 (Full: field 4 ("bytes") = BoundedOwned(16))
-    // Record 10 (owner for resident/borrowed backing): field 100 (base u64), field 101 (length u64)
+    // Record 10 (BackedRange owner for resident/borrowed backing): field 100 (base u64), field 101 (length u64), field 102 (erased Region -> 40)
     // Record 20 (boundary result holding view carrier 30): field 200 -> 30
-    let fields: [|schema|::StructuralFieldDesc; 7] = [
+    // Record 40: zero-byte linear Region (owns_linear_claim=true, no live fields)
+    // Record 41: legacy direct-owns_linear_claim Extent without region field (must fail closed)
+    // Record 42: non-linear owner with region field (must fail closed)
+    // Record 43: non-zero-byte linear region child with live scalar field (must fail closed)
+    // Record 44: owner referencing non-zero-byte region child 43 (must fail closed)
+    // Record 45: owner carrying two region fields (must fail closed)
+    let fields: [|schema|::StructuralFieldDesc; 12] = [
         |schema|::StructuralFieldDesc {
             id: 1u64,
             identity: 1u32,
@@ -489,11 +515,56 @@ public machine test_storage_projection_and_access_validation()
             predicates: 0u32
         },
         |schema|::StructuralFieldDesc {
+            id: 102u64,
+            identity: 102u32,
+            erased: true,
+            kind: |schema|::FIELD_STRUCTURAL,
+            target_or_capacity: 40u64,
+            access_or_scalar: 0u8,
+            predicates: 0u32
+        },
+        |schema|::StructuralFieldDesc {
+            id: 103u64,
+            identity: 103u32,
+            erased: true,
+            kind: |schema|::FIELD_STRUCTURAL,
+            target_or_capacity: 40u64,
+            access_or_scalar: 0u8,
+            predicates: 0u32
+        },
+        |schema|::StructuralFieldDesc {
             id: 200u64,
             identity: 200u32,
             erased: false,
             kind: |schema|::FIELD_STRUCTURAL,
             target_or_capacity: 30u64,
+            access_or_scalar: 0u8,
+            predicates: 0u32
+        },
+        |schema|::StructuralFieldDesc {
+            id: 300u64,
+            identity: 300u32,
+            erased: false,
+            kind: |schema|::FIELD_SCALAR,
+            target_or_capacity: 0u64,
+            access_or_scalar: |schema|::SCALAR_U64,
+            predicates: 0u32
+        },
+        |schema|::StructuralFieldDesc {
+            id: 301u64,
+            identity: 301u32,
+            erased: false,
+            kind: |schema|::FIELD_SCALAR,
+            target_or_capacity: 0u64,
+            access_or_scalar: |schema|::SCALAR_U64,
+            predicates: 0u32
+        },
+        |schema|::StructuralFieldDesc {
+            id: 302u64,
+            identity: 302u32,
+            erased: true,
+            kind: |schema|::FIELD_STRUCTURAL,
+            target_or_capacity: 43u64,
             access_or_scalar: 0u8,
             predicates: 0u32
         }
@@ -510,11 +581,13 @@ public machine test_storage_projection_and_access_validation()
             fields_range: |schema|::PoolRange { start: 3u64, end: 4u64 }
         }
     ];
-    let declarations: [|schema|::StructuralTypeDesc; 5] = [
+    let declarations: [|schema|::StructuralTypeDesc; 10] = [
         |schema|::StructuralTypeDesc {
             id: 1u64,
             identity: 11u32,
             shape_kind: |schema|::SHAPE_RECORD,
+            multiplicity: |schema|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
             members_range: |schema|::PoolRange { start: 0u64, end: 3u64 },
             target_type: 0u64,
             extent: 0u64,
@@ -524,6 +597,8 @@ public machine test_storage_projection_and_access_validation()
             id: 2u64,
             identity: 12u32,
             shape_kind: |schema|::SHAPE_SUM,
+            multiplicity: |schema|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
             members_range: |schema|::PoolRange { start: 0u64, end: 2u64 },
             target_type: 0u64,
             extent: 0u64,
@@ -533,7 +608,9 @@ public machine test_storage_projection_and_access_validation()
             id: 10u64,
             identity: 20u32,
             shape_kind: |schema|::SHAPE_RECORD,
-            members_range: |schema|::PoolRange { start: 4u64, end: 6u64 },
+            multiplicity: |schema|::MULT_LINEAR,
+            owns_linear_claim: false,
+            members_range: |schema|::PoolRange { start: 4u64, end: 7u64 },
             target_type: 0u64,
             extent: 0u64,
             access_or_scalar: 0u8
@@ -542,12 +619,69 @@ public machine test_storage_projection_and_access_validation()
             id: 20u64,
             identity: 30u32,
             shape_kind: |schema|::SHAPE_RECORD,
-            members_range: |schema|::PoolRange { start: 6u64, end: 7u64 },
+            multiplicity: |schema|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
+            members_range: |schema|::PoolRange { start: 8u64, end: 9u64 },
             target_type: 0u64,
             extent: 0u64,
             access_or_scalar: 0u8
         },
-        empty_decl(30u64, |schema|::SHAPE_BYTE_BORROWED_VIEW)
+        empty_decl(30u64, |schema|::SHAPE_BYTE_BORROWED_VIEW),
+        |schema|::StructuralTypeDesc {
+            id: 40u64,
+            identity: 40u32,
+            shape_kind: |schema|::SHAPE_RECORD,
+            multiplicity: |schema|::MULT_LINEAR,
+            owns_linear_claim: true,
+            members_range: |schema|::PoolRange { start: 0u64, end: 0u64 },
+            target_type: 0u64,
+            extent: 0u64,
+            access_or_scalar: 0u8
+        },
+        |schema|::StructuralTypeDesc {
+            id: 41u64,
+            identity: 41u32,
+            shape_kind: |schema|::SHAPE_RECORD,
+            multiplicity: |schema|::MULT_LINEAR,
+            owns_linear_claim: true,
+            members_range: |schema|::PoolRange { start: 4u64, end: 6u64 },
+            target_type: 0u64,
+            extent: 0u64,
+            access_or_scalar: 0u8
+        },
+        |schema|::StructuralTypeDesc {
+            id: 42u64,
+            identity: 42u32,
+            shape_kind: |schema|::SHAPE_RECORD,
+            multiplicity: |schema|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
+            members_range: |schema|::PoolRange { start: 4u64, end: 7u64 },
+            target_type: 0u64,
+            extent: 0u64,
+            access_or_scalar: 0u8
+        },
+        |schema|::StructuralTypeDesc {
+            id: 43u64,
+            identity: 43u32,
+            shape_kind: |schema|::SHAPE_RECORD,
+            multiplicity: |schema|::MULT_LINEAR,
+            owns_linear_claim: true,
+            members_range: |schema|::PoolRange { start: 9u64, end: 10u64 },
+            target_type: 0u64,
+            extent: 0u64,
+            access_or_scalar: 0u8
+        },
+        |schema|::StructuralTypeDesc {
+            id: 44u64,
+            identity: 44u32,
+            shape_kind: |schema|::SHAPE_RECORD,
+            multiplicity: |schema|::MULT_LINEAR,
+            owns_linear_claim: false,
+            members_range: |schema|::PoolRange { start: 9u64, end: 12u64 },
+            target_type: 0u64,
+            extent: 0u64,
+            access_or_scalar: 0u8
+        }
     ];
 
     let p_text: [|schema|::PathSegment; 1] = [|schema|::PathSegment { kind: |schema|::SEG_FIELD, tag_or_identity: 1u32, arg0: 0u64, arg1: 0u64 }];
@@ -569,8 +703,8 @@ public machine test_storage_projection_and_access_validation()
     let p_base_scalar: [|schema|::PathSegment; 1] = [|schema|::PathSegment { kind: |schema|::SEG_FIELD, tag_or_identity: 100u32, arg0: 0u64, arg1: 0u64 }];
 
     let pr_text: |storage_projection|::StructuralStorageProjection = |storage_projection|::structural_storage_projection(
-        @declarations[0u64..5u64],
-        @fields[0u64..7u64],
+        @declarations[..],
+        @fields[..],
         @cases[0u64..2u64],
         1u64,
         @p_text[0u64..1u64]
@@ -581,8 +715,8 @@ public machine test_storage_projection_and_access_validation()
 
     // Erased field is hidden.
     let pr_proof: |storage_projection|::StructuralStorageProjection = |storage_projection|::structural_storage_projection(
-        @declarations[0u64..5u64],
-        @fields[0u64..7u64],
+        @declarations[..],
+        @fields[..],
         @cases[0u64..2u64],
         1u64,
         @p_proof[0u64..1u64]
@@ -591,8 +725,8 @@ public machine test_storage_projection_and_access_validation()
 
     // Sum case payload byte field.
     let pr_case: |storage_projection|::StructuralStorageProjection = |storage_projection|::structural_storage_projection(
-        @declarations[0u64..5u64],
-        @fields[0u64..7u64],
+        @declarations[..],
+        @fields[..],
         @cases[0u64..2u64],
         2u64,
         @p_full_bytes[0u64..2u64]
@@ -601,8 +735,8 @@ public machine test_storage_projection_and_access_validation()
 
     // Inline scalar field projection.
     let pr_scalar: |storage_projection|::StructuralStorageProjection = |storage_projection|::structural_storage_projection(
-        @declarations[0u64..5u64],
-        @fields[0u64..7u64],
+        @declarations[..],
+        @fields[..],
         @cases[0u64..2u64],
         10u64,
         @p_base_scalar[0u64..1u64]
@@ -632,8 +766,42 @@ public machine test_storage_projection_and_access_validation()
         granted_role: 1u64,
         resident_role: 1u64
     };
-    require_true(|access_reference_validation|::validate_backing(@declarations[0u64..5u64], @fields[0u64..7u64], @plan, 10u64, res_backing, ok_roles) == |access_reference_validation|::BACKING_OK);
-    require_true(|access_reference_validation|::validate_backing(@declarations[0u64..5u64], @fields[0u64..7u64], @plan, 10u64, res_backing, bad_roles) == |access_reference_validation|::BACKING_ERR_ALIASED_ROLES);
+    require_true(|access_reference_validation|::validate_backing(@declarations[..], @fields[..], @plan, 10u64, res_backing, ok_roles) == |access_reference_validation|::BACKING_OK);
+    require_true(|access_reference_validation|::validate_backing(@declarations[..], @fields[..], @plan, 10u64, res_backing, bad_roles) == |access_reference_validation|::BACKING_ERR_ALIASED_ROLES);
+
+    // Negative twins for BackedRange linear region custody:
+    // 1. Legacy direct owns_linear_claim Extent without a region field fails closed.
+    let legacy_res_backing: |access_references|::AccessReferenceBacking = |access_references|::backing_resident(41u64, 50u64, 30u64, 100u64, 101u64, commit);
+    require_true(|access_reference_validation|::validate_backing(@declarations[..], @fields[..], @plan, 41u64, legacy_res_backing, ok_roles) == |access_reference_validation|::BACKING_ERR_OWNER_FIELDS_INVALID);
+    let legacy_borrowed_backing: |access_references|::AccessReferenceBacking = |access_references|::backing_borrowed_extent(
+        41u64,
+        50u64,
+        30u64,
+        100u64,
+        101u64,
+        77u64,
+        commit
+    );
+    require_true(|access_reference_validation|::validate_backing(@declarations[..], @fields[..], @plan, 41u64, legacy_borrowed_backing, ok_roles) == |access_reference_validation|::BACKING_ERR_OWNER_FIELDS_INVALID);
+    // 2. Non-linear owner with region field fails closed.
+    let nonlinear_backing: |access_references|::AccessReferenceBacking = |access_references|::backing_resident(42u64, 50u64, 30u64, 100u64, 101u64, commit);
+    require_true(|access_reference_validation|::validate_backing(@declarations[..], @fields[..], @plan, 42u64, nonlinear_backing, ok_roles) == |access_reference_validation|::BACKING_ERR_OWNER_FIELDS_INVALID);
+    // 3. Owner whose region child carries a non-erased live field fails closed.
+    let nonzero_region_backing: |access_references|::AccessReferenceBacking = |access_references|::backing_resident(44u64, 50u64, 30u64, 300u64, 301u64, commit);
+    require_true(|access_reference_validation|::validate_backing(@declarations[..], @fields[..], @plan, 44u64, nonzero_region_backing, ok_roles) == |access_reference_validation|::BACKING_ERR_OWNER_FIELDS_INVALID);
+    // 4. Owner with two region fields fails closed.
+    let duplicate_region_owner: |schema|::StructuralTypeDesc = |schema|::StructuralTypeDesc {
+        id: 45u64,
+        identity: 45u32,
+        shape_kind: |schema|::SHAPE_RECORD,
+        multiplicity: |schema|::MULT_LINEAR,
+        owns_linear_claim: false,
+        members_range: |schema|::PoolRange { start: 4u64, end: 8u64 },
+        target_type: 0u64,
+        extent: 0u64,
+        access_or_scalar: 0u8
+    };
+    require_true(!|access_reference_validation|::validate_resident_owner_fields(@declarations[..], duplicate_region_owner, @fields[..], 100u64, 101u64));
 
     mutable views: [|access_reference_validation|::AccessViewPlanDesc; 1] = [plan];
     mutable lifecycles: [|access_reference_validation|::AccessLifecyclePlanDesc; 1];
@@ -923,6 +1091,8 @@ public machine test_fail_closed_tags_and_uniqueness()
             id: 1u64,
             identity: 11u32,
             shape_kind: |schema|::SHAPE_RECORD,
+            multiplicity: |schema|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
             members_range: |schema|::PoolRange { start: 0u64, end: 1u64 },
             target_type: 0u64,
             extent: 0u64,
@@ -932,6 +1102,8 @@ public machine test_fail_closed_tags_and_uniqueness()
             id: 2u64,
             identity: 12u32,
             shape_kind: |schema|::SHAPE_PRIMITIVE_SCALAR,
+            multiplicity: |schema|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
             members_range: |schema|::PoolRange { start: 0u64, end: 0u64 },
             target_type: 0u64,
             extent: 0u64,
@@ -941,6 +1113,8 @@ public machine test_fail_closed_tags_and_uniqueness()
             id: 3u64,
             identity: 13u32,
             shape_kind: |schema|::SHAPE_REFERENCE,
+            multiplicity: |schema|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
             members_range: |schema|::PoolRange { start: 0u64, end: 0u64 },
             target_type: 1u64,
             extent: 0u64,
@@ -950,6 +1124,8 @@ public machine test_fail_closed_tags_and_uniqueness()
             id: 4u64,
             identity: 14u32,
             shape_kind: |schema|::SHAPE_RECORD,
+            multiplicity: |schema|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
             members_range: |schema|::PoolRange { start: 1u64, end: 2u64 },
             target_type: 0u64,
             extent: 0u64,
@@ -959,6 +1135,8 @@ public machine test_fail_closed_tags_and_uniqueness()
             id: 5u64,
             identity: 15u32,
             shape_kind: |schema|::SHAPE_RECORD,
+            multiplicity: |schema|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
             members_range: |schema|::PoolRange { start: 2u64, end: 3u64 },
             target_type: 0u64,
             extent: 0u64,
@@ -968,6 +1146,8 @@ public machine test_fail_closed_tags_and_uniqueness()
             id: 6u64,
             identity: 16u32,
             shape_kind: |schema|::SHAPE_RECORD,
+            multiplicity: |schema|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
             members_range: |schema|::PoolRange { start: 3u64, end: 5u64 },
             target_type: 0u64,
             extent: 0u64,
@@ -1060,7 +1240,8 @@ public machine test_wired_all_queries_entrypoints()
     // 1. access_reference_validation (negative twin: empty owner/fields fails closed)
     let empty_owner: |schema|::StructuralTypeDesc = |schema|::StructuralTypeDesc { .. };
     let empty_fields: [|schema|::StructuralFieldDesc; 0] = [];
-    require_true(!|ssqe|::ssq_validate_resident_owner_fields(empty_owner, @empty_fields[..], 1u64, 2u64));
+    let empty_declarations: [|schema|::StructuralTypeDesc; 0] = [];
+    require_true(!|ssqe|::ssq_validate_resident_owner_fields(@empty_declarations[..], empty_owner, @empty_fields[..], 1u64, 2u64));
 
     // 2. address_joins (empty path is trivially static)
     let empty_path: [|schema|::PathSegment; 0] = [];
@@ -1068,7 +1249,6 @@ public machine test_wired_all_queries_entrypoints()
 
     // 3. owner_loans (negative twin: empty decls fails closed)
     let empty_parameter: |schema|::StructuralParamDesc = |schema|::StructuralParamDesc { .. };
-    let empty_declarations: [|schema|::StructuralTypeDesc; 0] = [];
     require_true(!|ssqe|::ssq_is_bounded_owner_loan(empty_parameter, @empty_declarations[..]));
 
     // 4. schema
@@ -1096,6 +1276,8 @@ machine fill_nested_carrier_chain(
                 id: declaration_id,
                 identity: declaration_id as u32,
                 shape_kind: |schema|::SHAPE_RECORD,
+                multiplicity: |schema|::MULT_UNRESTRICTED,
+                owns_linear_claim: false,
                 members_range: |schema|::PoolRange { start: node_index, end: node_index + 1u64 },
                 target_type: 0u64,
                 extent: 0u64,

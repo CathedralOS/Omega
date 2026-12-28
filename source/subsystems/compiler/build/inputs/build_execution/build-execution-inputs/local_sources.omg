@@ -10,8 +10,6 @@ use prelude_sources.omg as prelude;
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_facade_build_inputs}/selection.omg as sources;
-use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/virtual_memory.omg;
 
 // Register the entry before discovering imports. Its path participates
 // in lookup without taking a slot in the queue of additional files.
@@ -37,14 +35,7 @@ public machine begin(
     path: @[u8],
     imports: @mutable |authored|::EntryImports
 ) -> bool8 {
-    mutable header: |authored|::EntryImportsHeader = |authored|::EntryImportsHeader {
-        capture_only: imports.capture_only,
-        count: imports.count,
-        used: imports.used,
-        entry_length: imports.entry_length,
-        local_count: imports.local_count,
-        package_count: imports.package_count
-    };
+    mutable header: |authored|::EntryImportsHeader = |authored|::imports_to_header(imports);
     let ok: bool8 = begin_slices(path, @mutable header, @mutable imports.paths[..]);
     imports.entry_length = header.entry_length;
     imports.used = header.used;
@@ -104,19 +95,6 @@ data Owner [copy] {
     case Package(key: |provenance|::PackageKeyIdentity);
 }
 
-machine header_of_imports(
-    requests: @|authored|::EntryImports
-) -> |authored|::EntryImportsHeader {
-    |authored|::EntryImportsHeader {
-        capture_only: requests.capture_only,
-        count: requests.count,
-        used: requests.used,
-        entry_length: requests.entry_length,
-        local_count: requests.local_count,
-        package_count: requests.package_count
-    }
-}
-
 // The package capture supplies the expected key independently of the
 // pages. Only the installed suffix is outside that package.
 public machine assemble_package_slices(
@@ -162,19 +140,6 @@ public machine assemble_package_slices(
     )
 }
 
-public machine assemble_package(
-    key: |provenance|::PackageKeyIdentity,
-    requests: @|authored|::EntryImports,
-    files: @mutable [|custody|::SourceFile],
-    count: u64,
-    bytes: @mutable [u8],
-    used: u64,
-    output: @mutable |prelude|::PreparedSources
-) -> bool8 {
-    mutable empty: [|graph|::PackageKeyDigest; 1];
-    assemble_product(key, @empty[..0], 0, requests, files, count, bytes, used, output)
-}
-
 // The reader supplies the closed package set independently of captured
 // pages. Resolve every one-based queue owner against that same set.
 public data AssemblyFault [copy] {
@@ -218,7 +183,7 @@ public machine assemble_product_slices(
     let key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: root.digest };
     let outcome: bool8 = match packages.length != 0 && |graph|::binary_search_package(packages, @key) == packages.length {
         true -> {
-            clear_header(output);
+            $output = |prelude|::prepared_sources_header_empty();
             reject(fault, AssemblyFault::Package)
         },
         false ->
@@ -241,61 +206,8 @@ public machine assemble_product_slices(
                 selection_edges,
                 expanded,
                 imports_out,
-                output,
-                files.length,
-                |authored|::INVALID_SLOT
+                output
             )
-    };
-    outcome
-}
-
-public machine assemble_product(
-    root: |provenance|::PackageKeyIdentity,
-    packages: @[|graph|::PackageKeyDigest],
-    private_count: u64,
-    requests: @|authored|::EntryImports,
-    files: @mutable [|custody|::SourceFile],
-    count: u64,
-    bytes: @mutable [u8],
-    used: u64,
-    output: @mutable |prelude|::PreparedSources
-) -> bool8 {
-    assemble_product_with_mode(root, packages, private_count, requests, files, count, bytes, used, output, false)
-}
-
-public machine assemble_product_preserving_implementations(
-    root: |provenance|::PackageKeyIdentity,
-    packages: @[|graph|::PackageKeyDigest],
-    private_count: u64,
-    requests: @|authored|::EntryImports,
-    files: @mutable [|custody|::SourceFile],
-    count: u64,
-    bytes: @mutable [u8],
-    used: u64,
-    output: @mutable |prelude|::PreparedSources
-) -> bool8 {
-    assemble_product_with_mode(root, packages, private_count, requests, files, count, bytes, used, output, true)
-}
-
-machine assemble_product_with_mode(
-    root: |provenance|::PackageKeyIdentity,
-    packages: @[|graph|::PackageKeyDigest],
-    private_count: u64,
-    requests: @|authored|::EntryImports,
-    files: @mutable [|custody|::SourceFile],
-    count: u64,
-    bytes: @mutable [u8],
-    used: u64,
-    output: @mutable |prelude|::PreparedSources,
-    preserve_implementations: bool8
-) -> bool8 {
-    let key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: root.digest };
-    let outcome: bool8 = match packages.length != 0 && |graph|::binary_search_package(packages, @key) == packages.length {
-        true -> {
-            clear_with_mode(output, preserve_implementations);
-            false
-        },
-        false -> collect(Owner::Package { key: root }, packages, private_count, requests, files, count, bytes, used, output, preserve_implementations)
     };
     outcome
 }
@@ -339,47 +251,8 @@ public machine assemble_slices(
         selection_edges,
         expanded,
         imports_out,
-        output,
-        files.length,
-        |authored|::INVALID_SLOT
+        output
     )
-}
-
-public machine assemble(
-    requests: @|authored|::EntryImports,
-    files: @mutable [|custody|::SourceFile],
-    count: u64,
-    bytes: @mutable [u8],
-    used: u64,
-    output: @mutable |prelude|::PreparedSources
-) -> bool8 {
-    assemble_standalone(0, requests, files, count, bytes, used, output)
-}
-
-public machine assemble_standalone(
-    private_count: u64,
-    requests: @|authored|::EntryImports,
-    files: @mutable [|custody|::SourceFile],
-    count: u64,
-    bytes: @mutable [u8],
-    used: u64,
-    output: @mutable |prelude|::PreparedSources
-) -> bool8 {
-    mutable empty: [|graph|::PackageKeyDigest; 1];
-    collect(Owner::Standalone, @empty[..0], private_count, requests, files, count, bytes, used, output, false)
-}
-
-public machine assemble_standalone_preserving_implementations(
-    private_count: u64,
-    requests: @|authored|::EntryImports,
-    files: @mutable [|custody|::SourceFile],
-    count: u64,
-    bytes: @mutable [u8],
-    used: u64,
-    output: @mutable |prelude|::PreparedSources
-) -> bool8 {
-    mutable empty: [|graph|::PackageKeyDigest; 1];
-    collect(Owner::Standalone, @empty[..0], private_count, requests, files, count, bytes, used, output, true)
 }
 
 machine installed_only(
@@ -422,7 +295,7 @@ public machine assemble_member_slices(
 ) -> bool8 {
     let outcome: bool8 = match {
         files.length == 0 || requests.entry_length == 0 || requests.capture_only || requests.count > request_edges.length || requests.local_count != 0 || requests.package_count != 0 || !installed_only(@request_edges[..requests.count], 0) -> {
-            clear_header(output);
+            $output = |prelude|::prepared_sources_header_empty();
             false
         },
         _ -> {
@@ -451,55 +324,8 @@ public machine assemble_member_slices(
                 selection_edges,
                 expanded,
                 imports_out,
-                output,
-                files.length,
-                |authored|::INVALID_SLOT
+                output
             )
-        }
-    };
-    outcome
-}
-
-public machine assemble_member(
-    requests: @|authored|::EntryImports,
-    files: @mutable [|custody|::SourceFile],
-    bytes: @mutable [u8],
-    used: u64,
-    output: @mutable |prelude|::PreparedSources
-) -> bool8 {
-    assemble_member_with_mode(requests, files, bytes, used, output, false)
-}
-
-public machine assemble_member_preserving_implementations(
-    requests: @|authored|::EntryImports,
-    files: @mutable [|custody|::SourceFile],
-    bytes: @mutable [u8],
-    used: u64,
-    output: @mutable |prelude|::PreparedSources
-) -> bool8 {
-    assemble_member_with_mode(requests, files, bytes, used, output, true)
-}
-
-machine assemble_member_with_mode(
-    requests: @|authored|::EntryImports,
-    files: @mutable [|custody|::SourceFile],
-    bytes: @mutable [u8],
-    used: u64,
-    output: @mutable |prelude|::PreparedSources,
-    preserve_implementations: bool8
-) -> bool8 {
-    let outcome: bool8 = match {
-        files.length == 0 || requests.entry_length == 0 || requests.capture_only || requests.count > requests.edges.length || requests.local_count != 0 || requests.package_count != 0 || !installed_only(@requests.edges[..requests.count], 0) -> {
-            clear_with_mode(output, preserve_implementations);
-            false
-        },
-        _ -> {
-            let owner: Owner = match files[0].has_package_identity {
-                true -> Owner::Package { key: files[0].package_identity },
-                false -> Owner::Standalone
-            };
-            mutable empty: [|graph|::PackageKeyDigest; 1];
-            collect(owner, @empty[..0], 0, requests, files, 1, bytes, used, output, preserve_implementations)
         }
     };
     outcome
@@ -508,76 +334,6 @@ machine assemble_member_with_mode(
 // The caller has captured the entry and each of its ordinary local files.
 // Append the installed suffix in discovery order so source IDs never
 // replace the entry or a user page, even through aliases and cycles.
-machine collect_core_into(
-    fault: @mutable AssemblyFault,
-    owner: Owner,
-    packages: @[|graph|::PackageKeyDigest],
-    private_count: u64,
-    requests: |authored|::EntryImportsHeader,
-    request_edges: @[|authored|::Occurrence],
-    request_local_paths: @[|custody|::TextSpan],
-    request_owners: @[u64],
-    request_paths: @[u8],
-    request_package_capacity: u64,
-    files: @mutable [|custody|::SourceFile],
-    count: u64,
-    bytes: @mutable [u8],
-    used: u64,
-    selection_active: @mutable [bool8],
-    selection_edges: @mutable [|authored|::Occurrence],
-    expanded: @mutable [bool8],
-    imports_out: @mutable [|sources|::SourceImportBinding],
-    out_units: @mutable |prelude|::PreludeSources,
-    out_roots: @mutable |sources|::SourceRoots,
-    out_file_count: @mutable u64,
-    out_byte_count: @mutable u64,
-    out_import_count: @mutable u64,
-    preserve_implementations: bool8,
-    max_files: u64,
-    max_ordinal: u64
-) -> bool8 {
-    $fault = AssemblyFault::Counts;
-    clear_fields(out_units, out_roots, out_file_count, out_byte_count, out_import_count, preserve_implementations);
-    mutable chosen: |authored|::SelectionHeader = |authored|::selection_header_empty();
-    mutable pages: InstalledPages;
-    pages.count = count;
-    pages.used = used;
-    let outcome: bool8 = match {
-        count == 0 || count > files.length || count > max_files || used > bytes.length -> false,
-        private_count > requests.local_count || requests.local_count != count - 1 || requests.local_count > request_local_paths.length || requests.used > request_paths.length ->
-            false,
-        !admitted_slices(fault, owner, packages, requests, request_local_paths, request_owners, request_paths, @files[..count], @bytes[..used], 0) -> false,
-        !|authored|::closure_slices(requests, request_edges, request_package_capacity, @mutable chosen, selection_active, selection_edges, expanded, true) ->
-            reject(fault, AssemblyFault::Closure),
-        chosen.additional > files.length - count || chosen.additional > max_files - count -> false,
-        chosen.count > selection_edges.length || chosen.count > imports_out.length -> false,
-        _ -> {
-            let edges: @[|authored|::Occurrence] = @selection_edges[..chosen.count];
-            match {
-                !append(fault, edges, files, bytes, @mutable pages, 0) -> false,
-                // Build-selected declaration pages precede local imports. They
-                // already own slots but have no authored use in the entry.
-                !bind_slices(fault, edges, @mutable imports_out[..chosen.count], requests.local_count, requests.count, requests.entry_length > 0, @pages, max_files, max_ordinal, private_count, 0) ->
-                    false,
-                _ -> {
-                    |sources|::set_private_count(out_roots, private_count);
-                    match pages.count > count || private_count > 0 {
-                        true -> {
-                            |sources|::defer_installed(out_roots);
-                        },
-                        false -> {}
-                    };
-                    $out_file_count = pages.count;
-                    $out_byte_count = pages.used;
-                    $out_import_count = chosen.count;
-                    true
-                }
-            }
-        }
-    };
-    outcome
-}
-
 machine collect_core(
     fault: @mutable AssemblyFault,
     owner: Owner,
@@ -597,218 +353,52 @@ machine collect_core(
     selection_edges: @mutable [|authored|::Occurrence],
     expanded: @mutable [bool8],
     imports_out: @mutable [|sources|::SourceImportBinding],
-    output: @mutable |prelude|::PreparedSourcesHeader,
-    max_files: u64,
-    max_ordinal: u64
+    output: @mutable |prelude|::PreparedSourcesHeader
 ) -> bool8 {
-    collect_core_into(
-        fault,
-        owner,
-        packages,
-        private_count,
-        requests,
-        request_edges,
-        request_local_paths,
-        request_owners,
-        request_paths,
-        request_package_capacity,
-        files,
-        count,
-        bytes,
-        used,
-        selection_active,
-        selection_edges,
-        expanded,
-        imports_out,
-        @mutable output.units,
-        @mutable output.roots,
-        @mutable output.file_count,
-        @mutable output.byte_count,
-        @mutable output.import_count,
-        true,
-        max_files,
-        max_ordinal
-    )
-}
-
-const INLINE_SELECTION_EDGES: u64 = 32u64;
-
-machine collect_empty_edges(
-    owner: Owner,
-    packages: @[|graph|::PackageKeyDigest],
-    private_count: u64,
-    requests: @|authored|::EntryImports,
-    files: @mutable [|custody|::SourceFile],
-    count: u64,
-    bytes: @mutable [u8],
-    used: u64,
-    output: @mutable |prelude|::PreparedSources,
-    preserve_implementations: bool8
-) -> bool8 {
-    mutable selection_active: [bool8; |authored|::CATALOG_FILE_COUNT];
-    mutable empty_edges: [|authored|::Occurrence; 0] = [];
-    mutable expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
-    mutable fault: AssemblyFault;
-    collect_core_into(
-        @mutable fault,
-        owner,
-        packages,
-        private_count,
-        header_of_imports(requests),
-        @requests.edges[..],
-        @requests.local_paths[..],
-        @requests.owners[..],
-        @requests.paths[..],
-        requests.packages.length,
-        files,
-        count,
-        bytes,
-        used,
-        @mutable selection_active[..],
-        @mutable empty_edges[..],
-        @mutable expanded[..],
-        @mutable output.imports[..],
-        @mutable output.units,
-        @mutable output.roots,
-        @mutable output.file_count,
-        @mutable output.byte_count,
-        @mutable output.import_count,
-        preserve_implementations,
-        |sources|::SRC_MAX_FILES,
-        |authored|::IMPORT_CAPACITY
-    )
-}
-
-// Single small inline fast path (32 edges, < 1.5 KiB) spilling directly to growable DynamicBuffer.
-machine collect_inline_edges(
-    owner: Owner,
-    packages: @[|graph|::PackageKeyDigest],
-    private_count: u64,
-    requests: @|authored|::EntryImports,
-    files: @mutable [|custody|::SourceFile],
-    count: u64,
-    bytes: @mutable [u8],
-    used: u64,
-    output: @mutable |prelude|::PreparedSources,
-    preserve_implementations: bool8
-) -> bool8 {
-    mutable selection_active: [bool8; |authored|::CATALOG_FILE_COUNT];
-    mutable inline_edges: [|authored|::Occurrence; INLINE_SELECTION_EDGES];
-    mutable expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
-    mutable fault: AssemblyFault;
-    let ok_inline: bool8 = collect_core_into(
-        @mutable fault,
-        owner,
-        packages,
-        private_count,
-        header_of_imports(requests),
-        @requests.edges[..],
-        @requests.local_paths[..],
-        @requests.owners[..],
-        @requests.paths[..],
-        requests.packages.length,
-        files,
-        count,
-        bytes,
-        used,
-        @mutable selection_active[..],
-        @mutable inline_edges[..],
-        @mutable expanded[..],
-        @mutable output.imports[..],
-        @mutable output.units,
-        @mutable output.roots,
-        @mutable output.file_count,
-        @mutable output.byte_count,
-        @mutable output.import_count,
-        preserve_implementations,
-        |sources|::SRC_MAX_FILES,
-        |authored|::IMPORT_CAPACITY
-    );
-    transition ok_inline {
-        true -> true,
-        false -> collect_large_edges(owner, packages, private_count, requests, files, count, bytes, used, output, preserve_implementations)
-    }
-}
-
-machine collect_large_edges(
-    owner: Owner,
-    packages: @[|graph|::PackageKeyDigest],
-    private_count: u64,
-    requests: @|authored|::EntryImports,
-    files: @mutable [|custody|::SourceFile],
-    count: u64,
-    bytes: @mutable [u8],
-    used: u64,
-    output: @mutable |prelude|::PreparedSources,
-    preserve_implementations: bool8
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    let needed_edges: u64 = requests.count +| |authored|::CATALOG_IMPORT_COUNT +| 1u64;
-    let edge_capacity: u64 = match needed_edges > |authored|::IMPORT_CAPACITY {
-        true -> needed_edges,
-        false -> |authored|::IMPORT_CAPACITY
-    };
-    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<|authored|::Occurrence>(edge_capacity) {
-        |dynamic_buffer|::CreateOutcome::Failed -> false,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as edges_init } -> {
-            mutable selection_edges: |dynamic_buffer|::DynamicBuffer<|authored|::Occurrence> = move edges_init;
-            mutable selection_active: [bool8; |authored|::CATALOG_FILE_COUNT];
-            mutable expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
-            mutable fault: AssemblyFault;
-            let ok: bool8 = collect_core_into(
-                @mutable fault,
-                owner,
-                packages,
-                private_count,
-                header_of_imports(requests),
-                @requests.edges[..],
-                @requests.local_paths[..],
-                @requests.owners[..],
-                @requests.paths[..],
-                requests.packages.length,
-                files,
-                count,
-                bytes,
-                used,
-                @mutable selection_active[..],
-                |dynamic_buffer|::as_mut_slice::<|authored|::Occurrence>(@mutable selection_edges),
-                @mutable expanded[..],
-                @mutable output.imports[..],
-                @mutable output.units,
-                @mutable output.roots,
-                @mutable output.file_count,
-                @mutable output.byte_count,
-                @mutable output.import_count,
-                preserve_implementations,
-                |sources|::SRC_MAX_FILES,
-                edge_capacity
-            );
-            |dynamic_buffer|::release::<|authored|::Occurrence>(move selection_edges);
-            ok
+    $fault = AssemblyFault::Counts;
+    output.units = |prelude|::PreludeSources { .. };
+    |sources|::reset_roots_preserving_implementations(@mutable output.roots);
+    output.file_count = 0;
+    output.byte_count = 0;
+    output.import_count = 0;
+    mutable chosen: |authored|::SelectionHeader = |authored|::selection_header_empty();
+    mutable pages: InstalledPages;
+    pages.count = count;
+    pages.used = used;
+    let outcome: bool8 = match {
+        count == 0 || count > files.length || used > bytes.length -> false,
+        private_count > requests.local_count || requests.local_count != count - 1 || requests.local_count > request_local_paths.length || requests.used > request_paths.length ->
+            false,
+        !admitted_slices(fault, owner, packages, requests, request_local_paths, request_owners, request_paths, @files[..count], @bytes[..used], 0) -> false,
+        !|authored|::closure_slices(requests, request_edges, request_package_capacity, @mutable chosen, selection_active, selection_edges, expanded, true) ->
+            reject(fault, AssemblyFault::Closure),
+        chosen.additional > files.length - count -> false,
+        chosen.count > selection_edges.length || chosen.count > imports_out.length -> false,
+        _ -> {
+            let edges: @[|authored|::Occurrence] = @selection_edges[..chosen.count];
+            match {
+                !append(fault, edges, files, bytes, @mutable pages, 0) -> false,
+                // Build-selected declaration pages precede local imports. They
+                // already own slots but have no authored use in the entry.
+                !bind_slices(fault, edges, @mutable imports_out[..chosen.count], requests.local_count, requests.count, requests.entry_length > 0, @pages, files.length, private_count, 0) ->
+                    false,
+                _ -> {
+                    |sources|::set_private_count(@mutable output.roots, private_count);
+                    match pages.count > count || private_count > 0 {
+                        true -> {
+                            |sources|::defer_installed(@mutable output.roots);
+                        },
+                        false -> {}
+                    };
+                    output.file_count = pages.count;
+                    output.byte_count = pages.used;
+                    output.import_count = chosen.count;
+                    true
+                }
+            }
         }
     };
     outcome
-}
-
-machine collect(
-    owner: Owner,
-    packages: @[|graph|::PackageKeyDigest],
-    private_count: u64,
-    requests: @|authored|::EntryImports,
-    files: @mutable [|custody|::SourceFile],
-    count: u64,
-    bytes: @mutable [u8],
-    used: u64,
-    output: @mutable |prelude|::PreparedSources,
-    preserve_implementations: bool8
-) -> bool8 {
-    transition {
-        requests.count == 0u64 -> collect_empty_edges(owner, packages, private_count, requests, files, count, bytes, used, output, preserve_implementations),
-        requests.count <= INLINE_SELECTION_EDGES ->
-            collect_inline_edges(owner, packages, private_count, requests, files, count, bytes, used, output, preserve_implementations),
-        _ -> collect_large_edges(owner, packages, private_count, requests, files, count, bytes, used, output, preserve_implementations)
-    }
 }
 
 data InstalledPages {
@@ -874,83 +464,6 @@ machine ensure_page(
     outcome
 }
 
-machine clear_fields(
-    out_units: @mutable |prelude|::PreludeSources,
-    out_roots: @mutable |sources|::SourceRoots,
-    out_file_count: @mutable u64,
-    out_byte_count: @mutable u64,
-    out_import_count: @mutable u64,
-    preserve_implementations: bool8
-) {
-    $out_units = |prelude|::PreludeSources { .. };
-    match preserve_implementations {
-        true -> |sources|::reset_roots_preserving_implementations(out_roots),
-        false -> |prelude|::reset_source_roots(out_roots)
-    };
-    $out_file_count = 0u64;
-    $out_byte_count = 0u64;
-    $out_import_count = 0u64;
-}
-
-machine clear_header(
-    output: @mutable |prelude|::PreparedSourcesHeader
-) {
-    clear_fields(@mutable output.units, @mutable output.roots, @mutable output.file_count, @mutable output.byte_count, @mutable output.import_count, false);
-}
-
-machine clear_with_mode(
-    output: @mutable |prelude|::PreparedSources,
-    preserve_implementations: bool8
-) {
-    clear_fields(
-        @mutable output.units,
-        @mutable output.roots,
-        @mutable output.file_count,
-        @mutable output.byte_count,
-        @mutable output.import_count,
-        preserve_implementations
-    );
-}
-
-machine prepare_core_into(
-    requests: |authored|::EntryImportsHeader,
-    request_edges: @[|authored|::Occurrence],
-    request_local_paths: @[|custody|::TextSpan],
-    request_owners: @[u64],
-    request_paths: @[u8],
-    files: @[|custody|::SourceFile],
-    bytes: @[u8],
-    imports_out: @mutable [|sources|::SourceImportBinding],
-    out_units: @mutable |prelude|::PreludeSources,
-    out_roots: @mutable |sources|::SourceRoots,
-    out_file_count: @mutable u64,
-    out_byte_count: @mutable u64,
-    out_import_count: @mutable u64,
-    max_files: u64,
-    max_ordinal: u64
-) -> bool8 {
-    mutable fault: AssemblyFault;
-    clear_fields(out_units, out_roots, out_file_count, out_byte_count, out_import_count, false);
-    mutable pages: InstalledPages;
-    let empty: [|graph|::PackageKeyDigest; 0] = [];
-    let count: u64 = requests.count;
-    let outcome: bool8 = match {
-        requests.used > request_paths.length || requests.local_count > request_local_paths.length -> false,
-        files.length == 0 || files.length > max_files || requests.local_count != files.length - 1 -> false,
-        count > request_edges.length || count > imports_out.length -> false,
-        !admitted_slices(@mutable fault, Owner::Standalone, @empty[..], requests, request_local_paths, request_owners, request_paths, files, bytes, 0) -> false,
-        !bind_slices(@mutable fault, @request_edges[..count], @mutable imports_out[..count], requests.local_count, count, requests.entry_length > 0, @pages, max_files, max_ordinal, 0, 0) ->
-            false,
-        _ -> {
-            $out_file_count = files.length;
-            $out_byte_count = bytes.length;
-            $out_import_count = count;
-            true
-        }
-    };
-    outcome
-}
-
 public machine prepare_slices(
     requests: |authored|::EntryImportsHeader,
     request_edges: @[|authored|::Occurrence],
@@ -962,48 +475,26 @@ public machine prepare_slices(
     imports_out: @mutable [|sources|::SourceImportBinding],
     output: @mutable |prelude|::PreparedSourcesHeader
 ) -> bool8 {
-    prepare_core_into(
-        requests,
-        request_edges,
-        request_local_paths,
-        request_owners,
-        request_paths,
-        files,
-        bytes,
-        imports_out,
-        @mutable output.units,
-        @mutable output.roots,
-        @mutable output.file_count,
-        @mutable output.byte_count,
-        @mutable output.import_count,
-        files.length,
-        |authored|::INVALID_SLOT
-    )
-}
-
-public machine prepare(
-    requests: @|authored|::EntryImports,
-    files: @[|custody|::SourceFile],
-    bytes: @[u8],
-    output: @mutable |prelude|::PreparedSources
-) -> bool8 {
-    prepare_core_into(
-        header_of_imports(requests),
-        @requests.edges[..],
-        @requests.local_paths[..],
-        @requests.owners[..],
-        @requests.paths[..],
-        files,
-        bytes,
-        @mutable output.imports[..],
-        @mutable output.units,
-        @mutable output.roots,
-        @mutable output.file_count,
-        @mutable output.byte_count,
-        @mutable output.import_count,
-        |sources|::SRC_MAX_FILES,
-        |authored|::IMPORT_CAPACITY
-    )
+    mutable fault: AssemblyFault;
+    $output = |prelude|::prepared_sources_header_empty();
+    mutable pages: InstalledPages;
+    let empty: [|graph|::PackageKeyDigest; 0] = [];
+    let count: u64 = requests.count;
+    let outcome: bool8 = match {
+        requests.used > request_paths.length || requests.local_count > request_local_paths.length -> false,
+        files.length == 0 || requests.local_count != files.length - 1 -> false,
+        count > request_edges.length || count > imports_out.length -> false,
+        !admitted_slices(@mutable fault, Owner::Standalone, @empty[..], requests, request_local_paths, request_owners, request_paths, files, bytes, 0) -> false,
+        !bind_slices(@mutable fault, @request_edges[..count], @mutable imports_out[..count], requests.local_count, count, requests.entry_length > 0, @pages, files.length, 0, 0) ->
+            false,
+        _ -> {
+            output.file_count = files.length;
+            output.byte_count = bytes.length;
+            output.import_count = count;
+            true
+        }
+    };
+    outcome
 }
 
 machine owned(
@@ -1090,7 +581,6 @@ machine bind_slices(
     has_entry: bool8,
     pages: @InstalledPages,
     max_files: u64,
-    max_ordinal: u64,
     reached: u64,
     index: u64
 ) -> bool8
@@ -1132,7 +622,7 @@ machine bind_slices(
                     }
             };
             match {
-                source >= max_files || target >= max_files || edge.ordinal >= max_ordinal ->
+                source >= max_files || target >= max_files || edge.ordinal == |authored|::INVALID_SLOT ->
                     reject(fault, AssemblyFault::Binding { edge: index, source: source }),
                 index > 0 && |sources|::importer(rows[index - 1]) > source -> reject(fault, AssemblyFault::Binding { edge: index, source: source }),
                 index > 0 && |sources|::importer(rows[index - 1]) == source && |sources|::ordinal(rows[index - 1]) >= edge.ordinal ->
@@ -1143,7 +633,7 @@ machine bind_slices(
                         true -> target,
                         false -> reached
                     };
-                    bind_slices(fault, edges, rows, total, authored_count, has_entry, pages, max_files, max_ordinal, next, index + 1)
+                    bind_slices(fault, edges, rows, total, authored_count, has_entry, pages, max_files, next, index + 1)
                 }
             }
         }

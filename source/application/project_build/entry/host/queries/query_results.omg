@@ -155,7 +155,7 @@ machine shape(
         |fields|::FieldType::Scalar { value } ->
             match {
                 field.header.has_inline_carrier -> 255,
-                value.tag == |places|::SCALAR_BOOLEAN -> |queries|::VALUE_SHAPE_BOOLEAN,
+                |places|::boolean_width(value) == |places|::BOOLEAN_STORAGE_BITS -> |queries|::VALUE_SHAPE_BOOLEAN,
                 value.tag == |places|::SCALAR_INTEGER && value.sub_tag == |places|::INT_WIRE_UNSIGNED && value.width_bits == 64 -> |queries|::VALUE_SHAPE_WORD,
                 _ -> 255
             },

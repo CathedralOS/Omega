@@ -620,7 +620,9 @@ mod tests {
                             identity: key,
                             relevance: BindingRelevance::Relevant,
                             field_type: StructuralFieldType::Scalar(
-                                semantic_vocabulary::ScalarType::Boolean,
+                                semantic_vocabulary::ScalarType::BooleanBits(
+                                    semantic_vocabulary::BooleanWidth::BYTE,
+                                ),
                             ),
                             storage: None,
                         }],
@@ -913,7 +915,6 @@ mod tests {
                             projected_qualifications: Vec::new(),
                         },
                     ),
-                    result_reference_regions: Vec::new(),
                     result_lifetimes: None,
                     requires: Vec::new(),
                     normal_qualifications: Vec::new(),

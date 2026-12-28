@@ -106,7 +106,6 @@ pub(super) fn primitive(
     let row = unwrap_carrier_type_row(type_id, typed)?;
     match row.kind {
         TypeKind::Unit => Some(unit()),
-        TypeKind::Bool if row.is_truth_only_boolean() => Some(word(1)),
         TypeKind::Bool => integer(u16::try_from(row.boolean_width()?).ok()?),
         TypeKind::Int => integer(u16::try_from(row.data_second).ok()?),
         TypeKind::Float if matches!(row.data_first, 32 | 64) => {

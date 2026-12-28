@@ -363,7 +363,8 @@ public machine test_comparison_facts_and_queries()
         empty_frame,
         empty_frame
     ];
-    let diamond_budget_1: |core|::PossibleOrderResult = |core|::resolve_possible_order(
+    mutable guard_stack: [|core|::GuardWorkItem; 4];
+    let diamond_budget_1: |core|::PossibleOrderResult = |core|::resolve_possible_order_with_guard_scratch(
         0u32,
         @no_headers[..],
         @diamond_spans[..],
@@ -372,6 +373,8 @@ public machine test_comparison_facts_and_queries()
         @conditions[..],
         @no_contracts[..],
         @mutable frame_stack[..],
+        @mutable guard_stack[..],
+        4u64,
         1u32,
         1u32,
         2u32,
@@ -384,7 +387,7 @@ public machine test_comparison_facts_and_queries()
         |core|::BlockIncomingSpan { edges_start: 0u32, edges_length: 0u32 },
         |core|::BlockIncomingSpan { edges_start: 0u32, edges_length: 1u32 }
     ];
-    let single_proved: |core|::PossibleOrderResult = |core|::resolve_possible_order(
+    let single_proved: |core|::PossibleOrderResult = |core|::resolve_possible_order_with_guard_scratch(
         0u32,
         @no_headers[..],
         @single_spans[..],
@@ -393,6 +396,8 @@ public machine test_comparison_facts_and_queries()
         @conditions[..],
         @no_contracts[..],
         @mutable frame_stack[..],
+        @mutable guard_stack[..],
+        4u64,
         1u32,
         1u32,
         2u32,
@@ -401,7 +406,7 @@ public machine test_comparison_facts_and_queries()
     assert_true(single_proved.order.bits == 1u8);
 
     let header_flags: [bool8; 2] = [false, true];
-    let header_blocked: |core|::PossibleOrderResult = |core|::resolve_possible_order(
+    let header_blocked: |core|::PossibleOrderResult = |core|::resolve_possible_order_with_guard_scratch(
         0u32,
         @header_flags[..],
         @single_spans[..],
@@ -410,6 +415,8 @@ public machine test_comparison_facts_and_queries()
         @conditions[..],
         @no_contracts[..],
         @mutable frame_stack[..],
+        @mutable guard_stack[..],
+        4u64,
         1u32,
         1u32,
         2u32,
@@ -419,7 +426,7 @@ public machine test_comparison_facts_and_queries()
 
     // Simultaneous edge swap `(1 -> 2, 2 -> 1)` reverses `1 < 2` into GREATER (4u8).
     let swap_edges: [|core|::IncomingEdgeRecord; 1] = [|core|::IncomingEdgeRecord { predecessor_block_index: 0u32, bindings_start: 0u32, bindings_length: 2u32, has_boolean_guard: true, guard_condition_value_id: 3u32, guard_expected_value: true }];
-    let swap_proved: |core|::PossibleOrderResult = |core|::resolve_possible_order(
+    let swap_proved: |core|::PossibleOrderResult = |core|::resolve_possible_order_with_guard_scratch(
         0u32,
         @no_headers[..],
         @single_spans[..],
@@ -428,6 +435,8 @@ public machine test_comparison_facts_and_queries()
         @conditions[..],
         @no_contracts[..],
         @mutable frame_stack[..],
+        @mutable guard_stack[..],
+        4u64,
         1u32,
         1u32,
         2u32,
@@ -628,8 +637,8 @@ public machine test_resolve_possible_order_deep_guard_tree_and_large_budget()
     assert_true(deep_proved.order.bits == 1u8);
     assert_true(deep_proved.remaining_budget == 299u64);
 
-    // Negative twin: legacy resolve_possible_order (depth 8 / 16-item stack) cannot reach depth-20 leaf.
-    let legacy_capped: |core|::PossibleOrderResult = |core|::resolve_possible_order(
+    // Limiting the guard depth prevents the search from reaching the comparison.
+    let shallow: |core|::PossibleOrderResult = |core|::resolve_possible_order_with_guard_scratch(
         0u32,
         @no_headers[..],
         @spans[..],
@@ -638,12 +647,14 @@ public machine test_resolve_possible_order_deep_guard_tree_and_large_budget()
         @conditions[..],
         @no_contracts[..],
         @mutable frame_stack[..],
+        @mutable guard_stack[..],
+        8u64,
         1u32,
         1u32,
         2u32,
-        32u64
+        300u64
     );
-    assert_true(legacy_capped.order.bits == 7u8);
+    assert_true(shallow.order.bits == 7u8);
 
     // Negative twin: empty guard_work_stack safely skips guard refinement without trapping.
     let empty_stack_result: |core|::PossibleOrderResult = |core|::resolve_possible_order_with_guard_scratch(

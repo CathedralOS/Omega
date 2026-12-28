@@ -112,7 +112,9 @@ pub use legality::{
     AllocatorAvailabilityRequirement, OptimizedAllocationLegalityCustodyError,
     PreparedAllocationLegality, StagedOptimizedAllocationLegality,
     StagedOptimizedAllocationLegalityCustodyReceipt, admit_optimized_allocation_legality,
-    stage_optimized_allocation_legality, stage_optimized_allocation_legality_for_recovery,
+    materialize_availability_for_environment, stage_optimized_allocation_legality,
+    stage_optimized_allocation_legality_for_recovery,
+    stage_optimized_allocation_legality_for_recovery_with_availability,
 };
 pub use live_ranges::{
     CompactFlows, CompactLiveRangeStageError, LiveRangeAnchorCounts, LiveRangeError,
@@ -127,10 +129,11 @@ pub use liveness::{
     admit_optimized_liveness, analyze_liveness, stage_optimized_liveness,
 };
 pub use machine_effects::{
-    MachineEffectDerivation, MachineEffectError, MachineEffectStageError,
+    MachineEffectDerivation, MachineEffectError, MachineEffectStageError, PreparedFunctionEffects,
     ValidatedPreAllocationMachineEffects, analyze_machine_effects,
     analyze_pre_allocation_machine_effects, derive_machine_effects,
-    prepared_machine_effect_catalog,
+    prepare_function_machine_effects, prepared_machine_effect_catalog,
+    validate_machine_effect_catalog,
 };
 pub use optimization_input::SelectedOptimizationInput;
 pub use recovery_classification::{
@@ -139,7 +142,8 @@ pub use recovery_classification::{
 pub use recovery_reanalysis::{
     NoCandidateViewsSite, PartialLegalityRecoveryFacts, ReanalysisScratch, RecoveryReanalysisError,
     RecoveryReanalysisInputs, RecoverySealTarget, UnsealedRecoveryFacts,
-    reanalyze_rewritten_functions, reanalyze_single_function_legality,
+    analyze_single_function_legality, reanalyze_rewritten_functions,
+    reanalyze_single_function_legality,
 };
 pub use selected_analysis_facts::SelectedOptimizationRecord;
 pub use selected_input::{

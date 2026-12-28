@@ -288,7 +288,7 @@ machine build_binary_psiart(
     };
     let result_type: |scalar_body|::ScalarType = match {
         operation_kind == |scalar_body|::INTEGER_EQUAL || operation_kind == |scalar_body|::INTEGER_LESS_THAN || operation_kind == |scalar_body|::INTEGER_LESS_OR_EQUAL ->
-            |scalar_body|::boolean_type(),
+            |scalar_body|::boolean_storage_type(8),
         _ -> word_type
     };
     buffers.publish_input.ops[2u64] = |scalar_body|::ScalarOperation {
@@ -341,7 +341,7 @@ machine build_arith_bitwise_compare_psiart_v4(
     buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let name_start: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::calc");
     let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
 
     buffers.publish_input.ops[0u64] = |scalar_body|::ScalarOperation {
         id: 1u64,
@@ -498,7 +498,7 @@ machine build_multi_block_diamond_psiart_v4(
     buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let name_start: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::branch");
     let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
 
     // Block 1 ops: indices 0..3
     buffers.publish_input.ops[0u64] = |scalar_body|::ScalarOperation {
@@ -668,7 +668,7 @@ machine build_multi_block_diamond_psiart_v4(
                     id: 120 - index,
                     scalar_type: match word {
                         true -> |scalar_body|::unsigned_type(64),
-                        false -> |scalar_body|::boolean_type()
+                        false -> |scalar_body|::boolean_storage_type(8)
                     }
                 };
                 join_arguments(input, index + 1)

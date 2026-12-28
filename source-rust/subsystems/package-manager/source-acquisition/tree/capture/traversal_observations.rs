@@ -4,14 +4,14 @@ use std::path::PathBuf;
 
 use platform_custody::source_slab::{SlabBytes, SlabStr};
 
-use crate::source_acquisition::tree::ResolvedLocalSource;
+use crate::source_acquisition::tree::ResolvedSourceTree;
 
 pub(super) type SourceEntry = CapturedLocalEntry;
 pub(super) type SourceEntryKind = CapturedLocalEntryKind;
 
 #[derive(Debug)]
 pub(crate) struct CapturedLocalTree {
-    pub(crate) normalized: ResolvedLocalSource,
+    pub(crate) normalized: ResolvedSourceTree,
     pub(crate) selected: crate::source_acquisition::selection::SourceCaptureRequest,
     pub(crate) entries: Vec<CapturedLocalEntry>, // Sorted by `relative_bytes` before hashing.
     pub(crate) tree_digest: [u8; 32],

@@ -611,21 +611,6 @@ public machine collect_requirement_closure_checked(
     outcome
 }
 
-/*
-    Collects every unique `(declaring_trait, ordinal)` requirement across the
-    inherited trait closure while guarding against trait cycles and arity mismatches.
-*/
-public machine collect_requirement_closure(
-    traits: @[TraitNode],
-    edges: @[ParentEdge],
-    root_idx: u64,
-    stack: @mutable [u64],
-    visited: @mutable [bool8],
-    seen: @mutable [RequirementKey]
-) -> u64 {
-    collect_requirement_closure_checked(traits, edges, root_idx, stack, visited, seen).count
-}
-
 machine find_unique_req_step(
     signature_name_hashes: @[u64],
     target_hash: u64,

@@ -11,8 +11,9 @@ use source_text::{SourceId, SourceSpan};
 use symbol_resolved_trees::side_table::{ResolveRefusal, ResolveRefusalKind, SymbolId};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{
-    BinaryOperator, ExpressionHandle, ExpressionNode, TableBinaryExpression, TableCallExpression,
-    TableMemberExpression, TableMembershipExpression, TableStructLiteral, TableStructLiteralField,
+    self, BinaryOperator, ExpressionHandle, ExpressionNode, TableBinaryExpression,
+    TableCallExpression, TableMemberExpression, TableMembershipExpression, TableStructLiteral,
+    TableStructLiteralField,
 };
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{
@@ -26,10 +27,7 @@ use syntax_trees::statement::{
 use terminal_check_tables::obligations::ObligationKind;
 use typed_trees::side_table::{TypeId, TypeKind, TypeRefusal, TypeRefusalKind, TypedSideTable};
 
-use super::{
-    SideTableLoweringInput, SideTableLoweringRequest, lower_from_side_tables,
-    lower_side_table_compilation,
-};
+use super::{SideTableLoweringInput, SideTableLoweringRequest, lower_side_table_compilation};
 
 use super::test_inputs::{
     SideTableBundle, bare_call, bind_expression_type, bind_type, build_side_tables,
@@ -69,7 +67,6 @@ fn push_unit_boundary_declaration(
             crash_routes: Vec::new(),
             structural_parameters: Vec::new(),
             result: terminal_psi::BoundaryMachineResult::Unit,
-            result_reference_regions: Vec::new(),
             result_lifetimes: Some(Vec::new()),
             requires: Vec::new(),
             normal_qualifications: Vec::new(),
@@ -1780,14 +1777,14 @@ fn refuses_fail_closed_on_upstream_stage_refusals_or_missing_entry() {
         found_type: Some(TypeId::BOOL),
     });
     assert!(
-        lower_from_side_tables(SideTableLoweringInput {
-            syntax: &syntax,
-            dense_index: &dense_index,
-            resolved: &resolved,
-            typed: &typed,
-            prepared: &clean_prepared,
-            entry_specialization: None,
-        })
+        lower_with_specialization(
+            &syntax,
+            &dense_index,
+            &resolved,
+            &typed,
+            &clean_prepared,
+            None
+        )
         .is_err()
     );
 
@@ -1801,14 +1798,14 @@ fn refuses_fail_closed_on_upstream_stage_refusals_or_missing_entry() {
         type_lookup: None,
     });
     assert!(
-        lower_from_side_tables(SideTableLoweringInput {
-            syntax: &syntax,
-            dense_index: &dense_index,
-            resolved: &resolved,
-            typed: &clean_typed,
-            prepared: &clean_prepared,
-            entry_specialization: None,
-        })
+        lower_with_specialization(
+            &syntax,
+            &dense_index,
+            &resolved,
+            &clean_typed,
+            &clean_prepared,
+            None
+        )
         .is_err()
     );
 
@@ -2331,7 +2328,7 @@ fn lowers_conformance_method_call_and_extracts_call_sites() {
     let receiver_expression = make_name_expression(&mut syntax, &["input"]);
     let method_call = syntax
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
+        .insert(ExpressionNode::Call(expression::CallRow::new(
             TableCallExpression {
                 receiver: receiver_expression,
                 ..bare_call(
@@ -4123,7 +4120,7 @@ fn enforces_service_reach_ceiling_on_boundary_trait_calls() {
         let args = syntax.expressions.insert_expression_handles([lit_1]);
         let call_note = syntax
             .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(
+            .insert(ExpressionNode::Call(expression::CallRow::new(
                 TableCallExpression {
                     target_is_static: true,
                     ..bare_call(
@@ -4359,21 +4356,22 @@ fn publishes_matching_service_reach_envelope_and_suspension_crossings() {
         ..Default::default()
     }));
 
-    let call_expression = syntax
-        .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
-            TableCallExpression {
-                operational_acknowledgement: language_core::CallOperationalAcknowledgement {
-                    suspend_modality: language_core::OperationalModality::May,
-                    ..Default::default()
+    let call_expression =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Call(expression::CallRow::new(
+                TableCallExpression {
+                    operational_acknowledgement: language_core::CallOperationalAcknowledgement {
+                        suspend_modality: language_core::OperationalModality::May,
+                        ..Default::default()
+                    },
+                    ..bare_call(
+                        ExpressionHandle::invalid(),
+                        make_identifier("park", 10),
+                        HandleSpan::empty(),
+                    )
                 },
-                ..bare_call(
-                    ExpressionHandle::invalid(),
-                    make_identifier("park", 10),
-                    HandleSpan::empty(),
-                )
-            },
-        )));
+            )));
     let caller_statements = expression_body(&mut syntax, call_expression);
     let caller_state = syntax.items.insert_state(&State {
         name: make_identifier("entry", 10),
@@ -5265,14 +5263,14 @@ fn existential_some_data_record_lowers_opaque_witness_and_generic_data_fails_clo
     );
     neg_typed.bind_type_reference_type(neg_dense.type_reference_slot(box_ref).unwrap(), box_type);
     register_monomorphic_specialization(&mut neg_prepared, &neg_dense, neg_machine_sym);
-    let refusal = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &neg_syntax,
-        dense_index: &neg_dense,
-        resolved: &neg_resolved,
-        typed: &neg_typed,
-        prepared: &neg_prepared,
-        entry_specialization: None,
-    })
+    let refusal = lower_with_specialization(
+        &neg_syntax,
+        &neg_dense,
+        &neg_resolved,
+        &neg_typed,
+        &neg_prepared,
+        None,
+    )
     .expect_err("uninstantiated non-existential `data Box<T>` must fail closed");
     assert_eq!(
         refusal.reason,
@@ -5291,13 +5289,7 @@ fn boundary_boolean_argument_identity_keeps_mixed_operands_in_order() {
     let bit = pool.intern_boolean(1).unwrap();
     let wide = pool.intern_boolean((1 << 32) + 1).unwrap();
     let count = pool.intern_const_u64(7);
-    let arguments = [
-        bit.raw(),
-        count.raw(),
-        TypeId::U8.raw(),
-        wide.raw(),
-        TypeId::BOOL.raw(),
-    ];
+    let arguments = [bit.raw(), count.raw(), TypeId::U8.raw(), wide.raw()];
     let operands = boundary_method_operands(&pool, &arguments, &[]).unwrap();
     assert_eq!(operands.len(), arguments.len());
     assert_eq!(operands[0], (Type, compiler_type_identity("bool1")));
@@ -5307,7 +5299,7 @@ fn boundary_boolean_argument_identity_keeps_mixed_operands_in_order() {
         operands[3],
         (Type, compiler_type_identity("bool4294967297"))
     );
-    assert_eq!(operands[4], (Type, compiler_type_identity("bool")));
+    assert!(boundary_method_operands(&pool, &[TypeId::BOOL.raw()], &[]).is_none());
 
     // An explicit override can supply a missing constant, never a missing type.
     let mut missing = arguments;
@@ -5382,7 +5374,7 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
     let args1 = syntax.expressions.insert_expression_handles([arg1]);
     let call1 = syntax
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(
+        .insert(ExpressionNode::Call(expression::CallRow::new(
             TableCallExpression {
                 machine_arguments: std::sync::Arc::from([StaticMachineArgument {
                     const_literal: Some(IntegerLiteral::from_value(4)),
@@ -5561,14 +5553,14 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
             application_id: length.raw()
         }
     ));
-    let refusal = lower_from_side_tables(SideTableLoweringInput {
-        syntax: &neg_syntax,
-        dense_index: &neg_dense,
-        resolved: &neg_resolved,
-        typed: &neg_typed,
-        prepared: &neg_prepared,
-        entry_specialization: None,
-    })
+    let refusal = lower_with_specialization(
+        &neg_syntax,
+        &neg_dense,
+        &neg_resolved,
+        &neg_typed,
+        &neg_prepared,
+        None,
+    )
     .expect_err("uninstantiated generic boundary call must fail closed");
     assert_eq!(
         refusal.reason,
@@ -5764,7 +5756,7 @@ fn nested_generic_callback_machine_with_terminates_question_stays_silent() {
         // Nested recursive machine `up` calling itself (unranked cycle).
         let call_up = syntax
             .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(
+            .insert(ExpressionNode::Call(expression::CallRow::new(
                 syntax_trees::expression::TableCallExpression {
                     receiver: ExpressionHandle::default(),
                     ..bare_call(
@@ -5794,7 +5786,7 @@ fn nested_generic_callback_machine_with_terminates_question_stays_silent() {
         let call_up_from_parent =
             syntax
                 .expressions
-                .insert(ExpressionNode::Call(std::sync::Arc::new(
+                .insert(ExpressionNode::Call(expression::CallRow::new(
                     syntax_trees::expression::TableCallExpression {
                         receiver: ExpressionHandle::default(),
                         ..bare_call(

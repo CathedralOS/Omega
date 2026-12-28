@@ -298,13 +298,18 @@ fn transported_branch_literals_capture_only_equations_available_before_the_conse
     let ids: Vec<_> = (0..3)
         .map(|position| {
             values.push(ValueRow {
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 origin: ValueOrigin::MachineParameter { position },
                 rigid: None,
             })
         })
         .collect();
-    let term = |position| ScalarTerm::value(ids[position], ScalarType::Boolean);
+    let term = |position| {
+        ScalarTerm::value(
+            ids[position],
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )
+    };
     let yes = |position| Proposition::Equal(term(position), ScalarTerm::Boolean(true));
     let compare = |position| ScalarTerm::BooleanEqual {
         left: Box::new(term(position)),
@@ -315,9 +320,13 @@ fn transported_branch_literals_capture_only_equations_available_before_the_conse
         Proposition::Equal(term(2), compare(1)),
     ];
     let assumptions = [yes(2)];
-    let context =
-        PropositionContext::from_value_types(ids.iter().map(|&id| (id, ScalarType::Boolean)))
-            .unwrap();
+    let context = PropositionContext::from_value_types(ids.iter().map(|&id| {
+        (
+            id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )
+    }))
+    .unwrap();
     let known = Known::new(&context, &assumptions, &axioms, &values);
     // Normalization already indexed both input equations. Only equations
     // derived later may need indexing when the prover asks its first goal.
@@ -411,7 +420,7 @@ fn application_transport_keeps_the_available_equation_prefix_and_carrier() {
     let proposition = Proposition::Equal(
         ScalarTerm::Application {
             application,
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         },
         ScalarTerm::Boolean(true),
     );
@@ -561,7 +570,7 @@ fn symmetric_value_equalities_do_not_cycle_definitions() {
         (
             cond,
             ValueRow {
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 origin: ValueOrigin::MachineParameter { position: 3 },
                 rigid: None,
             },
@@ -572,13 +581,19 @@ fn symmetric_value_equalities_do_not_cycle_definitions() {
         (a, u64_ty),
         (b, u64_ty),
         (limit, u64_ty),
-        (cond, ScalarType::Boolean),
+        (
+            cond,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ])
     .unwrap();
     let a_term = ScalarTerm::value(a, u64_ty);
     let b_term = ScalarTerm::value(b, u64_ty);
     let limit_term = ScalarTerm::value(limit, u64_ty);
-    let cond_term = ScalarTerm::value(cond, ScalarType::Boolean);
+    let cond_term = ScalarTerm::value(
+        cond,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
     let bound_lit = ScalarTerm::integer(integer, IntegerValue::Unsigned(1_000_000)).unwrap();
     let assumptions = [
         Proposition::Equal(a_term.clone(), b_term.clone()),
@@ -625,21 +640,44 @@ fn chained_transport_facts_share_arc_nodes_in_linear_work() {
         rows.push((
             id,
             ValueRow {
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 origin: ValueOrigin::MachineParameter {
                     position: pos as u32,
                 },
                 rigid: None,
             },
         ));
-        context_types.push((id, ScalarType::Boolean));
+        context_types.push((
+            id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ));
     }
     let values = IdTable::from_rows(rows).unwrap();
     let context = PropositionContext::from_value_types(context_types).unwrap();
-    let a = |i: usize| ScalarTerm::value(value_ids[i * 2], ScalarType::Boolean);
-    let b = |i: usize| ScalarTerm::value(value_ids[i * 2 + 1], ScalarType::Boolean);
-    let cond_a = |i: usize| ScalarTerm::value(cond_ids[i * 2], ScalarType::Boolean);
-    let cond_b = |i: usize| ScalarTerm::value(cond_ids[i * 2 + 1], ScalarType::Boolean);
+    let a = |i: usize| {
+        ScalarTerm::value(
+            value_ids[i * 2],
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )
+    };
+    let b = |i: usize| {
+        ScalarTerm::value(
+            value_ids[i * 2 + 1],
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )
+    };
+    let cond_a = |i: usize| {
+        ScalarTerm::value(
+            cond_ids[i * 2],
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )
+    };
+    let cond_b = |i: usize| {
+        ScalarTerm::value(
+            cond_ids[i * 2 + 1],
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )
+    };
     let yes = ScalarTerm::Boolean(true);
     // Diamond transport chain: `cond_a_k == (a_{k+1} == (a_k == b_k))` and
     // `cond_b_k == (b_{k+1} == (a_k == b_k))` with `cond_*_k == true` down to
@@ -863,7 +901,7 @@ fn sibling_branches_share_ambient_transport_proof_arcs_and_isolate_local_assumpt
 fn a_reflexive_premise_releases_its_conclusion() {
     let value = |raw: u64| ScalarTerm::Value {
         id: ValueId::new(raw).unwrap(),
-        scalar_type: ScalarType::Boolean,
+        scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
     };
     let formed = |term: ScalarTerm| Proposition::Equal(term.clone(), term);
     let earlier = Proposition::Equal(ScalarTerm::Boolean(true), value(1));
@@ -887,9 +925,12 @@ fn a_reflexive_premise_releases_its_conclusion() {
             conclusion: Box::new(Proposition::Equal(ScalarTerm::Boolean(false), value(3))),
         },
     ];
-    let context = PropositionContext::from_value_types(
-        [1, 2, 3].map(|raw| (ValueId::new(raw).unwrap(), ScalarType::Boolean)),
-    )
+    let context = PropositionContext::from_value_types([1, 2, 3].map(|raw| {
+        (
+            ValueId::new(raw).unwrap(),
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )
+    }))
     .unwrap();
     let known = Known::new(&context, &assumptions, &[], &IdTable::default());
     let holds = |proposition: &Proposition| {
@@ -914,16 +955,40 @@ fn branch_preparation_shares_derived_disjunction_and_requeues_slab_users() {
     let out_id = ValueId::new(3).unwrap();
     let extra_id = ValueId::new(4).unwrap();
     let context = PropositionContext::from_value_types([
-        (flag_id, ScalarType::Boolean),
-        (alias_id, ScalarType::Boolean),
-        (out_id, ScalarType::Boolean),
-        (extra_id, ScalarType::Boolean),
+        (
+            flag_id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            alias_id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            out_id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            extra_id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ])
     .unwrap();
-    let flag = ScalarTerm::value(flag_id, ScalarType::Boolean);
-    let alias = ScalarTerm::value(alias_id, ScalarType::Boolean);
-    let out = ScalarTerm::value(out_id, ScalarType::Boolean);
-    let extra = ScalarTerm::value(extra_id, ScalarType::Boolean);
+    let flag = ScalarTerm::value(
+        flag_id,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
+    let alias = ScalarTerm::value(
+        alias_id,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
+    let out = ScalarTerm::value(
+        out_id,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
+    let extra = ScalarTerm::value(
+        extra_id,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
     let disj = Proposition::Disjunction(vec![
         Proposition::Equal(alias.clone(), ScalarTerm::Boolean(true)),
         Proposition::Equal(out.clone(), ScalarTerm::Boolean(true)),
@@ -984,12 +1049,24 @@ fn branch_preparation_shares_derived_disjunction_and_requeues_slab_users() {
     // and re-queued once `flag == false` discharges `flag == false => mid == true`.
     let mid_id = ValueId::new(5).unwrap();
     let requeue_context = PropositionContext::from_value_types([
-        (flag_id, ScalarType::Boolean),
-        (mid_id, ScalarType::Boolean),
-        (out_id, ScalarType::Boolean),
+        (
+            flag_id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            mid_id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            out_id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ])
     .unwrap();
-    let mid = ScalarTerm::value(mid_id, ScalarType::Boolean);
+    let mid = ScalarTerm::value(
+        mid_id,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
     let requeued_assumptions = [
         Proposition::Implication {
             premise: Box::new(Proposition::Equal(mid.clone(), ScalarTerm::Boolean(true))),
@@ -1047,7 +1124,7 @@ fn child_branch_fast_equation_inheritance_keeps_untouched_equations_when_sibling
         (
             flag_id,
             ValueRow {
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 origin: ValueOrigin::MachineParameter { position: 2 },
                 rigid: None,
             },
@@ -1055,7 +1132,7 @@ fn child_branch_fast_equation_inheritance_keeps_untouched_equations_when_sibling
         (
             flag_copy_id,
             ValueRow {
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 origin: ValueOrigin::MachineParameter { position: 3 },
                 rigid: None,
             },
@@ -1065,14 +1142,26 @@ fn child_branch_fast_equation_inheritance_keeps_untouched_equations_when_sibling
     let context = PropositionContext::from_value_types([
         (kept_id, integer_type),
         (alias_id, integer_type),
-        (flag_id, ScalarType::Boolean),
-        (flag_copy_id, ScalarType::Boolean),
+        (
+            flag_id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            flag_copy_id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ])
     .unwrap();
     let kept = ScalarTerm::value(kept_id, integer_type);
     let alias = ScalarTerm::value(alias_id, integer_type);
-    let flag = ScalarTerm::value(flag_id, ScalarType::Boolean);
-    let flag_copy = ScalarTerm::value(flag_copy_id, ScalarType::Boolean);
+    let flag = ScalarTerm::value(
+        flag_id,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
+    let flag_copy = ScalarTerm::value(
+        flag_copy_id,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
     let lit = |value| ScalarTerm::integer(integer, IntegerValue::Unsigned(value)).unwrap();
     let axioms = [
         Proposition::Equal(alias.clone(), kept.clone()),

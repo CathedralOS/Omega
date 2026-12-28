@@ -447,7 +447,7 @@ public machine test_hoisted_scratch_isolates_consecutive_machines(
     crashes? Trap
 {
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
     let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
 
     // Machine 1 (entry, 0 params) binds wire ValueIds 10 (u64), 20 (u64), and 30 (u64).
@@ -642,7 +642,7 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     crashes? Trap
 {
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
     let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
 
     // Case 1: Entry machine calls a single-entry self-recursive `count_down(n: u64)`
@@ -1426,7 +1426,7 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
 {
     let i32_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(32u16);
     let f64_type: |scalar_body|::ScalarType = |scalar_body|::float_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
     let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
 
     bufs.program.identity.vocabulary_marker = 143u16;

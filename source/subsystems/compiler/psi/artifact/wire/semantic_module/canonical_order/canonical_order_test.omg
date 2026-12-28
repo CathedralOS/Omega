@@ -97,7 +97,7 @@ public machine test_callbacks_boundary_apps_and_float_order()
     assert_eq_u32(|canonical_order|::validate_exact_boundary_application(@bargs_ok[..]), |canonical_order|::OK);
     assert_eq_u32(|canonical_order|::validate_exact_boundary_application(@bargs_empty[..]), |canonical_order|::ERR_BOUNDARY_APP_EMPTY);
 
-    // Float meaning equalities & O(1) first-use transitional projections.
+    // Float meaning equalities & dense projection result IDs.
     let feqs_ok: [|canonical_order|::FloatEqualityItem; 2] = [
         |canonical_order|::FloatEqualityItem { id: 0u32, left: 1u64, right: 2u64 },
         |canonical_order|::FloatEqualityItem { id: 1u32, left: 3u64, right: 3u64 }
@@ -106,40 +106,15 @@ public machine test_callbacks_boundary_apps_and_float_order()
     assert_eq_u32(|canonical_order|::validate_float_meaning_equalities(@feqs_ok[..]), |canonical_order|::OK);
     assert_eq_u32(|canonical_order|::validate_float_meaning_equalities(@feqs_bad[..]), |canonical_order|::ERR_FLOAT_EQUALITY_ORDER);
 
-    // First-use source IDs: 0, 1, 0 (reused), 2 -> valid; skipping to 3 -> invalid.
-    let fproj_ok: [|canonical_order|::FloatProjectionItem; 4] = [
-        |canonical_order|::FloatProjectionItem {
-            result_id: 0u32,
-            is_transitional_input: true,
-            source_id: 0u32
-        },
-        |canonical_order|::FloatProjectionItem {
-            result_id: 1u32,
-            is_transitional_input: true,
-            source_id: 1u32
-        },
-        |canonical_order|::FloatProjectionItem {
-            result_id: 2u32,
-            is_transitional_input: true,
-            source_id: 0u32
-        },
-        |canonical_order|::FloatProjectionItem {
-            result_id: 3u32,
-            is_transitional_input: true,
-            source_id: 2u32
-        }
+    // Dense result IDs: 0, 1, 2 -> valid; gap 0, 2 -> invalid.
+    let fproj_ok: [|canonical_order|::FloatProjectionItem; 3] = [
+        |canonical_order|::FloatProjectionItem { result_id: 0u32 },
+        |canonical_order|::FloatProjectionItem { result_id: 1u32 },
+        |canonical_order|::FloatProjectionItem { result_id: 2u32 }
     ];
     let fproj_gap: [|canonical_order|::FloatProjectionItem; 2] = [
-        |canonical_order|::FloatProjectionItem {
-            result_id: 0u32,
-            is_transitional_input: true,
-            source_id: 0u32
-        },
-        |canonical_order|::FloatProjectionItem {
-            result_id: 1u32,
-            is_transitional_input: true,
-            source_id: 2u32
-        }
+        |canonical_order|::FloatProjectionItem { result_id: 0u32 },
+        |canonical_order|::FloatProjectionItem { result_id: 2u32 }
     ];
     assert_eq_u32(|canonical_order|::validate_float_meaning_projections(@fproj_ok[..]), |canonical_order|::OK);
     assert_eq_u32(|canonical_order|::validate_float_meaning_projections(@fproj_gap[..]), |canonical_order|::ERR_FLOAT_PROJECTION_DENSE);

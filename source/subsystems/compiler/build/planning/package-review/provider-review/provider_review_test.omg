@@ -708,42 +708,9 @@ public machine test_reference_outputs_and_requirements()
     require_true(!|reference_outputs_and_requirements|::validate_checked_method_scalar_contract(true, true, true, true, true, true, true));
     require_true(!|reference_outputs_and_requirements|::validate_checked_method_scalar_contract(false, true, true, true, true, true, false));
 
-    require_true(|reference_outputs_and_requirements|::validate_checked_requirement_axes_and_role(
-        true,
-        false,
-        false,
-        true,
-        true,
-        false,
-        false,
-        false,
-        false,
-        false
-    ));
-    require_true(|reference_outputs_and_requirements|::validate_checked_requirement_axes_and_role(
-        false,
-        true,
-        true,
-        true,
-        true,
-        false,
-        false,
-        false,
-        false,
-        false
-    ));
-    require_true(!|reference_outputs_and_requirements|::validate_checked_requirement_axes_and_role(
-        true,
-        true,
-        false,
-        true,
-        true,
-        false,
-        false,
-        false,
-        false,
-        false
-    ));
+    require_true(|reference_outputs_and_requirements|::validate_checked_requirement_axes_and_role(true, false, false, true, true, false, false, false, false));
+    require_true(|reference_outputs_and_requirements|::validate_checked_requirement_axes_and_role(false, true, true, true, true, false, false, false, false));
+    require_true(!|reference_outputs_and_requirements|::validate_checked_requirement_axes_and_role(true, true, false, true, true, false, false, false, false));
 
     let sorted_entries: [|reference_outputs_and_requirements|::SortedSourcePathEntry; 5] = [
         |reference_outputs_and_requirements|::SortedSourcePathEntry { source_set_key: 10u64, result_path_key: 1u64 },
@@ -776,20 +743,12 @@ public machine test_expand_declared_domains_aliases_inheritance_and_visibility()
     //   domain 10 (public) -> []
     let defs: [|preparation_and_structural|::DomainDefinitionEntry; 4] = [
         |preparation_and_structural|::DomainDefinitionEntry {
-            coordinate: 50u64,
-            is_public: true,
-            package_id: 1u64,
-            is_alias: true,
-            child_start: 0u64,
-            child_count: 2u64
-        },
-        |preparation_and_structural|::DomainDefinitionEntry {
-            coordinate: 30u64,
+            coordinate: 10u64,
             is_public: true,
             package_id: 1u64,
             is_alias: false,
-            child_start: 2u64,
-            child_count: 1u64
+            child_start: 0u64,
+            child_count: 0u64
         },
         |preparation_and_structural|::DomainDefinitionEntry {
             coordinate: 20u64,
@@ -800,24 +759,32 @@ public machine test_expand_declared_domains_aliases_inheritance_and_visibility()
             child_count: 1u64
         },
         |preparation_and_structural|::DomainDefinitionEntry {
-            coordinate: 10u64,
+            coordinate: 30u64,
             is_public: true,
             package_id: 1u64,
             is_alias: false,
+            child_start: 2u64,
+            child_count: 1u64
+        },
+        |preparation_and_structural|::DomainDefinitionEntry {
+            coordinate: 50u64,
+            is_public: true,
+            package_id: 1u64,
+            is_alias: true,
             child_start: 0u64,
-            child_count: 0u64
+            child_count: 2u64
         }
     ];
     let edges: [u64; 4] = [30u64, 20u64, 10u64, 10u64];
     let roots: [u64; 1] = [50u64];
 
     mutable stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable visited: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable visited: [bool8; 4];
     mutable declared: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     // 1. Positive twin: same private owner (pkg 7) expands alias + diamond inheritance
     // into sorted unique non-alias set [10, 20, 30] matching published_domains_match_declared.
-    // Also exercise head/interior/tail/duplicate insertions by seeding multiple roots.
+    // Multiple roots visit the same inherited domain.
     let multi_roots: [u64; 3] = [30u64, 10u64, 50u64];
     let success_expand_domains_outcome: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains(
         @defs[..],
@@ -1212,7 +1179,7 @@ public machine test_provider_review_fail_closed_soundness()
     let edges: [u64; 0] = [];
     let roots: [u64; 2] = [999u64, 10u64];
     mutable work: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable visited: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable visited: [bool8; 4];
     mutable declared: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let exp_fail: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains(
         @defs[..],
@@ -1690,7 +1657,7 @@ public machine test_expand_declared_domains_sorted_and_heapsort()
     // Duplicate root 400 plus mid-chain root 200 tests deduplication and reverse-order heapsort.
     let roots: [u64; 3] = [400u64, 200u64, 400u64];
 
-    let output_expand_domains_outcome: |preparation_and_structural|::ExpandDomainsOutcome = |prv_entry|::prv_expand_declared_domains_sorted(
+    let output_expand_domains_outcome: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains(
         @defs[..],
         40u64,
         @edges[..],
@@ -1709,30 +1676,9 @@ public machine test_expand_declared_domains_sorted_and_heapsort()
     require_true(declared_sorted[0u64] == 10u64);
     require_true(declared_sorted[30u64] == 400u64);
 
-    // Agreement with legacy expand_declared_domains on the same input.
-    mutable legacy_stack: [u64; 64];
-    mutable legacy_visited: [u64; 40];
-    mutable legacy_declared: [u64; 40];
-    let legacy_out: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains(
-        @defs[..],
-        40u64,
-        @edges[..],
-        @roots[..],
-        3u64,
-        false,
-        0u64,
-        @mutable legacy_stack[..],
-        @mutable legacy_visited[..],
-        @mutable legacy_declared[..]
-    );
-    require_true(legacy_out.ok);
-    require_true(legacy_out.declared_count == output_expand_domains_outcome.declared_count);
-    require_true(legacy_declared[0u64] == declared_sorted[0u64]);
-    require_true(legacy_declared[30u64] == declared_sorted[30u64]);
-
     // Negative twin 1: undersized visited_flags fails closed.
     mutable small_flags: [bool8; 16];
-    let small_out: |preparation_and_structural|::ExpandDomainsOutcome = |prv_entry|::prv_expand_declared_domains_sorted(
+    let small_out: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains(
         @defs[..],
         40u64,
         @edges[..],
@@ -1751,7 +1697,7 @@ public machine test_expand_declared_domains_sorted_and_heapsort()
     let saved1: |preparation_and_structural|::DomainDefinitionEntry = defs[1u64];
     defs[0u64] = saved1;
     defs[1u64] = saved0;
-    let unsorted_out: |preparation_and_structural|::ExpandDomainsOutcome = |prv_entry|::prv_expand_declared_domains_sorted(
+    let unsorted_out: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains(
         @defs[..],
         40u64,
         @edges[..],

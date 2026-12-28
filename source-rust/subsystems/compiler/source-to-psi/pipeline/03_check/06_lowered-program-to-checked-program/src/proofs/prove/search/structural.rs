@@ -182,7 +182,7 @@ impl<'a> Prover<'a> {
             Proposition::Equal(
                 ScalarTerm::Value {
                     id,
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 },
                 ScalarTerm::Boolean(expected),
             )
@@ -190,7 +190,7 @@ impl<'a> Prover<'a> {
                 ScalarTerm::Boolean(expected),
                 ScalarTerm::Value {
                     id,
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 },
             ) => matches!(
                 self.definition_rhs(*id),
@@ -311,7 +311,8 @@ impl<'a> Prover<'a> {
                 Proposition::Equal(
                     ScalarTerm::Value {
                         id,
-                        scalar_type: ScalarType::Boolean,
+                        scalar_type:
+                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     },
                     ScalarTerm::Boolean(expected),
                 )
@@ -319,7 +320,8 @@ impl<'a> Prover<'a> {
                     ScalarTerm::Boolean(expected),
                     ScalarTerm::Value {
                         id,
-                        scalar_type: ScalarType::Boolean,
+                        scalar_type:
+                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     },
                 ) => matches!(
                     self.definition_rhs(*id),
@@ -418,7 +420,10 @@ impl<'a> Prover<'a> {
         }
     }
 
-    fn scalar_carrier_bound(&self, goal: &Proposition) -> Option<ProofNode> {
+    pub(in crate::proofs::prove) fn scalar_carrier_bound(
+        &self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
         if !may_be_integer_carrier_bound(goal) {
             return None;
         }
@@ -1131,6 +1136,91 @@ impl<'a> Prover<'a> {
                         }
                     }
                     self.case_split = case_split;
+                    // Before handing the entire disjunction to `prove_goal`'s outer
+                    // split (which unions subjects across every arm, including dead
+                    // arms), try case-splitting an arm that carries a reflexive
+                    // `value == value` match (such as an arrival edge's own join arm).
+                    // Because that arm names only its own subjects, `split_candidate`
+                    // targets the exact dominating disjunctions needed to prove it.
+                    if case_split
+                        && !self.steps_exhausted
+                        && parts.len() >= 2
+                        && !self.bound_facts().all_disjunctions().is_empty()
+                    {
+                        fn has_reflexive_value_equality(proposition: &Proposition) -> bool {
+                            match proposition {
+                                Proposition::Equal(
+                                    ScalarTerm::Value { id: left_id, .. },
+                                    ScalarTerm::Value { id: right_id, .. },
+                                ) => left_id == right_id,
+                                Proposition::Conjunction(conjuncts) => {
+                                    conjuncts.iter().any(has_reflexive_value_equality)
+                                }
+                                Proposition::Truth
+                                | Proposition::Falsehood
+                                | Proposition::Atom(_)
+                                | Proposition::CpuSupports(_)
+                                | Proposition::Equal(..)
+                                | Proposition::LessThan(..)
+                                | Proposition::LessOrEqual(..)
+                                | Proposition::IntegerMathEqual(..)
+                                | Proposition::IntegerMathLessThan(..)
+                                | Proposition::IntegerMathLessOrEqual(..)
+                                | Proposition::IeeeFloatComparison { .. }
+                                | Proposition::ScalarIeeeFloatComparison { .. }
+                                | Proposition::StructuralCaseMembership { .. }
+                                | Proposition::Disjunction(_)
+                                | Proposition::Implication { .. }
+                                | Proposition::ContentConservation(_)
+                                | Proposition::FloatIntegerConversion(_)
+                                | Proposition::IeeeFloatIntegerExact { .. }
+                                | Proposition::IntegerIeeeFloatExact { .. }
+                                | Proposition::DeclarationIdentity(_)
+                                | Proposition::IsMere(_)
+                                | Proposition::Squash(_)
+                                | Proposition::Boxed(_)
+                                | Proposition::Universal { .. }
+                                | Proposition::PortWritten { .. }
+                                | Proposition::ModelSpecificWritten { .. } => false,
+                            }
+                        }
+                        let saved_cases = self.remaining_case_combinations;
+                        let saved_case_exhausted = self.case_combinations_exhausted;
+                        let saved_subgoal_case_exhausted = self.subgoal_case_exhausted;
+                        let saved_found_ce = self.found_scalar_counterexample;
+                        let saved_child_ce = self.child_counterexample_for_goal;
+                        for (index, part) in parts.iter().enumerate() {
+                            if self.steps_exhausted {
+                                break;
+                            }
+                            if self.is_trivially_contradicted_arm(part)
+                                || !has_reflexive_value_equality(part)
+                            {
+                                continue;
+                            }
+                            if self.has_scalar_counterexample(part) {
+                                continue;
+                            }
+                            match self.prove(part) {
+                                Ok(disjunct) => {
+                                    return Ok(node(
+                                        goal.clone(),
+                                        ProofRule::DisjunctionIntroduction {
+                                            disjunct: Arc::new(disjunct),
+                                            index,
+                                        },
+                                    ));
+                                }
+                                Err(_) => {
+                                    self.remaining_case_combinations = saved_cases;
+                                    self.case_combinations_exhausted = saved_case_exhausted;
+                                    self.subgoal_case_exhausted = saved_subgoal_case_exhausted;
+                                    self.found_scalar_counterexample = saved_found_ce;
+                                    self.child_counterexample_for_goal = saved_child_ce;
+                                }
+                            }
+                        }
+                    }
                     self.case_exhaustion(goal).ok_or(last)
                 })()
             }

@@ -443,7 +443,7 @@ public machine test_published_entry_wire_and_validation(
     entry_digest[31] = 1;
     require_true(|pe|::digest_is_nonzero(@entry_digest));
 
-    // Empty metadata roundtrips cleanly without trailing extension tag.
+    // Empty metadata roundtrips cleanly with unconditional empty exported tables.
     |writer|::rw_init(@mutable buffers.writer, limit);
     let record_status: |rlim|::RecordStatus = |pe|::pub_write(@buffers.pub_a, @mutable buffers.writer, @mutable buffers.wire_a[..]);
     require_true(record_status.code == |rlim|::REC_OK && buffers.writer.pos <= 4000u64);
@@ -454,22 +454,21 @@ public machine test_published_entry_wire_and_validation(
     require_true(|reader|::rr_init(@mutable buffers.reader, empty_length, limit).code == |rlim|::REC_OK);
     let record_status_2: |rlim|::RecordStatus = |pe|::pub_read(@mutable buffers.reader, @buffers.wire_a[0u64..empty_length], @mutable buffers.pub_b);
     require_true(record_status_2.code == |rlim|::REC_OK && |reader|::rr_finish(@buffers.reader, @buffers.wire_a[0u64..empty_length]).code == |rlim|::REC_OK);
-    require_true(buffers.pub_b.exported_data_count == 0u64);
+    require_true(buffers.pub_b.exported_data_count == 0u64 && buffers.pub_b.exported_machine_count == 0u64);
 
-    // Non-canonical empty extension (tag 1 + sequence length 0) must be rejected.
-    buffers.wire_a[empty_length] = |pe|::EXPORTED_DATA_EXTENSION_TAG;
-    buffers.wire_a[empty_length + 1u64] = 0u8;
-    require_true(|reader|::rr_init(@mutable buffers.reader, empty_length + 2u64, limit).code == |rlim|::REC_OK);
-    let bad_ext: |rlim|::RecordStatus = |pe|::pub_read(@mutable buffers.reader, @buffers.wire_a[0u64..empty_length + 2u64], @mutable buffers.pub_b);
-    require_true(bad_ext.code != |rlim|::REC_OK);
-
-    // Unknown extension tag (tag 9) must be rejected.
-    buffers.wire_a[empty_length] = 9u8;
+    // Trailing bytes after the unconditional exported tables must fail rr_finish.
+    buffers.wire_a[empty_length] = 1u8;
     require_true(|reader|::rr_init(@mutable buffers.reader, empty_length + 1u64, limit).code == |rlim|::REC_OK);
-    let bad_tag: |rlim|::RecordStatus = |pe|::pub_read(@mutable buffers.reader, @buffers.wire_a[0u64..empty_length + 1u64], @mutable buffers.pub_b);
-    require_true(bad_tag.code == |rlim|::REC_ERR_INVALID_TAG);
+    let trailing_read: |rlim|::RecordStatus = |pe|::pub_read(@mutable buffers.reader, @buffers.wire_a[0u64..empty_length + 1u64], @mutable buffers.pub_b);
+    require_true(trailing_read.code == |rlim|::REC_OK && |reader|::rr_finish(@buffers.reader, @buffers.wire_a[0u64..empty_length + 1u64]).code != |rlim|::REC_OK);
 
-    // Populated exported data starts with the exact empty prefix followed by EXPORTED_DATA_EXTENSION_TAG.
+    // Truncating the trailing exported_machines length must fail pub_read.
+    require_true(empty_length > 1u64);
+    require_true(|reader|::rr_init(@mutable buffers.reader, empty_length - 1u64, limit).code == |rlim|::REC_OK);
+    let truncated_read: |rlim|::RecordStatus = |pe|::pub_read(@mutable buffers.reader, @buffers.wire_a[0u64..empty_length - 1u64], @mutable buffers.pub_b);
+    require_true(truncated_read.code != |rlim|::REC_OK);
+
+    // Populated exported data roundtrips unconditionally.
     let tgt_s: [u8; 12] = "linux_x86_64";
     let dp_s: [u8; 10] = "CLAP_ENTRY";
     let payload: [u8; 16] = [
@@ -499,8 +498,6 @@ public machine test_published_entry_wire_and_validation(
         true -> buffers.writer.pos,
         _ -> 0u64
     };
-    require_true(bytes_eq_slice(@buffers.wire_b[0u64..empty_length], @buffers.wire_a[0u64..empty_length]));
-    require_true(buffers.wire_b[empty_length] == |pe|::EXPORTED_DATA_EXTENSION_TAG);
 
     require_true(|reader|::rr_init(@mutable buffers.reader, pop_length, limit).code == |rlim|::REC_OK);
     let record_status_4: |rlim|::RecordStatus = |pe|::pub_read(@mutable buffers.reader, @buffers.wire_b[0u64..pop_length], @mutable buffers.pub_b);
@@ -605,13 +602,7 @@ public machine test_exported_machine_extension_wire_and_validation(
         _ -> 0u64
     };
 
-    // Non-canonical empty tag 2 extension (tag 2 + length 0) must be rejected.
-    buffers.wire_a[empty_length] = |pe|::EXPORTED_MACHINE_EXTENSION_TAG;
-    buffers.wire_a[empty_length + 1u64] = 0u8;
-    require_true(|reader|::rr_init(@mutable buffers.reader, empty_length + 2u64, limit).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_a[0u64..empty_length + 2u64], @mutable buffers.pub_b).code == |rlim|::REC_ERR_INVALID_TAG);
-
-    // 1. Tag 2 alone (no tag 1): canonical wire prefix + tag 2, roundtrip, exact lookup, replay, and validation.
+    // 1. Exported machines alone (empty exported_data): roundtrip, exact lookup, replay, and validation.
     let linux_span_1: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, target_linux);
     let add_span_1: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, path_add);
     require_true(|pe|::pub_push_exported_machine(
@@ -626,16 +617,14 @@ public machine test_exported_machine_extension_wire_and_validation(
     |writer|::rw_init(@mutable buffers.writer, limit);
     require_true(|pe|::pub_write(@buffers.pub_a, @mutable buffers.writer, @mutable buffers.wire_b[..]).code == |rlim|::REC_OK);
     require_true(buffers.writer.pos > empty_length && buffers.writer.pos <= 16384u64);
-    let tag2_only_length: u64 = match buffers.writer.pos <= 16384u64 {
+    let machines_only_length: u64 = match buffers.writer.pos <= 16384u64 {
         true -> buffers.writer.pos,
         _ -> 0u64
     };
-    require_true(bytes_eq_slice(@buffers.wire_b[0u64..empty_length], @buffers.wire_a[0u64..empty_length]));
-    require_true(buffers.wire_b[empty_length] == |pe|::EXPORTED_MACHINE_EXTENSION_TAG);
 
-    require_true(|reader|::rr_init(@mutable buffers.reader, tag2_only_length, limit).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_b[0u64..tag2_only_length], @mutable buffers.pub_b).code == |rlim|::REC_OK);
-    require_true(|reader|::rr_finish(@buffers.reader, @buffers.wire_b[0u64..tag2_only_length]).code == |rlim|::REC_OK);
+    require_true(|reader|::rr_init(@mutable buffers.reader, machines_only_length, limit).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_b[0u64..machines_only_length], @mutable buffers.pub_b).code == |rlim|::REC_OK);
+    require_true(|reader|::rr_finish(@buffers.reader, @buffers.wire_b[0u64..machines_only_length]).code == |rlim|::REC_OK);
     require_true(buffers.pub_b.exported_data_count == 0u64 && buffers.pub_b.exported_machine_count == 1u64);
 
     let hit: |pe|::ExportedMachineLookup = |pe|::pub_exported_machine(@buffers.pub_b, target_linux, path_add);
@@ -649,26 +638,29 @@ public machine test_exported_machine_extension_wire_and_validation(
     require_true(|pe|::pub_validate_declarations(@buffers.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
     require_true(!|pe|::pub_validate_declarations(@buffers.pub_b, @empty_u32[..], @empty_u32[..], @unknown[..]));
 
-    // Byte-identical replay of tag 2 alone.
-    require_true(|reader|::rr_init(@mutable buffers.reader, tag2_only_length, limit).code == |rlim|::REC_OK);
+    // Byte-identical replay of exported_machines alone.
+    require_true(|reader|::rr_init(@mutable buffers.reader, machines_only_length, limit).code == |rlim|::REC_OK);
     |writer|::rw_init(@mutable buffers.writer, limit);
     require_true(|pe|::pub_replay_declarations(
         @mutable buffers.reader,
-        @buffers.wire_b[0u64..tag2_only_length],
+        @buffers.wire_b[0u64..machines_only_length],
         @mutable buffers.writer,
         @mutable buffers.wire_a[..],
         @mutable buffers.pub_b
     ).code == |rlim|::REC_OK);
-    require_true(|reader|::rr_finish(@buffers.reader, @buffers.wire_b[0u64..tag2_only_length]).code == |rlim|::REC_OK);
-    require_true(buffers.writer.pos == tag2_only_length && bytes_eq_slice(@buffers.wire_a[0u64..tag2_only_length], @buffers.wire_b[0u64..tag2_only_length]));
+    require_true(|reader|::rr_finish(@buffers.reader, @buffers.wire_b[0u64..machines_only_length]).code == |rlim|::REC_OK);
+    require_true(buffers.writer.pos == machines_only_length && bytes_eq_slice(
+        @buffers.wire_a[0u64..machines_only_length],
+        @buffers.wire_b[0u64..machines_only_length]
+    ));
 
-    // Trailing tag 1 after tag 2 must leave unread bytes rejected by rr_finish.
-    buffers.wire_b[tag2_only_length] = |pe|::EXPORTED_DATA_EXTENSION_TAG;
-    require_true(|reader|::rr_init(@mutable buffers.reader, tag2_only_length + 1u64, limit).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_b[0u64..tag2_only_length + 1u64], @mutable buffers.pub_b).code == |rlim|::REC_OK);
-    require_true(|reader|::rr_finish(@buffers.reader, @buffers.wire_b[0u64..tag2_only_length + 1u64]).code != |rlim|::REC_OK);
+    // Trailing byte after exported_machines must leave unread bytes rejected by rr_finish.
+    buffers.wire_b[machines_only_length] = 1u8;
+    require_true(|reader|::rr_init(@mutable buffers.reader, machines_only_length + 1u64, limit).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_b[0u64..machines_only_length + 1u64], @mutable buffers.pub_b).code == |rlim|::REC_OK);
+    require_true(|reader|::rr_finish(@buffers.reader, @buffers.wire_b[0u64..machines_only_length + 1u64]).code != |rlim|::REC_OK);
 
-    // 2. Tag 1 + Tag 2 together (in ascending tag order), plus replay and validation.
+    // 2. Both exported_data and exported_machines together, plus replay and validation.
     let data_span: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, path_data);
     let pay_span: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, @payload[..]);
     require_true(|pe|::pub_push_reloc(@mutable buffers.pub_a, |pe|::ExportedDataRelocation { offset: 8u64, target_machine: 1u64 }));
@@ -716,7 +708,7 @@ public machine test_exported_machine_extension_wire_and_validation(
         true -> buffers.writer.pos,
         _ -> 0u64
     };
-    require_true(both_length > empty_length && buffers.wire_b[empty_length] == |pe|::EXPORTED_DATA_EXTENSION_TAG);
+    require_true(both_length > empty_length);
 
     require_true(|reader|::rr_init(@mutable buffers.reader, both_length, limit).code == |rlim|::REC_OK);
     require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_b[0u64..both_length], @mutable buffers.pub_b).code == |rlim|::REC_OK);
@@ -724,7 +716,7 @@ public machine test_exported_machine_extension_wire_and_validation(
     require_true(buffers.pub_b.exported_data_count == 1u64 && buffers.pub_b.exported_machine_count == 2u64);
     require_true(|pe|::pub_validate_declarations(@buffers.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
 
-    // Byte-identical replay of tag 1 + tag 2.
+    // Byte-identical replay of exported_data + exported_machines.
     require_true(|reader|::rr_init(@mutable buffers.reader, both_length, limit).code == |rlim|::REC_OK);
     |writer|::rw_init(@mutable buffers.writer, limit);
     require_true(|pe|::pub_replay_declarations(
@@ -737,24 +729,21 @@ public machine test_exported_machine_extension_wire_and_validation(
     require_true(|reader|::rr_finish(@buffers.reader, @buffers.wire_b[0u64..both_length]).code == |rlim|::REC_OK);
     require_true(buffers.writer.pos == both_length && bytes_eq_slice(@buffers.wire_a[0u64..both_length], @buffers.wire_b[0u64..both_length]));
 
-    // 3. Tag 1 followed by duplicate tag 1 or unknown tag 3 must fail closed on decode.
+    // 3. Exported data alone with trailing bytes fails rr_finish; truncating exported_machines fails pub_read.
     buffers.pub_a.exported_machine_count = 0u64;
     |writer|::rw_init(@mutable buffers.writer, limit);
     require_true(|pe|::pub_write(@buffers.pub_a, @mutable buffers.writer, @mutable buffers.wire_a[..]).code == |rlim|::REC_OK);
-    let tag1_only_length: u64 = match buffers.writer.pos <= 16384u64 {
+    let data_only_length: u64 = match buffers.writer.pos <= 16384u64 {
         true -> buffers.writer.pos,
         _ -> 0u64
     };
-    buffers.wire_a[tag1_only_length] = |pe|::EXPORTED_DATA_EXTENSION_TAG;
-    require_true(|reader|::rr_init(@mutable buffers.reader, tag1_only_length + 1u64, limit).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_a[0u64..tag1_only_length + 1u64], @mutable buffers.pub_b).code == |rlim|::REC_ERR_INVALID_TAG);
-    buffers.wire_a[tag1_only_length] = 3u8;
-    require_true(|reader|::rr_init(@mutable buffers.reader, tag1_only_length + 1u64, limit).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_a[0u64..tag1_only_length + 1u64], @mutable buffers.pub_b).code == |rlim|::REC_ERR_INVALID_TAG);
-    buffers.wire_a[tag1_only_length] = |pe|::EXPORTED_MACHINE_EXTENSION_TAG;
-    buffers.wire_a[tag1_only_length + 1u64] = 0u8;
-    require_true(|reader|::rr_init(@mutable buffers.reader, tag1_only_length + 2u64, limit).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_a[0u64..tag1_only_length + 2u64], @mutable buffers.pub_b).code == |rlim|::REC_ERR_INVALID_TAG);
+    buffers.wire_a[data_only_length] = 3u8;
+    require_true(|reader|::rr_init(@mutable buffers.reader, data_only_length + 1u64, limit).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_a[0u64..data_only_length + 1u64], @mutable buffers.pub_b).code == |rlim|::REC_OK);
+    require_true(|reader|::rr_finish(@buffers.reader, @buffers.wire_a[0u64..data_only_length + 1u64]).code != |rlim|::REC_OK);
+    require_true(data_only_length > 1u64);
+    require_true(|reader|::rr_init(@mutable buffers.reader, data_only_length - 1u64, limit).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_a[0u64..data_only_length - 1u64], @mutable buffers.pub_b).code != |rlim|::REC_OK);
 
     // 4. Malformed tables rejected on BOTH pub_read and pub_validate_declarations:
     // (a) duplicate exported_machines

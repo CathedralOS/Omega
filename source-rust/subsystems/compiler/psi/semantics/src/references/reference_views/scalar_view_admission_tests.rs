@@ -100,7 +100,7 @@ fn equal_width_integer_views_admit_every_borrow() {
 #[test]
 fn one_way_views_admit_only_the_operations_they_keep_valid() {
     let byte = integer(IntegerSign::Unsigned, 8);
-    let boolean = ScalarType::Boolean;
+    let boolean = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     assert!(scalar_reference_view_admits(
         StructuralAccess::SharedBorrow,
         boolean,
@@ -136,7 +136,9 @@ fn borrowed_fields_present_only_admitted_scalar_views() {
         borrowed_field_presentation(&signed, StructuralAccess::MutableBorrow, Some(&unsigned)),
         Some(StructuralFieldType::Structural(unsigned.id))
     );
-    let boolean = StructuralFieldType::Scalar(ScalarType::Boolean);
+    let boolean = StructuralFieldType::Scalar(ScalarType::BooleanBits(
+        semantic_vocabulary::BooleanWidth::BYTE,
+    ));
     let byte = primitive(8, integer(IntegerSign::Unsigned, 8));
     assert_eq!(
         borrowed_field_presentation(&boolean, StructuralAccess::SharedBorrow, Some(&byte)),

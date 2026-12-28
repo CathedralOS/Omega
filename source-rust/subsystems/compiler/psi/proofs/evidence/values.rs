@@ -1,4 +1,4 @@
-// Proof-only float-meaning values, direct/transitional float sources, semantic applications, and equality propositions.
+// Proof-only float-meaning values, direct float sources, semantic applications, and equality propositions.
 
 use semantic_vocabulary::{
     BlockId, IeeeFloatFormat, IeeeFloatStructuralField, MachineId, OperationId, ValueId,
@@ -9,9 +9,6 @@ pub struct ProofValueId(pub u32);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProofPropositionId(pub u32);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct FloatProjectionInputId(pub u32);
 
 pub use numerics::float_projection::FloatProjectionContractIdentity;
 
@@ -30,12 +27,6 @@ pub enum ProofOnlyValueType {
 pub struct ProofValueDeclaration {
     pub id: ProofValueId,
     pub value_type: ProofOnlyValueType,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct FloatProjectionInput {
-    pub id: FloatProjectionInputId,
-    pub format: IeeeFloatFormat,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -100,7 +91,6 @@ pub struct FloatSemanticApplication {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FloatMeaningSource {
-    TransitionalInput(FloatProjectionInput),
     DirectMachineParameter(DirectMachineFloatParameter),
     DirectMachineResult(DirectMachineFloatResult),
     DirectBlockParameter(DirectBlockFloatParameter),
@@ -115,7 +105,6 @@ pub enum FloatMeaningSource {
 impl FloatMeaningSource {
     pub const fn format(&self) -> IeeeFloatFormat {
         match self {
-            Self::TransitionalInput(input) => input.format,
             Self::DirectMachineParameter(parameter) => parameter.format,
             Self::DirectMachineResult(result) => result.format,
             Self::DirectBlockParameter(parameter) => parameter.format,

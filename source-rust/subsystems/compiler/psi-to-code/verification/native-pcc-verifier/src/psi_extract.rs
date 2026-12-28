@@ -415,8 +415,7 @@ fn summarize_operation(
         | OperationKind::StructuralLeafCopy { path, .. } => {
             collect_path(path, &mut input_values, safety_obligations);
         }
-        OperationKind::BooleanStructuralField { .. }
-        | OperationKind::ScalarStructuralField { .. }
+        OperationKind::ScalarStructuralField { .. }
         | OperationKind::StructuralCaseLeafCopy { .. } => {}
         OperationKind::EstablishScalarArray { elements } => {
             input_values.extend_from_slice(elements);

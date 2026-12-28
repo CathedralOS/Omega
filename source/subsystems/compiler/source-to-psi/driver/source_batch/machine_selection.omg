@@ -19,24 +19,6 @@ public data Selection [copy] {
 public machine pack_display_names(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     program: @|lowered|::LoweredProgram,
-    bytes: @mutable [u8],
-    starts: @mutable [u64],
-    lengths: @mutable [u64]
-) -> bool8 {
-    let count: u64 = program.machine_count as u64;
-    let outcome: bool8 = match count <= program.machines.length && count <= starts.length && count <= lengths.length {
-        false -> false,
-        true -> {
-            pack(resolved, program, bytes, starts, lengths, count, 0u64, 0u64)
-        }
-    };
-    outcome
-}
-
-// Append each qualified name once, without budgeting bytes per machine.
-public machine pack_growing(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    program: @|lowered|::LoweredProgram,
     bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     starts: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
     lengths: @mutable |dynamic_buffer|::DynamicBuffer<u64>
@@ -85,41 +67,6 @@ public machine pack_growing(
         };
         outcome
     }
-}
-
-machine pack(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    program: @|lowered|::LoweredProgram,
-    bytes: @mutable [u8],
-    starts: @mutable [u64],
-    lengths: @mutable [u64],
-    count: u64,
-    slot: u64,
-    cursor: u64
-) -> bool8
-    requires count <= program.machines.length && count <= starts.length && count <= lengths.length
-    requires slot <= count && cursor <= bytes.length
-    terminates by count - slot
-{
-    let outcome: bool8 = match slot == count {
-        true -> true,
-        false -> {
-            // A comparison reuses these slots for the candidate.
-            lengths[slot] = 0u64;
-            let symbol: u32 = |lowered|::machines_at(program, slot).sym_id;
-            let remaining: u64 = resolved.symbol_count as u64;
-            let length: u64 = path_length(resolved, symbol, remaining, 0);
-            match length <= bytes.length - cursor && write_path(resolved, symbol, remaining, @mutable bytes[cursor..cursor + length], length) {
-                false -> false,
-                true -> {
-                    starts[slot] = cursor;
-                    lengths[slot] = length;
-                    pack(resolved, program, bytes, starts, lengths, count, slot + 1u64, cursor + length)
-                }
-            }
-        }
-    };
-    outcome
 }
 
 // Count the bytes on the parent chain, then emit from the leaf backwards.

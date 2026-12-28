@@ -122,33 +122,3 @@ pub(crate) fn prepare(
         parameters,
     })
 }
-
-impl From<crate::target_lowering::function_signature::PreparedFunctionSignature>
-    for PreparedCallSignature
-{
-    fn from(
-        signature: crate::target_lowering::function_signature::PreparedFunctionSignature,
-    ) -> Self {
-        let policy = signature.call_plan.policy;
-        Self {
-            call_plan: signature.call_plan,
-            scalar_parameters: signature
-                .scalar_parameters
-                .into_iter()
-                .map(|parameter| PreparedScalarCallFormal {
-                    scalar_type: parameter.scalar_type,
-                    placement: parameter.placement,
-                })
-                .collect(),
-            parameters: signature
-                .parameters
-                .into_iter()
-                .map(|parameter| PreparedStructuralCallFormal {
-                    policy,
-                    shape: parameter.shape,
-                    placement: parameter.placement,
-                })
-                .collect(),
-        }
-    }
-}

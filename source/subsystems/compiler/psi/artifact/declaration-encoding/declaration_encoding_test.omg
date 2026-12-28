@@ -282,9 +282,10 @@ public machine test_structural_fields_and_place_kind_roundtrip()
     };
     require_true(|structural_fields|::encode_canonical_structural_segment(@mutable wr, @mutable buffer[..], seg_zero) == |err|::CODEC_ERR_ZERO_IDENTITY);
 
-    // StructuralPlaceKind: TrivialAffineLocalConstructed (tag 7) + BlockParameter (tag 8).
+    // StructuralPlaceKind: TrivialAffineLocal with construction (tag 3 + true) + BlockParameter (tag 8).
     let structural_place_wire: |places|::StructuralPlaceWire = |places|::StructuralPlaceWire {
-        tag: |places|::PLACE_TRIVIAL_AFFINE_CONSTRUCTED,
+        tag: |places|::PLACE_TRIVIAL_AFFINE_LOCAL,
+        has_construction: true,
         ordinal_or_pos: 5u32,
         id_a: 11u64,
         id_b: 22u64,
@@ -293,6 +294,7 @@ public machine test_structural_fields_and_place_kind_roundtrip()
     };
     let structural_place_wire_2: |places|::StructuralPlaceWire = |places|::StructuralPlaceWire {
         tag: |places|::PLACE_BLOCK_PARAMETER,
+        has_construction: false,
         ordinal_or_pos: 2u32,
         id_a: 77u64,
         id_b: 0u64,
@@ -301,31 +303,36 @@ public machine test_structural_fields_and_place_kind_roundtrip()
     };
     require_true(|places|::encode_structural_place_kind(@mutable wr, @mutable buffer[..], structural_place_wire) == |err|::CODEC_OK);
     require_true(|places|::encode_structural_place_kind(@mutable wr, @mutable buffer[..], structural_place_wire_2) == |err|::CODEC_OK);
-    // Exact wire width: 1 + 1 + 9 + 9 + 1 + 29 + 13 = 63 bytes.
-    require_true(wr.offset == 63u64);
+    // Exact wire width: 1 + 1 + 9 + 9 + 1 + 30 + 13 = 64 bytes.
+    require_true(wr.offset == 64u64);
 
     // Decode all records in order and verify exact values.
     mutable rd: |wire|::WireReader = |wire|::reader_new();
-    let rf: |wire|::ReadU8Result = |structural_fields|::decode_ieee_float_format(@mutable rd, @buffer[0u64..63u64]);
+    let rf: |wire|::ReadU8Result = |structural_fields|::decode_ieee_float_format(@mutable rd, @buffer[0u64..64u64]);
     require_true(rf.status == |err|::CODEC_OK && rf.value == |structural_fields|::IEEE_FORMAT_BINARY64);
-    let ieee_float_comparison_kind_read: |wire|::ReadU8Result = |structural_fields|::decode_ieee_float_comparison_kind(@mutable rd, @buffer[0u64..63u64]);
+    let ieee_float_comparison_kind_read: |wire|::ReadU8Result = |structural_fields|::decode_ieee_float_comparison_kind(@mutable rd, @buffer[0u64..64u64]);
     require_true(ieee_float_comparison_kind_read.status == |err|::CODEC_OK && ieee_float_comparison_kind_read.value == |structural_fields|::IEEE_CMP_NOT_LESS_OR_EQUAL);
 
-    let df: |structural_fields|::ReadCanonicalSegmentResult = |structural_fields|::decode_canonical_structural_segment(@mutable rd, @buffer[0u64..63u64]);
+    let df: |structural_fields|::ReadCanonicalSegmentResult = |structural_fields|::decode_canonical_structural_segment(@mutable rd, @buffer[0u64..64u64]);
     require_true(df.status == |err|::CODEC_OK && df.segment.tag == |structural_fields|::SEG_FIELD && df.segment.value == 99u64);
-    let di: |structural_fields|::ReadCanonicalSegmentResult = |structural_fields|::decode_canonical_structural_segment(@mutable rd, @buffer[0u64..63u64]);
+    let di: |structural_fields|::ReadCanonicalSegmentResult = |structural_fields|::decode_canonical_structural_segment(@mutable rd, @buffer[0u64..64u64]);
     require_true(di.status == |err|::CODEC_OK && di.segment.tag == |structural_fields|::SEG_FIXED_INDEX && di.segment.value == 4u64);
-    let dr: |structural_fields|::ReadCanonicalSegmentResult = |structural_fields|::decode_canonical_structural_segment(@mutable rd, @buffer[0u64..63u64]);
+    let dr: |structural_fields|::ReadCanonicalSegmentResult = |structural_fields|::decode_canonical_structural_segment(@mutable rd, @buffer[0u64..64u64]);
     require_true(dr.status == |err|::CODEC_OK && dr.segment.tag == |structural_fields|::SEG_REFERENT);
 
-    let structural_place_kind_read: |places|::ReadPlaceResult = |places|::decode_structural_place_kind(@mutable rd, @buffer[0u64..63u64]);
-    require_true(structural_place_kind_read.status == |err|::CODEC_OK && structural_place_kind_read.value.tag == |places|::PLACE_TRIVIAL_AFFINE_CONSTRUCTED
-        && structural_place_kind_read.value.ordinal_or_pos == 5u32 && structural_place_kind_read.value.id_a == 11u64 && structural_place_kind_read.value.id_b == 22u64
-        && structural_place_kind_read.value.index == 33u64);
-    let structural_place_kind_read_2: |places|::ReadPlaceResult = |places|::decode_structural_place_kind(@mutable rd, @buffer[0u64..63u64]);
+    let structural_place_kind_read: |places|::ReadPlaceResult = |places|::decode_structural_place_kind(@mutable rd, @buffer[0u64..64u64]);
+    require_true(structural_place_kind_read.status == |err|::CODEC_OK && structural_place_kind_read.value.tag == |places|::PLACE_TRIVIAL_AFFINE_LOCAL
+        && structural_place_kind_read.value.has_construction && structural_place_kind_read.value.ordinal_or_pos == 5u32 && structural_place_kind_read.value.id_a == 11u64
+        && structural_place_kind_read.value.id_b == 22u64 && structural_place_kind_read.value.index == 33u64);
+    let structural_place_kind_read_2: |places|::ReadPlaceResult = |places|::decode_structural_place_kind(@mutable rd, @buffer[0u64..64u64]);
     require_true(structural_place_kind_read_2.status == |err|::CODEC_OK && structural_place_kind_read_2.value.tag == |places|::PLACE_BLOCK_PARAMETER
         && structural_place_kind_read_2.value.id_a == 77u64 && structural_place_kind_read_2.value.ordinal_or_pos == 2u32);
-    require_true(|wire|::reader_remaining(@rd, @buffer[0u64..63u64]) == 0u64);
+    require_true(|wire|::reader_remaining(@rd, @buffer[0u64..64u64]) == 0u64);
+
+    // Retired tag 7 fails closed.
+    let retired_place_tag: [u8; 1] = [7u8];
+    mutable retired_rd: |wire|::WireReader = |wire|::reader_new();
+    require_true(|places|::decode_structural_place_kind(@mutable retired_rd, @retired_place_tag[..]).status == |err|::CODEC_ERR_INVALID_TAG);
 }
 
 public machine test_structural_multiplicity_tags()

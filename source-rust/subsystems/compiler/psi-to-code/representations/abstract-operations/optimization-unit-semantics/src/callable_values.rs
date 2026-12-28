@@ -492,15 +492,6 @@ fn invocation(kind: &O) -> CallableValueResult<Option<CallableInvocation<'_>>> {
             ))
         };
     match kind {
-        O::Call {
-            callee, arguments, ..
-        } => Ok(Some(CallableInvocation {
-            site: operation_site(kind)?,
-            boundary: None,
-            target: CallableInvocationTarget::Machine(*callee),
-            scalar: arguments,
-            structural: &[],
-        })),
         O::CallStructural {
             callee,
             arguments,

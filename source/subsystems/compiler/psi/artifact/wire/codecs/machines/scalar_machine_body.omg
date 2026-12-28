@@ -297,15 +297,9 @@ public machine boolean_storage_type(
     width: u64
 ) -> ScalarType {
     transition {
-        width == (|places|::BOOLEAN_STORAGE_BITS as u64) -> boolean_type(),
         width > 0 && width <= 4096 -> ScalarType { tag: |places|::SCALAR_BOOLEAN_BITS, width: width as u16, .. },
         _ -> unknown_type()
     }
-}
-
-public machine boolean_type(
-) -> ScalarType {
-    ScalarType { tag: |places|::SCALAR_BOOLEAN, .. }
 }
 
 public machine unsigned_type(
@@ -366,7 +360,7 @@ public machine callable_type(
 public machine is_boolean(
     value: ScalarType
 ) -> bool8 {
-    value.tag == |places|::SCALAR_BOOLEAN || value.tag == |places|::SCALAR_BOOLEAN_BITS
+    value.tag == |places|::SCALAR_BOOLEAN_BITS && value.width > 0 && value.width <= 4096
 }
 
 public machine fixed_integer(

@@ -256,7 +256,6 @@ mod tests {
             crash_routes: Vec::new(),
             structural_parameters: Vec::new(),
             result: BoundaryMachineResult::Unit,
-            result_reference_regions: Vec::new(),
             result_lifetimes: None,
             requires: Vec::new(),
             normal_qualifications: Vec::new(),

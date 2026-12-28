@@ -219,32 +219,8 @@ pub(crate) fn bind_public_reference_call_results<'types>(
     {
         for region in slot.reference_regions(&leaf.path) {
             let region = region?;
-            let index = match region.origin {
-                TerminalDynamicReferenceOrigin::Parameter { argument_index } => argument_index,
-                TerminalDynamicReferenceOrigin::Invocation { carrier_type } => {
-                    let path = region
-                        .source_path
-                        .iter()
-                        .cloned()
-                        .map(ReferenceOriginProjection::Exact)
-                        .collect::<Vec<_>>();
-                    let endpoint = reference_origin_type(types.clone(), carrier_type, &path)
-                        .ok_or("dynamic invocation reference origin has no typed endpoint")?;
-                    let candidate = ReferenceCallSource {
-                        origin: ReferenceCallOrigin::Invocation {
-                            carrier_type,
-                            path,
-                            access: region.access,
-                        },
-                        suffix: Vec::new(),
-                        endpoint,
-                        extent: ReferenceOriginExtent::Projected,
-                    };
-                    push_public_result(&mut results, &region.path, candidate);
-                    continue;
-                }
-            };
-            let argument_index = usize::try_from(index)
+            let TerminalDynamicReferenceOrigin::Parameter { argument_index } = region.origin;
+            let argument_index = usize::try_from(argument_index)
                 .map_err(|_| "dynamic returned region input ordinal overflows")?;
             let (parameter_type, _) = slot
                 .structural_parameter(argument_index)

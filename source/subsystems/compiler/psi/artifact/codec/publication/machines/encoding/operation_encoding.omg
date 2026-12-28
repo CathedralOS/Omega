@@ -48,9 +48,17 @@ machine write_one_scalar_op(
             },
         _ -> |canon|::write_publication_value(output_bytes, pref.offset, operation.result)
     };
-    let operation_kind_write_result: |codec_bytes|::WriteResult = match publication_value_write_result.ok {
-        true -> |codec_bytes|::write_byte(output_bytes, publication_value_write_result.next_pos, operation.kind),
-        _ -> publication_value_write_result
+    let operation_kind_write_result: |codec_bytes|::WriteResult = match {
+        !publication_value_write_result.ok -> publication_value_write_result,
+        operation.kind == |scalar|::SCALAR_CALL -> {
+            let direct_call_bytes: [u8; 2] = [|scalar|::SCALAR_CALL, |bwire|::DIRECT_CALL_KIND_SCALAR];
+            |codec_bytes|::write_bytes(output_bytes, publication_value_write_result.next_pos, @direct_call_bytes[..])
+        },
+        operation.kind == |scalar|::UNIT_CALL -> {
+            let direct_call_bytes: [u8; 2] = [|scalar|::SCALAR_CALL, |bwire|::DIRECT_CALL_KIND_UNIT];
+            |codec_bytes|::write_bytes(output_bytes, publication_value_write_result.next_pos, @direct_call_bytes[..])
+        },
+        _ -> |codec_bytes|::write_byte(output_bytes, publication_value_write_result.next_pos, operation.kind)
     };
     let operation_write_result: |codec_bytes|::WriteResult = match operation_kind_write_result.ok {
         false -> operation_kind_write_result,
@@ -200,17 +208,9 @@ machine encode_struct_op_establish_and_fields(
             },
         sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_RECORD || sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_SCALAR_CASE || sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_STRUCTURAL_CASE ->
             |operand_paths|::encode_constructor(input, output_bytes, writer, sop),
-        sop.op_tag == |structural_operation_encode|::OP_BOOLEAN_STRUCTURAL_FIELD || sop.op_tag == |structural_operation_encode|::OP_SCALAR_STRUCTURAL_FIELD ->
+        sop.op_tag == |structural_operation_encode|::OP_SCALAR_STRUCTURAL_FIELD ->
             match ca <= 16u64 && |operand_paths|::materialize_canonical_path(input, fa, ca, @mutable canon_path[..]) {
-                true ->
-                    |structural_operation_encode|::encode_structural_scalar_field_read(
-                        writer,
-                        output_bytes,
-                        sop.op_tag == |structural_operation_encode|::OP_BOOLEAN_STRUCTURAL_FIELD,
-                        sop.id_a,
-                        @canon_path[0u64..ca],
-                        sop.id_b
-                    ),
+                true -> |structural_operation_encode|::encode_structural_scalar_field_read(writer, output_bytes, sop.id_a, @canon_path[0u64..ca], sop.id_b),
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
         sop.op_tag == |structural_operation_encode|::OP_STRUCTURAL_CASE_MEMBERSHIP ->
@@ -419,7 +419,7 @@ machine encode_struct_op_move_ref_view(
                     |structural_operation_encode|::encode_byte_sequence_write(writer, output_bytes, @sarg, sop.id_a, sop.id_b, sop.id_c, sop.id_d),
                 _ -> |structural_operation_encode|::encode_byte_sequence_read(writer, output_bytes, @sarg, sop.id_a, sop.id_b, sop.id_c)
             },
-        sop.op_tag == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || sop.op_tag == |storage_ops|::OP_ELEMENT_VIEW_READ ->
+        sop.op_tag == |storage_ops|::OP_ELEMENT_VIEW_READ ->
             match |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg) && |operand_paths|::materialize_operand_path(
                     input,
                     fb,

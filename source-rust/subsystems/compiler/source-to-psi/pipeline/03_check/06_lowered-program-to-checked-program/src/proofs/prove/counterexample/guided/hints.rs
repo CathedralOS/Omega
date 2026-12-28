@@ -246,7 +246,7 @@ impl Prover<'_> {
             ScalarTerm::Boolean(value) => *value == polarity,
             ScalarTerm::Value {
                 id,
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             } => {
                 if let Some(rhs) = self.definition_rhs(*id) {
                     return self.collect_term_truth(rhs, polarity, hints, depth - 1);
@@ -1341,7 +1341,9 @@ impl Prover<'_> {
                         depth - 1,
                     );
                 }
-                if left.scalar_type() == ScalarType::Boolean {
+                if left.scalar_type()
+                    == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                {
                     if let Some(ScalarTerm::Boolean(lit)) =
                         self.resolve_const_scalar(right, &hints.forced, depth - 1)
                     {
@@ -1417,7 +1419,9 @@ impl Prover<'_> {
                             depth - 1,
                         );
                     }
-                    if left.scalar_type() == ScalarType::Boolean {
+                    if left.scalar_type()
+                        == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                    {
                         if let Some(ScalarTerm::Boolean(lit)) =
                             self.resolve_const_scalar(right, &hints.forced, depth - 1)
                         {

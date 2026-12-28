@@ -4859,18 +4859,6 @@ public machine valid_termination(
         || terminates)
 }
 
-// Check published declaration owners against the complete catalog, even
-// when the body profile cannot yet report every operation in the module.
-public machine validate_attached_publication(
-    metadata: @|publication|::PublishedEntryMetadata,
-    counts: @|catalog|::ModuleSectionCounts,
-    tables: @|catalog|::ModuleCatalogTables,
-    calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
-    machines: @[|catalog|::MachineEntryRow]
-) -> bool8 {
-    |mod_insp|::validate_attached_publication(metadata, counts, tables, calling_policy_requests, machines)
-}
-
 machine linked_slices(
     changes: @mutable [|predicates|::Field],
     field_bindings: @mutable [|predicates|::Field],

@@ -11,7 +11,7 @@ providers and completion slots from that instance and uses the selected
 entry for shared test images.
 
 [CertifiedPsi](embedding/instance/certified.rs) owns an admitted raw
-frame. The old `TerminalExecution` name resolves to that same type.
+frame.
 Every production dispatch consumes a private `CertifiedStep` borrowing
 the frame, handler and component table together. An embedded instance
 issues a fresh borrow after checking its entry, progress scope and
@@ -21,7 +21,7 @@ same owner. The raw instruction fixture helper exists only in unit tests.
 
 Every low-level start and instance invocation checks the full module's
 typed synchronization rows, including dormant bodies. A raw
-`TerminalExecution::start_artifact` refuses imports and external completions
+`CertifiedPsi::start_artifact` refuses imports and external completions
 because each resume can receive a different handler. A `TerminalInstance`
 checks progress against its selected entry and installed providers before
 guest work. Binding a component checks its module and invalidates cached
@@ -150,7 +150,7 @@ delete redundant ones while keeping runtime value checks in dispatch.
 Programs enter execution on two routes:
 
 - **Received** (`TerminalProgram::admit`, `retain_authorized`,
-  `TerminalExecution::start_artifact`): `CanonicalTerminalArtifact::from_bytes`
+  `CertifiedPsi::start_artifact`): `CanonicalTerminalArtifact::from_bytes`
   decodes bytes and marks the module received;
   `psi_authorization::authorize_terminal_artifact` authorizes the exact artifact
   and producer (`borrow` and `retain` reject received code with
@@ -394,11 +394,9 @@ exists, so no single test currently covers all embedding guarantees end to end.
 
 The interpreter runs verified natural-ranked scalar, plain-owned-input,
 immutable-view, receiver, and primitive-local graphs under the
-[control contract](../../../wiki/spec/terminal-psi/control_flow.md). The legacy
-one-machine structural Unit countdown uses its own verifier entry, rewriting
-`0 < remaining` to `1 <= remaining` and checking exact subtraction before
-creating resumable state. Running here grants no native, fixed-work,
-provider-installation, or mixed-work permissions.
+[control contract](../../../wiki/spec/terminal-psi/control_flow.md). Running
+here grants no native, fixed-work, provider-installation, or mixed-work
+permissions.
 
 [terminators.rs](instructions/terminators/terminators.rs) captures all operands
 before cleanup and installs successor bindings atomically: affine inputs move
@@ -566,7 +564,7 @@ prefix—writeback grants none.
 
 ## Fixed byte arrays
 
-`TerminalExecution::start_artifact` (the only start entry since `8e2dc8b8ade91`)
+`CertifiedPsi::start_artifact`
 accepts a host-authorized artifact and initialized fixed-array contents via
 `TerminalStructuralInputs.byte_arrays` keyed by argument and relative field
 path. Each entry must match an unqualified `FixedArray(u8, LENGTH)` with exactly `LENGTH`

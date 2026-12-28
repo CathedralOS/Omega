@@ -18,17 +18,14 @@ machine assert_true(
     }
 }
 
-public machine test_all_24_build_inputs_nested_subpackages()
+public machine test_all_23_build_inputs_nested_subpackages()
     satisfies BuildInputsSubpackagesTests::run
     crashes? Trap
 {
     // 1. build-observations
     assert_true(|sub|::inputs_snapshot_capture_mode(true) != |sub|::inputs_snapshot_capture_mode(false));
 
-    // 2. build-value
-    assert_true(|sub|::inputs_cpu_feature_profile_count() >= 1u64);
-
-    // 3. completed-outputs
+    // 2. completed-outputs
     let inputs_completed_content_identity_result: [u8; 32] = |sub|::inputs_completed_content_identity("alpha");
     let inputs_completed_content_identity_result_2: [u8; 32] = |sub|::inputs_completed_content_identity("beta");
     assert_true(inputs_completed_content_identity_result[0u64] != inputs_completed_content_identity_result_2[0u64] || inputs_completed_content_identity_result[1u64] != inputs_completed_content_identity_result_2[1u64]);

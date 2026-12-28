@@ -34,7 +34,13 @@ fn symbolic_width_grants_no_storage_or_recast_geometry() {
         scalar,
         ScalarType::Integer(signed)
     ));
-    assert!(ScalarRepresentationViewPair::classify(ScalarType::Boolean, scalar).is_none());
+    assert!(
+        ScalarRepresentationViewPair::classify(
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            scalar
+        )
+        .is_none()
+    );
     assert_eq!(
         scalar_reference_view_value(
             scalar,
@@ -127,7 +133,13 @@ fn symbolic_endpoint_and_shift_goals_keep_symbolic_width_bounds() {
 fn closed_geometry_and_one_bit_signed_divisor_keep_their_meaning() {
     let byte = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
     assert_eq!(reference_storage_byte_width(byte), Some(1));
-    assert!(ScalarRepresentationViewPair::classify(ScalarType::Boolean, byte).is_some());
+    assert!(
+        ScalarRepresentationViewPair::classify(
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            byte
+        )
+        .is_some()
+    );
     let integer = IntegerType::new(IntegerSign::Signed, 1).unwrap();
     let divisor = ScalarTerm::Value {
         id: ValueId::new(1).unwrap(),

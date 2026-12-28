@@ -789,7 +789,10 @@ fn reentering_loop_header_retires_non_dominating_borrow_of_scalar_array() {
             array_type,
             Vec::new(),
             1,
-            [Ok(TerminalScalarValue::Boolean(true))],
+            [Ok(TerminalScalarValue::BooleanBits(
+                true,
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ))],
             None,
         )
         .unwrap()
@@ -820,7 +823,9 @@ fn reentering_loop_header_retires_non_dominating_borrow_of_scalar_array() {
                     },
                     encoding: None,
                 },
-                scalar_type: semantic_vocabulary::ScalarType::Boolean,
+                scalar_type: semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
                 shared_view: false,
                 access: StructuralAccess::SharedBorrow,
                 referent: borrow_value,

@@ -767,7 +767,11 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                     "internal compiler error: network send does not match its expected signature",
                 ));
             };
-            if result.scalar_type != semantic_vocabulary::ScalarType::Boolean {
+            if result.scalar_type
+                != semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )
+            {
                 return Err(refuse("network send must return a boolean"));
             }
             let datagrams = self
@@ -775,9 +779,12 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                 .datagrams
                 .as_ref()
                 .ok_or_else(|| refuse("Build send has no allowed network grant"))?;
-            return Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Boolean(
-                datagrams.send(peer_bytes, bytes)?,
-            )));
+            return Ok(TerminalEffectResult::Scalar(
+                TerminalScalarValue::BooleanBits(
+                    datagrams.send(peer_bytes, bytes)?,
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ),
+            ));
         }
         if call.action == Operation::SandboxWrite {
             let ([], [_], [Some(bytes)], terminal_psi::BoundaryMachineResult::Unit) = (

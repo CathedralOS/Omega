@@ -1032,14 +1032,20 @@ fn failed_opposite_searches_leave_candidate_fact_proofs_unbuilt() {
     let scalar = ScalarType::Integer(integer);
     let mut values = IdTable::default();
     let value = values.push(parameter_row(scalar, 0));
-    let condition = values.push(parameter_row(ScalarType::Boolean, 1));
+    let condition = values.push(parameter_row(
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        1,
+    ));
     let value = ScalarTerm::value(value, scalar);
     let literal = signed_literal(integer, 3);
     let candidates = [
         Proposition::LessOrEqual(value.clone(), literal.clone()),
         Proposition::Equal(value, literal),
         Proposition::Equal(
-            ScalarTerm::value(condition, ScalarType::Boolean),
+            ScalarTerm::value(
+                condition,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             ScalarTerm::Boolean(true),
         ),
     ];
@@ -1771,8 +1777,11 @@ fn a_taken_equality_can_supply_a_counterexample_between_both_extrema() {
     let mut values = IdTable::default();
     let input = ScalarTerm::value(values.push(parameter_row(scalar, 0)), scalar);
     let guard = ScalarTerm::value(
-        values.push(operation_row(ScalarType::Boolean, 1)),
-        ScalarType::Boolean,
+        values.push(operation_row(
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            1,
+        )),
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
     );
     let literal = |n| unsigned_literal(integer, n);
     let axioms = [Proposition::Equal(
@@ -1829,11 +1838,19 @@ fn a_counterexample_chooses_one_case_of_each_sum() {
     let values = IdTable::from_rows((1..=3).map(|raw| {
         (
             ValueId::new(raw).unwrap(),
-            parameter_row(ScalarType::Boolean, u32::try_from(raw - 1).unwrap()),
+            parameter_row(
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                u32::try_from(raw - 1).unwrap(),
+            ),
         )
     }))
     .unwrap();
-    let name = |raw| ScalarTerm::value(ValueId::new(raw).unwrap(), ScalarType::Boolean);
+    let name = |raw| {
+        ScalarTerm::value(
+            ValueId::new(raw).unwrap(),
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )
+    };
     let holds = |raw, value| Proposition::Equal(name(raw), ScalarTerm::Boolean(value));
     let mut names = vec![Proposition::Disjunction(vec![
         holds(1, true),
@@ -2033,10 +2050,16 @@ fn case_search_does_not_materialize_exhausted_or_active_cuts() {
     };
     let parts = std::mem::take(parts);
     let mut values = values.clone();
-    let flag = values.push(operation_row(ScalarType::Boolean, 1));
+    let flag = values.push(operation_row(
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        1,
+    ));
     let context = proof_context(&values);
     let definition = Proposition::Equal(
-        ScalarTerm::value(flag, ScalarType::Boolean),
+        ScalarTerm::value(
+            flag,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
         ScalarTerm::Boolean(true),
     );
     let wrapped = Proposition::Disjunction(vec![
@@ -2704,11 +2727,17 @@ fn compound_constant_offsets_tighten_literal_and_chained_bounds_without_poisonin
 fn numeric_conclusions_use_checked_implications_and_keep_their_premises() {
     let byte = unsigned_integer_type(8);
     let mut values = IdTable::default();
-    let condition = values.push(parameter_row(ScalarType::Boolean, 0));
+    let condition = values.push(parameter_row(
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        0,
+    ));
     let read = values.push(parameter_row(ScalarType::Integer(byte), 1));
     let context = proof_context(&values);
     let premise = Proposition::Equal(
-        ScalarTerm::value(condition, ScalarType::Boolean),
+        ScalarTerm::value(
+            condition,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
         ScalarTerm::Boolean(true),
     );
     let goal = Proposition::LessOrEqual(
@@ -3395,12 +3424,18 @@ fn an_endpoint_counterexample_must_satisfy_all_correlated_choices() {
     let scalar = ScalarType::Integer(integer_type);
     let mut values = IdTable::default();
     let id = values.push(parameter_row(scalar, 0));
-    let tag = values.push(parameter_row(ScalarType::Boolean, 1));
+    let tag = values.push(parameter_row(
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        1,
+    ));
     let context = proof_context(&values);
     let x = ScalarTerm::value(id, scalar);
     let b = |v| {
         Proposition::Equal(
-            ScalarTerm::value(tag, ScalarType::Boolean),
+            ScalarTerm::value(
+                tag,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             ScalarTerm::Boolean(v),
         )
     };
@@ -4049,7 +4084,10 @@ fn unanimous_disjunction_arm_bounds_discharge_sum_without_splitting() {
         .collect();
     rows.push((
         ValueId::new(12).unwrap(),
-        parameter_row(ScalarType::Boolean, 11),
+        parameter_row(
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            11,
+        ),
     ));
     let values = IdTable::from_rows(rows).unwrap();
     let vid = |index: u32| ValueId::new(u64::from(index)).unwrap();
@@ -4057,7 +4095,10 @@ fn unanimous_disjunction_arm_bounds_discharge_sum_without_splitting() {
     let lit = |value: u64| {
         ScalarTerm::integer(integer_type, IntegerValue::Unsigned(u128::from(value))).unwrap()
     };
-    let flag = ScalarTerm::value(vid(12), ScalarType::Boolean);
+    let flag = ScalarTerm::value(
+        vid(12),
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
 
     let x_low_expression = ScalarTerm::IntegerBitwiseAnd {
         scalar_type: integer_type,
@@ -4564,8 +4605,14 @@ fn interior_sum_edges_memoize_without_exhausting_step_budget() {
     let gap = next_param(7);
     let bool_terms: Vec<_> = (0..8u32)
         .map(|i| {
-            let id = values.push(parameter_row(ScalarType::Boolean, 8 + i));
-            ScalarTerm::value(id, ScalarType::Boolean)
+            let id = values.push(parameter_row(
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                8 + i,
+            ));
+            ScalarTerm::value(
+                id,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            )
         })
         .collect();
 
@@ -4788,19 +4835,28 @@ fn direct_bound_extraction_on_exact_subtract_avoids_nested_case_splits() {
     let integer = unsigned_integer_type(64);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let flag_id = values.push(parameter_row(ScalarType::Boolean, 0));
+    let flag_id = values.push(parameter_row(
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        0,
+    ));
     let mut param = |position| values.push(parameter_row(scalar_type, position));
     let upper_id = param(1);
     let lower_id = param(2);
     let diff_id = values.push(operation_row(scalar_type, 1));
     let context = PropositionContext::from_value_types([
-        (flag_id, ScalarType::Boolean),
+        (
+            flag_id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
         (upper_id, scalar_type),
         (lower_id, scalar_type),
         (diff_id, scalar_type),
     ])
     .unwrap();
-    let flag = ScalarTerm::value(flag_id, ScalarType::Boolean);
+    let flag = ScalarTerm::value(
+        flag_id,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
     let upper = ScalarTerm::value(upper_id, scalar_type);
     let lower = ScalarTerm::value(lower_id, scalar_type);
     let diff = ScalarTerm::value(diff_id, scalar_type);
@@ -4862,17 +4918,36 @@ fn direct_bound_extraction_on_exact_subtract_avoids_nested_case_splits() {
 #[test]
 fn guided_boolean_choice_with_ruled_out_branch_literal_finds_open_model() {
     let mut values = IdTable::default();
-    let mut bool_param = |position| values.push(parameter_row(ScalarType::Boolean, position));
+    let mut bool_param = |position| {
+        values.push(parameter_row(
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            position,
+        ))
+    };
     let case_a = bool_param(0);
     let case_b = bool_param(1);
     let case_c = bool_param(2);
     let context = PropositionContext::from_value_types([
-        (case_a, ScalarType::Boolean),
-        (case_b, ScalarType::Boolean),
-        (case_c, ScalarType::Boolean),
+        (
+            case_a,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            case_b,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            case_c,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ])
     .unwrap();
-    let term = |id| ScalarTerm::value(id, ScalarType::Boolean);
+    let term = |id| {
+        ScalarTerm::value(
+            id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )
+    };
     let is_true = |id| Proposition::Equal(term(id), ScalarTerm::Boolean(true));
     let is_false = |id| Proposition::Equal(term(id), ScalarTerm::Boolean(false));
     let choice = Proposition::Disjunction(vec![is_true(case_a), is_true(case_b), is_true(case_c)]);
@@ -4965,16 +5040,25 @@ fn fast_transport_exact_preserves_kernel_soundness_on_disjunctions_with_dead_arm
     let integer = unsigned_integer_type(64);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let flag_id = values.push(parameter_row(ScalarType::Boolean, 0));
+    let flag_id = values.push(parameter_row(
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        0,
+    ));
     let input_id = values.push(parameter_row(scalar_type, 1));
     let alias_id = values.push(operation_row(scalar_type, 1));
     let context = PropositionContext::from_value_types([
-        (flag_id, ScalarType::Boolean),
+        (
+            flag_id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
         (input_id, scalar_type),
         (alias_id, scalar_type),
     ])
     .unwrap();
-    let flag = ScalarTerm::value(flag_id, ScalarType::Boolean);
+    let flag = ScalarTerm::value(
+        flag_id,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
     let input = ScalarTerm::value(input_id, scalar_type);
     let alias = ScalarTerm::value(alias_id, scalar_type);
     let lit = |value| unsigned_literal(integer, value);
@@ -5018,16 +5102,25 @@ fn unit_disjunction_refute_guard_and_min_integer_fast_paths_preserve_verdicts() 
     let integer = unsigned_integer_type(8);
     let scalar_type = ScalarType::Integer(integer);
     let mut values = IdTable::default();
-    let flag_id = values.push(parameter_row(ScalarType::Boolean, 0));
+    let flag_id = values.push(parameter_row(
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        0,
+    ));
     let tag_id = values.push(parameter_row(scalar_type, 1));
     let result_id = values.push(parameter_row(scalar_type, 2));
     let context = PropositionContext::from_value_types([
-        (flag_id, ScalarType::Boolean),
+        (
+            flag_id,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
         (tag_id, scalar_type),
         (result_id, scalar_type),
     ])
     .unwrap();
-    let flag = ScalarTerm::value(flag_id, ScalarType::Boolean);
+    let flag = ScalarTerm::value(
+        flag_id,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
     let tag = ScalarTerm::value(tag_id, scalar_type);
     let result = ScalarTerm::value(result_id, scalar_type);
     let lit = |value| unsigned_literal(integer, value);
@@ -5235,14 +5328,20 @@ fn guarded_middle_bound_unit_propagates_across_all_permutations_and_strict_posit
     let u64_ty = unsigned_integer_type(64);
     let u64_scalar = ScalarType::Integer(u64_ty);
     let mut values = IdTable::default();
-    let enabled_id = values.push(parameter_row(ScalarType::Boolean, 0));
+    let enabled_id = values.push(parameter_row(
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        0,
+    ));
     let pos_id = values.push(parameter_row(u64_scalar, 1));
     let mid_id = values.push(parameter_row(u64_scalar, 2));
     let upper_id = values.push(parameter_row(u64_scalar, 3));
     let len_id = values.push(parameter_row(u64_scalar, 4));
     let context = proof_context(&values);
 
-    let enabled = ScalarTerm::value(enabled_id, ScalarType::Boolean);
+    let enabled = ScalarTerm::value(
+        enabled_id,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
     let pos = ScalarTerm::value(pos_id, u64_scalar);
     let mid = ScalarTerm::value(mid_id, u64_scalar);
     let upper = ScalarTerm::value(upper_id, u64_scalar);

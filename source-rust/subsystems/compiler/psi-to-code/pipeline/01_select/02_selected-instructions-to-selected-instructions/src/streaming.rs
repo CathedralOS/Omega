@@ -46,7 +46,8 @@ use register_model::RegisterClassId;
 use selected_instruction_analyses::feature_availability::analyze_feature_availability;
 use selected_instruction_analyses::{
     AllocatorAvailabilityRequirement, PreparedAllocationLegality, SelectedOptimizationRecord,
-    SelectedProgramView, stage_optimized_allocation_legality_for_recovery,
+    SelectedProgramView, ValidatedAllocatorAvailability, materialize_availability_for_environment,
+    stage_optimized_allocation_legality_for_recovery_with_availability,
 };
 use selected_instructions::{
     SelectedConstraintKeys, SelectedFunction, SelectedInstruction, SelectedInstructionKind,
@@ -180,7 +181,11 @@ pub struct PreparedSelectedOptimization {
     run_baseline_addressing: bool,
     normalize_scalar: bool,
     allow_address_offset_fold: bool,
-    executed_phase: Option<(OptimizationExecutionPhase, AllocatorAvailabilityRequirement)>,
+    executed_phase: Option<(
+        OptimizationExecutionPhase,
+        AllocatorAvailabilityRequirement,
+        ValidatedAllocatorAvailability,
+    )>,
     x86_policies: Option<TargetCpuFeaturePolicies>,
     has_any_x86_probe: bool,
     pass0_x86_promotion: Pass0X86PromotionMode,
@@ -298,8 +303,14 @@ impl PreparedSelectedOptimization {
             if executed.next().is_some() {
                 return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
             }
-            let availability = availability_for_phase(phase)?;
-            Some((phase, availability))
+            let availability_req = availability_for_phase(phase)?;
+            let ordinary_availability = materialize_availability_for_environment(
+                &register_environment,
+                availability_req,
+                false,
+            )
+            .map_err(SelectedInstructionOptimizationError::Legality)?;
+            Some((phase, availability_req, ordinary_availability))
         } else {
             None
         };
@@ -568,7 +579,7 @@ impl PreparedSelectedOptimization {
     }
 
     pub fn executed_phase(&self) -> Option<OptimizationExecutionPhase> {
-        self.executed_phase.map(|(phase, _)| phase)
+        self.executed_phase.as_ref().map(|(phase, _, _)| *phase)
     }
 
     pub fn new_pass0_worker(&self) -> Stage05Pass0Worker<'_> {
@@ -1232,7 +1243,26 @@ impl PreparedSelectedOptimization {
 
         let mut pair_rule_phase = None;
         let mut pair_rule_transformations = Vec::new();
-        if let Some((phase, availability)) = self.executed_phase {
+        if let Some((phase, availability_req, ordinary_availability)) = self.executed_phase.as_ref()
+        {
+            let phase = *phase;
+            let availability_req = *availability_req;
+            let needs_owner = availability_req
+                == AllocatorAvailabilityRequirement::AllEnvironmentAllocatableViews
+                && function
+                    .normalized_foreign_calls
+                    .iter()
+                    .any(|row| row.call.binding.fixed_activation().is_some());
+            let availability = if needs_owner {
+                materialize_availability_for_environment(
+                    &self.register_environment,
+                    availability_req,
+                    true,
+                )
+                .map_err(SelectedInstructionOptimizationError::Legality)?
+            } else {
+                ordinary_availability.clone()
+            };
             let contracts = match selected_value_ranges.take() {
                 Some(ranges) => Arc::new(
                     (*self.base_contracts)
@@ -1278,36 +1308,39 @@ impl PreparedSelectedOptimization {
                     SelectedInstructionOptimizationError::LiveRanges(error)
                 }
             })?;
-            let rewritten_plan = match stage_optimized_allocation_legality_for_recovery::<
-                optimization_core::function_ranges::SingleRange,
-            >(ranges, availability)
-            .map_err(SelectedInstructionOptimizationError::Legality)?
-            {
-                PreparedAllocationLegality::Ready(legality) => match phase {
-                    OptimizationExecutionPhase::SelectedLowering => {
-                        let run = run_selected_lowering_optimizations(legality)
-                            .map_err(SelectedInstructionOptimizationError::Rewrite)?;
-                        pair_rule_transformations = run.record().transformations;
-                        run.current().selected.shared_selected_plan()
+            let rewritten_plan =
+                match stage_optimized_allocation_legality_for_recovery_with_availability::<
+                    optimization_core::function_ranges::SingleRange,
+                >(ranges, availability)
+                .map_err(SelectedInstructionOptimizationError::Legality)?
+                {
+                    PreparedAllocationLegality::Ready(legality) => match phase {
+                        OptimizationExecutionPhase::SelectedLowering => {
+                            let run = run_selected_lowering_optimizations(legality)
+                                .map_err(SelectedInstructionOptimizationError::Rewrite)?;
+                            pair_rule_transformations = run.record().transformations;
+                            run.current().selected.shared_selected_plan()
+                        }
+                        OptimizationExecutionPhase::PreAllocation => {
+                            let run = run_pre_allocation_optimizations(legality)
+                                .map_err(SelectedInstructionOptimizationError::PreAllocation)?;
+                            pair_rule_transformations = run.record().transformations;
+                            run.rewritten().selected.shared_selected_plan()
+                        }
+                        OptimizationExecutionPhase::Psi
+                        | OptimizationExecutionPhase::TargetOperations
+                        | OptimizationExecutionPhase::AllocationRecovery
+                        | OptimizationExecutionPhase::PostAllocationMachine
+                        | OptimizationExecutionPhase::FunctionRelativeLayout => {
+                            return Err(
+                                SelectedInstructionOptimizationError::UnsupportedComposition,
+                            );
+                        }
+                    },
+                    PreparedAllocationLegality::NoCandidateViews { ranges, .. } => {
+                        ranges.selected().shared_selected_plan()
                     }
-                    OptimizationExecutionPhase::PreAllocation => {
-                        let run = run_pre_allocation_optimizations(legality)
-                            .map_err(SelectedInstructionOptimizationError::PreAllocation)?;
-                        pair_rule_transformations = run.record().transformations;
-                        run.rewritten().selected.shared_selected_plan()
-                    }
-                    OptimizationExecutionPhase::Psi
-                    | OptimizationExecutionPhase::TargetOperations
-                    | OptimizationExecutionPhase::AllocationRecovery
-                    | OptimizationExecutionPhase::PostAllocationMachine
-                    | OptimizationExecutionPhase::FunctionRelativeLayout => {
-                        return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
-                    }
-                },
-                PreparedAllocationLegality::NoCandidateViews { ranges, .. } => {
-                    ranges.selected().shared_selected_plan()
-                }
-            };
+                };
             selected_value_ranges = rewritten_plan
                 .contracts
                 .shared_selected_value_ranges(rewritten_plan.functions[0].machine);

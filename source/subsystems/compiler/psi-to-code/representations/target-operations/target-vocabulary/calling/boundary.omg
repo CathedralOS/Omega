@@ -729,7 +729,7 @@ public machine ieee_float_op_result_type(
 ) -> ScalarTypeDesc {
     let outcome: ScalarTypeDesc = match operation.kind == FOP_IS_NAN || operation.kind == FOP_IS_INFINITE || operation.kind == FOP_IS_FINITE || operation.kind == FOP_IS_NORMAL
             || operation.kind == FOP_IS_SUBNORMAL || operation.kind == FOP_COMPARE {
-        true -> ScalarTypeDesc { kind: |ops|::SCALAR_BOOL, signed: false, bits: 1u16 },
+        true -> ScalarTypeDesc { kind: |ops|::SCALAR_BOOL, signed: false, bits: 8u16 },
         false -> {
             match operation.kind == FOP_CLASSIFY {
                 true -> ScalarTypeDesc { kind: |ops|::SCALAR_INTEGER, signed: false, bits: 64u16 },
@@ -923,7 +923,7 @@ public machine nearest_ieee_float_supports_target(
                     match target.architecture == |target_profile|::ARCH_X86_64 && operation_kind == FOP_FUSED_MULTIPLY_ADD {
                         true -> {
                             |target_profile|::profile_has_native_realization(realization.x86_fma_profile) && |target_profile|::native_target_eq(
-                                |target_profile|::profile_native_target(realization.x86_fma_profile, target),
+                                |target_profile|::profile_native_target(realization.x86_fma_profile, |target_profile|::target_invalid()),
                                 target
                             )
                         },

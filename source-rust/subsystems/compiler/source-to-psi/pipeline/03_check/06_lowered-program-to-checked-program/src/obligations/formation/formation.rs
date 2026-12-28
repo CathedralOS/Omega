@@ -332,7 +332,10 @@ mod refusal_tests {
         );
 
         let missing_val = scope
-            .value(ValueId::new(9).unwrap(), ScalarType::Boolean)
+            .value(
+                ValueId::new(9).unwrap(),
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            )
             .expect_err("undeclared input value must be refused");
         assert_eq!(
             scope.error(missing_val, "callable requires").reason,

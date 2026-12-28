@@ -172,7 +172,7 @@ pub(super) fn machine(
         .as_ref()
         .is_some_and(|reused| reused.storage_clean);
     monitor.set_subphase("prepare_machine", 0);
-    let (prepared, outcome, mut captured_prepared) = with_prepared_machine(
+    let (outcome, mut captured_prepared) = with_prepared_machine(
         formed,
         owned_formed,
         pass_one_prepared,
@@ -193,7 +193,8 @@ pub(super) fn machine(
             let prepared_context_matches = pass_one_prepared_context
                 .as_deref()
                 .is_some_and(|p1_ctx| p1_ctx == prepared.context);
-            check_prepared_machine(
+            let branch_inputs = prepared.branch_inputs.clone();
+            let mut outcome = check_prepared_machine(
                 proofs.clone(),
                 prepared,
                 summaries.analyses,
@@ -218,11 +219,19 @@ pub(super) fn machine(
                 true,
                 activity,
                 monitor,
-            )
+            )?;
+            if !outcome.needs_non_deferred_join_retry
+                && !branches.is_empty()
+                && retention.retains_branch_warnings()
+                && !outcome.discharge.branch_warnings.is_materialized()
+            {
+                outcome.discharge.branch_warnings = branch_warnings::Deferred::new(branch_inputs);
+            }
+            Ok(outcome)
         },
     )?;
     let PreparedMachineOutcome {
-        mut discharge,
+        discharge,
         captured_joins,
         captured_loans_clean,
         captured_storage_clean,
@@ -231,7 +240,7 @@ pub(super) fn machine(
     if needs_non_deferred_join_retry {
         tables.knowledge = Default::default();
         tables.propositions = Default::default();
-        let (retry_prepared, retry_outcome, mut retry_captured_prepared) = with_prepared_machine(
+        let (retry_outcome, mut retry_captured_prepared) = with_prepared_machine(
             formed,
             None,
             None,
@@ -251,7 +260,8 @@ pub(super) fn machine(
                 minted::MachineClaims::Module => minted::ClaimRows::Module(summaries),
             },
             |prepared, tables| {
-                check_prepared_machine(
+                let branch_inputs = prepared.branch_inputs.clone();
+                let mut retry_outcome = check_prepared_machine(
                     proofs,
                     prepared,
                     summaries.analyses,
@@ -276,11 +286,19 @@ pub(super) fn machine(
                     false,
                     activity,
                     monitor,
-                )
+                )?;
+                if !branches.is_empty()
+                    && retention.retains_branch_warnings()
+                    && !retry_outcome.discharge.branch_warnings.is_materialized()
+                {
+                    retry_outcome.discharge.branch_warnings =
+                        branch_warnings::Deferred::new(branch_inputs);
+                }
+                Ok(retry_outcome)
             },
         )?;
         let PreparedMachineOutcome {
-            discharge: mut retry_discharge,
+            discharge: retry_discharge,
             captured_joins: retry_joins,
             captured_loans_clean: retry_loans_clean,
             captured_storage_clean: retry_storage_clean,
@@ -290,25 +308,11 @@ pub(super) fn machine(
             prep.loans_clean = retry_loans_clean;
             prep.storage_clean = retry_storage_clean;
         }
-        if !branches.is_empty()
-            && retention.retains_branch_warnings()
-            && !retry_discharge.branch_warnings.is_materialized()
-        {
-            retry_discharge.branch_warnings =
-                branch_warnings::Deferred::new(retry_prepared.structure.branch_inputs.clone());
-        }
         return Ok((retry_discharge, retry_joins, retry_captured_prepared));
     }
     if let Some(ref mut prep) = captured_prepared {
         prep.loans_clean = captured_loans_clean;
         prep.storage_clean = captured_storage_clean;
-    }
-    if !branches.is_empty()
-        && retention.retains_branch_warnings()
-        && !discharge.branch_warnings.is_materialized()
-    {
-        discharge.branch_warnings =
-            branch_warnings::Deferred::new(prepared.structure.branch_inputs.clone());
     }
     Ok((discharge, captured_joins, captured_prepared))
 }
@@ -1235,7 +1239,9 @@ fn check_prepared_machine(
                 | Proposition::ModelSpecificWritten { .. } => None,
             };
             let boolean = |term: ScalarTerm| ClauseValue {
-                carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                carrier: ClauseCarrier::Scalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
                 operand: ClauseOperand::Scalar(term),
             };
             // Built-in integer and `bool` equalities follow from operand identity
@@ -1262,8 +1268,10 @@ fn check_prepared_machine(
                 }
                 // Two Booleans are equal iff they are identical.
                 Proposition::Equal(left, right)
-                    if left.scalar_type() == ScalarType::Boolean
-                        && right.scalar_type() == ScalarType::Boolean =>
+                    if left.scalar_type()
+                        == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                        && right.scalar_type()
+                            == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) =>
                 {
                     Some(ClauseIdentity {
                         values: vec![boolean(left.clone()), boolean(right.clone())],
@@ -1301,8 +1309,10 @@ fn check_prepared_machine(
             };
             let comparisons = match truth {
                 Some((left, right))
-                    if left.scalar_type() == ScalarType::Boolean
-                        && right.scalar_type() == ScalarType::Boolean
+                    if left.scalar_type()
+                        == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                        && right.scalar_type()
+                            == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
                         && has_call_congruence =>
                 {
                     vec![ClauseIdentity {
@@ -2843,7 +2853,6 @@ fn operation_may_emit_storage_facts(kind: &terminal_psi::OperationKind) -> bool 
         | OperationKind::CallStructural { .. }
         | OperationKind::CallStructuralWithScalarArguments { .. }
         | OperationKind::BoundaryCall { .. }
-        | OperationKind::BooleanStructuralField { .. }
         | OperationKind::ScalarStructuralField { .. }
         | OperationKind::AtomicAccess { .. } => true,
     }
@@ -3051,7 +3060,9 @@ pub(super) fn form_scalar_op_facts(
                                 premise: Box::new(Proposition::Equal(
                                     ScalarTerm::Value {
                                         id: result.id,
-                                        scalar_type: ScalarType::Boolean,
+                                        scalar_type: ScalarType::BooleanBits(
+                                            semantic_vocabulary::BooleanWidth::BYTE,
+                                        ),
                                     },
                                     ScalarTerm::Boolean(true),
                                 )),
@@ -3271,7 +3282,6 @@ pub(super) fn form_scalar_op_facts(
                 | terminal_psi::OperationKind::IeeeFloatCompare { .. }
                 | terminal_psi::OperationKind::ScalarRepresentationView { .. }
                 | terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                | terminal_psi::OperationKind::BooleanStructuralField { .. }
                 | terminal_psi::OperationKind::ScalarStructuralField { .. }
                 | terminal_psi::OperationKind::BooleanNot { .. }
                 | terminal_psi::OperationKind::BooleanEqual { .. }
@@ -3339,7 +3349,10 @@ pub(super) fn form_scalar_op_facts(
                 push_knowledge(
                     tables,
                     Proposition::Equal(
-                        ScalarTerm::value(*condition, ScalarType::Boolean),
+                        ScalarTerm::value(
+                            *condition,
+                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        ),
                         ScalarTerm::Boolean(holds),
                     ),
                     edge_entries.get(edge).copied().ok_or_else(|| {

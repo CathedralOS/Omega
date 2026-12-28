@@ -230,7 +230,14 @@ impl<'machine> ReturnSources<'machine> {
                     return Err("structural return differs from the declared result");
                 }
             }
-            _ => {}
+            Terminator::EliminateEmpty { .. }
+            | Terminator::InvokeNoNormal { .. }
+            | Terminator::ExternalCompletion { .. }
+            | Terminator::Jump { .. }
+            | Terminator::Conditional { .. }
+            | Terminator::StructuralCase { .. }
+            | Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. } => {}
         }
         Ok(())
     }
@@ -402,7 +409,7 @@ mod tests {
     fn scalar(raw: u64) -> ValueDeclaration {
         ValueDeclaration {
             id: ValueId::new(raw).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: Default::default(),
         }
     }
@@ -789,7 +796,9 @@ mod tests {
         let sources = ReturnSources::new(&machine).unwrap();
         assert_eq!(
             sources.scalar_type(ValueId::new(1).unwrap()),
-            Some(ScalarType::Boolean)
+            Some(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE
+            ))
         );
         assert_eq!(sources.scalar_type(ValueId::new(2).unwrap()), None);
         assert_eq!(sources.scalar_type(ValueId::new(99).unwrap()), None);

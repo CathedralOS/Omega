@@ -936,9 +936,9 @@ machine run_pe_with_unwind_no_imports(
     pdata_slice: @mutable [|pe_unwind|::PePdataRow],
     container_scratch: @mutable [u8],
     image_output: @mutable [u8]
-) -> |pe_emit|::PeEmitWithUnwindResult
+) -> |pe_emit|::PeExecutableResult
     requires text_length <= text_store.length
-    ensures result.base.bytes_written <= image_output.length
+    ensures result.bytes_written <= image_output.length
 {
     mutable empty_specs: [|pe_imports|::PeImportSpec; 0] = [];
     mutable empty_thunks: [|pe_imports|::PeImportThunkRecord; 0] = [];
@@ -1007,7 +1007,7 @@ machine emit_pe_no_imports_with_unwind(
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_pdata } -> {
                     mutable pdata_buffer: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::PePdataRow> = move raw_pdata;
                     let pdata_slice: @mutable [|pe_unwind|::PePdataRow] = |dynamic_buffer|::as_mut_slice::<|pe_unwind|::PePdataRow>(@mutable pdata_buffer);
-                    let emitted: |pe_emit|::PeEmitWithUnwindResult = run_pe_with_unwind_no_imports(
+                    let emitted: |pe_emit|::PeExecutableResult = run_pe_with_unwind_no_imports(
                         pe_isa,
                         subsystem,
                         stack_reserve,
@@ -1024,14 +1024,14 @@ machine emit_pe_no_imports_with_unwind(
                         image_output
                     );
                     |dynamic_buffer|::release::<|pe_unwind|::PePdataRow>(move pdata_buffer);
-                    match emitted.base.ok {
+                    match emitted.ok {
                         false ->
-                            match emitted.base.output_too_small {
+                            match emitted.output_too_small {
                                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
                                 false ->
                                     |pipeline|::failed_emit(
                                         |pipeline|::EMIT_REFUSAL_IMAGE_EMISSION,
-                                        (emitted.base.status as u64) * 256u64 + (emitted.base.detail_code as u64),
+                                        (emitted.status as u64) * 256u64 + (emitted.detail_code as u64),
                                         selected_profile
                                     )
                             },
@@ -1043,9 +1043,9 @@ machine emit_pe_no_imports_with_unwind(
                                 encoded_count,
                                 selected_profile,
                                 native_target,
-                                emitted.base.plan.text_raw,
-                                emitted.base.entry_rva,
-                                emitted.base.bytes_written,
+                                emitted.plan.text_raw,
+                                emitted.entry_rva,
+                                emitted.bytes_written,
                                 container_scratch,
                                 image_output
                             )
@@ -1077,28 +1077,24 @@ machine run_pe_with_imports_and_unwind(
     pdata_slice: @mutable [|pe_unwind|::PePdataRow],
     container_scratch: @mutable [u8],
     image_output: @mutable [u8]
-) -> |pe_emit|::PeEmitWithUnwindResult
+) -> |pe_emit|::PeExecutableResult
     requires text_length <= text_store.length
         && import_count <= imports.count
         && imports.count <= imports.entries.length
         && imports.name_len <= imports.name_pool.length
         && iat_count <= slot_calls.length
-    ensures result.base.bytes_written <= image_output.length
+    ensures result.bytes_written <= image_output.length
 {
     let specs: @mutable [|pe_imports|::PeImportSpec] = |dynamic_buffer|::as_mut_slice::<|pe_imports|::PeImportSpec>(@mutable scratch.specs);
     let scratch_groups: @mutable [|pe_imports|::PeLibraryGroup] = |dynamic_buffer|::as_mut_slice::<|pe_imports|::PeLibraryGroup>(@mutable scratch.scratch_groups);
     let scratch_next: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.scratch_next);
     let scratch_hints: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.scratch_hints);
     let output_iat_offsets: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.out_iat_offsets);
-    let outcome: |pe_emit|::PeEmitWithUnwindResult = match specs.length != import_count || scratch_groups.length != import_count || scratch_next.length != import_count
+    let outcome: |pe_emit|::PeExecutableResult = match specs.length != import_count || scratch_groups.length != import_count || scratch_next.length != import_count
             || scratch_hints.length != import_count || output_iat_offsets.length != import_count {
-        true ->
-            |pe_emit|::PeEmitWithUnwindResult {
-                base: |pe_emit|::PeEmitWithImportsResult {
-                    ok: false,
-                    status: |pe_emit|::PE_IMPORT_EMIT_ERR_IMPORT_TABLE,
-                    ..
-                },
+        true -> |pe_emit|::PeExecutableResult {
+                ok: false,
+                status: |pe_emit|::PE_IMPORT_EMIT_ERR_IMPORT_TABLE,
                 ..
             },
         false -> {
@@ -1183,7 +1179,7 @@ machine emit_pe_imports_with_unwind(
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_pdata } -> {
                             mutable pdata_buffer: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::PePdataRow> = move raw_pdata;
                             let pdata_slice: @mutable [|pe_unwind|::PePdataRow] = |dynamic_buffer|::as_mut_slice::<|pe_unwind|::PePdataRow>(@mutable pdata_buffer);
-                            let emitted: |pe_emit|::PeEmitWithUnwindResult = run_pe_with_imports_and_unwind(
+                            let emitted: |pe_emit|::PeExecutableResult = run_pe_with_imports_and_unwind(
                                 pe_isa,
                                 subsystem,
                                 stack_reserve,
@@ -1206,14 +1202,14 @@ machine emit_pe_imports_with_unwind(
                             );
                             |dynamic_buffer|::release::<|pe_unwind|::PePdataRow>(move pdata_buffer);
                             release_pe_imports(move scratch);
-                            match emitted.base.ok {
+                            match emitted.ok {
                                 false ->
-                                    match emitted.base.output_too_small {
+                                    match emitted.output_too_small {
                                         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
                                         false ->
                                             |pipeline|::failed_emit(
                                                 |pipeline|::EMIT_REFUSAL_IMAGE_EMISSION,
-                                                (emitted.base.status as u64) * 256u64 + (emitted.base.detail_code as u64),
+                                                (emitted.status as u64) * 256u64 + (emitted.detail_code as u64),
                                                 selected_profile
                                             )
                                     },
@@ -1225,9 +1221,9 @@ machine emit_pe_imports_with_unwind(
                                         encoded_count,
                                         selected_profile,
                                         native_target,
-                                        emitted.base.plan.text_raw,
-                                        emitted.base.entry_rva,
-                                        emitted.base.bytes_written,
+                                        emitted.plan.text_raw,
+                                        emitted.entry_rva,
+                                        emitted.bytes_written,
                                         container_scratch,
                                         image_output
                                     )

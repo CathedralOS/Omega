@@ -1470,7 +1470,7 @@ machine skip_qualification_establishments(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {
-    let establishment_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 16u64);
+    let establishment_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 12u64);
     transition establishment_count.status != |codec|::CODEC_OK {
         true -> establishment_count.status,
         false -> skip_establishment_rows(reader, bytes, establishment_count.value)
@@ -1491,11 +1491,10 @@ machine skip_establishment_rows(
             match domain_status != |codec|::CODEC_OK {
                 true -> domain_status,
                 false -> {
-                    let route_index: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-                    match {
-                        route_index.status != |codec|::CODEC_OK -> route_index.status,
-                        route_index.value > |cat_root|::MAX_U32_AS_U64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                        _ -> skip_establishment_rows(reader, bytes, remaining_establishments - 1u64)
+                    let route_index: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+                    match route_index.status != |codec|::CODEC_OK {
+                        true -> route_index.status,
+                        false -> skip_establishment_rows(reader, bytes, remaining_establishments - 1u64)
                     }
                 }
             }

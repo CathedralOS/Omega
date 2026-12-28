@@ -1279,7 +1279,10 @@ mod integer_shape_tests {
             );
         }
         for (scalar, expected) in [
-            (ClosedScalarType::Boolean, ValueShape::integer(1, 1)),
+            (
+                ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                ValueShape::integer(1, 1),
+            ),
             (
                 ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32),
                 ValueShape::float(4),

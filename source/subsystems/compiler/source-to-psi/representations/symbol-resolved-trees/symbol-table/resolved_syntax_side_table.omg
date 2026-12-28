@@ -13,7 +13,6 @@ use boundary_primitives.omg as primitives;
 use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
 use {compiler_foundation}/language-core/intrinsics/atomic.omg as atomic_ops;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
-use {source_declarations}/contracts/machine_contracts.omg as contracts;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/language-core/build_ops.omg;
@@ -31,7 +30,8 @@ public const EXPRESSION_SLOT_LIMIT: u64 = |values|::EXPRESSION_SLOT_LIMIT;
 public const RETAINED_EXPRESSIONS: u64 = 4194304u64;
 
 public const SYMBOL_NONE: u32 = 0u32;
-public const CHECKED_TERMINATES: u8 = |contracts|::TERM_TERMINATES;
+const CHECKED_NO_TERMINATION_GUARANTEE: u8 = 0u8;
+public const CHECKED_TERMINATES: u8 = 1u8;
 public const ROOT_SYMBOL: u32 = 1u32;
 
 // Symbol kind tags matching `lexical_lookup::KIND_*` (0..8) plus Stage 02 extensions.
@@ -491,8 +491,8 @@ public data MachineOverload [copy] {
     parameter_count: u32;
 }
 
-// machine_contracts.rs::RankingViewSelection. Declarations use the same
-// one-based symbols as the rest of this table. Only typing chooses defaults.
+// Resolved ranking-view selection for a machine header. Declarations use the
+// same one-based symbols as the rest of this table. Only typing chooses defaults.
 public data RankingViewSelection [copy] {
     case Unresolved;
     case Declaration(symbol: u32);
@@ -10849,7 +10849,7 @@ public machine without_checked_termination(
             (symbol_kind_get(resolved, symbol_id - 1) == KIND_MACHINE || symbol_kind_get(resolved, symbol_id - 1) == KIND_STATE) && checked_termination_kind_get(
                 resolved,
                 symbol_id - 1
-            ) == |contracts|::TERM_NO_GUARANTEE,
+            ) == CHECKED_NO_TERMINATION_GUARANTEE,
         false -> false
     };
     outcome

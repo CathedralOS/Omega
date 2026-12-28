@@ -17,12 +17,13 @@ use schema.omg;
 use storage_projection.omg;
 
 public machine ssq_validate_resident_owner_fields(
+    decls: @[|schema|::StructuralTypeDesc],
     owner: |schema|::StructuralTypeDesc,
     fields: @[|schema|::StructuralFieldDesc],
     base_field_id: u64,
     length_field_id: u64
 ) -> bool8 {
-    |access_reference_validation|::validate_resident_owner_fields(owner, fields, base_field_id, length_field_id)
+    |access_reference_validation|::validate_resident_owner_fields(decls, owner, fields, base_field_id, length_field_id)
 }
 
 public machine ssq_is_static_projection(

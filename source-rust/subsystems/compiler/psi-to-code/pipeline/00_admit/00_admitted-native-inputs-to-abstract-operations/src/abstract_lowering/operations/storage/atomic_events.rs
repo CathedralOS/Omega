@@ -494,7 +494,6 @@ fn latest_write(
         }
         OperationKind::PrimitiveScalarRead { .. }
         | OperationKind::ScalarStructuralField { .. }
-        | OperationKind::BooleanStructuralField { .. }
         | OperationKind::StructuralCaseMembership { .. }
         | terminal_psi::structural_leaf_copy_pair_pattern!()
         | OperationKind::StructuralByteSequenceFieldLength { .. }

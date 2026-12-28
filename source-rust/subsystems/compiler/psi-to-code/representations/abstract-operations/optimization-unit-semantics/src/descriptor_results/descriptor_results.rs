@@ -829,12 +829,18 @@ fn compute_callable_full_flow_requirements<
             for node in block.nodes() {
                 if let O::CallStructural {
                     callee: abstract_operations::AbstractCallTarget::Machine(callee),
+                    structural_arguments,
+                    claim_transfers,
+                    result,
                     ..
                 } = node.operation
-                {
-                    mark_callee(*callee);
-                } else if track_native_address_effects
-                    && let O::Call { callee, .. } = node.operation
+                    && (track_native_address_effects
+                        || !structural_arguments.is_empty()
+                        || !claim_transfers.is_empty()
+                        || !matches!(
+                            result,
+                            abstract_operations::AbstractStructuralCallResult::Scalar(_)
+                        ))
                 {
                     mark_callee(*callee);
                 }
@@ -1032,7 +1038,6 @@ fn classify_callable_flow_requirement(
                 | O::EstablishRecord { .. }
                 | O::PortWrite { .. }
                 | O::RegisterAccess { .. }
-                | O::Call { .. }
                 | O::IntegerConstant { .. }
                 | O::IeeeFloatConstant { .. }
                 | O::FloatResultPolicy { .. }

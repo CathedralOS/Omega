@@ -110,7 +110,7 @@ use self::declarations::{DeclarationLoweringOptions, lower_declarations_and_sign
 
 /// Borrowed read-only inputs for Stage 05 additive side-table lowering.
 ///
-/// All frontend tables are dropped at the translation cliff once [`lower_from_side_tables`]
+/// All frontend tables are dropped at the translation cliff once [`lower_side_table_compilation`]
 /// returns canonical Terminal Psi (`Elaboration`).
 #[derive(Clone, Copy)]
 pub struct SideTableLoweringInput<'a> {
@@ -686,12 +686,6 @@ impl SideTableLoweringInput<'_> {
             EntryScope::PrimaryFile
         }
     }
-}
-
-/// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
-/// canonical Terminal Psi ([`Elaboration`]) with default options.
-pub fn lower_from_side_tables(input: SideTableLoweringInput<'_>) -> Checked<Elaboration> {
-    Ok(lower_side_table_compilation(input, SideTableLoweringRequest::default())?.elaboration)
 }
 
 pub use orchestration::roots_lowering::ExtractedSideTableBodies;

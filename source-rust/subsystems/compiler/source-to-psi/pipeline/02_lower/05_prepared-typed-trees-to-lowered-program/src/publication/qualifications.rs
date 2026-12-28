@@ -2273,7 +2273,7 @@ mod tests {
         let refusal = qualifications
             .scalar(
                 machine,
-                ScalarType::Boolean,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 Qualification::of_policy(Policy::Wrapping),
             )
             .expect_err("noninteger carrier with arithmetic policy must fail closed");

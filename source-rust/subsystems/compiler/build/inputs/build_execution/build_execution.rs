@@ -1,5 +1,5 @@
-// We coordinate a single admitted Build activation's execution inputs, initial
-// `BuildPlan` value, filesystem scope, runtime effects, and post-execution
+// We coordinate a single admitted Build activation's execution inputs,
+// filesystem scope, runtime effects, and post-execution
 // observation settlement.
 //
 // During execution, an admitted Build keeps its filesystem observations
@@ -12,8 +12,6 @@
 // `BuildObservationSummary`.
 
 // Provenance:
-// - Entry machine selection: `build_admission.rs`.
-// - `BuildPlan` admission, initial value, and setting extraction: `build_value/build_value.rs`.
 // - Completed output sets and reuse verification: `completed_outputs/completed_outputs.rs`.
 // - Pre-execution inputs and contract projection: `execution_inputs.rs`.
 // - Filesystem grants, staging fence, and runtime host: `filesystem_scope/filesystem_scope.rs`.
@@ -26,9 +24,6 @@ pub use programs::{
     validate_logical_directory_path, validate_logical_program_path,
 };
 
-mod build_admission;
-#[path = "build_value/build_value.rs"]
-pub mod build_value;
 #[path = "completed_outputs/completed_outputs.rs"]
 mod completed_outputs;
 mod execution_inputs;
@@ -40,10 +35,6 @@ mod output_custody;
 mod restricted_requests;
 mod snapshot_request;
 
-pub use build_admission::{
-    SelectedBuildMachine, select_build_machine_from_entries,
-    select_build_machine_from_side_table_interval,
-};
 pub use completed_outputs::RetainedBuildOutputs;
 pub use execution_inputs::{BuildExecutionContract, BuildExecutionInputs, BuildNetworkInvocation};
 pub use filesystem_scope::delegated::{DelegatedFilesystem, MemoryFilesystemTree};

@@ -33,7 +33,9 @@ fn stored_sum_rows_select_the_same_instructions_as_main() {
         payload_behind_pointer(),
         tag_only_behind_pointer(),
         sum_inside_record(),
-        membership_behind_pointer(ScalarType::Boolean),
+        membership_behind_pointer(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
         establish_case(),
         activation_claim(),
     ]
@@ -364,7 +366,9 @@ fn sum_inside_record() -> String {
 
 #[test]
 fn membership_uses_the_selected_boolean_carrier() {
-    let byte = membership_behind_pointer(ScalarType::Boolean);
+    let byte = membership_behind_pointer(ScalarType::BooleanBits(
+        semantic_vocabulary::BooleanWidth::BYTE,
+    ));
     for bits in [1, 16] {
         let width = semantic_vocabulary::BooleanWidth::new(bits).unwrap();
         assert_eq!(

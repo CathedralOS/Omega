@@ -1,4 +1,4 @@
-use {compiler_build_inputs_build_value}/optimization.omg;
+use {compiler_build_settings}/settings.omg as build_settings;
 use {compiler_foundation}/semantic-records/source/dependency_reach.omg as reach;
 use {system}/virtual_memory/virtual_memory.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -220,21 +220,21 @@ machine plan_member(
     let child: |receiver|::Invocation = |receiver|::Invocation::Completed {
         root_id: 2,
         receiver_type: 9,
-        optimization_slots: |optimization|::initial_optimization_slots(),
+        optimizations: |build_settings|::default_evaluated_optimizations(),
         tests_disabled: false,
-        proof: |receiver|::ProofLimit::Absent,
+        proof: 64,
         destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 6 },
-        settings: |returned_settings|::defaults()
+        settings: |returned_settings|::Settings { application_intent: 1, subsystem: 3, .. }
     };
     check(|children|::retain_bundled(0, marker0(@buffers.host_bufs), member, child, 0, "system", @mutable buffers.work) in |children|::Result::Retained);
     let parent: |receiver|::Invocation = |receiver|::Invocation::Completed {
         root_id: root,
         receiver_type: 8,
-        optimization_slots: |optimization|::initial_optimization_slots(),
+        optimizations: |build_settings|::default_evaluated_optimizations(),
         tests_disabled: true,
-        proof: |receiver|::ProofLimit::Terms { value: 128 },
+        proof: 128,
         destination: |product|::Destination::Successor { length: 11 },
-        settings: |returned_settings|::defaults()
+        settings: |returned_settings|::Settings { application_intent: 1, subsystem: 3, .. }
     };
     mutable manifest: |planner|::ParsedBuildManifest;
     |successor|::prepare(
@@ -276,11 +276,11 @@ public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
     let child: |receiver|::Invocation = |receiver|::Invocation::Completed {
         root_id: 2,
         receiver_type: 9,
-        optimization_slots: |optimization|::initial_optimization_slots(),
+        optimizations: |build_settings|::default_evaluated_optimizations(),
         tests_disabled: false,
-        proof: |receiver|::ProofLimit::Absent,
+        proof: 64,
         destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 6 },
-        settings: |returned_settings|::defaults()
+        settings: |returned_settings|::Settings { application_intent: 1, subsystem: 3, .. }
     };
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
     |tickets|::begin(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, |tickets|::Receiver { root: 3, record_type: 8 });
@@ -485,11 +485,11 @@ machine registered_package(
     let child: |receiver|::Invocation = |receiver|::Invocation::Completed {
         root_id: 2,
         receiver_type: 9,
-        optimization_slots: |optimization|::initial_optimization_slots(),
+        optimizations: |build_settings|::default_evaluated_optimizations(),
         tests_disabled: false,
-        proof: |receiver|::ProofLimit::Absent,
+        proof: 64,
         destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 6 },
-        settings: |returned_settings|::defaults()
+        settings: |returned_settings|::Settings { application_intent: 1, subsystem: 3, .. }
     };
     check(|children|::retain_external(
         @buffers.host,
@@ -507,11 +507,11 @@ machine registered_package(
     let returned: |receiver|::Invocation = |receiver|::Invocation::Completed {
         root_id: 3,
         receiver_type: 8,
-        optimization_slots: |optimization|::initial_optimization_slots(),
+        optimizations: |build_settings|::default_evaluated_optimizations(),
         tests_disabled: false,
-        proof: |receiver|::ProofLimit::Absent,
+        proof: 64,
         destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 5 },
-        settings: |returned_settings|::defaults()
+        settings: |returned_settings|::Settings { application_intent: 1, subsystem: 3, .. }
     };
     mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
     request.run_tests = true;
@@ -1162,28 +1162,26 @@ public machine test_successor_checks_executed_selections_and_returned_settings(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let absent: |receiver|::ProofLimit = |receiver|::ProofLimit::Absent;
     |tickets|::begin(@mutable buffers.host.roots, @mutable buffers.activation_buffers, |tickets|::Owner { .. }, |tickets|::Receiver { .. });
     // The static companion may include sites that never ran.
     buffers.host.roots.root_count = 1;
     buffers.host.roots.group_sites = 1;
     buffers.host.roots.native_sites = 1;
     buffers.host.roots.provider_count = 1;
-    check(|predecessor|::supports(@buffers.host, absent, false));
-    check(|predecessor|::supports(@buffers.host, |receiver|::ProofLimit::Terms { value: 64 }, false));
-    check(|predecessor|::supports(@buffers.host, |receiver|::ProofLimit::Terms { value: 63 }, false));
-    check(!|predecessor|::supports(@buffers.host, |receiver|::ProofLimit::Terms { value: 0 }, false));
-    check(!|predecessor|::supports(@buffers.host, absent, true));
+    check(|predecessor|::supports(@buffers.host, 64, false));
+    check(|predecessor|::supports(@buffers.host, 63, false));
+    check(!|predecessor|::supports(@buffers.host, 0, false));
+    check(!|predecessor|::supports(@buffers.host, 64, true));
     buffers.host.roots.committed = 1;
-    check(!|predecessor|::supports(@buffers.host, absent, false));
+    check(!|predecessor|::supports(@buffers.host, 64, false));
     buffers.host.roots.committed = 0;
     buffers.host.roots.native_count = 1;
-    check(!|predecessor|::supports(@buffers.host, absent, false));
+    check(!|predecessor|::supports(@buffers.host, 64, false));
     buffers.host.roots.native_count = 0;
     buffers.host.roots.group_count = 1;
-    check(!|predecessor|::supports(@buffers.host, absent, false));
+    check(!|predecessor|::supports(@buffers.host, 64, false));
     |tickets|::begin(@mutable buffers.host.roots, @mutable buffers.activation_buffers, |tickets|::Owner { .. }, |tickets|::Receiver { .. });
-    check(|predecessor|::supports(@buffers.host, absent, false));
+    check(|predecessor|::supports(@buffers.host, 64, false));
 }
 
 public machine test_plain_registration_still_requires_valid_target_and_issued_child(

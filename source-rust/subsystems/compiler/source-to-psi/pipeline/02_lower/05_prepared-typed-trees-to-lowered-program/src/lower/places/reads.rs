@@ -184,6 +184,7 @@ impl<'a> Lowering<'a> {
             let Step::Index { contract, .. } = steps[position] else {
                 return Err(self.internal("an element view read lost its collection contract"));
             };
+            self.name_passed_clauses(root, steps)?;
             // Demand the read element leaf's storage snapshot (mirroring
             // `read_primitive_leaf`) so demand-driven `name_contents` keeps
             // `StorageContent` available for element-view reads without eagerly
@@ -227,24 +228,29 @@ impl<'a> Lowering<'a> {
         for step in steps {
             let owner = match step {
                 Step::Referent { owner } | Step::Index { owner, .. } => *owner,
-                _ => continue,
+                Step::Field { .. } | Step::Payload { .. } => continue,
             };
-            match self.record_type(owner)?.shape {
-                StorageShape::Reference { access, .. }
-                | StorageShape::ElementView {
-                    access: Some(access),
-                    ..
-                }
+            let access = match self.record_type(owner)?.shape {
+                StorageShape::Reference { access, .. } => Some(access),
+                StorageShape::ElementView { access, .. }
                 | StorageShape::ByteSequence(
-                    terminal_psi::ByteSequenceCarrier::BorrowedView {
-                        access: Some(access),
-                    }
-                    | terminal_psi::ByteSequenceCarrier::BoundedView {
-                        access: Some(access),
-                        ..
-                    },
-                ) => check(access)?,
-                _ => {}
+                    terminal_psi::ByteSequenceCarrier::BorrowedView { access }
+                    | terminal_psi::ByteSequenceCarrier::BoundedView { access, .. },
+                ) => access,
+                StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BoundedOwned {
+                    ..
+                })
+                | StorageShape::FixedArray { .. }
+                | StorageShape::Opaque
+                | StorageShape::BorrowingOpaque { .. }
+                | StorageShape::TypeParameter(_)
+                | StorageShape::Record(_)
+                | StorageShape::Sum(_)
+                | StorageShape::AtomicCell(..)
+                | StorageShape::PrimitiveScalar { .. } => None,
+            };
+            if let Some(access) = access {
+                check(access)?;
             }
         }
         Ok(())
@@ -701,7 +707,9 @@ impl<'a> Lowering<'a> {
         let operation = self.operation_identity(source);
         let result = self.emit(
             operation,
-            Some(ScalarType::Boolean),
+            Some(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
             OperationKind::ByteSequencePredicate { operand, predicate },
         )?;
         if let Some(home) = temporary {
@@ -826,7 +834,12 @@ impl<'a> Lowering<'a> {
             && data.is_copyable()
             && data.cleanup.is_none()
         {
-            return self.case_membership(left, *case, ScalarType::Boolean, source);
+            return self.case_membership(
+                left,
+                *case,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                source,
+            );
         }
         self.enum_equal(left, right, source)
     }
@@ -846,8 +859,12 @@ impl<'a> Lowering<'a> {
         let cases = self.record_type(left.record)?.cases();
         let mut observed = Vec::with_capacity(cases.len());
         for case in cases {
-            let Value::Scalar(value) =
-                self.case_membership_at(&left, case.id, ScalarType::Boolean, source)?
+            let Value::Scalar(value) = self.case_membership_at(
+                &left,
+                case.id,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                source,
+            )?
             else {
                 return Err(self.internal("a case membership has no Boolean value"));
             };
@@ -869,13 +886,17 @@ impl<'a> Lowering<'a> {
         let (blocks, _) = continuing!(self.select_at(right, &roster, None, source, None));
         let join = self.block(source);
         let result = self.value(
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             ValueOrigin::BlockParameter {
                 block: join,
                 position: 0,
             },
         );
-        self.parameter(join, result, ScalarType::Boolean)?;
+        self.parameter(
+            join,
+            result,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )?;
         for ((block, _), value) in blocks.into_iter().zip(observed) {
             self.enter(block);
             if !temporaries.is_empty() {
@@ -921,7 +942,9 @@ impl<'a> Lowering<'a> {
         let operation = self.operation_identity(source);
         self.emit(
             operation,
-            Some(ScalarType::Boolean),
+            Some(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
             OperationKind::ByteSequenceEqual { left, right },
         )
         .map(Reached::Value)

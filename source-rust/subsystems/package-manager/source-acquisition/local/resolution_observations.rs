@@ -3,7 +3,6 @@
 
 use crate::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree, SlabStr};
 use crate::source_acquisition::limits::CANONICAL_DIRECTORY_MODE;
-use crate::source_acquisition::tree::ResolvedSourceTree;
 use crate::source_acquisition::tree::capture::canonical_relative_path_bytes;
 use crate::source_acquisition::tree::identity::SourceIdentityHasher;
 use std::path::{Component, Path, PathBuf};
@@ -160,7 +159,7 @@ pub struct BundledLibrarySnapshot {
 }
 
 pub use crate::source_acquisition::tree::{
-    ResolvedLocalSource, VerifiedPackageSourceEntry, VerifiedPackageSourceEntryKind,
+    ResolvedSourceTree, VerifiedPackageSourceEntry, VerifiedPackageSourceEntryKind,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

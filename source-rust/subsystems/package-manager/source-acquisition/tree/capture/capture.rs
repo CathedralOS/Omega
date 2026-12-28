@@ -30,7 +30,7 @@ pub(crate) use traversal_observations::{
     CapturedLocalEntry, CapturedLocalEntryKind, CapturedLocalTree, FileBytes, SourceTreePolicy,
 };
 
-use super::ResolvedLocalSource;
+use super::ResolvedSourceTree;
 use super::filesystem::{IoResultAt, open_canonical_source_root_with_metadata};
 use super::identity::SourceIdentityHasher;
 use crate::source_acquisition::SourceResolveError;
@@ -42,7 +42,7 @@ use traversal::{CapturedTreeObservations, verify_captured_tree};
 pub(crate) fn resolve_materialized_source(
     root: &Path,
     limits: LocalSourceLimits,
-) -> Result<ResolvedLocalSource, SourceResolveError> {
+) -> Result<ResolvedSourceTree, SourceResolveError> {
     Ok(capture_local_source(root, limits, SourceTreePolicy::ExactMaterialized)?.normalized)
 }
 
@@ -187,7 +187,7 @@ fn capture_selected_source_from_open_root_with_metadata(
     let (byte_count, tree_digest, content_identity) = identity.finish_with_digest();
     Ok(CapturedLocalTree {
         selected: selected.clone(),
-        normalized: ResolvedLocalSource {
+        normalized: ResolvedSourceTree {
             root,
             file_count,
             byte_count,

@@ -74,14 +74,14 @@ public machine test_end_to_end_multi_declaration_positive_resolution()
         |test_helpers|::source_file_span(0, 0, split),
         |test_helpers|::source_file_span(1, split, bytes.length - split)
     ];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
     mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
     mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
     mutable bindings: [|resolve_batch|::ResolvedPage; 1];
     mutable first: |resolve_batch|::ResolvedPage;
     mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
-    |test_helpers|::require_true(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
+    |test_helpers|::require_true(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 1, @mutable pages) in |batch|::BatchResult::Complete);
     |test_helpers|::require_true(2 <= pages.packed_count);
     |test_helpers|::require_true(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
     |test_helpers|::require_true(|parser|::root_items_get(@pages_entry.roots, 0) in |parser|::Root::Package);
@@ -155,14 +155,14 @@ public machine test_scoped_field_uses_the_imported_record()
         |test_helpers|::source_file_span(0, 0, split),
         |test_helpers|::source_file_span(1, split, bytes.length - split)
     ];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
     mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
     mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
     mutable bindings: [|resolve_batch|::ResolvedPage; 1];
     mutable first: |resolve_batch|::ResolvedPage;
     mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
-    |test_helpers|::require_true(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
+    |test_helpers|::require_true(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 1, @mutable pages) in |batch|::BatchResult::Complete);
     |test_helpers|::require_true(2 <= pages.packed_count);
     |test_helpers|::require_true(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
     |test_helpers|::expect_resolve_imported_entry(
@@ -358,10 +358,10 @@ public machine test_local_aliases_reuse_the_product_entry_declarations()
         |test_helpers|::source_file_span(0, 0, split),
         |test_helpers|::source_file_span(1, split, bytes.length - split)
     ];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
     mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
-    |test_helpers|::require_true(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
+    |test_helpers|::require_true(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 1, @mutable pages) in |batch|::BatchResult::Complete);
     |test_helpers|::require_true(2 <= pages.packed_count);
     |test_helpers|::require_true(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
     let imports: [|sources|::SourceImportBinding; 3] = [
@@ -530,10 +530,10 @@ public machine test_selected_import_rows_require_a_valid_page_and_unique_alias()
         |test_helpers|::source_file_span(0, 0, split),
         |test_helpers|::source_file_span(1, split, bytes.length - split)
     ];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
     mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
-    |test_helpers|::require_true(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
+    |test_helpers|::require_true(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 1, @mutable pages) in |batch|::BatchResult::Complete);
     |test_helpers|::require_true(2 <= pages.packed_count);
     |test_helpers|::require_true(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
     let row: |sources|::SourceImportBinding = |sources|::SourceImportBinding {

@@ -845,7 +845,7 @@ machine publish_tail_folded_and_inlined_program(
         let step_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::loop_step");
         let add_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::checked_add");
         let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
-        let bool_ty: |scalar|::ScalarType = |scalar|::boolean_type();
+        let bool_ty: |scalar|::ScalarType = |scalar|::boolean_storage_type(8u64);
 
         // Machine 1 (`root::main`):
         //   v1 = 20, v2 = 22, v3 = call checked_add(v1, v2), v4 = 3, v5 = call loop_entry(v4, v3), return v5

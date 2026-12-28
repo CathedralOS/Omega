@@ -182,7 +182,9 @@ fn match_captured_run_result(
         let is_u64 = matches!(field.field_type, StructuralFieldType::Scalar(scalar) if is_u64_scalar(scalar));
         let is_bool = matches!(
             field.field_type,
-            StructuralFieldType::Scalar(ScalarType::Boolean)
+            StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE
+            ))
         );
         match module.identities.text(field.identity)? {
             "outcome" if outcome.is_none() => {
@@ -481,7 +483,7 @@ pub fn hosted_program_launcher(
             let [clear_env_scalar, timeout_scalar] = boundary.scalar_parameters.as_slice() else {
                 return None;
             };
-            if *clear_env_scalar != ScalarType::Boolean
+            if *clear_env_scalar != ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
                 || *timeout_scalar != u64_scalar
                 || boundary.parameter_order
                     != [

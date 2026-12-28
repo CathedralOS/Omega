@@ -156,7 +156,7 @@ impl MacosGuiImport {
         let u32_scalar = integer_scalar(IntegerSign::Unsigned, 32)?;
         let u64_scalar = integer_scalar(IntegerSign::Unsigned, 64)?;
         let f64_scalar = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
-        let bool_scalar = ScalarType::Boolean;
+        let bool_scalar = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
 
         let mismatch = || {
             TerminalRuntimeError::missing(
@@ -596,7 +596,10 @@ impl TerminalEffectHandler for MacosGuiImport {
             let map_error = |message: &'static str| TerminalEffectRejection::new(message);
             match self.operation {
                 MacosGuiOperation::NsApplicationLoad => Ok(TerminalEffectResult::Scalar(
-                    TerminalScalarValue::Boolean(macos_gui::appkit_load().map_err(map_error)?),
+                    TerminalScalarValue::BooleanBits(
+                        macos_gui::appkit_load().map_err(map_error)?,
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ),
                 )),
                 MacosGuiOperation::ObjcGetClass => {
                     let slot = find_storage_slot(storage_buffers, 0)?;
@@ -804,7 +807,7 @@ mod tests {
     #[test]
     fn boolean_foreign_storage_requires_the_declared_gui_byte() {
         let arguments = [
-            TerminalScalarValue::Boolean(true),
+            TerminalScalarValue::BooleanBits(true, semantic_vocabulary::BooleanWidth::BYTE),
             TerminalScalarValue::BooleanBits(
                 true,
                 semantic_vocabulary::BooleanWidth::new(1).unwrap(),

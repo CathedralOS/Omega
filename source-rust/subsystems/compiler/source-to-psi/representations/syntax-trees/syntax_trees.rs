@@ -83,7 +83,7 @@ pub struct SyntaxTreeTables {
     pub items: ItemTable,             // Declarations, states, contracts, and signatures.
     pub expressions: ExpressionTable, // Expression nodes and parallel source spans.
     pub statements: StatementTable,   // Executable statements, dispatches, and inline assembly.
-    pub type_references: TypeReferenceTable, // Authored type syntax and const-argument normalizations.
+    pub type_references: TypeReferenceTable, // Authored type syntax and domain constraints.
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]

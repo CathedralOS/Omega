@@ -157,7 +157,7 @@ machine put_two_operation_header(
     crashes? Trap
 {
     |support|::put_id(writer, target, machine_id);
-    // Remaining 68 bytes of machine header + BlockRow header (from Rust `tick`, Format 331)
+    // Remaining 68 bytes of machine header + BlockRow header (from Rust `tick`, Format 332)
     |support|::put_raw_bytes(
         writer,
         target,
@@ -334,7 +334,7 @@ machine put_module_with_types(
             |support|::put_raw_bytes(
                 @mutable writer,
                 target,
-                "\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x11\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x06\x02\x03\x40\0"
+                "\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x06\x02\x03\x40\0\0"
             );
         }
     };

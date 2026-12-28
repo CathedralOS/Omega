@@ -1,5 +1,5 @@
 // We traverse source trees under capability-rooted no-follow handles and derive
-// their canonical content identity (`ResolvedSourceTree` / `ResolvedLocalSource`).
+// their canonical content identity (`ResolvedSourceTree`).
 //
 // `capture` performs bounded, drift-checked traversal under `SourceTreePolicy`,
 // `filesystem` provides the underlying capability-relative directory and file
@@ -25,7 +25,6 @@ pub(crate) mod filesystem;
 pub(crate) mod identity;
 mod resolved_tree;
 
-pub(crate) use resolved_tree::ResolvedSourceTree;
 pub use resolved_tree::{
-    ResolvedLocalSource, VerifiedPackageSourceEntry, VerifiedPackageSourceEntryKind,
+    ResolvedSourceTree, VerifiedPackageSourceEntry, VerifiedPackageSourceEntryKind,
 };

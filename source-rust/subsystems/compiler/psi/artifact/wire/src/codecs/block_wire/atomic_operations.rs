@@ -3,7 +3,7 @@
 
 use super::super::super::CodecError;
 use super::super::super::wire::{Reader, Writer};
-use super::super::super::wire_fields::{Field, Id, Path, wire_enum, wire_record};
+use super::super::super::wire_fields::{Field, Id, OptionalId, Path, wire_enum, wire_record};
 use language_core::atomic::{
     AtomicCompareExchangeAttemptAxis, AtomicCompareExchangeObservationAxis,
     AtomicCompareExchangeOnceResultCustody, AtomicCompareExchangeOutcomeIdentity,
@@ -92,28 +92,20 @@ pub(crate) fn encode_atomic_access(
     {
         return crate::codec_error::malformed("atomic attempt has inconsistent result custody");
     }
-    // Tag 131 carries a leading resident-obligation ID; tag 93 omits it.
-    writer.u8(if resident_obligation.is_some() {
-        131
-    } else {
-        93
-    });
-    if let Some(obligation) = resident_obligation {
-        writer.id(obligation);
-    }
+    // Tag 93 is the single canonical AtomicAccess opcode (retired tag 131 fails
+    // closed); the optional resident obligation follows the event payload.
+    writer.u8(93);
     writer.id(place);
     <Path as Field<_>>::write(writer, path)?;
-    Event::write(writer, &event)
+    Event::write(writer, &event)?;
+    <OptionalId as Field<_>>::write(writer, &resident_obligation)
 }
 
-pub(crate) fn decode_atomic_access(
-    reader: &mut Reader<'_>,
-    restricted: bool,
-) -> Result<OperationKind, CodecError> {
+pub(crate) fn decode_atomic_access(reader: &mut Reader<'_>) -> Result<OperationKind, CodecError> {
     Ok(OperationKind::AtomicAccess {
-        resident_obligation: restricted.then(|| reader.id("ObligationId")).transpose()?,
         place: reader.id("PlaceId")?,
         path: <Path as Field<_>>::read(reader)?,
         event: Event::read(reader)?,
+        resident_obligation: <OptionalId as Field<_>>::read(reader)?,
     })
 }

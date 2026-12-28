@@ -36,7 +36,7 @@ pub use machine_values::MachineValues;
 mod indices;
 mod place_rows;
 pub use place_rows::PlaceRows;
-pub use propositions::{FactId, MachinePropositions, PropId};
+pub use propositions::{MachinePropositions, PropId};
 mod shared_rows;
 pub use shared_rows::{CheckingRows, LoopCheckingRows};
 

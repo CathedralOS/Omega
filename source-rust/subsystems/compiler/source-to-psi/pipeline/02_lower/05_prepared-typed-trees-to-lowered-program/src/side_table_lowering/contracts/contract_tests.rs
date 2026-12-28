@@ -15,7 +15,7 @@ use symbol_resolved_trees::side_table::{
 };
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{
-    BinaryOperator, ExpressionHandle, ExpressionNode, StaticMachineArgument,
+    self, BinaryOperator, ExpressionHandle, ExpressionNode, StaticMachineArgument,
     StaticSymbolApplication, TableBorrowExpression, TableCallExpression, TableCastExpression,
     TableStructLiteral, TableStructLiteralField, TableUnaryExpression,
 };
@@ -155,7 +155,7 @@ fn predicate_alias_forwards_only_representable_constants() {
             let callee = make_name_at(&mut syntax, name, position);
             syntax
                 .expressions
-                .insert(ExpressionNode::Call(std::sync::Arc::new(
+                .insert(ExpressionNode::Call(expression::CallRow::new(
                     TableCallExpression {
                         machine_arguments: std::sync::Arc::from([argument]),
                         ..bare_call(callee, make_identifier(name, position), HandleSpan::empty())
@@ -655,7 +655,7 @@ fn lowers_resolved_conformance_method_holds_and_preserves_false_twin() {
             .insert_expression_handles([flag_argument]);
         let holds_call = syntax
             .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(
+            .insert(ExpressionNode::Call(expression::CallRow::new(
                 TableCallExpression {
                     receiver: proof_receiver,
                     target_is_static: true,
@@ -772,7 +772,7 @@ fn unresolved_contract_projection_points_to_the_member() {
     let scope = super::ClauseScope::for_domain_entry(
         MachineId::new(1).unwrap(),
         &[],
-        super::ScalarType::Boolean,
+        super::ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         Vec::new(),
     );
     let error = super::lower_scalar_term(&context, &scope, projection, None).unwrap_err();
@@ -944,7 +944,7 @@ fn float_meaning_identity_retains_projected_sources_in_both_contracts() {
         let left_argument_handle = syntax.expressions.append_expression_handle(left_argument);
         let left_call = syntax
             .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+            .insert(ExpressionNode::Call(expression::CallRow::new(bare_call(
                 f64_meaning_callee,
                 make_identifier("meaning", 20),
                 HandleSpan::from_parts(left_argument_handle, 1),
@@ -953,7 +953,7 @@ fn float_meaning_identity_retains_projected_sources_in_both_contracts() {
         let right_argument_handle = syntax.expressions.append_expression_handle(right_argument);
         let right_call = syntax
             .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+            .insert(ExpressionNode::Call(expression::CallRow::new(bare_call(
                 f64_meaning_callee,
                 make_identifier("meaning", 30),
                 HandleSpan::from_parts(right_argument_handle, 1),
@@ -983,13 +983,14 @@ fn float_meaning_identity_retains_projected_sources_in_both_contracts() {
         let identity_arguments = syntax
             .expressions
             .insert_expression_handles([left_call, right_call]);
-        let identity_call = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
-                identity_callee,
-                make_identifier("Identity", 46),
-                identity_arguments,
-            ))));
+        let identity_call =
+            syntax
+                .expressions
+                .insert(ExpressionNode::Call(expression::CallRow::new(bare_call(
+                    identity_callee,
+                    make_identifier("Identity", 46),
+                    identity_arguments,
+                ))));
         let contracts = make_expression_contract(&mut syntax, kind, identity_call);
         let body_expression = make_name_at(&mut syntax, "x", 100);
         let statements = expression_body(&mut syntax, body_expression);
@@ -1542,13 +1543,14 @@ fn pure_boolean_literal_body_synthesizes_ensures_for_transition_and_call_bodies(
         let call_arguments = syntax
             .expressions
             .insert_expression_handles([call_argument]);
-        let call_expression = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
-                ExpressionHandle::invalid(),
-                make_identifier("always_holds", 7),
-                call_arguments,
-            ))));
+        let call_expression =
+            syntax
+                .expressions
+                .insert(ExpressionNode::Call(expression::CallRow::new(bare_call(
+                    ExpressionHandle::invalid(),
+                    make_identifier("always_holds", 7),
+                    call_arguments,
+                ))));
         let call_statement = syntax.statements.insert(StatementNode::Call(TableCall {
             expression: call_expression,
             discards_result: false,
@@ -1671,7 +1673,7 @@ fn generic_callback_crash_narrowing_narrows_safe_and_preserves_aborting() {
         let mut scope = super::ClauseScope::for_domain_entry(
             MachineId::new(1).unwrap(),
             &arguments,
-            super::ScalarType::Boolean,
+            super::ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             Vec::new(),
         );
         scope
@@ -1805,7 +1807,7 @@ fn erased_dereference_reads_the_proof_column_without_a_runtime_place() {
     let operand = make_name_at(&mut syntax, "witness", 10);
     let bundle = SideTableBundle::new(&syntax, 32);
     let context = bundle.context(&syntax);
-    let scalar = super::ScalarType::Boolean;
+    let scalar = super::ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     let mut scope =
         super::ClauseScope::for_domain_entry(MachineId::new(1).unwrap(), &[], scalar, Vec::new());
     let value = super::ValueId::new(3).unwrap();
@@ -1829,7 +1831,7 @@ fn erased_dereference_reads_the_proof_column_without_a_runtime_place() {
 fn inline_value_arguments_restore_their_callers_constant_bindings() {
     let mut syntax = SyntaxTrees::new(SourceId(1));
     let operand = make_name_at(&mut syntax, "Limit", 10);
-    let scalar = super::ScalarType::Boolean;
+    let scalar = super::ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     let caller = super::ClauseScope::for_domain_entry(
         MachineId::new(1).unwrap(),
         &[],

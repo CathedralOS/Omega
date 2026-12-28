@@ -36,6 +36,7 @@ use prepared_typed_trees_to_lowered_program::{
     lower_side_table_declaration_forms_for_sources,
 };
 use std::time::Instant;
+use terminal_check_tables::{PreparedCompilation, TerminalCompilation};
 
 // The work between numbered stages spans fallible statements whose results
 // borrow each other. Close the active interval even on an early return.
@@ -2289,7 +2290,7 @@ pub(in super::super) fn compile_product_for_extent_target(
     lowering.next(StageMeta::new(
         "Product/prepare judgment",
         "DeclarationForms",
-        "SideTableLoweredCompilation",
+        "TerminalCompilation",
     ));
     let bound_entry_arrivals: Vec<(
         String,
@@ -2358,14 +2359,15 @@ pub(in super::super) fn compile_product_for_extent_target(
         worker_budget::purge_phase_memory();
     }
     let lowered_instructions = elaboration.lowered_instruction_count();
-    let compilation =
-        crate::driver::side_table_pipeline::SideTableLoweredCompilation::with_mathematics_forms_arrivals_and_purpose(
-            elaboration,
-            mathematics,
-            declaration_forms,
-            entry_arrivals,
-            root_purpose,
-        );
+    artifacts::compile_timings::counters::record_lowered_machines(
+        elaboration.module.machines.len(),
+    );
+    let compilation = TerminalCompilation::Prepared(PreparedCompilation {
+        mathematics,
+        forms: declaration_forms,
+        arrivals: entry_arrivals,
+        ..PreparedCompilation::new(root_purpose, elaboration)
+    });
     drop(lowering);
     let judgment = timings.record_scope(stages::JUDGE_SOURCE, |timings| {
         let slow_check = timings.is_enabled();
@@ -2562,7 +2564,7 @@ pub(in super::super) fn compile_product_for_extent_target(
     // Run unsafe-service collection, target dependency admission, and native
     // supply completion while `program_arc` still owns the in-memory checked
     // module (whose blocks are cold) so Stage 07 can stream the module directly
-    // into compact Format 330 wire bytes without any downstream rehydration.
+    // into compact Format 332 wire bytes without any downstream rehydration.
     let pre_summary = crate::publication::AcceptedTerminalSummary::new(
         checked_program_to_psi::AcceptedTerminalSummary::from_checked_program(
             program_arc,

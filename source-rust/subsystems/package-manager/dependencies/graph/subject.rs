@@ -26,8 +26,9 @@ use build_consent::source_acquisition::{ExternalSourceContext, SourceLineage, So
 use target::TargetProfile;
 
 use super::ResolvedSourceIdentity;
+pub(crate) use crate::declarations::dependencies::read::DependencySourceRequest;
 use crate::declarations::dependencies::read::{
-    DependencyProjections, DependencyPurpose, DependencySourceRequest, PackageSelection,
+    DependencyProjections, DependencyPurpose, PackageSelection,
 };
 use crate::declarations::{AliasName, BuildDeclarationKind, PackageKey};
 use crate::resolution::source::PackageSourceNavigation;
@@ -183,7 +184,7 @@ pub(crate) struct CanonicalCatalogDependency {
     pub(crate) observer: CatalogObserver,
     pub(crate) purpose: DependencyPurpose,
     pub(crate) ordinal: usize,
-    pub(crate) request: CanonicalDependencySourceRequest,
+    pub(crate) request: DependencySourceRequest,
     pub(crate) max_reach: semantic_vocabulary::dependency_reach::DependencyReach,
     pub(crate) provider: CanonicalSourceClosureSubject,
 }
@@ -230,14 +231,12 @@ impl CanonicalRootSourceSelection {
     }
 }
 
-pub(crate) type CanonicalDependencySourceRequest = DependencySourceRequest;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CanonicalDependencySourceSelection {
     pub(super) requester: PackageKey,
     pub(super) purpose: DependencyPurpose,
     pub(super) dependency_index: usize,
-    pub(super) request: CanonicalDependencySourceRequest,
+    pub(super) request: DependencySourceRequest,
     pub(super) alias: AliasName,
     pub(super) selected: ResolvedSourceIdentity,
 }
@@ -255,7 +254,7 @@ impl CanonicalDependencySourceSelection {
         self.dependency_index
     }
 
-    pub const fn request(&self) -> &CanonicalDependencySourceRequest {
+    pub const fn request(&self) -> &DependencySourceRequest {
         &self.request
     }
 

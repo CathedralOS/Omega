@@ -595,7 +595,7 @@ mod tests {
         let i32_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).unwrap());
         let flag = ValueDeclaration {
             id: ValueId::new(1).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
         };
         let status = ValueDeclaration {
@@ -623,7 +623,6 @@ mod tests {
                 service_reach_is_installation_bound: false,
                 structural_parameters: vec![],
                 crash_routes,
-                result_reference_regions: vec![],
                 requires: vec![],
                 normal_qualifications: vec![],
                 scalar_domain_requirements: vec![],
@@ -642,7 +641,7 @@ mod tests {
             1,
             log_id,
             BoundaryCompletion::NormalReturn,
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             vec![CrashRouteBucket {
                 cause: CrashCause::Abort,
                 alternatives: vec![CrashRouteGuard::Truth],
@@ -797,7 +796,7 @@ mod tests {
         altered_root.root.result = terminal_codec::ObservationResultSchema::Scalar(
             terminal_codec::ObservationScalarSchema {
                 comparison: terminal_codec::ObservationComparisonRule::Exact,
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             },
         );
         let altered_root_bytes = encode_observation_profile(&altered_root).unwrap();

@@ -50,7 +50,6 @@ machine fixture(
             files[1].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
         }
     };
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
     mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
     mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
@@ -62,7 +61,6 @@ machine fixture(
         split,
         accepted,
         @files[..],
-        @all,
         @imports[..],
         @mutable pages,
         @mutable pages_entry,
@@ -81,7 +79,6 @@ machine fixture(
         split: u64,
         accepted: bool8,
         files: @[|custody|::SourceFile],
-        all: @|sources|::SourceSelection,
         imports: @[|sources|::SourceImportBinding],
         pages: @mutable |packed|::Block,
         pages_entry: @mutable |syntax|::ParsedText,
@@ -93,7 +90,8 @@ machine fixture(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
-        |test_helpers|::require_true(|batch|::parse_selected(files, bytes, all, 1, pages) in |batch|::BatchResult::Complete);
+        let no_flags: [bool8; 0] = [];
+        |test_helpers|::require_true(|batch|::parse_selected_slices(files, bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 1, pages) in |batch|::BatchResult::Complete);
         |test_helpers|::require_true(|packed|::read(|packed|::view(pages), 0, pages_entry));
         match |resolve_batch|::resolve_imported_with_entry(
                 @bytes[..split],

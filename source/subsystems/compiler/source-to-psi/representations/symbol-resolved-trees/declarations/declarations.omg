@@ -1,21 +1,12 @@
 // Canonical entry point for `source_declarations`.
 //
 // Directory map:
-// - `declarations.omg` -- package entry point wiring contracts, selections, and spans
-// - `contracts/`       -- domain (`domain_contracts.omg`) and machine (`machine_contracts.omg`) contract descriptors
-// - `selections/`      -- declaration selections (`declaration_selection.omg`), product operands (`product_operands.omg`),
-//                         and source selection tables (`source_selections.omg`)
-// - `spans/`           -- span indices (`span_index.omg`) and flat span positions (`flat_span_positions.omg`)
+// - `declarations.omg` -- package entry point wiring declaration selections and product operands
+// - `selections/`      -- declaration selections (`declaration_selection.omg`) and product operands (`product_operands.omg`)
 
-use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
-use contracts/domain_contracts.omg;
-use contracts/machine_contracts.omg;
 use selections/declaration_selection.omg;
 use selections/product_operands.omg;
-use selections/source_selections.omg;
-use spans/flat_span_positions.omg;
-use spans/span_index.omg;
 
 // 1. declaration_selection.omg
 public machine decl_intrinsic_simple(
@@ -26,76 +17,7 @@ public machine decl_intrinsic_simple(
     |declaration_selection|::intrinsic_simple(kind)
 }
 
-// 2. domain_contracts.omg
-public machine decl_domain_semantic_roles_is_empty(
-    roles: |domain_contracts|::DomainSemanticRoles
-) -> bool8
-    reaches none
-{
-    |domain_contracts|::domain_semantic_roles_is_empty(roles)
-}
-
-// 3. flat_span_positions.omg
-public machine decl_fsp_hash_span(
-    span: |source_text|::SourceSpan
-) -> u64
-    reaches none
-{
-    |flat_span_positions|::fsp_hash_span(span)
-}
-
-public machine decl_fsp_push_position_slices(
-    entries: @mutable [|span_index|::SpanEntry],
-    length: @mutable u64,
-    overflow: @mutable [|span_index|::SpanOverflowEdge],
-    overflow_len: @mutable u64,
-    buckets: @mutable [u32],
-    bucket_count: @mutable u64,
-    span: |source_text|::SourceSpan,
-    position: u32
-) -> bool8
-    reaches none
-{
-    |flat_span_positions|::fsp_push_position_slices(entries, length, overflow, overflow_len, buckets, bucket_count, span, position)
-}
-
-public machine decl_fsp_insert_unique_slices(
-    entries: @mutable [|span_index|::SpanEntry],
-    length: @mutable u64,
-    buckets: @mutable [u32],
-    bucket_count: @mutable u64,
-    span: |source_text|::SourceSpan,
-    first_pos: u32
-) -> u8
-    reaches none
-{
-    |flat_span_positions|::fsp_insert_unique_slices(entries, length, buckets, bucket_count, span, first_pos)
-}
-
-public machine decl_fsp_lookup_slices(
-    entries: @[|span_index|::SpanEntry],
-    length: u64,
-    overflow: @[|span_index|::SpanOverflowEdge],
-    overflow_len: u64,
-    buckets: @[u32],
-    bucket_count: u64,
-    span: |source_text|::SourceSpan
-) -> |span_index|::SpanPositionHit
-    reaches none
-{
-    |flat_span_positions|::fsp_lookup_slices(entries, length, overflow, overflow_len, buckets, bucket_count, span)
-}
-
-// 4. machine_contracts.omg
-public machine decl_machine_supply_is_boundary(
-    mode: |machine_contracts|::MachineSupplyMode
-) -> bool8
-    reaches none
-{
-    |machine_contracts|::machine_supply_is_boundary_declaration(mode)
-}
-
-// 5. product_operands.omg
+// 2. product_operands.omg
 public machine decl_parse_file_qualifier_alias(
     text: @[u8]
 ) -> |custody|::TextSpan
@@ -103,74 +25,4 @@ public machine decl_parse_file_qualifier_alias(
     reaches none
 {
     |product_operands|::parse_file_qualifier_alias(text)
-}
-
-// 6. source_selections.omg
-public machine decl_suffix_retain_base(
-    range_value: |source_selections|::SuffixRebase,
-    occurrence: u64
-) -> |source_selections|::OptionalOccurrence
-    reaches none
-{
-    |source_selections|::suffix_rebase_retain_base(range_value, occurrence)
-}
-
-// 7. span_index.omg
-public machine decl_span_eq(
-    left: |source_text|::SourceSpan,
-    right: |source_text|::SourceSpan
-) -> bool8
-    reaches none
-{
-    |span_index|::si_span_eq(left, right)
-}
-
-public machine decl_span_add_slices(
-    entries: @mutable [|span_index|::SpanEntry],
-    length: @mutable u64,
-    overflow: @mutable [|span_index|::SpanOverflowEdge],
-    overflow_len: @mutable u64,
-    span: |source_text|::SourceSpan,
-    position: u32
-) -> bool8
-    reaches none
-{
-    |span_index|::si_add_slices(entries, length, overflow, overflow_len, span, position)
-}
-
-public machine decl_span_lookup_slices(
-    entries: @[|span_index|::SpanEntry],
-    length: u64,
-    overflow: @[|span_index|::SpanOverflowEdge],
-    overflow_len: u64,
-    span: |source_text|::SourceSpan
-) -> |span_index|::SpanPositionHit
-    reaches none
-{
-    |span_index|::si_lookup_slices(entries, length, overflow, overflow_len, span)
-}
-
-public machine decl_span_build_from_pairs_slices(
-    pairs: @[|span_index|::SpanPositionPair],
-    sorted_scratch: @mutable [|span_index|::SpanPositionPair],
-    entries_out: @mutable [|span_index|::SpanEntry],
-    overflow_out: @mutable [|span_index|::SpanOverflowEdge]
-) -> |span_index|::SpanIndexBuildOutcome
-    ensures result.entries_len <= entries_out.length
-    ensures result.overflow_len <= overflow_out.length
-    reaches none
-{
-    |span_index|::si_build_from_pairs_slices(pairs, sorted_scratch, entries_out, overflow_out)
-}
-
-public machine decl_span_lookup_bulk_slices(
-    entries: @[|span_index|::SpanEntry],
-    length: u64,
-    overflow: @[|span_index|::SpanOverflowEdge],
-    overflow_len: u64,
-    span: |source_text|::SourceSpan
-) -> |span_index|::SpanPositionHit
-    reaches none
-{
-    |span_index|::si_lookup_bulk_slices(entries, length, overflow, overflow_len, span)
 }

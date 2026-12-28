@@ -398,6 +398,7 @@ pub(crate) fn terminal_postconditions(
                     version: semantic_vocabulary::ContentPlaceVersion::Current,
                     root,
                     path,
+                    ..
                 } => (*root, path),
                 _ => continue,
             };

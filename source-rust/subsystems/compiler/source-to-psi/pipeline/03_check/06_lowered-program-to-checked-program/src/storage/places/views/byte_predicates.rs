@@ -357,7 +357,6 @@ impl<'a> Storage<'a> {
             | OperationKind::IeeeFloatCompare { .. }
             | OperationKind::ScalarRepresentationView { .. }
             | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-            | OperationKind::BooleanStructuralField { .. }
             | OperationKind::ScalarStructuralField { .. }
             | OperationKind::BooleanNot { .. }
             | OperationKind::BooleanEqual { .. }
@@ -828,7 +827,6 @@ impl<'a> Storage<'a> {
                         | OperationKind::IeeeFloatCompare { .. }
                         | OperationKind::ScalarRepresentationView { .. }
                         | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                        | OperationKind::BooleanStructuralField { .. }
                         | OperationKind::ScalarStructuralField { .. }
                         | OperationKind::BooleanNot { .. }
                         | OperationKind::BooleanEqual { .. }
@@ -914,9 +912,10 @@ impl<'a> Storage<'a> {
             }
         }
         Ok(match saved {
-            Some((_, result)) => {
-                SavedBytePredicate::Current(ScalarTerm::value(result, ScalarType::Boolean))
-            }
+            Some((_, result)) => SavedBytePredicate::Current(ScalarTerm::value(
+                result,
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            )),
             None if retired => SavedBytePredicate::Retired,
             None => SavedBytePredicate::Absent,
         })
@@ -1116,7 +1115,6 @@ impl<'a> Storage<'a> {
                     | OperationKind::IeeeFloatCompare { .. }
                     | OperationKind::ScalarRepresentationView { .. }
                     | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | OperationKind::BooleanStructuralField { .. }
                     | OperationKind::ScalarStructuralField { .. }
                     | OperationKind::BooleanNot { .. }
                     | OperationKind::BooleanEqual { .. }
@@ -1445,7 +1443,6 @@ impl<'a> Storage<'a> {
                     | OperationKind::IeeeFloatCompare { .. }
                     | OperationKind::ScalarRepresentationView { .. }
                     | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | OperationKind::BooleanStructuralField { .. }
                     | OperationKind::ScalarStructuralField { .. }
                     | OperationKind::BooleanNot { .. }
                     | OperationKind::BooleanEqual { .. }
@@ -1615,7 +1612,6 @@ impl<'a> Storage<'a> {
                     | OperationKind::IeeeFloatCompare { .. }
                     | OperationKind::ScalarRepresentationView { .. }
                     | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | OperationKind::BooleanStructuralField { .. }
                     | OperationKind::ScalarStructuralField { .. }
                     | OperationKind::BooleanNot { .. }
                     | OperationKind::BooleanEqual { .. }

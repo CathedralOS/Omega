@@ -18,7 +18,9 @@ fn declarations(
     let types = [
         (
             scalar,
-            StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+            StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
         ),
         (
             reference,

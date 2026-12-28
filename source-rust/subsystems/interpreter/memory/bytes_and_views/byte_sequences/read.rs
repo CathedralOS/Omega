@@ -304,8 +304,11 @@ mod tests {
             .is_err()
         );
         assert!(
-            TerminalByteRead::cells(&[ScalarCell::Local(TerminalScalarValue::Boolean(true))])
-                .is_err()
+            TerminalByteRead::cells(&[ScalarCell::Local(TerminalScalarValue::BooleanBits(
+                true,
+                semantic_vocabulary::BooleanWidth::BYTE
+            ))])
+            .is_err()
         );
         for empty in [
             TerminalByteRead::contiguous(&[]),

@@ -752,7 +752,7 @@ impl PreparedEmissionSession {
             && state.measuring(fragment.machine.get())
         {
             let microarch_model =
-                selected_instruction_analyses::simd_cost::MicroarchModel::for_microarch(
+                selected_instruction_analyses::simd_cost::SimdProfile::for_microarch(
                     self.contracts.effective_microarch_profile(self.target),
                 );
             state.record(
@@ -1119,18 +1119,8 @@ impl PreparedEmissionSession {
         let machine_handle = PostAllocationMachinePlanHandle::of(&instructions_program.machine);
         let pre_layout_handle = machine_code::SelectedFormEncodingHandle::of(&header_encoding);
 
-        let header_encoded_program = machine_code::EncodedMachineProgram {
-            bindings: bindings.clone(),
-            source: Arc::new(instructions_program),
-            frame_demands: Arc::clone(&frame_demands),
-            storage: Arc::clone(&storage),
-            context: Arc::clone(&context),
-            frame: Arc::clone(&frame_plan),
-            protocol: Arc::clone(&protocol),
-            encoding: Arc::clone(&header_encoding),
-        };
-        let contracts = requirements
-            .finish(&header_encoded_program, None)
+        let placement_contracts = requirements
+            .finish_for_placement(&context, &frame_plan, &header_encoding, None)
             .map_err(|reason| {
                 StreamedEmissionError::Encoding(FunctionBodyEncodingError::BodyContracts(reason))
             })?;
@@ -1158,24 +1148,10 @@ impl PreparedEmissionSession {
             policy: layout_policy,
             functions: readback_layout_functions,
         });
-        let header_resolved_program = machine_code::ResolvedMachineProgram {
-            control_alternatives: Arc::from([]),
-            bindings: bindings.clone(),
-            source: header_encoded_program.source,
-            frame_demands,
-            storage,
-            context: Arc::clone(&context),
-            encoding: header_encoding,
-            layout: Arc::clone(&header_layout),
-            frame: Arc::clone(&frame_plan),
-            protocol: Arc::clone(&protocol),
-        };
-        let placement_contracts = contracts.into_placement(&header_resolved_program).ok_or(
-            StreamedEmissionError::Layout(FunctionTextLayoutError::Placement(
-                RelocationFreeTextSectionPlacementError::ArtifactMismatch,
-            )),
-        )?;
-        drop(header_resolved_program);
+        drop(instructions_program);
+        drop(frame_demands);
+        drop(storage);
+        drop(header_encoding);
 
         fragments_entered.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let selections_id = self.selections.identity();

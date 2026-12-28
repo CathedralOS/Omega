@@ -92,7 +92,8 @@ fn bind_subject(
                         version: semantic_vocabulary::ContentPlaceVersion::Current,
                         root,
                         path,
-                    } => Some((*root, path.is_empty(), ScalarType::Boolean)),
+                        width,
+                    } => Some((*root, path.is_empty(), ScalarType::BooleanBits(*width))),
                     ScalarTerm::IntegerField {
                         version: semantic_vocabulary::ContentPlaceVersion::Current,
                         root,
@@ -292,10 +293,11 @@ pub fn lift_scalar_predicate_to_primitive_place(
     proposition: &Proposition,
 ) -> Result<Proposition, &'static str> {
     let field = match carrier {
-        ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
+        ScalarType::BooleanBits(width) => ScalarTerm::BooleanField {
             version: semantic_vocabulary::ContentPlaceVersion::Current,
             root: place_subject,
             path: Vec::new(),
+            width,
         },
         ScalarType::Integer(scalar_type) => ScalarTerm::IntegerField {
             version: semantic_vocabulary::ContentPlaceVersion::Current,

@@ -471,7 +471,7 @@ mod tests {
     fn tables(position: u32) -> MachineTables {
         let mut tables = MachineTables::default();
         tables.values.push(ValueRow {
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             origin: ValueOrigin::MachineParameter { position },
             rigid: None,
         });

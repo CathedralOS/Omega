@@ -20,7 +20,8 @@ mod foreign_call;
 mod validate;
 
 pub use compute::{
-    MachineEffectDerivation, machine_alternative_is_transparent, machine_semantic_kind,
+    MachineEffectDerivation, PreparedFunctionEffects, machine_alternative_is_transparent,
+    machine_semantic_kind, prepare_function_effects, validate_catalog_for_environment,
 };
 pub use selected_instructions::PreAllocationMachineEffectPlan;
 

@@ -196,7 +196,7 @@ where
 
     fn encode_scalar_type(&mut self, scalar_type: ScalarType) -> bool {
         match scalar_type {
-            ScalarType::Boolean => {
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => {
                 self.byte(0);
                 true
             }
@@ -340,11 +340,15 @@ where
                 version,
                 root,
                 path,
+                width,
             } => {
                 self.byte(5);
                 self.hash_leaf(version);
                 self.hash_leaf(root);
-                self.encode_path(path)
+                self.encode_path(path) && {
+                    self.hash_leaf(width);
+                    true
+                }
             }
             ScalarTerm::IntegerField {
                 version,

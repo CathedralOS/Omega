@@ -353,29 +353,39 @@ impl ReanalysisScratch {
     }
 }
 
-pub fn reanalyze_single_function_legality(
+pub fn analyze_single_function_legality(
     scratch: &mut ReanalysisScratch,
-    selected: &impl SelectedProgramView,
+    target: target::NativeTarget,
+    contracts: &selected_instructions::SelectedProgramContracts,
+    function: &selected_instructions::SelectedFunction,
     availability: &ValidatedAllocatorAvailability,
     physical: &register_model::ValidatedPhysicalRegisterModel,
     reservations: &register_model::ValidatedRegisterReservationProfile,
-) -> Result<Result<UnsealedRecoveryFacts, NoCandidateViewsSite>, RecoveryReanalysisError> {
-    let plan = selected.selected_plan();
-    if plan.functions.len() != 1
-        || availability.receipt().physical() != physical.identity()
+) -> Result<
+    Result<
+        (
+            selected_instructions::FunctionLiveRanges,
+            register_homes::FunctionAllocationLegality,
+        ),
+        NoCandidateViewsSite,
+    >,
+    RecoveryReanalysisError,
+> {
+    if availability.receipt().physical() != physical.identity()
         || availability.receipt().reservations != reservations.identity()
-        || plan.target != reservations.target()
+        || target != reservations.target()
     {
         return Err(RecoveryReanalysisError::Legality(
             AllocationLegalityError::RootMismatch,
         ));
     }
-    let function = &plan.functions[0];
-    let abi = plan.contracts.function_abi(function.machine);
+    let abi = contracts.function_abi(function.machine);
     let unit_filter = availability.function_used_unit_mask(function);
     let ranges = scratch.function_ranges(0, function, abi, unit_filter)?;
-    allocation_legality::compute::EvexVl::new(plan).eligible_into(
-        0,
+    allocation_legality::compute::EvexVl::eligible_single_function_into(
+        target,
+        contracts,
+        function,
         &mut scratch.evex_eligible,
         &mut scratch.evex_scratch,
     );
@@ -394,21 +404,7 @@ pub fn reanalyze_single_function_legality(
         Ok(legality) => {
             allocation_legality::validate::count_function(&legality, 0)
                 .map_err(RecoveryReanalysisError::Legality)?;
-            let placeholder = selected_instructions::FunctionLiveness {
-                machine: function.machine,
-                entry_definitions: Vec::new(),
-                operand_positions: arena::Arena::new(),
-                blocks: Vec::new(),
-            };
-            Ok(Ok(UnsealedRecoveryFacts {
-                selected: selected.shared_selected_plan(),
-                availability: availability.receipt().identity(),
-                liveness_functions: vec![Arc::new(placeholder)],
-                range_functions: vec![Arc::new(ranges)],
-                legality_functions: vec![Arc::new(legality)],
-                function_flags: vec![0],
-                arch_unit_filter_active: true,
-            }))
+            Ok(Ok((ranges, legality)))
         }
         Err(AllocationLegalityError::NoCandidateViews {
             function: func_index,
@@ -425,6 +421,40 @@ pub fn reanalyze_single_function_legality(
     }
 }
 
+pub fn reanalyze_single_function_legality(
+    scratch: &mut ReanalysisScratch,
+    selected: &impl SelectedProgramView,
+    availability: &ValidatedAllocatorAvailability,
+    physical: &register_model::ValidatedPhysicalRegisterModel,
+    reservations: &register_model::ValidatedRegisterReservationProfile,
+) -> Result<Result<UnsealedRecoveryFacts, NoCandidateViewsSite>, RecoveryReanalysisError> {
+    let plan = selected.selected_plan();
+    if plan.functions.len() != 1 {
+        return Err(RecoveryReanalysisError::Legality(
+            AllocationLegalityError::RootMismatch,
+        ));
+    }
+    let function = &plan.functions[0];
+    match analyze_single_function_legality(
+        scratch,
+        plan.target,
+        &plan.contracts,
+        function,
+        availability,
+        physical,
+        reservations,
+    )? {
+        Ok((ranges, legality)) => Ok(Ok(UnsealedRecoveryFacts::from_single_function(
+            selected.shared_selected_plan(),
+            availability.receipt().identity(),
+            function.machine,
+            Arc::new(ranges),
+            Arc::new(legality),
+        ))),
+        Err(site) => Ok(Err(site)),
+    }
+}
+
 #[derive(Clone)]
 pub struct UnsealedRecoveryFacts {
     selected: Arc<selected_instructions::SelectedInstructionPlan>,
@@ -434,6 +464,34 @@ pub struct UnsealedRecoveryFacts {
     legality_functions: Vec<Arc<register_homes::FunctionAllocationLegality>>,
     function_flags: Vec<u8>, // Packed `FLAG_LIVENESS_MATERIALIZED | FLAG_RANGE_CARRIED | FLAG_LEGALITY_CARRIED`.
     arch_unit_filter_active: bool,
+}
+
+impl UnsealedRecoveryFacts {
+    /// Wrap precomputed single-function live ranges and allocation legality into
+    /// `UnsealedRecoveryFacts` on demand when recovery triggers.
+    pub fn from_single_function(
+        selected: Arc<selected_instructions::SelectedInstructionPlan>,
+        availability: register_homes::AllocatorAvailabilityIdentity,
+        machine: semantic_vocabulary::MachineId,
+        ranges: Arc<selected_instructions::FunctionLiveRanges>,
+        legality: Arc<register_homes::FunctionAllocationLegality>,
+    ) -> Self {
+        let placeholder = selected_instructions::FunctionLiveness {
+            machine,
+            entry_definitions: Vec::new(),
+            operand_positions: arena::Arena::new(),
+            blocks: Vec::new(),
+        };
+        Self {
+            selected,
+            availability,
+            liveness_functions: vec![Arc::new(placeholder)],
+            range_functions: vec![ranges],
+            legality_functions: vec![legality],
+            function_flags: vec![0],
+            arch_unit_filter_active: true,
+        }
+    }
 }
 
 /// Per-function tables that [`UnsealedRecoveryFacts::replace_functions`]

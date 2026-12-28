@@ -37,7 +37,7 @@ machine unit_operation(
     kind == |structural|::OP_RELEASE_REFERENCE || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE
         || kind == |scalar|::UNIT_CALL || kind == |blocks|::OP_REGISTER_ACCESS_PLAIN || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE
         || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || kind == |structural|::OP_ELEMENT_VIEW_WRITE || kind == |structural|::OP_BYTE_SEQUENCE_WRITE
-        || kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL || kind == |storage_ops|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED
+        || kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL
 }
 
 // These operations establish a fresh place. Copies, moves and composite
@@ -52,9 +52,9 @@ machine constructs_local(
 machine storage_operation(
     kind: u8
 ) -> bool8 {
-    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW
-        || kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW || kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE
-        || |call_operands|::returns_record(kind) || constructs_local(kind) || kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL
+    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW
+        || kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE || |call_operands|::returns_record(kind)
+        || constructs_local(kind) || kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL
 }
 
 public machine read_operations(
@@ -159,21 +159,82 @@ machine read_operations_loop(
                         true -> sites[next_site],
                         false -> |scalar|::CallSite { .. }
                     };
-                    // A boundary has one wire opcode for all three result
-                    // shapes. Reuse the same place and value handling as a
-                    // direct call, keeping the wire target on the proof site.
-                    let boundary: bool8 = kind.value == |structural|::OP_BOUNDARY_CALL;
+                    // Format 332 wire tags map to internal row kinds at this
+                    // boundary; retired legacy tags fail closed immediately.
+                    let boundary: bool8 = kind.ok && kind.value == |structural|::OP_BOUNDARY_CALL;
+                    let decoded_kind: u8 = match {
+                        !kind.ok || !|blocks|::is_assigned_operation_tag(kind.value) -> 0u8,
+                        boundary ->
+                            match {
+                                storage -> |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS,
+                                unit -> |scalar|::UNIT_CALL,
+                                _ -> |scalar|::SCALAR_CALL
+                            },
+                        kind.value == |scalar|::SCALAR_CALL -> {
+                            let call_kind_byte: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
+                            match {
+                                !call_kind_byte.ok -> 0u8,
+                                call_kind_byte.value == |blocks|::DIRECT_CALL_KIND_SCALAR -> |scalar|::SCALAR_CALL,
+                                call_kind_byte.value == |blocks|::DIRECT_CALL_KIND_UNIT -> |scalar|::UNIT_CALL,
+                                call_kind_byte.value == |blocks|::DIRECT_CALL_KIND_STRUCTURAL_SCALAR -> |structural|::OP_CALL_STRUCTURAL_SCALAR,
+                                call_kind_byte.value == |blocks|::DIRECT_CALL_KIND_STRUCTURAL -> |structural|::OP_CALL_STRUCTURAL,
+                                call_kind_byte.value == |blocks|::DIRECT_CALL_KIND_STRUCTURAL_WITH_SCALARS -> |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS,
+                                _ -> 0u8
+                            }
+                        },
+                        kind.value == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT ->
+                            // Peek the store mode without advancing so read_store
+                            // can rewind 1 byte to decode from the canonical 78 tag.
+                            match cursor_position.offset < bytes.length {
+                                false -> 0u8,
+                                true ->
+                                    match bytes[cursor_position.offset] {
+                                        |blocks|::STORE_MODE_VACANT -> |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT,
+                                        |blocks|::STORE_MODE_REPLACE -> |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+                                        _ -> 0u8
+                                    }
+                            },
+                        kind.value == |blocks|::OP_REGISTER_ACCESS_SERVICE ->
+                            match |row_fields|::byte_is(bytes, cursor_position, 0) {
+                                true -> |blocks|::OP_REGISTER_ACCESS_PLAIN,
+                                false -> 0u8
+                            },
+                        kind.value == |structural|::OP_PRIMITIVE_SCALAR_READ -> {
+                            let cursor_offset: u64 = cursor_position.offset;
+                            match bytes.length >= 12u64 && cursor_offset <= bytes.length - 12u64 {
+                                false -> 0u8,
+                                true -> {
+                                    let peek_path: |blocks|::ReadU32 = |blocks|::read_u32_le(bytes, cursor_offset + 8u64);
+                                    match {
+                                        peek_path.code != |blocks|::OK -> 0u8,
+                                        peek_path.value == 0u32 -> |structural|::OP_PRIMITIVE_SCALAR_READ,
+                                        _ -> |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
+                                    }
+                                }
+                            }
+                        },
+                        kind.value == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE -> {
+                            let cursor_offset: u64 = cursor_position.offset;
+                            match bytes.length >= 12u64 && cursor_offset <= bytes.length - 12u64 {
+                                false -> 0u8,
+                                true -> {
+                                    let peek_path: |blocks|::ReadU32 = |blocks|::read_u32_le(bytes, cursor_offset + 8u64);
+                                    match {
+                                        peek_path.code != |blocks|::OK -> 0u8,
+                                        peek_path.value == 0u32 -> |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE,
+                                        _ -> |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
+                                    }
+                                }
+                            }
+                        },
+                        _ -> kind.value
+                    };
                     mutable operation: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
                         id: prefix.value.operation_id,
                         has_binding: prefix.value.has_static_reach_binding,
                         binder: prefix.value.static_reach_binding,
                         result: result,
-                        kind: match {
-                            !boundary -> kind.value,
-                            storage -> |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS,
-                            unit -> |scalar|::UNIT_CALL,
-                            _ -> |scalar|::SCALAR_CALL
-                        },
+                        kind: decoded_kind,
                         obligation: 0,
                         constant: 0,
                         constant_high: 0,
@@ -187,11 +248,11 @@ machine read_operations_loop(
                     let policy_integer_op: bool8 = (operation.kind >= |scalar|::WRAPPING_INTEGER_ADD && operation.kind <= |scalar|::SATURATING_INTEGER_MULTIPLY)
                         || (operation.kind >= |scalar|::INTEGER_BITWISE_AND && operation.kind <= |scalar|::INTEGER_BITWISE_NOT) || (operation.kind >= |structural|::OP_WRAPPING_INTEGER_DIVIDE
                         && operation.kind <= |structural|::OP_SATURATING_INTEGER_REMAINDER) || operation.kind == |structural|::OP_TRAPPING_INTEGER
-                        || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ
-                        || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED;
+                        || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ;
                     locals.borrowed_write = |local_records|::BorrowedWrite { .. };
                     let call: bool8 = |scalar|::direct_call(operation.kind) || operation.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR || |call_operands|::returns_record(operation.kind);
                     match {
+                        decoded_kind == 0u8 -> false,
                         operation.has_binding && (boundary || !|scalar|::direct_call(operation.kind)) -> false,
                         (result.scalar_type.tag == |places|::SCALAR_CALLABLE) != (operation.kind == |scalar|::SELECT_MACHINE) -> false,
                         !kind.ok || (operation.kind != |scalar|::CALL_MACHINE && unit != unit_operation(operation.kind)) || storage != storage_operation(operation.kind) || (!unit && !storage && result.id == 0) ->
@@ -384,9 +445,9 @@ machine receiving_range(
     operation: @mutable |scalar|::ScalarOperation,
     locals: @|local_records|::Locals,
     layout: @|scalar|::FieldLayout,
-    index: |scalar|::RuntimeIndex,
-    restricted: bool8
+    index: |scalar|::RuntimeIndex
 ) -> bool8 {
+    let obligation_present: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
     let place: u64 = operation.left;
     let fixed: bool8 = operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
     let whole: bool8 = !fixed && index.field == 0;
@@ -395,8 +456,10 @@ machine receiving_range(
         false -> index.field -| 1
     };
     let outcome: bool8 = match {
+        !obligation_present.ok || obligation_present.value > 1u8 -> false,
         place == 0 || place > layout.first.length || place > locals.slots.length -> false,
         _ -> {
+            let restricted: bool8 = obligation_present.value == 1u8;
             let slot: u64 = (layout.first[place - 1] as u64) +| field;
             let predicates: u8 = match {
                 whole -> locals.slots[place - 1].array_predicates,
@@ -582,15 +645,14 @@ machine read_non_leaf_operands(
         operation.kind == |structural|::OP_RELEASE_REFERENCE -> {
             let source: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
             operation.left = |local_records|::local_id(locals, source.value);
-            source.ok && |local_records|::finish_reference(locals, operation.left, false)
+            source.ok && |row_fields|::count_is(bytes, cursor_position, 0) && |local_records|::finish_reference(locals, operation.left, false)
         },
-        operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || operation.kind == |storage_ops|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED -> {
-            let restricted: bool8 = operation.kind == |storage_ops|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED;
+        operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED -> {
             let ok: bool8 = |projections|::read_scalar_projection(bytes, cursor_position, operation, locals, layout, entry, runtime_indices, rt_rows);
             locals.ordered = locals.ordered || (ok && operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && !entry && !locals.closed);
             let index: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(runtime_indices, @rt_rows[..], operation.runtime_index_slot);
             match {
-                !ok || !receiving_range(bytes, cursor_position, operation, locals, layout, index, restricted) -> false,
+                !ok || !receiving_range(bytes, cursor_position, operation, locals, layout, index) -> false,
                 operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && !entry && locals.closed && !|local_records|::writable_after_split(locals, operation.left) ->
                     false,
                 operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE -> |local_records|::mark_write(locals, operation.left, operation.constant),
@@ -637,7 +699,7 @@ machine read_non_leaf_operands(
                 locals,
                 operation.left
             ) && !|local_records|::has_child_view(locals, operation.left, false)) || !|local_records|::open_view_aliases(locals, operation.left, false)),
-        |local_records|::has_open_views(locals) && locals.open_reference == 0 && (operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE || operation.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || operation.kind == |structural|::OP_FIXED_ARRAY_LENGTH || operation.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || operation.kind == |structural|::OP_ELEMENT_VIEW_LENGTH) -> {
+        |local_records|::has_open_views(locals) && locals.open_reference == 0 && (operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE || operation.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || operation.kind == |structural|::OP_FIXED_ARRAY_LENGTH || operation.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || operation.kind == |structural|::OP_ELEMENT_VIEW_LENGTH) -> {
             let is_length_query: bool8 = operation.kind == |structural|::OP_FIXED_ARRAY_LENGTH || operation.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH
                 || operation.kind == |structural|::OP_ELEMENT_VIEW_LENGTH;
             match {
@@ -658,7 +720,7 @@ machine read_non_leaf_operands(
                 true
             )) || !|local_records|::open_view_aliases(locals, operation.right, true))
         },
-        operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE || operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE ->
+        operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE ->
             !|local_records|::has_open_views(locals) && |byte_views|::establish_reference(
                 bytes,
                 cursor_position,
@@ -674,7 +736,7 @@ machine read_non_leaf_operands(
             false,
         locals.open_reference != 0 && operation.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && (|scalar|::local_record_operation(operation.kind) || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ) ->
             false,
-        |local_records|::has_open_views(locals) && operation.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && operation.kind != |structural|::OP_PRIMITIVE_SCALAR_READ && operation.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && operation.kind != |structural|::OP_BOOLEAN_STRUCTURAL_FIELD && operation.kind != |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && !constructs_local(operation.kind) && |scalar|::local_record_operation(operation.kind) ->
+        |local_records|::has_open_views(locals) && operation.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && operation.kind != |structural|::OP_PRIMITIVE_SCALAR_READ && operation.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && operation.kind != |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && !constructs_local(operation.kind) && |scalar|::local_record_operation(operation.kind) ->
             false,
         produced.prefix.slot_id > 0 && produced.prefix.slot_id <= locals.slots.length && locals.slots[produced.prefix.slot_id - 1].byte_view && operation.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && !|call_operands|::returns_record(operation.kind) ->
             false,
@@ -742,7 +804,7 @@ machine read_non_leaf_operands(
             |element_views|::read_byte_equal(bytes, cursor_position, operation, locals, runtime_indices, rt_rows),
         operation.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE ->
             |element_views|::read_byte_predicate(bytes, cursor_position, operation, locals, runtime_indices, rt_rows),
-        operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || operation.kind == |structural|::OP_FIXED_ARRAY_LENGTH || operation.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || operation.kind == |structural|::OP_ELEMENT_VIEW_LENGTH ->
+        operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || operation.kind == |structural|::OP_FIXED_ARRAY_LENGTH || operation.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || operation.kind == |structural|::OP_ELEMENT_VIEW_LENGTH ->
             |element_views|::read_collection(bytes, cursor_position, operation, locals, runtime_indices, rt_rows),
         operation.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP ->
             |projections|::read_membership(bytes, cursor_position, operation, locals, runtime_indices, rt_rows),
@@ -1039,7 +1101,7 @@ machine read_non_leaf_operands(
                 _ -> |byte_views|::mark_address(locals, layout, records, record_rows, operation.left, entry)
             }
         },
-        operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ || operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || operation.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || operation.kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD -> {
+        operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ || operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || operation.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD -> {
             let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
             let place_id: u64 = |local_records|::local_id(locals, place.value);
             let primitive: bool8 = operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ || operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE;
@@ -1048,7 +1110,11 @@ machine read_non_leaf_operands(
             mutable projection: |places|::StructuralPathList;
             mutable indexed: bool8;
             let index: u64 = match primitive {
-                true -> 0u64,
+                true ->
+                    match |row_fields|::count_is(bytes, cursor_position, 0) {
+                        true -> 0u64,
+                        false -> locals.scalars.length
+                    },
                 false -> {
                     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
                     let status: u8 = match store {
@@ -1085,7 +1151,7 @@ machine read_non_leaf_operands(
                                 last,
                                 field.value,
                                 false
-                            );
+                            ) && |row_fields|::byte_is(bytes, cursor_position, 0);
                             let row: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(runtime_indices, @rt_rows[..], operation.runtime_index_slot);
                             match accepted && row.field != 0 && row.element_fields != 0 {
                                 true -> row.field - 1,
@@ -1117,12 +1183,8 @@ machine read_non_leaf_operands(
                     store && |initializers|::store_field_value(bytes, cursor_position, operation, locals, place_id, index),
                 !|projections|::readable_field(locals, place_id, @path, entry) -> false,
                 !store -> {
-                    let boolean_read: bool8 = operation.kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD;
                     operation.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
-                    (primitive || boolean_read == |scalar|::is_boolean(operation.result.scalar_type)) && |scalar|::same_type(
-                        operation.result.scalar_type,
-                        |field_layout|::local_field_type(layout, operation.left, index)
-                    )
+                    |scalar|::same_type(operation.result.scalar_type, |field_layout|::local_field_type(layout, operation.left, index))
                 },
                 _ -> |initializers|::store_field_value(bytes, cursor_position, operation, locals, place_id, index)
             }

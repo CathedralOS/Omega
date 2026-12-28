@@ -336,8 +336,8 @@ pub(crate) fn close_with_shared_requirements_with_domain_index<Shared: Borrow<Pr
                 ScalarType::Integer(integer) => {
                     ScalarTerm::integer_field_path(predicate.subject, path, integer)
                 }
-                ScalarType::BooleanBits(_) => {
-                    ScalarTerm::boolean_field_path(predicate.subject, path)
+                ScalarType::BooleanBits(width) => {
+                    ScalarTerm::boolean_field_path(predicate.subject, path, width)
                 }
                 ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => continue,
             };

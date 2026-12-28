@@ -685,7 +685,7 @@ fn narrow_undeclared_machine<'module>(
     let original =
         terminal_check_tables::row(&elaboration.tables.machines, id, id, Construct::Machine)?;
     let mut scratch = original.clone();
-    let (_, narrowed, _) = crate::discharge::with_prepared_machine(
+    let (narrowed, _) = crate::discharge::with_prepared_machine(
         scope.formed(),
         None,
         None,
@@ -1002,7 +1002,6 @@ pub(crate) fn publish_routes(
                 | OperationKind::IeeeFloatCompare { .. }
                 | OperationKind::ScalarRepresentationView { .. }
                 | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                | OperationKind::BooleanStructuralField { .. }
                 | OperationKind::ScalarStructuralField { .. }
                 | OperationKind::BooleanNot { .. }
                 | OperationKind::BooleanEqual { .. }

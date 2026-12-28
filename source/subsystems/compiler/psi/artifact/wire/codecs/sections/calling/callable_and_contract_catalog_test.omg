@@ -321,7 +321,7 @@ machine write_full_machine_contract(
     // 27. erased_scalar_formals: 1 formal
     |support|::put_u32(writer, buffer, 1u32);
     |support|::put_id(writer, buffer, 801u64);
-    |support|::put_u8(writer, buffer, |places|::SCALAR_BOOLEAN);
+    |support|::put_bool8_scalar_type(writer, buffer);
     |support|::put_u64(writer, buffer, 0u64);
 
     // 28. erased_proof_formals: 2 formals (ValueParameter(0, id=1), GenericParameter(1, id=2))
@@ -437,7 +437,7 @@ public machine test_scalar_parameter_positions_follow_the_contract()
             false -> {
                 |support|::put_id(writer, bytes, 101 + index);
                 match index == 0 {
-                    true -> |support|::put_u8(writer, bytes, |places|::SCALAR_BOOLEAN),
+                    true -> |support|::put_bool8_scalar_type(writer, bytes),
                     false -> |support|::put_u64_scalar_type(writer, bytes)
                 };
                 |support|::put_u64(writer, bytes, 0);
@@ -643,12 +643,12 @@ public machine test_callable_catalog_contracts_and_descriptors()
     |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32);
     // result: CallResult::Scalar(Boolean, qual=0)
     |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |tags|::CALL_RESULT_SCALAR);
-    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |places|::SCALAR_BOOLEAN);
+    |support|::put_bool8_scalar_type(@mutable writer, @mutable buffers.bytes[..]);
     |support|::put_u64(@mutable writer, @mutable buffers.bytes[..], 0u64);
     // proof_result: MachineResult::Scalar(id=2, Boolean, qual=0)
     |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |catalog|::MACHINE_RESULT_SCALAR);
     |support|::put_id(@mutable writer, @mutable buffers.bytes[..], 2u64);
-    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |places|::SCALAR_BOOLEAN);
+    |support|::put_bool8_scalar_type(@mutable writer, @mutable buffers.bytes[..]);
     |support|::put_u64(@mutable writer, @mutable buffers.bytes[..], 0u64);
     // entry_claim_paths: 1 entry (root=0, path=[])
     |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32);
@@ -657,13 +657,6 @@ public machine test_callable_catalog_contracts_and_descriptors()
     // result_claim_paths: 1 entry ([])
     |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32);
     |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32);
-    // result_reference_regions: 1 entry (path=[], Parameter(0), source_path=[], SharedBorrow)
-    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 1u32);
-    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32);
-    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |tags|::REF_ORIGIN_PARAMETER);
-    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32);
-    |support|::put_u32(@mutable writer, @mutable buffers.bytes[..], 0u32);
-    |support|::put_u8(@mutable writer, @mutable buffers.bytes[..], |tags|::ACCESS_SHARED_BORROW);
     // proof: embedded 35-field MachineContract
     |support|::put_minimal_machine_contract(@mutable writer, @mutable buffers.bytes[..], 5000000001u64);
     // evidence_contract: 1 EvidenceLane
@@ -755,7 +748,7 @@ public machine test_callable_catalog_contracts_and_descriptors()
     |support|::require_true(buffers.contracts[0].result_tag == |tags|::CALL_RESULT_SCALAR);
     |support|::require_true(buffers.contracts[0].proof_result_tag == |catalog|::MACHINE_RESULT_SCALAR);
     |support|::require_true(buffers.contracts[0].entry_claim_path_count == 1u64 && buffers.contracts[0].result_claim_path_count == 1u64);
-    |support|::require_true(buffers.contracts[0].result_reference_region_count == 1u64 && buffers.contracts[0].evidence_lane_count == 1u64);
+    |support|::require_true(buffers.contracts[0].evidence_lane_count == 1u64);
     |support|::require_true(buffers.contracts[0].proof_contract_start < buffers.contracts[0].proof_contract_end);
     |support|::require_true(buffers.contracts[0].envelope.terminates);
 

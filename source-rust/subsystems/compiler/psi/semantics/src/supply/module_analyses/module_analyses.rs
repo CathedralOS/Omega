@@ -1528,7 +1528,7 @@ fn machine_needs_ingress_scalar_premises(
         && machine
             .parameters
             .iter()
-            .any(|parameter| parameter.scalar_type == ScalarType::Boolean);
+            .any(|parameter| matches!(parameter.scalar_type, ScalarType::BooleanBits(_)));
     let mut has_conditional = false;
     if machine
         .parameters

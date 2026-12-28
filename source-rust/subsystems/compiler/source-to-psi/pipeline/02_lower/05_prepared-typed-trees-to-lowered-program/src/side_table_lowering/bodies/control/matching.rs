@@ -35,7 +35,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         subject: std::sync::Arc::new(projected_subject),
                         case,
                     },
-                    Some(ValueType::plain(ScalarType::Boolean)),
+                    Some(ValueType::plain(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ))),
                     source,
                 ));
             }
@@ -59,7 +61,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             // Built-in arithmetic policies impose no value predicate.
             return Ok(Expression::new(
                 ExpressionKind::Boolean(true),
-                Some(ValueType::plain(ScalarType::Boolean)),
+                Some(ValueType::plain(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ))),
                 source,
             ));
         }
@@ -213,7 +217,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if let Some(is_member) = nominal_match {
                     return Ok(Some(Expression::new(
                         ExpressionKind::Boolean(is_member),
-                        Some(ValueType::plain(ScalarType::Boolean)),
+                        Some(ValueType::plain(ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ))),
                         source,
                     )));
                 }
@@ -224,7 +230,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             Some(Expression::new(
                 ExpressionKind::Boolean(true),
-                Some(ValueType::plain(ScalarType::Boolean)),
+                Some(ValueType::plain(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ))),
                 source,
             ))
         } else {
@@ -275,7 +283,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     domain,
                     predicate: std::sync::Arc::new(predicate.clone()),
                 },
-                Some(ValueType::plain(ScalarType::Boolean)),
+                Some(ValueType::plain(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ))),
                 source,
             )));
         }
@@ -627,7 +637,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             let exhaustive_bool_pair = if let [first, second] = arm_rows.as_slice()
                 && !first.guard.is_valid()
                 && !second.guard.is_valid()
-                && subject_expr.result == Some(ValueType::plain(ScalarType::Boolean))
+                && subject_expr.result
+                    == Some(ValueType::plain(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )))
                 && let [first_pattern] = expressions.match_patterns(first.patterns)
                 && let [second_pattern] = expressions.match_patterns(second.patterns)
             {
@@ -725,7 +738,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         left: std::sync::Arc::new(domain_pred),
                                         right: std::sync::Arc::new(guard_expr),
                                     },
-                                    Some(ValueType::plain(ScalarType::Boolean)),
+                                    Some(ValueType::plain(ScalarType::BooleanBits(
+                                        semantic_vocabulary::BooleanWidth::BYTE,
+                                    ))),
                                     arm_origin,
                                 )
                             } else {
@@ -747,7 +762,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         left: std::sync::Arc::new(subject_expr.clone()),
                                         right: std::sync::Arc::new(pattern_val),
                                     },
-                                    Some(ValueType::plain(ScalarType::Boolean)),
+                                    Some(ValueType::plain(ScalarType::BooleanBits(
+                                        semantic_vocabulary::BooleanWidth::BYTE,
+                                    ))),
                                     arm_origin,
                                 );
                                 let combined = Expression::new(
@@ -756,7 +773,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         left: std::sync::Arc::new(equality_expression),
                                         right: std::sync::Arc::new(guard_expr),
                                     },
-                                    Some(ValueType::plain(ScalarType::Boolean)),
+                                    Some(ValueType::plain(ScalarType::BooleanBits(
+                                        semantic_vocabulary::BooleanWidth::BYTE,
+                                    ))),
                                     arm_origin,
                                 );
                                 push_arm(Some(Selector::Guard(combined)), arm_value);
@@ -956,7 +975,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 subject: std::sync::Arc::new(subject_expr.clone()),
                                 case: case_sel.case,
                             },
-                            Some(ValueType::plain(ScalarType::Boolean)),
+                            Some(ValueType::plain(ScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            ))),
                             arm_value.source,
                         );
                         let guard_expr = match case_sel.condition.take() {
@@ -966,7 +987,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     left: std::sync::Arc::new(case_test),
                                     right: extra,
                                 },
-                                Some(ValueType::plain(ScalarType::Boolean)),
+                                Some(ValueType::plain(ScalarType::BooleanBits(
+                                    semantic_vocabulary::BooleanWidth::BYTE,
+                                ))),
                                 arm_value.source,
                             ),
                             None => case_test,
@@ -1318,7 +1341,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             left: std::sync::Arc::new(payload_expression),
                             right: std::sync::Arc::new(right_operand),
                         },
-                        Some(ValueType::plain(ScalarType::Boolean)),
+                        Some(ValueType::plain(ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ))),
                         arm_origin,
                     );
                     condition = Some(match condition {
@@ -1329,7 +1354,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 left: std::sync::Arc::new(existing),
                                 right: std::sync::Arc::new(equality_expression),
                             },
-                            Some(ValueType::plain(ScalarType::Boolean)),
+                            Some(ValueType::plain(ScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            ))),
                             arm_origin,
                         ),
                     });
@@ -1525,7 +1552,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 subject: std::sync::Arc::new(subject_expression.clone()),
                                 case: case_index,
                             },
-                            Some(ValueType::plain(ScalarType::Boolean)),
+                            Some(ValueType::plain(ScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            ))),
                             arm_origin,
                         )),
                     ))
@@ -1540,7 +1569,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 left: std::sync::Arc::new(subject_expression.clone()),
                                 right: std::sync::Arc::new(right_operand),
                             },
-                            Some(ValueType::plain(ScalarType::Boolean)),
+                            Some(ValueType::plain(ScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            ))),
                             arm_origin,
                         )),
                     ))
@@ -1568,7 +1599,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         subject: std::sync::Arc::new(subject_expression.clone()),
                         case: case_index,
                     },
-                    Some(ValueType::plain(ScalarType::Boolean)),
+                    Some(ValueType::plain(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ))),
                     arm_origin,
                 );
                 let emit_bindings =
@@ -1608,7 +1641,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     left: std::sync::Arc::new(prev),
                     right: std::sync::Arc::new(next),
                 },
-                Some(ValueType::plain(ScalarType::Boolean)),
+                Some(ValueType::plain(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ))),
                 origin,
             ),
         }))
@@ -1926,7 +1961,9 @@ pub(super) fn conjoin_optional_conditions(
                 left: std::sync::Arc::new(left_condition),
                 right: std::sync::Arc::new(right_condition),
             },
-            Some(ValueType::plain(ScalarType::Boolean)),
+            Some(ValueType::plain(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ))),
             origin,
         )),
     }

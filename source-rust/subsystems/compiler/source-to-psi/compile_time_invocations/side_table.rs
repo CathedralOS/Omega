@@ -374,7 +374,7 @@ mod tests {
     use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
     use syntax_trees::SyntaxTrees;
     use syntax_trees::expression::{
-        BinaryOperator, ExpressionHandle, ExpressionNode, StaticMachineArgument,
+        self, BinaryOperator, ExpressionHandle, ExpressionNode, StaticMachineArgument,
         TableBinaryExpression, TableCallExpression,
     };
     use syntax_trees::identifier::Identifier;
@@ -493,22 +493,23 @@ mod tests {
             ..Default::default()
         }));
 
-        let call_helper = syntax
-            .expressions
-            .insert(ExpressionNode::Call(std::sync::Arc::new(
-                TableCallExpression {
-                    callee: ExpressionHandle::invalid(),
-                    receiver: ExpressionHandle::invalid(),
-                    target: Identifier::generated("helper"),
-                    target_is_static: false,
-                    is_runtime_invoke: false,
-                    lifetime_arguments: std::sync::Arc::from([]),
-                    machine_arguments: std::sync::Arc::from([]),
-                    arguments: HandleSpan::empty(),
-                    evidence_arguments: HandleSpan::empty(),
-                    operational_acknowledgement: Default::default(),
-                },
-            )));
+        let call_helper =
+            syntax
+                .expressions
+                .insert(ExpressionNode::Call(expression::CallRow::new(
+                    TableCallExpression {
+                        callee: ExpressionHandle::invalid(),
+                        receiver: ExpressionHandle::invalid(),
+                        target: Identifier::generated("helper"),
+                        target_is_static: false,
+                        is_runtime_invoke: false,
+                        lifetime_arguments: std::sync::Arc::from([]),
+                        machine_arguments: std::sync::Arc::from([]),
+                        arguments: HandleSpan::empty(),
+                        evidence_arguments: HandleSpan::empty(),
+                        operational_acknowledgement: Default::default(),
+                    },
+                )));
         let call_stmt = syntax
             .statements
             .insert(StatementNode::Expression(call_helper));

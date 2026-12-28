@@ -277,14 +277,14 @@ public machine test_rust_termination_opt_out()
     satisfies ScalarCallsTests::run
     crashes? Trap
 {
-    mutable encoded: [u8; 466];
+    mutable encoded: [u8; 467];
     |fixtures|::tick_bytes(@mutable encoded[..]);
     let commitment: [u8; 32] = "\xce\xae\x38\x5e\x80\x4a\xec\x24\xd1\x59\x10\x1f\x23\x54\x42\x56\x22\x14\xd8\xb7\xb9\x56\x70\xc2\x91\xb2\xf1\x40\x90\x63\xc1\xbf";
-    encoded[421] = 0;
+    encoded[422] = 0;
     |support|::write_chunk(@mutable encoded[..], 28, @commitment[..]);
     // The embedded declaration must agree even when termination is optional.
     |support|::require_true(!|fixtures|::decode(@encoded[..]).ok);
-    |support|::write_chunk(@mutable encoded[..], 296, @commitment[..]);
+    |support|::write_chunk(@mutable encoded[..], 297, @commitment[..]);
     let row: |body|::ScalarBodyResult = |fixtures|::decode(@encoded[..]);
     |support|::require_true(row.ok && row.next_offset == encoded.length && row.parameter_count == 1 && row.operation_count == 2);
     |support|::require_true(row.result.id == 2 && row.result.scalar_type.width == 32);
@@ -298,7 +298,7 @@ public machine test_rust_folded_self_call()
     satisfies ScalarCallsTests::run
     crashes? Trap
 {
-    mutable encoded: [u8; 862];
+    mutable encoded: [u8; 865];
     |support|::write_chunk(
         @mutable encoded[..],
         0,
@@ -307,66 +307,66 @@ public machine test_rust_folded_self_call()
     |support|::write_chunk(
         @mutable encoded[..],
         63,
-        "\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x04\0\0\0\0\0\0\0\0\0\0\x01\x01\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        "\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x04\0\0\0\0\0\0\0\0\0\0\x01\x01\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
-    |support|::write_chunk(@mutable encoded[..], 120, "\x01\0\0\0\0\0\0\0\x04\0\0\0");
+    |support|::write_chunk(@mutable encoded[..], 121, "\x01\0\0\0\0\0\0\0\x04\0\0\0");
     |support|::write_chunk(
         @mutable encoded[..],
-        132,
+        133,
         "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0e\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x03\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        224,
+        225,
         "\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x04\0\0\0\x01\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\0\x01\x05\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        318,
+        319,
         "\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x03\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\x01\x06\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x0a\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        412,
-        "\0\x01\x07\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x0c\x05\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0\0\x0f\x07\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x04\0\0\0"
+        413,
+        "\0\x01\x07\0\0\0\0\0\0\0\x05\x08\0\0\0\0\0\0\0\0\0\x0c\x05\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0\0\x0f\x07\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x04\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        506,
+        509,
         "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0e\x04\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x05\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        600,
+        603,
         "\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\x05\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\x07\0\0\0\x08\0\0\0\x06\0\0\0\x01\0\0\0\x09\0\0\0\x0a\0\0\0\x09\0\0\0\x04\xb4"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        694,
+        697,
         "\x8c\xc6\xf5\x08\x03\x41\x19\x3c\x55\xde\x4a\xfb\x6c\x49\x75\x58\x49\xf4\x76\x7c\x0a\xec\x57\x8b\x7a\x02\x73\x2f\x0c\xcb\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        788,
+        791,
         "\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     let decoded: |body|::ScalarBodyResult = read_loop(@encoded[..]);
     |support|::require_true(decoded.ok && decoded.next_offset == encoded.length && decoded.block_count == 4 && decoded.tail_count == 1 && decoded.cyclic
         && !decoded.termination_guaranteed);
-    encoded[100] = 1; // A different machine cannot reuse this frame.
+    encoded[101] = 1; // A different machine cannot reuse this frame.
     |support|::require_true(!read_loop(@encoded[..]).ok);
-    encoded[100] = 2;
-    encoded[87] = 6; // Absent edge.
+    encoded[101] = 2;
+    encoded[88] = 6; // Absent edge.
     |support|::require_true(!read_loop(@encoded[..]).ok);
-    encoded[87] = 2; // Conditional arm.
+    encoded[88] = 2; // Conditional arm.
     |support|::require_true(!read_loop(@encoded[..]).ok);
-    encoded[87] = 1; // Initial jump to the head is not a back edge.
+    encoded[88] = 1; // Initial jump to the head is not a back edge.
     |support|::require_true(!read_loop(@encoded[..]).ok);
-    encoded[87] = 4;
-    encoded[86] = 0; // An operation is not a folded call site.
+    encoded[88] = 4;
+    encoded[87] = 0; // An operation is not a folded call site.
     |support|::require_true(!read_loop(@encoded[..]).ok);
-    encoded[86] = 1;
-    encoded[97] = 1; // Blocking acknowledgement.
+    encoded[87] = 1;
+    encoded[98] = 1; // Blocking acknowledgement.
     |support|::require_true(!read_loop(@encoded[..]).ok);
 
     machine read_loop(
@@ -406,7 +406,7 @@ public machine test_rust_folded_mutual_call()
     satisfies ScalarCallsTests::run
     crashes? Trap
 {
-    mutable encoded: [u8; 978];
+    mutable encoded: [u8; 981];
     |support|::write_chunk(
         @mutable encoded[..],
         0,
@@ -415,51 +415,51 @@ public machine test_rust_folded_mutual_call()
     |support|::write_chunk(
         @mutable encoded[..],
         63,
-        "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x01\x02\0\0\0\0\0\0\0\0\0\0\x01\x01\x02\0\0\0\0\0\0\0\x01\x05\0\0\0\0\0\0\0\0\0\0\x01\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x05"
+        "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x01\x02\0\0\0\0\0\0\0\0\0\0\x01\x01\x02\0\0\0\0\0\0\0\x01\x05\0\0\0\0\0\0\0\0\0\0\x01\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x05"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        151,
+        152,
         "\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0e\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x03\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        243,
+        244,
         "\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x01\0\0\0\0\0\0\0\0\0\x01\x05\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        335,
+        336,
         "\0\x01\x06\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x03\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0\x0e\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\x06\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        427,
+        428,
         "\0\0\x01\0\0\0\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x03\0\0\0\0\0\0\0\0\0\x01\x07\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x0a\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        519,
-        "\x04\0\0\0\0\0\0\0\0\0\x01\x08\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x0c\x04\0\0\0\0\0\0\0\x07\0\0\0\0\0\0\0\0\x0f\x08\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x04"
+        520,
+        "\x04\0\0\0\0\0\0\0\0\0\x01\x08\0\0\0\0\0\0\0\x05\x08\0\0\0\0\0\0\0\0\0\x0c\x04\0\0\0\0\0\0\0\x07\0\0\0\0\0\0\0\0\x0f\x08\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x04"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        611,
+        614,
         "\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0e\x05\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x04\0\0\0\0\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        703,
+        706,
         "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\x06\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\x02\0\0\0\x03\0\0\0\x01\0\0\0\x01\0\0"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        795,
+        798,
         "\0\x04\0\0\0\x05\0\0\0\x04\0\0\0\xe2\x83\x95\x94\x81\x6e\x3b\x98\x11\x52\xf0\xfd\x15\x8a\xa9\x6a\xd5\x58\x51\xd9\0\xcb\x30\xc7\x92\xa9\x3e\xdd\xec\x47\x02\xd2\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02"
     );
     |support|::write_chunk(
         @mutable encoded[..],
-        887,
+        890,
         "\x02\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     mutable heads: [u64; 5] = [0, 0, 0, 0, 0];
@@ -468,15 +468,15 @@ public machine test_rust_folded_mutual_call()
     |support|::require_true(row.ok && row.next_offset == encoded.length && row.block_count == 5 && row.tail_count == 2 && row.cyclic);
     |support|::require_true(heads[2] == 2 && heads[1] == 0);
     |support|::require_true(!read_members(@encoded[..], @mutable standalone[..]).ok);
-    encoded[100] = 1; // Two heads for the owner.
+    encoded[101] = 1; // Two heads for the owner.
     |support|::require_true(!read_members(@encoded[..], @mutable heads[..]).ok);
-    encoded[100] = 2;
-    encoded[122] = 2; // No jump back to the owner.
+    encoded[101] = 2;
+    encoded[123] = 2; // No jump back to the owner.
     |support|::require_true(!read_members(@encoded[..], @mutable heads[..]).ok);
-    encoded[122] = 1;
-    encoded[87] = 1; // The initial jump is outside the folded loop.
+    encoded[123] = 1;
+    encoded[88] = 1; // The initial jump is outside the folded loop.
     |support|::require_true(!read_members(@encoded[..], @mutable heads[..]).ok);
-    encoded[87] = 3; // The conditional arm is not a call.
+    encoded[88] = 3; // The conditional arm is not a call.
     |support|::require_true(!read_members(@encoded[..], @mutable heads[..]).ok);
 
     machine read_members(
@@ -787,7 +787,7 @@ public machine test_call_uses_only_the_guard_proved_on_this_path()
 {
     let requirements: [u8; 94] = "\x01\0\0\0\x06\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x3f\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x03\x02\x40\0\x02\x28\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0";
     let word: |body|::ScalarType = |body|::unsigned_type(64);
-    let flag: |body|::ScalarType = |body|::boolean_type();
+    let flag: |body|::ScalarType = |body|::boolean_storage_type(8);
     let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: word }];
     mutable store: |support|::ScalarBlockStore;
     |support|::reset_block_store(@mutable store);
@@ -950,57 +950,57 @@ public machine test_native_service_reach_matches_both_contract_lists()
     satisfies ScalarCallsTests::run
     crashes? Trap
 {
-    mutable tick: [u8; 466];
+    mutable tick: [u8; 467];
     |fixtures|::tick_bytes(@mutable tick[..]);
-    mutable raw: [u8; 498];
+    mutable raw: [u8; 499];
     let reach: @[u8] = "\x01\0\0\0\x07\0\0\0\0\0\0\0";
-    |support|::write_chunk(@mutable raw[..], 0, @tick[..391]);
-    raw[391] = 1;
-    |support|::write_chunk(@mutable raw[..], 392, reach);
-    |support|::write_chunk(@mutable raw[..], 404, @tick[392..408]);
-    |support|::write_chunk(@mutable raw[..], 420, reach);
-    |support|::write_chunk(@mutable raw[..], 432, @tick[412..]);
-    |support|::write_chunk(@mutable raw[..], 486, reach);
-    |support|::require_true(read_services(@raw[..], 486, 0));
+    |support|::write_chunk(@mutable raw[..], 0, @tick[..392]);
+    raw[392] = 1;
+    |support|::write_chunk(@mutable raw[..], 393, reach);
+    |support|::write_chunk(@mutable raw[..], 405, @tick[393..409]);
+    |support|::write_chunk(@mutable raw[..], 421, reach);
+    |support|::write_chunk(@mutable raw[..], 433, @tick[413..]);
+    |support|::write_chunk(@mutable raw[..], 487, reach);
+    |support|::require_true(read_services(@raw[..], 487, 0));
     |support|::require_true(!read_services(@raw[..], 0, 0));
-    raw[396] = 8;
-    |support|::require_true(!read_services(@raw[..], 486, 0));
-    raw[396] = 7;
-    raw[424] = 8;
-    |support|::require_true(!read_services(@raw[..], 486, 0));
-    raw[424] = 7;
-    raw[490] = 8;
-    |support|::require_true(!read_services(@raw[..], 486, 0));
+    raw[397] = 8;
+    |support|::require_true(!read_services(@raw[..], 487, 0));
+    raw[397] = 7;
+    raw[425] = 8;
+    |support|::require_true(!read_services(@raw[..], 487, 0));
+    raw[425] = 7;
+    raw[491] = 8;
+    |support|::require_true(!read_services(@raw[..], 487, 0));
 
     // No authored list. Keep the nonempty published reach and require
     // the independent envelope to match it exactly.
-    mutable inferred: [u8; 486];
-    |support|::write_chunk(@mutable inferred[..], 0, @tick[..408]);
-    |support|::write_chunk(@mutable inferred[..], 408, reach);
-    |support|::write_chunk(@mutable inferred[..], 420, @tick[412..]);
-    |support|::write_chunk(@mutable inferred[..], 474, reach);
-    |support|::require_true(read_services(@inferred[..], 474, 0));
+    mutable inferred: [u8; 487];
+    |support|::write_chunk(@mutable inferred[..], 0, @tick[..409]);
+    |support|::write_chunk(@mutable inferred[..], 409, reach);
+    |support|::write_chunk(@mutable inferred[..], 421, @tick[413..]);
+    |support|::write_chunk(@mutable inferred[..], 475, reach);
+    |support|::require_true(read_services(@inferred[..], 475, 0));
     |support|::require_true(!read_services(@inferred[..], 0, 0));
-    inferred[412] = 8;
-    |support|::require_true(!read_services(@inferred[..], 474, 0));
+    inferred[413] = 8;
+    |support|::require_true(!read_services(@inferred[..], 475, 0));
 
     // The invocation list is independent of reach. A declared entry must
     // match the checked publication even when the reach list is empty.
-    mutable entries: [u8; 498];
-    |support|::write_chunk(@mutable entries[..], 0, @tick[..392]);
-    entries[392] = 1;
-    |support|::write_chunk(@mutable entries[..], 393, reach);
-    |support|::write_chunk(@mutable entries[..], 405, @tick[393..412]);
-    |support|::write_chunk(@mutable entries[..], 424, reach);
-    |support|::write_chunk(@mutable entries[..], 436, @tick[416..]);
-    |support|::write_chunk(@mutable entries[..], 486, reach);
-    |support|::require_true(read_services(@entries[..], 0, 486));
-    |support|::require_true(!read_services(@entries[..], 486, 0));
-    entries[397] = 8;
-    |support|::require_true(!read_services(@entries[..], 0, 486));
-    entries[397] = 7;
-    entries[428] = 8;
-    |support|::require_true(!read_services(@entries[..], 0, 486));
+    mutable entries: [u8; 499];
+    |support|::write_chunk(@mutable entries[..], 0, @tick[..393]);
+    entries[393] = 1;
+    |support|::write_chunk(@mutable entries[..], 394, reach);
+    |support|::write_chunk(@mutable entries[..], 406, @tick[394..413]);
+    |support|::write_chunk(@mutable entries[..], 425, reach);
+    |support|::write_chunk(@mutable entries[..], 437, @tick[417..]);
+    |support|::write_chunk(@mutable entries[..], 487, reach);
+    |support|::require_true(read_services(@entries[..], 0, 487));
+    |support|::require_true(!read_services(@entries[..], 487, 0));
+    entries[398] = 8;
+    |support|::require_true(!read_services(@entries[..], 0, 487));
+    entries[398] = 7;
+    entries[429] = 8;
+    |support|::require_true(!read_services(@entries[..], 0, 487));
 
     machine read_services(
         encoded: @[u8],
@@ -1699,7 +1699,7 @@ public machine test_guarded_fields_keep_their_incoming_storage_versions()
         kind: |body|::INTEGER_LESS_THAN,
         left: 1,
         right: 2,
-        result: |body|::ScalarValue { id: 3, scalar_type: |body|::boolean_type() },
+        result: |body|::ScalarValue { id: 3, scalar_type: |body|::boolean_storage_type(8) },
         ..
     };
     table.intervals.rows[0] = |body|::literal_range(1, word);
@@ -1763,7 +1763,7 @@ public machine test_guarded_comparison_proves_only_matching_relation_and_type()
 {
     let word: |body|::ScalarType = |body|::unsigned_type(64);
     let signed_word: |body|::ScalarType = |body|::signed_type(64);
-    let flag: |body|::ScalarType = |body|::boolean_type();
+    let flag: |body|::ScalarType = |body|::boolean_storage_type(8);
     let parameters: [|body|::ScalarValue; 2] = [
         |body|::ScalarValue { id: 1, scalar_type: word },
         |body|::ScalarValue { id: 2, scalar_type: word }
@@ -2525,7 +2525,7 @@ public machine test_mutable_record_borrow_through_array_field_twins()
     mutable record_rows: [|inputs|::Input; 8];
     mutable span: |inputs|::Span;
     mutable pos: |cursor|::Cursor;
-    |fixtures|::require_true(|call_operands|::read_record_arguments(
+    |support|::require_true(|call_operands|::read_record_arguments(
         @single_wire[..],
         @mutable pos,
         @mutable records,
@@ -2535,8 +2535,8 @@ public machine test_mutable_record_borrow_through_array_field_twins()
         1u64,
         |inputs|::Uses { .. }
     ));
-    |fixtures|::require_true(pos.offset == single_wire.length && span.count == 1u16 && span.loans == 1u16);
-    |fixtures|::require_true(record_rows[0].projection.position == 3u64 && record_rows[0].projection.owner_width == 6u64 && record_rows[0].count == 2u64
+    |support|::require_true(pos.offset == single_wire.length && span.count == 1u16 && span.loans == 1u16);
+    |support|::require_true(record_rows[0].projection.position == 3u64 && record_rows[0].projection.owner_width == 6u64 && record_rows[0].count == 2u64
         && record_rows[0].storage == 300u64 && record_rows[0].access == |tags|::ACCESS_MUTABLE_BORROW);
 
     // Negative twin 1: shared root `@Table` refuses `@mutable table.rows[1]`.
@@ -2545,7 +2545,7 @@ public machine test_mutable_record_borrow_through_array_field_twins()
     records.count = 0;
     span = |inputs|::Span { .. };
     pos.offset = 0;
-    |fixtures|::require_true(!|call_operands|::read_record_arguments(
+    |support|::require_true(!|call_operands|::read_record_arguments(
         @single_wire[..],
         @mutable pos,
         @mutable records,
@@ -2563,7 +2563,7 @@ public machine test_mutable_record_borrow_through_array_field_twins()
     records.count = 0;
     span = |inputs|::Span { .. };
     pos.offset = 0;
-    |fixtures|::require_true(!|call_operands|::read_record_arguments(
+    |support|::require_true(!|call_operands|::read_record_arguments(
         @single_wire[..],
         @mutable pos,
         @mutable records,
@@ -2581,7 +2581,7 @@ public machine test_mutable_record_borrow_through_array_field_twins()
     records.count = 0;
     span = |inputs|::Span { .. };
     pos.offset = 0;
-    |fixtures|::require_true(!|call_operands|::read_record_arguments(
+    |support|::require_true(!|call_operands|::read_record_arguments(
         @single_wire[..],
         @mutable pos,
         @mutable records,

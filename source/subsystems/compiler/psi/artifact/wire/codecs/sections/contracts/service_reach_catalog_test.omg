@@ -35,7 +35,7 @@ machine write_establishment(
     crashes? Trap
 {
     |support|::put_u64(writer, buffer, domain_id);
-    |support|::put_u64(writer, buffer, route_raw);
+    |support|::put_u32(writer, buffer, route_raw as u32);
 }
 
 machine write_change_header(
@@ -206,23 +206,23 @@ public machine test_qualification_changes_valid_and_empty()
     write_establishment(@mutable writer, @mutable buffer[..], 4u64, 2u64);
     write_establishment(@mutable writer, @mutable buffer[..], 8u64, 9u64);
     |support|::put_u8(@mutable writer, @mutable buffer[..], 204u8);
-    |support|::require_true(writer.offset == 247u64);
+    |support|::require_true(writer.offset == 227u64);
 
     let decoded: |catalog|::QualificationChangeCatalogResult = |catalog|::decode_structural_qualification_changes(
-        @buffer[0..247],
+        @buffer[0..227],
         2u64,
         @mutable changes[..],
         @mutable establishments[..]
     );
-    |support|::require_true(decoded.status == |codec|::CODEC_OK && decoded.change_count == 4u64 && decoded.establishment_count == 5u64 && decoded.next == 246u64);
+    |support|::require_true(decoded.status == |codec|::CODEC_OK && decoded.change_count == 4u64 && decoded.establishment_count == 5u64 && decoded.next == 226u64);
     |support|::require_true(changes[0].start == 6u64 && changes[0].end == 46u64 && changes[0].machine_id == 1u64 && changes[0].edge_id == 2u64
         && changes[0].argument_ordinal == 0u32 && changes[0].source_id == 10u64 && changes[0].destination_id == 20u64 && changes[0].establishments_start == 0u64
         && changes[0].establishments_count == 0u64);
-    |support|::require_true(changes[1].start == 46u64 && changes[1].end == 118u64 && changes[1].argument_ordinal == 1u32 && changes[1].establishments_start == 0u64
+    |support|::require_true(changes[1].start == 46u64 && changes[1].end == 110u64 && changes[1].argument_ordinal == 1u32 && changes[1].establishments_start == 0u64
         && changes[1].establishments_count == 2u64);
-    |support|::require_true(changes[2].start == 118u64 && changes[2].end == 174u64 && changes[2].edge_id == 5u64 && changes[2].argument_ordinal == 0u32
+    |support|::require_true(changes[2].start == 110u64 && changes[2].end == 162u64 && changes[2].edge_id == 5u64 && changes[2].argument_ordinal == 0u32
         && changes[2].establishments_start == 2u64 && changes[2].establishments_count == 1u64);
-    |support|::require_true(changes[3].start == 174u64 && changes[3].end == 246u64 && changes[3].machine_id == 2u64 && changes[3].edge_id == 1u64
+    |support|::require_true(changes[3].start == 162u64 && changes[3].end == 226u64 && changes[3].machine_id == 2u64 && changes[3].edge_id == 1u64
         && changes[3].establishments_start == 3u64 && changes[3].establishments_count == 2u64);
     |support|::require_true(establishments[0].domain_id == 3u64 && establishments[0].route_index == 0u32);
     |support|::require_true(establishments[1].domain_id == 9u64 && establishments[1].route_index == 4294967295u32);
@@ -231,7 +231,7 @@ public machine test_qualification_changes_valid_and_empty()
     |support|::require_true(establishments[4].domain_id == 8u64 && establishments[4].route_index == 9u32);
 
     let small_changes: |catalog|::QualificationChangeCatalogResult = |catalog|::decode_structural_qualification_changes(
-        @buffer[0..247],
+        @buffer[0..227],
         2u64,
         @mutable changes[0..3],
         @mutable establishments[..]
@@ -240,7 +240,7 @@ public machine test_qualification_changes_valid_and_empty()
         && small_changes.next == 2u64);
 
     let small_establishments: |catalog|::QualificationChangeCatalogResult = |catalog|::decode_structural_qualification_changes(
-        @buffer[0..247],
+        @buffer[0..227],
         2u64,
         @mutable changes[..],
         @mutable establishments[0..4]
@@ -249,7 +249,7 @@ public machine test_qualification_changes_valid_and_empty()
         && small_establishments.establishment_count == 0u64 && small_establishments.next == 2u64);
 
     let truncated: |catalog|::QualificationChangeCatalogResult = |catalog|::decode_structural_qualification_changes(
-        @buffer[0..245],
+        @buffer[0..225],
         2u64,
         @mutable changes[..],
         @mutable establishments[..]
@@ -307,11 +307,11 @@ machine check_single_qualification_change_error(
     write_change_header(@mutable writer, @mutable buffer[..], machine_id, edge_id, 0u32, source_id, destination_id, 2u32);
     write_establishment(@mutable writer, @mutable buffer[..], domain_first, route_first);
     write_establishment(@mutable writer, @mutable buffer[..], domain_second, route_second);
-    |support|::require_true(writer.offset == 77u64);
+    |support|::require_true(writer.offset == 69u64);
     mutable changes: [|catalog|::StructuralQualificationChangeRow; 1];
     mutable establishments: [|catalog|::QualificationEstablishmentRow; 2];
     let result: |catalog|::QualificationChangeCatalogResult = |catalog|::decode_structural_qualification_changes(
-        @buffer[0..77],
+        @buffer[0..69],
         1u64,
         @mutable changes[..],
         @mutable establishments[..]
@@ -332,9 +332,6 @@ public machine test_qualification_changes_errors()
     // Inner establishment domain order violations.
     check_single_qualification_change_error(1u64, 2u64, 3u64, 4u64, 5u64, 0u64, 5u64, 1u64, |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
     check_single_qualification_change_error(1u64, 2u64, 3u64, 4u64, 8u64, 0u64, 3u64, 1u64, |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
-
-    // Route index > u32::MAX -> malformed structural.
-    check_single_qualification_change_error(1u64, 2u64, 3u64, 4u64, 5u64, 4294967296u64, 9u64, 0u64, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 
     // Zero IDs across every Id field.
     check_single_qualification_change_error(0u64, 2u64, 3u64, 4u64, 5u64, 0u64, 9u64, 1u64, |codec|::CODEC_ERR_ZERO_IDENTITY);

@@ -34,17 +34,17 @@ Direct entry contracts use the ordered scalar and structural parameters of the t
 
 ## Entry and result
 
-Start at [`lower_from_side_tables`](src/side_table_lowering/side_table_lowering.rs),
+Start at [`lower_side_table_compilation`](src/side_table_lowering/side_table_lowering.rs),
 exported by [the Stage 05 crate](src/lib.rs). Its `SideTableLoweringInput`
-borrows the frozen syntax trees, their dense index and the resolved, typed
-and prepared side tables. The optional entry specialization selects a root.
+borrows the frozen syntax trees, their dense index, and the resolved, typed,
+and prepared side tables, while `SideTableLoweringRequest` carries the
+optional entry specialization, call sites, mathematics, extra roots, provider
+selections, publication mode, and scratch watermarks.
 
-The result is `Checked<Elaboration>`. On success, Stage 06 checks the
-lowered program and its obligations. A lowering error propagates to the
-caller before an elaboration can be handed off. Callers that need additional
-options or metadata (call sites, mathematics, extra roots, provider selections,
-publication modes, or scratch watermarks) use `lower_side_table_compilation`
-with `SideTableLoweringRequest`.
+The result is `Checked<SideTableLoweredOutput>`, carrying the lowered
+`Elaboration` and companion metadata. On success, Stage 06 checks the lowered
+program and its obligations. A lowering error propagates to the caller before
+an elaboration can be handed off.
 
 The [Omega batch driver](../../../../../../../source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/README.md#stage-05-entry-and-result)
 loads these inputs one file at a time and returns a module result.
@@ -1696,11 +1696,11 @@ typed declaration to identify its implementation. This covers both a machine
 with a written conformance and a member defined inside an implementation.
 The cast check and the published route use the same declaration lookup.
 
-- **Types** are scalar only through `SymbolTable::builtin_type_atom` on the
-  resolved symbol of a `Named` type, using the shared builtin classification
-  in `symbols`. A `Named` type with an invalid symbol is refused as a spelling; a
-  declaration spelled `u32` is a different symbol and is refused as nominal.
-  Integer literals take their type from the landing stage 04 recorded.
+- **Types** are scalar only through the shared builtin classification in
+  `symbols` on the resolved symbol of a `Named` type. A `Named` type with an
+  invalid symbol is refused as a spelling; a declaration spelled `u32` is a
+  different symbol and is refused as nominal. Integer literals take their type
+  from the landing stage 04 recorded.
 - **Record types** are the `StructuralTypeId` minted for a `SymbolKind::Data`
   symbol's declaration the first time a type names it, a nested record before
   its owner. Nothing here reads a type's name, so data declared in another
@@ -2172,9 +2172,9 @@ written by the programmer still owes immediate establishment.
 
 **The Terminal Psi forms.** Operands of a literal are evaluated in authored
 order and the one `EstablishRecord` follows them with its roster in
-declaration order. A scalar field read is `ScalarStructuralField` (integers)
-or `BooleanStructuralField` (`bool`), naming the whole root, the carrier path
-by `StructuralFieldId` and the final field; neither holds text. A record used
+declaration order. A scalar field read is `ScalarStructuralField` (both
+numeric scalars and `BooleanBits(width)`), naming the whole root, the carrier
+path by `StructuralFieldId` and the final field; it holds no text. A record used
 as a value is a root nothing else names: a literal or call is its own root, a
 local, formal or member path is copied whole by `StructuralLeafCopy`. A call
 takes each record argument whole and owned
@@ -2307,7 +2307,7 @@ worked around by adding to `terminal-check-tables`.
     gives a static field path the other form
     ([structural access](../../../../../../../wiki/spec/terminal-psi/structural_access.md#store-vocabulary):
     "A carrier with neither a runtime element nor a reference crossing keeps
-    the canonical `ScalarStructuralField` or `BooleanStructuralField` read.").
+    the canonical `ScalarStructuralField` read.").
     It is also the form with no text in it: its path is `CanonicalStructuralPathSegment::Field(StructuralFieldId)`.
 11. **`StructuralLeafCopy` of a member path needs the interned text index.**
     Its path is `StructuralPathSegment::Field(TerminalIdentityIndex)`.

@@ -12,7 +12,7 @@ use native_compiler::wasm::validate::{
 };
 use native_compiler::{SavedProgramTarget, TargetProviderInstallation};
 use psi_authorization::{HostProducerTrust, authorize_terminal_artifact};
-use psi_publication_records::{PublishedEntryMetadata, TerminalMachineProvenance};
+use psi_publication_records::{ExportedMachine, PublishedEntryMetadata, TerminalMachineProvenance};
 use semantic_vocabulary::compiler_evaluation::{
     CompilerEvaluationDeclaration, CompilerEvaluationEffects, DeclarationCustody,
 };
@@ -101,7 +101,10 @@ fn build_recursive_factorial_module() -> TerminalModule {
 
     let factorial_input = val_decl(1, i64_ty());
     let one = val_decl(2, i64_ty());
-    let base_condition = val_decl(3, ScalarType::Boolean);
+    let base_condition = val_decl(
+        3,
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
     let base_result = val_decl(4, i64_ty());
     let decremented_input = val_decl(5, i64_ty());
     let recursive_result = val_decl(6, i64_ty());
@@ -283,8 +286,14 @@ fn driver_produce_branches_to_wasm_and_runs_in_wasmtime() {
 
     let mut provenance = TerminalMachineProvenance::default();
     provenance.name(MachineId::new(1).unwrap(), "fact".to_owned(), None);
+    let profile = TargetProfile::Wasm32Freestanding;
     let metadata =
-        PublishedEntryMetadata::new(provenance, false, Vec::new(), Ok(Vec::new()), Vec::new());
+        PublishedEntryMetadata::new(provenance, false, Vec::new(), Ok(Vec::new()), Vec::new())
+            .with_exported_machines(vec![ExportedMachine {
+                target: profile.target_name().into(),
+                declaration_path: "fact".into(),
+                machine: MachineId::new(1).unwrap(),
+            }]);
 
     let artifact = CanonicalTerminalArtifact::from_parts(module, record, None)
         .unwrap()
@@ -294,7 +303,6 @@ fn driver_produce_branches_to_wasm_and_runs_in_wasmtime() {
     let trust = HostProducerTrust::accept("wasm driver branch integration test");
     let program = authorize_terminal_artifact(Arc::new(artifact), Some(&trust)).unwrap();
 
-    let profile = TargetProfile::Wasm32Freestanding;
     let settings = Default::default();
     let application = NativeApplicationMetadata {
         name: Some("fact_module".to_owned()),
@@ -414,8 +422,14 @@ fn driver_produce_branches_to_wasm32_wasi_p2_component_and_wit() {
 
     let mut provenance = TerminalMachineProvenance::default();
     provenance.name(MachineId::new(1).unwrap(), "fact".to_owned(), None);
+    let profile = TargetProfile::Wasm32WasiP2;
     let metadata =
-        PublishedEntryMetadata::new(provenance, false, Vec::new(), Ok(Vec::new()), Vec::new());
+        PublishedEntryMetadata::new(provenance, false, Vec::new(), Ok(Vec::new()), Vec::new())
+            .with_exported_machines(vec![ExportedMachine {
+                target: profile.target_name().into(),
+                declaration_path: "fact".into(),
+                machine: MachineId::new(1).unwrap(),
+            }]);
 
     let artifact = CanonicalTerminalArtifact::from_parts(module, record, None)
         .unwrap()
@@ -425,7 +439,6 @@ fn driver_produce_branches_to_wasm32_wasi_p2_component_and_wit() {
     let trust = HostProducerTrust::accept("wasm32_wasi_p2 driver branch integration test");
     let program = authorize_terminal_artifact(Arc::new(artifact), Some(&trust)).unwrap();
 
-    let profile = TargetProfile::Wasm32WasiP2;
     let settings = Default::default();
     let application = NativeApplicationMetadata {
         name: Some("fact_p2".to_owned()),

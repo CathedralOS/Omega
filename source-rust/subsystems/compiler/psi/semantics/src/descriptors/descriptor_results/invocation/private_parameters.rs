@@ -237,7 +237,6 @@ pub(super) fn across_closed_observations(
                 && no_reference_outputs
                 && contract.content_guarantees.is_empty()
                 && contract.program_local_root_introductions.is_empty()
-                && contract.result_reference_regions.is_empty()
                 && matches!(
                     contract.result,
                     terminal_psi::BoundaryMachineResult::Unit

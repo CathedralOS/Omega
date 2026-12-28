@@ -30,7 +30,7 @@ public const TAG_MULTIPLICITY_LINEAR: u8 = 3u8;
 public const EXTENT_WHOLE: u8 = 1u8;
 public const EXTENT_PROJECTED: u8 = 2u8;
 
-public const ESTABLISHMENT_WIRE_BYTES: u64 = 16u64;
+public const ESTABLISHMENT_WIRE_BYTES: u64 = 12u64;
 
 public data WireCursor [copy] {
     code: u32;
@@ -188,31 +188,14 @@ public machine encode_route_index(
     offset: u64,
     route: u32
 ) -> WireCursor {
-    write_u64_le(buffer, offset, route as u64)
+    write_u32_le(buffer, offset, route)
 }
 
 public machine decode_route_index(
     buffer: @[u8],
     offset: u64
 ) -> ReadU32 {
-    let range_value: ReadU64 = read_u64_le(buffer, offset);
-    let outcome: ReadU32 = match range_value.code == OK {
-        false -> ReadU32 { code: range_value.code, offset: offset, value: 0u32 },
-        true ->
-            match range_value.value > 4294967295u64 {
-                true -> ReadU32 {
-                        code: ERR_ROUTE_INDEX_OUT_OF_RANGE,
-                        offset: offset,
-                        value: 0u32
-                    },
-                false -> ReadU32 {
-                        code: OK,
-                        offset: range_value.offset,
-                        value: range_value.value as u32
-                    }
-            }
-    };
-    outcome
+    read_u32_le(buffer, offset)
 }
 
 public machine encode_establishment(

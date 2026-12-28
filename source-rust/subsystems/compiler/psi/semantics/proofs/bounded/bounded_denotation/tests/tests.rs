@@ -54,11 +54,12 @@ fn slot_int_context(slots: &[u32], integer_type: IntegerType) -> PropositionCont
 }
 
 fn slot_bool_context(slots: &[u32]) -> PropositionContext {
-    PropositionContext::from_value_types(
-        slots
-            .iter()
-            .map(|&slot| (slot_id(slot), ScalarType::Boolean)),
-    )
+    PropositionContext::from_value_types(slots.iter().map(|&slot| {
+        (
+            slot_id(slot),
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )
+    }))
     .unwrap()
 }
 
@@ -3045,11 +3046,26 @@ fn value_equality_transport_boolean_equal_not_and_open_refl_with_negative_twins(
         (1, ScalarType::Integer(u64_t)),
         (2, ScalarType::Integer(u64_t)),
         (3, ScalarType::Integer(u64_t)),
-        (4, ScalarType::Boolean),
-        (5, ScalarType::Boolean),
-        (6, ScalarType::Boolean),
-        (7, ScalarType::Boolean),
-        (8, ScalarType::Boolean),
+        (
+            4,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            5,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            6,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            7,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            8,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ]);
     let (x, a, b) = (slot_int(0, u64_t), slot_int(2, u64_t), slot_int(3, u64_t));
     let (b_xy, b_ab, b_eq, b_refl, b_not) = (
@@ -3133,9 +3149,18 @@ fn value_equality_transport_multi_branch_disjunction_with_negative_twin() {
     let u64_t = unsigned_type(64);
     let context = slot_context(&[
         (0, ScalarType::Integer(u64_t)),
-        (1, ScalarType::Boolean),
-        (2, ScalarType::Boolean),
-        (3, ScalarType::Boolean),
+        (
+            1,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            2,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            3,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ]);
     let value = slot_int(0, u64_t);
     let (b1, b3, b4) = (slot_bool(1), slot_bool(2), slot_bool(3));

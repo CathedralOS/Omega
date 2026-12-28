@@ -364,7 +364,15 @@ fn any_structural_formal_may_hold_callable(
                     ..
                 } => return true,
                 StructuralFieldType::Structural(child) => pending.push(*child),
-                _ => {}
+                StructuralFieldType::Scalar(_)
+                | StructuralFieldType::Atomic(_)
+                | StructuralFieldType::AtomicBoundedInteger(_)
+                | StructuralFieldType::BoundedInteger(_)
+                | StructuralFieldType::RefinedScalar(_)
+                | StructuralFieldType::IeeeFloat(_)
+                | StructuralFieldType::ByteSequence(_)
+                | StructuralFieldType::PredicateByteSequence { .. }
+                | StructuralFieldType::Erased { .. } => {}
             }
         }
     }

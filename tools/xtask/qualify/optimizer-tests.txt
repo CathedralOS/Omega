@@ -89,7 +89,6 @@ aegraph::byte_replay::correspondence::tests::inventory_rejects_a_wrong_operand_o
 aegraph::byte_replay::correspondence::tests::kept_copy_chains_follow_demands_and_the_order_of_proved_literals
 aegraph::byte_replay::correspondence::tests::kept_zero_union_requires_original_identity_order_and_cutoffs
 aegraph::byte_replay::correspondence::tests::known_equal_external_literals_do_not_authorize_substitution
-aegraph::byte_replay::correspondence::tests::legacy_signed_literal_price_is_exclusive_to_the_old_model
 aegraph::byte_replay::correspondence::tests::logical_shift_clears_high_bits_but_preserves_the_low_sign_bit
 aegraph::byte_replay::correspondence::tests::only_disjoint_fields_can_share_a_mask_proof
 aegraph::byte_replay::correspondence::tests::ordered_operands_lifetimes_and_retained_cost_are_independent

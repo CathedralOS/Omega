@@ -265,7 +265,8 @@ mod tests {
             scalar_type: u32_type,
             value: IntegerValue::Unsigned(7),
         };
-        let bool_value = TerminalScalarValue::Boolean(true);
+        let bool_value =
+            TerminalScalarValue::BooleanBits(true, semantic_vocabulary::BooleanWidth::BYTE);
         let lookup = |id: ValueId| match id {
             id if id == expected_id => Ok(&u32_value),
             id if id == valid_replacement => Ok(&u32_value),

@@ -402,7 +402,7 @@ machine walk(
                     |conditions|::Term::Returned { index: write.returned.first +| field },
                 preserves_field(@table.records, record_rows, @table.record_results, rr_rows, @operations[end - 1], place, field) ->
                     walk(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, operations, place, field, block, end - 1, remaining - 1),
-                |scalar|::invocation(write.kind) || (|scalar|::local_record_operation(write.kind) && !|scalar|::local_constructor(write.kind) && write.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && write.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && write.kind != |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && write.kind != |structural|::OP_BOOLEAN_STRUCTURAL_FIELD) ->
+                |scalar|::invocation(write.kind) || (|scalar|::local_record_operation(write.kind) && !|scalar|::local_constructor(write.kind) && write.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && write.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && write.kind != |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP) ->
                     invalid,
                 _ -> walk(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, operations, place, field, block, end - 1, remaining - 1)
             }

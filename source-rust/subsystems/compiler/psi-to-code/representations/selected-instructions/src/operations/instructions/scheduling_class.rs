@@ -3,7 +3,7 @@
 // Exhaustive hardware execution/scheduling class for every `SelectedInstructionKind`.
 //
 // Each selected instruction declares its microarchitectural execution class once here so
-// downstream cost models (`selected-instruction-analyses::simd_cost::MicroarchModel`),
+// downstream cost models (`selected-instruction-analyses::simd_cost::SimdProfile`),
 // AEGraph DP extraction (`01_select`), and post-allocation latency/port scheduling
 // (`03_emit`) share one single-source-of-truth classification. Adding a new opcode variant
 // to `SelectedInstructionKind` fails to compile until its scheduling class is assigned.
@@ -13,7 +13,7 @@ use super::{
     SelectedInstructionKind, SseIntegerOp, SseUnaryOp,
 };
 
-/// Hardware execution/scheduling class indexed into a `MicroarchModel` schedule table.
+/// Hardware execution/scheduling class indexed into a `SimdProfile` schedule table.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum InstructionSchedulingClass {

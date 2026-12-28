@@ -15,15 +15,12 @@
 
 // Scope boundary: product selection and host facets follow separate admission
 // rules and are skipped at the top level, while erased fields, references, and
-// host facets inside a setting field are refused. Minimal invocation receivers
-// with no setting fields return defaults; partial settings records missing a
-// required setting field (`x86_deployment_features`, `subsystem`, or
-// `optimizations`) are refused.
+// host facets inside a setting field are refused. The toolchain declares
+// every setting, including those the Build machine leaves untouched.
 
 use language_core::cpu_features::CpuFeatureArchitecture;
 use package_compilation::normalized_build_settings::{
-    CpuFeatureRow, DEFAULT_PROOF_INDEX_EXPANSION_TERMS, ElfInterpreterSelections,
-    EvaluatedBuildSettings, X86DeploymentClaim,
+    CpuFeatureRow, ElfInterpreterSelections, EvaluatedBuildSettings, X86DeploymentClaim,
 };
 use package_compilation::optimization_requests::{
     Optimization, OptimizationReportRequest, OptimizationSelections,
@@ -38,7 +35,7 @@ use target::{
 };
 use terminal_interpreter::{
     TerminalInstance, TerminalScalarValue, TerminalStorageContents, TerminalStorageCursor,
-    TerminalStorageObservationError, TerminalStorageObservationValue, TerminalStorageWalker,
+    TerminalStorageObservationValue, TerminalStorageWalker,
 };
 use terminal_psi::{
     StructuralCaseDeclaration, StructuralFieldDeclaration, StructuralFieldType,
@@ -47,47 +44,6 @@ use terminal_psi::{
 
 // Sorted by `StructuralTypeId` so record name lookup can binary-search when validating `Optimizations`.
 pub(crate) type RecordNames = [(StructuralTypeId, Box<str>)];
-
-#[derive(Clone, Copy)]
-enum SettingField {
-    X86DeploymentFeatures,
-    Subsystem,
-    Identifier,
-    ElfInterpreter,
-    Tests,
-    Proof,
-    Optimizations,
-    CpuFeatures,
-}
-
-impl SettingField {
-    fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "x86_deployment_features" => Some(Self::X86DeploymentFeatures),
-            "subsystem" => Some(Self::Subsystem),
-            "identifier" => Some(Self::Identifier),
-            "elf_interpreter" => Some(Self::ElfInterpreter),
-            "tests" => Some(Self::Tests),
-            "proof" => Some(Self::Proof),
-            "optimizations" => Some(Self::Optimizations),
-            "cpu_features" => Some(Self::CpuFeatures),
-            _ => None,
-        }
-    }
-
-    const fn mask(self) -> u8 {
-        match self {
-            Self::X86DeploymentFeatures => 1 << 0,
-            Self::Subsystem => 1 << 1,
-            Self::Identifier => 1 << 2,
-            Self::ElfInterpreter => 1 << 3,
-            Self::Tests => 1 << 4,
-            Self::Proof => 1 << 5,
-            Self::Optimizations => 1 << 6,
-            Self::CpuFeatures => 1 << 7,
-        }
-    }
-}
 
 pub(crate) fn extract_with_cursor(
     instance: &TerminalInstance<'_, '_>,
@@ -100,87 +56,94 @@ pub(crate) fn extract_with_cursor(
         return Err("Build entry backing is not a record".to_owned());
     };
 
-    let mut seen_mask: u8 = 0;
-    let mut x86_deployment_claim: Option<X86DeploymentClaim> = None;
-    let mut subsystem: Option<(Option<HostedApplicationIntent>, u16)> = None;
-    let mut application_identifier: Option<ApplicationIdentifier> = None;
-    let mut elf_interpreters = ElfInterpreterSelections::default();
-    let mut tests_disabled = false;
-    let mut proof_index_expansion_terms = DEFAULT_PROOF_INDEX_EXPANSION_TERMS;
-    let mut optimizations: Option<(OptimizationSelections, OptimizationReportRequest)> = None;
-    let mut cpu_features: Vec<CpuFeatureRow> = Vec::new();
-
+    let mut x86 = None;
+    let mut subsystem = None;
+    let mut identifier = None;
+    let mut elf = None;
+    let mut tests = None;
+    let mut proof = None;
+    let mut optimizations = None;
+    let mut cpu = None;
+    let mut seen_non_setting: u8 = 0;
     for field in fields {
         let name = label(instance, field.identity)?;
-        let Some(setting) = SettingField::from_name(name) else {
-            continue;
+        let slot = match name {
+            "x86_deployment_features" => &mut x86,
+            "subsystem" => &mut subsystem,
+            "identifier" => &mut identifier,
+            "elf_interpreter" => &mut elf,
+            "tests" => &mut tests,
+            "proof" => &mut proof,
+            "optimizations" => &mut optimizations,
+            "cpu_features" => &mut cpu,
+            "arguments" | "product" | "package_root" | "directories" | "seal" | "log"
+            | "declarations" => {
+                let non_setting_bit: u8 = match name {
+                    "arguments" => 1 << 0,
+                    "product" => 1 << 1,
+                    "package_root" => 1 << 2,
+                    "directories" => 1 << 3,
+                    "seal" => 1 << 4,
+                    "log" => 1 << 5,
+                    "declarations" => 1 << 6,
+                    _ => unreachable!(),
+                };
+                if (seen_non_setting & non_setting_bit) != 0 {
+                    return Err(format!("Build backing has ambiguous `{name}` fields"));
+                }
+                seen_non_setting |= non_setting_bit;
+                continue;
+            }
+            other => {
+                return Err(format!("BuildPlan has unknown field `{other}`"));
+            }
         };
-        let mask = setting.mask();
-        if seen_mask & mask != 0 {
+        if slot.replace(field).is_some() {
             return Err(format!("Build backing has ambiguous `{name}` fields"));
         }
-        seen_mask |= mask;
         if field.relevance.is_erased() {
             return Err("Build settings cannot copy an erased field".to_owned());
         }
-        match setting {
-            SettingField::X86DeploymentFeatures => {
-                x86_deployment_claim = Some(decode_x86_deployment_claim(
-                    instance,
-                    cursor,
-                    walker.as_deref_mut(),
-                    field,
-                )?);
-            }
-            SettingField::Subsystem => {
-                subsystem = Some(decode_subsystem(
-                    instance,
-                    cursor,
-                    walker.as_deref_mut(),
-                    field,
-                )?);
-            }
-            SettingField::Identifier => {
-                application_identifier = decode_identifier(instance, cursor, field)?;
-            }
-            SettingField::ElfInterpreter => {
-                elf_interpreters = decode_elf_interpreters(instance, cursor, field)?;
-            }
-            SettingField::Tests => {
-                tests_disabled =
-                    decode_tests_disabled(instance, cursor, walker.as_deref_mut(), field)?;
-            }
-            SettingField::Proof => {
-                proof_index_expansion_terms =
-                    decode_proof_terms(instance, cursor, walker.as_deref_mut(), field)?;
-            }
-            SettingField::Optimizations => {
-                optimizations = Some(decode_optimizations(
-                    instance,
-                    record_names,
-                    cursor,
-                    walker.as_deref_mut(),
-                    field,
-                )?);
-            }
-            SettingField::CpuFeatures => {
-                cpu_features = decode_cpu_features(instance, cursor, walker.as_deref_mut(), field)?;
-            }
-        }
     }
-
-    if seen_mask == 0 {
-        // Minimal invocation receivers can carry just the Product and
-        // directory facets. Never replace a partial settings record.
-        return Ok((Default::default(), Default::default()));
-    }
-
-    let x86_deployment_claim = x86_deployment_claim
-        .ok_or_else(|| "the Build carries no `x86_deployment_features` field".to_owned())?;
+    let (
+        Some(x86),
+        Some(subsystem),
+        Some(identifier),
+        Some(elf),
+        Some(tests),
+        Some(proof),
+        Some(optimizations),
+        Some(cpu),
+    ) = (
+        x86,
+        subsystem,
+        identifier,
+        elf,
+        tests,
+        proof,
+        optimizations,
+        cpu,
+    )
+    else {
+        return Err("BuildPlan must declare all eight toolchain settings".into());
+    };
+    let x86_deployment_claim =
+        decode_x86_deployment_claim(instance, cursor, walker.as_deref_mut(), x86)?;
     let (application_intent, subsystem) =
-        subsystem.ok_or_else(|| "the Build carries no `subsystem` field".to_owned())?;
-    let (optimizations, optimization_report) =
-        optimizations.ok_or_else(|| "the Build carries no `optimizations` field".to_owned())?;
+        decode_subsystem(instance, cursor, walker.as_deref_mut(), subsystem)?;
+    let application_identifier = decode_identifier(instance, cursor, identifier)?;
+    let elf_interpreters = decode_elf_interpreters(instance, cursor, elf)?;
+    let tests_disabled = decode_tests_disabled(instance, cursor, walker.as_deref_mut(), tests)?;
+    let proof_index_expansion_terms =
+        decode_proof_terms(instance, cursor, walker.as_deref_mut(), proof)?;
+    let (optimizations, optimization_report) = decode_optimizations(
+        instance,
+        record_names,
+        cursor,
+        walker.as_deref_mut(),
+        optimizations,
+    )?;
+    let cpu_features = decode_cpu_features(instance, cursor, walker, cpu)?;
 
     // Validate every non-empty CPU feature row against the Build-wide x86 preset
     // so contradictions fail closed during extraction rather than in codegen.
@@ -329,7 +292,7 @@ fn decode_scalar_int(contents: TerminalStorageContents) -> Result<i64, String> {
 fn decode_scalar_bool(contents: TerminalStorageContents) -> Result<bool, String> {
     match contents {
         TerminalStorageContents::Scalar {
-            value: TerminalScalarValue::BooleanBits(value, _),
+            value: TerminalScalarValue::BooleanBits(value, semantic_vocabulary::BooleanWidth::BYTE),
             ..
         } => Ok(value),
         TerminalStorageContents::Scalar { .. }
@@ -532,15 +495,26 @@ fn decode_elf_interpreters(
     };
 
     let mut selections = ElfInterpreterSelections::default();
+    let mut seen_targets: u8 = 0;
     for sub_field in sub_fields {
         validate_plain_field_type(instance, sub_field)?;
         let sub_name = label(instance, sub_field.identity)?;
-        let Some(target) = target::ELF_INTERPRETER_TARGET_PROFILES
+        let Some((target_index, target)) = target::ELF_INTERPRETER_TARGET_PROFILES
             .into_iter()
-            .find(|profile| profile.target_name() == sub_name)
+            .enumerate()
+            .find(|(_, profile)| profile.target_name() == sub_name)
         else {
-            continue;
+            return Err(format!(
+                "Build.elf_interpreter has unknown field `{sub_name}`"
+            ));
         };
+        let target_bit = 1u8 << target_index;
+        if (seen_targets & target_bit) != 0 {
+            return Err(format!(
+                "Build.elf_interpreter has ambiguous `{sub_name}` fields"
+            ));
+        }
+        seen_targets |= target_bit;
         if let StructuralFieldType::Structural(child_type) = sub_field.field_type {
             let child_declaration = structural_declaration(instance, child_type)?;
             if !matches!(
@@ -567,6 +541,10 @@ fn decode_elf_interpreters(
             .map_err(|error| format!("Build.elf_interpreter.{sub_name} is invalid: {error}"))?;
         selections.set_explicit(plan);
     }
+    let expected_mask = (1u8 << target::ELF_INTERPRETER_TARGET_PROFILES.len()) - 1;
+    if seen_targets != expected_mask {
+        return Err("Build.elf_interpreter must declare every ELF target row".to_owned());
+    }
     Ok(selections)
 }
 
@@ -592,26 +570,31 @@ fn decode_tests_disabled(
         walker.push_field(field.identity);
     }
     let result = (|| {
-        let mut disabled = false;
-        let mut found_disabled = false;
+        let mut disabled = None;
         for sub_field in sub_fields {
             validate_plain_field_type(instance, sub_field)?;
-            if !found_disabled && label(instance, sub_field.identity)? == "disabled" {
-                found_disabled = true;
-                let path = [Path::Field(field.id), Path::Field(sub_field.id)];
-                let contents = read_scalar_field(
-                    cursor,
-                    walker.as_deref(),
-                    sub_fields,
-                    sub_field,
-                    false,
-                    &path,
-                )?;
-                disabled = decode_scalar_bool(contents)
-                    .map_err(|_| "Build.tests.disabled must be a bool".to_owned())?;
+            let sub_name = label(instance, sub_field.identity)?;
+            if sub_name != "disabled" {
+                return Err(format!("Build.tests has unknown field `{sub_name}`"));
             }
+            if disabled.is_some() {
+                return Err("Build.tests has ambiguous `disabled` fields".into());
+            }
+            let path = [Path::Field(field.id), Path::Field(sub_field.id)];
+            let contents = read_scalar_field(
+                cursor,
+                walker.as_deref(),
+                sub_fields,
+                sub_field,
+                false,
+                &path,
+            )?;
+            disabled = Some(
+                decode_scalar_bool(contents)
+                    .map_err(|_| "Build.tests.disabled must be a bool8".to_owned())?,
+            );
         }
-        Ok(disabled)
+        disabled.ok_or_else(|| "Build.tests has no `disabled` field".to_owned())
     })();
     if let Some(walker) = walker {
         walker.pop();
@@ -641,33 +624,50 @@ fn decode_proof_terms(
         walker.push_field(field.identity);
     }
     let result = (|| {
-        let mut terms = DEFAULT_PROOF_INDEX_EXPANSION_TERMS;
-        let mut found_terms = false;
+        let mut terms = None;
         for sub_field in sub_fields {
             validate_plain_field_type(instance, sub_field)?;
-            if !found_terms && label(instance, sub_field.identity)? == "index_expansion_terms" {
-                found_terms = true;
-                let path = [Path::Field(field.id), Path::Field(sub_field.id)];
-                let contents = read_scalar_field(
-                    cursor,
-                    walker.as_deref(),
-                    sub_fields,
-                    sub_field,
-                    false,
-                    &path,
-                )?;
-                let value = decode_scalar_int(contents).map_err(|_| {
-                    "Build.proof.index_expansion_terms must be an integer".to_owned()
-                })?;
-                if value <= 0 {
-                    return Err(format!(
-                        "Build.proof.index_expansion_terms must be a positive integer (got {value}); 0 is rejected rather than unlimited"
-                    ));
-                }
-                terms = value as u64;
+            let sub_name = label(instance, sub_field.identity)?;
+            if sub_name != "index_expansion_terms" {
+                return Err(format!("Build.proof has unknown field `{sub_name}`"));
             }
+            if terms.is_some() {
+                return Err("Build.proof has ambiguous `index_expansion_terms` fields".into());
+            }
+            let path = [Path::Field(field.id), Path::Field(sub_field.id)];
+            let contents = read_scalar_field(
+                cursor,
+                walker.as_deref(),
+                sub_fields,
+                sub_field,
+                false,
+                &path,
+            )?;
+            let TerminalStorageContents::Scalar {
+                value:
+                    TerminalScalarValue::Integer {
+                        scalar_type,
+                        value: IntegerValue::Unsigned(value),
+                    },
+                ..
+            } = contents
+            else {
+                return Err("Build.proof.index_expansion_terms must be a u64".into());
+            };
+            if scalar_type.sign() != IntegerSign::Unsigned || scalar_type.bits() != Some(64) {
+                return Err("Build.proof.index_expansion_terms must be a u64".into());
+            }
+            if value == 0 {
+                return Err(format!(
+                    "Build.proof.index_expansion_terms must be a positive integer (got {value}); 0 is rejected rather than unlimited"
+                ));
+            }
+            terms = Some(
+                u64::try_from(value)
+                    .map_err(|_| "Build.proof.index_expansion_terms exceeds u64")?,
+            );
         }
-        Ok(terms)
+        terms.ok_or_else(|| "Build.proof has no `index_expansion_terms` field".to_owned())
     })();
     if let Some(walker) = walker {
         walker.pop();
@@ -693,10 +693,10 @@ fn decode_optimizations(
     else {
         return Err("Build.optimizations is not an Optimizations value".to_owned());
     };
-    let type_name = match record_names.binary_search_by_key(&record_type, |row| row.0) {
-        Ok(index) => record_names[index].1.as_ref(),
-        Err(_) => label(instance, declaration.identity)?,
-    };
+    let index = record_names
+        .binary_search_by_key(&record_type, |row| row.0)
+        .map_err(|_| "Build.optimizations has no declared record name")?;
+    let type_name = record_names[index].1.as_ref();
     if type_name != "Optimizations" {
         return Err(format!(
             "Build.optimizations has type `{type_name}` instead of `Optimizations`"
@@ -713,41 +713,51 @@ fn decode_optimizations(
         for sub_field in sub_fields {
             validate_plain_field_type(instance, sub_field)?;
             let sub_name = label(instance, sub_field.identity)?;
-            if sub_name == "human_report" && report.is_none() {
-                let path = [Path::Field(field.id), Path::Field(sub_field.id)];
-                let contents = read_scalar_field(
-                    cursor,
-                    walker.as_deref(),
-                    sub_fields,
-                    sub_field,
-                    false,
-                    &path,
-                )?;
-                let report_count = decode_scalar_int(contents).map_err(|_| {
-                    "Build.optimizations.human_report must be an integer counter".to_owned()
-                })?;
-                report = Some(match report_count {
-                    0 => OptimizationReportRequest::Suppressed,
-                    1 => OptimizationReportRequest::EmitHumanText,
-                    count if count > 1 => {
+            match sub_name {
+                "human_report" => {
+                    if report.is_some() {
                         return Err(
-                            "optimization human report is requested more than once".to_owned()
+                            "Build.optimizations has ambiguous `human_report` fields".into()
                         );
                     }
-                    count => {
-                        return Err(format!(
-                            "Build.optimizations.human_report has invalid negative request count {count}"
-                        ));
+                    let path = [Path::Field(field.id), Path::Field(sub_field.id)];
+                    let contents = read_scalar_field(
+                        cursor,
+                        walker.as_deref(),
+                        sub_fields,
+                        sub_field,
+                        false,
+                        &path,
+                    )?;
+                    let report_count = decode_scalar_int(contents).map_err(|_| {
+                        "Build.optimizations.human_report must be an integer counter".to_owned()
+                    })?;
+                    report = Some(match report_count {
+                        0 => OptimizationReportRequest::Suppressed,
+                        1 => OptimizationReportRequest::EmitHumanText,
+                        count if count > 1 => {
+                            return Err(
+                                "optimization human report is requested more than once".to_owned()
+                            );
+                        }
+                        count => {
+                            return Err(format!(
+                                "Build.optimizations.human_report has invalid negative request count {count}"
+                            ));
+                        }
+                    });
+                }
+                "selected" => {
+                    if selections.is_some() {
+                        return Err("Build.optimizations has ambiguous `selected` fields".into());
                     }
-                });
-            } else if sub_name == "selected" && selections.is_none() {
-                selections = Some(decode_optimization_slots(
-                    instance,
-                    cursor,
-                    walker.as_deref_mut(),
-                    field,
-                    sub_field,
-                )?);
+                    selections = Some(decode_optimization_slots(
+                        instance, cursor, field, sub_field,
+                    )?);
+                }
+                other => {
+                    return Err(format!("Build.optimizations has unknown field `{other}`"));
+                }
             }
         }
 
@@ -767,7 +777,6 @@ fn decode_optimizations(
 fn decode_optimization_slots(
     instance: &TerminalInstance<'_, '_>,
     cursor: &TerminalStorageCursor<'_, '_>,
-    mut walker: Option<&mut TerminalStorageWalker<'_, '_>>,
     opt_field: &StructuralFieldDeclaration,
     selected_field: &StructuralFieldDeclaration,
 ) -> Result<OptimizationSelections, String> {
@@ -790,139 +799,46 @@ fn decode_optimization_slots(
     }
     let element_declaration = structural_declaration(instance, *element)?;
     reject_non_plain_shape(&element_declaration.shape)?;
-    let StructuralTypeShape::PrimitiveScalar(scalar) = element_declaration.shape else {
-        let name = Optimization::ALL[0].build_case_name();
-        return Err(format!(
-            "Build.optimizations.selected state for `{name}` must be an integer"
-        ));
+    if !matches!(element_declaration.shape, StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))
+        if integer.bits() == Some(8) && integer.sign() == IntegerSign::Unsigned)
+    {
+        return Err("Build.optimizations.selected must be a u8 array".into());
+    }
+    let array_path = [Path::Field(opt_field.id), Path::Field(selected_field.id)];
+    let TerminalStorageObservationValue::Bytes(bytes) = cursor
+        .observe(&array_path)
+        .map_err(|error| format!("Build.optimizations.selected readback: {error:?}"))?
+    else {
+        return Err("Build.optimizations.selected has no byte storage".into());
     };
-
-    // Fast path for `[u8; Optimization::ALL.len()]`: observe the entire byte
-    // array in one cursor call (zero-copy for zeroed default arrays) instead of
-    // per-element storage lookups.
-    let is_u8_array = matches!(
-        scalar,
-        ScalarType::Integer(int_type)
-            if int_type.bits() == Some(8) && int_type.sign() == IntegerSign::Unsigned
-    );
-    if is_u8_array {
-        let array_path = [Path::Field(opt_field.id), Path::Field(selected_field.id)];
-        match cursor.observe(&array_path) {
-            Ok(TerminalStorageObservationValue::Bytes(bytes)) if bytes.len() == expected_len => {
-                let mut raw = [0u8; Optimization::ALL.len()];
-                bytes
-                    .copy_to(&mut raw)
-                    .map_err(|error| format!("Build byte readback: {error:?}"))?;
-                if raw.iter().all(|&state| state == 0) {
-                    return Ok(OptimizationSelections::default_enabled());
-                }
-                let mut selected = Optimization::ALL;
-                let mut selected_count = 0usize;
-                for (optimization, state) in Optimization::ALL.into_iter().zip(raw) {
-                    let enabled = match state {
-                        0 => optimization.is_default_enabled(),
-                        1 => true,
-                        2 => false,
-                        invalid => {
-                            let name = optimization.build_case_name();
-                            return Err(format!(
-                                "Build.optimizations.selected state for `{name}` has invalid value {invalid}"
-                            ));
-                        }
-                    };
-                    if enabled {
-                        selected[selected_count] = optimization;
-                        selected_count += 1;
-                    }
-                }
-                return OptimizationSelections::new(selected[..selected_count].iter().copied())
-                    .map_err(|error| error.to_string());
+    let mut raw = [0u8; Optimization::ALL.len()];
+    bytes
+        .copy_to(&mut raw)
+        .map_err(|error| format!("Build byte readback: {error:?}"))?;
+    if raw.iter().all(|&state| state == 0) {
+        return Ok(OptimizationSelections::default_enabled());
+    }
+    let mut selected = Optimization::ALL;
+    let mut selected_count = 0usize;
+    for (optimization, state) in Optimization::ALL.into_iter().zip(raw) {
+        let enabled = match state {
+            0 => optimization.is_default_enabled(),
+            1 => true,
+            2 => false,
+            invalid => {
+                let name = optimization.build_case_name();
+                return Err(format!(
+                    "Build.optimizations.selected state for `{name}` has invalid value {invalid}"
+                ));
             }
-            Ok(_) => {}
-            Err(TerminalStorageObservationError::OpaqueContents) => {}
-            Err(error) => return Err(format!("Build field readback: {error:?}")),
+        };
+        if enabled {
+            selected[selected_count] = optimization;
+            selected_count += 1;
         }
     }
-
-    if let Some(walker) = walker.as_deref_mut() {
-        walker.push_field(selected_field.identity);
-    }
-    let result = (|| {
-        let mut selected = Optimization::ALL;
-        let mut selected_count = 0usize;
-        let mut any_non_zero = false;
-        for (element_index, optimization) in Optimization::ALL.into_iter().enumerate() {
-            let name = optimization.build_case_name();
-            let contents = if let Some(walker) = walker.as_deref_mut() {
-                walker.push_index(element_index as u64);
-                let observed = walker.observe_primitive_scalar(element_declaration, scalar);
-                walker.pop();
-                match observed {
-                    Some(Ok(contents)) => contents,
-                    Some(Err(error)) => return Err(format!("Build field readback: {error:?}")),
-                    None => {
-                        let path = [
-                            Path::Field(opt_field.id),
-                            Path::Field(selected_field.id),
-                            Path::FixedIndex(element_index as u64),
-                        ];
-                        read_scalar_leaf(cursor, &path)?
-                    }
-                }
-            } else {
-                let path = [
-                    Path::Field(opt_field.id),
-                    Path::Field(selected_field.id),
-                    Path::FixedIndex(element_index as u64),
-                ];
-                read_scalar_leaf(cursor, &path)?
-            };
-            let state = decode_scalar_int(contents).map_err(|_| {
-                format!("Build.optimizations.selected state for `{name}` must be an integer")
-            })?;
-            if state != 0 {
-                any_non_zero = true;
-            }
-            let enabled = match state {
-                0 => optimization.is_default_enabled(),
-                1 => true,
-                2 => false,
-                invalid => {
-                    return Err(format!(
-                        "Build.optimizations.selected state for `{name}` has invalid value {invalid}"
-                    ));
-                }
-            };
-            if enabled {
-                selected[selected_count] = optimization;
-                selected_count += 1;
-            }
-        }
-        if !any_non_zero {
-            return Ok(OptimizationSelections::default_enabled());
-        }
-        OptimizationSelections::new(selected[..selected_count].iter().copied())
-            .map_err(|error| error.to_string())
-    })();
-    if let Some(walker) = walker {
-        walker.pop();
-    }
-    result
-}
-
-fn read_scalar_leaf(
-    cursor: &TerminalStorageCursor<'_, '_>,
-    path: &[Path],
-) -> Result<TerminalStorageContents, String> {
-    let observed = cursor
-        .observe(path)
-        .map_err(|error| format!("Build field readback: {error:?}"))?;
-    match observed {
-        TerminalStorageObservationValue::Storage(contents) => Ok(contents),
-        TerminalStorageObservationValue::Bytes(_) | TerminalStorageObservationValue::Opaque(_) => {
-            Err("Build setting has no supported scalar result representation".to_owned())
-        }
-    }
+    OptimizationSelections::new(selected[..selected_count].iter().copied())
+        .map_err(|error| error.to_string())
 }
 
 fn decode_cpu_features(
@@ -949,13 +865,22 @@ fn decode_cpu_features(
     }
     let result = (|| {
         let mut rows = Vec::new();
+        let mut seen_profiles: u32 = 0;
         for target_field in target_fields {
             validate_plain_field_type(instance, target_field)?;
             let target_name = label(instance, target_field.identity)?;
-            let profile = TargetProfile::ALL
+            let (profile_index, profile) = TargetProfile::ALL
                 .into_iter()
-                .find(|candidate| candidate.target_name() == target_name)
+                .enumerate()
+                .find(|(_, candidate)| candidate.target_name() == target_name)
                 .ok_or_else(|| format!("unknown CPU feature target row `{target_name}`"))?;
+            let profile_bit = 1u32 << profile_index;
+            if (seen_profiles & profile_bit) != 0 {
+                return Err(format!(
+                    "Build.cpu_features has ambiguous `{target_name}` fields"
+                ));
+            }
+            seen_profiles |= profile_bit;
             let baseline = target_profile_baseline_features(profile).ok_or_else(|| {
                 format!("target `{target_name}` has no CPU feature policy schema")
             })?;
@@ -1116,6 +1041,13 @@ fn decode_cpu_feature_setting(
         validate_plain_field_type(instance, feature_field)?;
         validate_plain_field_type(instance, policy_field)?;
         return Err(format!("unknown CPU feature setting `{tag}`"));
+    }
+    let feature_label = label(instance, feature_field.identity)?;
+    let policy_label = label(instance, policy_field.identity)?;
+    if feature_label != "feature" || policy_label != "policy" {
+        return Err(format!(
+            "CPU feature policy setting fields must be `feature` and `policy` (got `{feature_label}`, `{policy_label}`)"
+        ));
     }
 
     let feature_name = decode_cpu_feature_unit_case(

@@ -107,7 +107,7 @@ machine encode(
                         }
                     },
                 id == 14 || id == 15 -> |fields|::FieldType::Scalar {
-                        value: |places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN, .. }
+                        value: |places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN_BITS, width_bits: 8, .. }
                     },
                 _ -> {
                     field.header.has_inline_carrier = true;

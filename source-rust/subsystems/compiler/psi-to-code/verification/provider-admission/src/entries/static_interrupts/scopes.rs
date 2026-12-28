@@ -201,7 +201,7 @@ pub(super) fn prepare(
                 declaration.structural_parameters.len()
             )));
         }
-        if !matches!(operation.result, OperationResult::Scalar(result) if result.scalar_type == semantic_vocabulary::ScalarType::Boolean)
+        if !matches!(operation.result, OperationResult::Scalar(result) if result.scalar_type == semantic_vocabulary::ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE))
         {
             return Err(failure(format!(
                 "expected Boolean refusal result, found {:?}",
@@ -566,7 +566,7 @@ fn valid_helper_result(
     Ok(match expected_result {
         HelperResult::Boolean => {
             matches!(result, terminal_psi::TerminalMachineResult::Scalar(result)
-                if result.scalar_type == semantic_vocabulary::ScalarType::Boolean)
+                if result.scalar_type == semantic_vocabulary::ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE))
         }
         HelperResult::UnitOrEmpty => match result {
             terminal_psi::TerminalMachineResult::Unit => true,
@@ -860,7 +860,6 @@ impl ConfigurationLease {
                     | OperationKind::IeeeFloatCompare { .. }
                     | OperationKind::ScalarRepresentationView { .. }
                     | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | OperationKind::BooleanStructuralField { .. }
                     | OperationKind::ScalarStructuralField { .. }
                     | OperationKind::BooleanNot { .. }
                     | OperationKind::BooleanEqual { .. }

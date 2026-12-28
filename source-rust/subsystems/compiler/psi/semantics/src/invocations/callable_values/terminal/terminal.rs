@@ -1056,7 +1056,6 @@ mod tests {
                 proof_result: TerminalMachineResult::Unit,
                 entry_claim_paths: Vec::new(),
                 result_claim_paths: Vec::new(),
-                result_reference_regions: Vec::new(),
                 proof: MachineContract::empty(ContractId::new(1).unwrap()),
                 evidence_contract: Vec::new(),
                 envelope: TerminalCallableEnvelope {
@@ -1328,7 +1327,7 @@ mod tests {
                 OperationId::new(1).unwrap(),
                 OperationResult::Scalar(ValueDeclaration {
                     id: v_flag,
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     qualifications: ScalarQualificationSetId::ZERO,
                 }),
                 O::BooleanConstant { value: true },

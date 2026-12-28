@@ -486,7 +486,7 @@ machine emit_inequality(
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         _ -> {
             mutable next: |block_state|::MachineBlockState = state;
-            let value: u64 = emit_negated(kind, left, right, |scalar_body|::boolean_type(), carrier, @mutable next, workspace);
+            let value: u64 = emit_negated(kind, left, right, |scalar_body|::boolean_storage_type(8), carrier, @mutable next, workspace);
             match value == 0 {
                 true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                 false -> {

@@ -526,7 +526,6 @@ pub(crate) mod places {
                 | Self::StructuralCaseMembership { source, .. }
                 | Self::StructuralLeafCopy { source, .. }
                 | Self::StructuralCaseLeafCopy { source, .. }
-                | Self::BooleanStructuralField { source, .. }
                 | Self::ScalarStructuralField { source, .. } => {
                     *source = map(*source, StructuralAccess::SharedBorrow)
                 }
@@ -1026,12 +1025,7 @@ pub(crate) mod places {
                         Some(Read),
                     );
                 }
-                Self::BooleanStructuralField {
-                    source,
-                    path,
-                    field,
-                }
-                | Self::ScalarStructuralField {
+                Self::ScalarStructuralField {
                     source,
                     path,
                     field,
@@ -1219,7 +1213,6 @@ pub(crate) mod places {
                 | Self::EstablishTrivialAffineLocal { .. }
                 | Self::ByteSequenceStore { .. }
                 | Self::StructuralCaseLeafCopy { .. }
-                | Self::BooleanStructuralField { .. }
                 | Self::ScalarStructuralField { .. }
                 | Self::AtomicFence { .. }
                 | call_and_scalar_constant_operations!()
@@ -1488,7 +1481,14 @@ pub(crate) mod places {
         #[test]
         fn structural_use_mapping_preserves_scalar_and_proof_call_operands() {
             let scalar = ValueId::new(1).unwrap();
-            let evidence = ScalarTerm::boolean_field(place(1), StructuralFieldId::new(1).unwrap());
+            let evidence = ScalarTerm::BooleanField {
+                version: semantic_vocabulary::ContentPlaceVersion::Current,
+                root: place(1),
+                path: vec![semantic_vocabulary::CanonicalStructuralPathSegment::Field(
+                    StructuralFieldId::new(1).unwrap(),
+                )],
+                width: semantic_vocabulary::BooleanWidth::BYTE,
+            };
             let mut operation = OperationKind::CallStructuralScalar {
                 callee: MachineId::new(1).unwrap(),
                 arguments: vec![scalar].into(),
@@ -1950,7 +1950,9 @@ mod resolved_path_segment_tests {
             },
             ResolvedStructuralPathSegment::RepresentationView {
                 structural_type: StructuralTypeId::new(1).unwrap(),
-                stored_scalar: Some(ScalarType::Boolean),
+                stored_scalar: Some(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
             },
             ResolvedStructuralPathSegment::RepresentationView {
                 structural_type: StructuralTypeId::new(2).unwrap(),

@@ -1722,8 +1722,7 @@ fn trim_operation(operation: &mut crate::Operation, dedup: &mut WaveDedup, inclu
         | crate::OperationKind::AtomicAccess { path, .. } => {
             trim_vec(path);
         }
-        crate::OperationKind::BooleanStructuralField { path, .. }
-        | crate::OperationKind::ScalarStructuralField { path, .. }
+        crate::OperationKind::ScalarStructuralField { path, .. }
         | crate::OperationKind::StructuralCaseLeafCopy { path, .. } => {
             trim_vec(path);
         }
@@ -2166,7 +2165,7 @@ impl TerminalModule {
 
     /// Pack one contiguous slice of machines into dedicated wave slabs so
     /// worker-allocated vectors are consolidated immediately and can be
-    /// released per wave during Format 330 streaming publication.
+    /// released per wave during Format 332 streaming publication.
     pub fn pack_machines_slice(machines: &mut [crate::TerminalMachine]) {
         if machines.is_empty() {
             return;
@@ -2294,6 +2293,9 @@ impl TerminalModule {
         self.rehome_declarations();
     }
 
+    /// Freeze block children before moving the blocks themselves, partitioned
+    /// into independent wave-sized slabs so Stage 07 streaming drops each wave
+    /// immediately as its Format 332 bytes are emitted.
     pub fn pack_machine_columns_in_waves(&mut self, wave_size: usize) {
         let chunk = wave_size.max(1);
         for wave in self.machines.chunks_mut(chunk) {

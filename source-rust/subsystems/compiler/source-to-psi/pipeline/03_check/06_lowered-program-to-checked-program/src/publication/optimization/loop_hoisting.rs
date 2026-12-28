@@ -128,7 +128,6 @@ pub(super) fn hoistable_pure_scalar_operands(
         | Op::IeeeFloatCompare { .. }
         | Op::ScalarRepresentationView { .. }
         | Op::NearestIeeeFloatFusedMultiplyAdd { .. }
-        | Op::BooleanStructuralField { .. }
         | Op::ScalarStructuralField { .. }
         | Op::IntegerExactCast { .. }
         | Op::ExactIntegerShiftLeft { .. }

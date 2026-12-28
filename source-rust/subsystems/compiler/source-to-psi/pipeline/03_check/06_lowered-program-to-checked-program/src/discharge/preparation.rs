@@ -144,24 +144,6 @@ impl MachineStructure {
     }
 }
 
-impl std::ops::Deref for Prepared<'_> {
-    type Target = MachineStructure;
-
-    fn deref(&self) -> &Self::Target {
-        &self.structure
-    }
-}
-
-// Checking reads the graph and context; test support also reads the rest.
-#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
-pub(crate) struct Prepared<'r> {
-    pub(crate) structure: std::sync::Arc<MachineStructure>,
-    /// The machine's borrowed-storage closure; shared rows borrow the
-    /// module's analyses.
-    reference_graph: terminal_semantics::DescriptorRows<'r>,
-    pub(crate) ranking_bindings: std::sync::Arc<rankings::Bindings>,
-}
-
 /// The checking continuation borrows the same descriptor and storage analysis
 /// that admitted rankings and filled knowledge. It cannot outlive preparation.
 pub(crate) struct PreparedMachine<'scope, 'analysis> {
@@ -173,6 +155,7 @@ pub(crate) struct PreparedMachine<'scope, 'analysis> {
     pub(crate) types: &'scope IdTable<ValueId, ScalarType>,
     pub(crate) graph: &'scope Graph,
     pub(crate) context: &'scope PropositionContext,
+    pub(crate) branch_inputs: &'scope std::sync::Arc<BranchWarningInputs>,
     pub(crate) ranking_bindings: &'scope rankings::Bindings,
     pub(crate) normal_guarantees: &'scope minted::NormalGuarantees,
     pub(crate) storage: &'scope places::Storage<'analysis>,
@@ -238,44 +221,6 @@ impl PreparedMachine<'_, '_> {
     }
 }
 
-impl Prepared<'_> {
-    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
-    pub(crate) fn references<'a>(
-        &'a self,
-        types: &'a [terminal_psi::StructuralTypeDeclaration],
-    ) -> terminal_semantics::descriptor_results::DescriptorAnalysis<'a> {
-        terminal_semantics::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
-            types,
-            self.reference_graph.view(),
-        )
-    }
-}
-
-/// Fills `tables.knowledge` from the lowered form and builds what deciding
-/// needs. Knowledge already present is kept: it is this machine's own.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn prepare<'module>(
-    formed: formation::FormedModule<'module>,
-    id: MachineId,
-    tables: &mut MachineTables,
-) -> Checked<Prepared<'module>> {
-    let module = formed.source();
-    let inhabitation = prepare_inhabitation(module, id)?;
-    with_prepared_machine(
-        formed,
-        None,
-        None,
-        None,
-        false,
-        id,
-        tables,
-        &inhabitation,
-        minted::ClaimRows::Alone,
-        |_, _| Ok(()),
-    )
-    .map(|(prepared, (), _)| prepared)
-}
-
 pub(crate) fn prepare_inhabitation(
     module: &TerminalModule,
     id: MachineId,
@@ -336,7 +281,7 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
     rows: minted::ClaimRows<'_, 'r, '_>,
     check: impl FnOnce(PreparedMachine<'_, '_>, &mut MachineTables) -> Checked<Outcome>,
-) -> Checked<(Prepared<'r>, Outcome, Option<PassOnePreparedReuse>)> {
+) -> Checked<(Outcome, Option<PassOnePreparedReuse>)> {
     let summaries = rows.module_checks();
     let module = formed.source();
     let machines = &module.machines;
@@ -418,155 +363,145 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
         )?,
     };
     let mut captured_prepared: Option<PassOnePreparedReuse> = None;
-    let (ranking_bindings, result) = {
-        let independent;
-        let kind = terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage;
-        let (mut references, type_index, layout_properties) = match shared {
-            Some((analyses, summaries)) => {
-                let mut references = analyses
-                    .analysis(kind, &reference_graph)
-                    .with_reference_history(summaries.reference_history);
-                if let terminal_semantics::DescriptorRows::Owned(_) = &reference_graph {
-                    references.share_summaries(summaries.borrowed_storage, formed.nominal_calls());
+    let independent;
+    let kind = terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage;
+    let (mut references, type_index, layout_properties) = match shared {
+        Some((analyses, summaries)) => {
+            let mut references = analyses
+                .analysis(kind, &reference_graph)
+                .with_reference_history(summaries.reference_history);
+            if let terminal_semantics::DescriptorRows::Owned(_) = &reference_graph {
+                references.share_summaries(summaries.borrowed_storage, formed.nominal_calls());
+            }
+            (references, analyses.types(), analyses.layout_properties())
+        }
+        None => {
+            let result = match inference_analyses {
+                Some(batch) => batch,
+                None => {
+                    independent = formed.analyses();
+                    &independent
                 }
-                (references, analyses.types(), analyses.layout_properties())
-            }
-            None => {
-                let result = match inference_analyses {
-                    Some(batch) => batch,
-                    None => {
-                        independent = formed.analyses();
-                        &independent
-                    }
-                };
-                let analyses = result.as_ref().map_err(|error| {
-                    refusal(
-                        RefusalReason::ForeignIdentity,
-                        id,
-                        Construct::Machine,
-                        &error.in_module(module),
-                    )
-                })?;
-                (
-                    analyses.analysis(kind, &reference_graph),
-                    analyses.types(),
-                    analyses.layout_properties(),
+            };
+            let analyses = result.as_ref().map_err(|error| {
+                refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    Construct::Machine,
+                    &error.in_module(module),
                 )
-            }
-        };
-        let mut storage = match inputs.get().map(|input| &input.storage) {
-            Some(plan) => places::Storage::for_plan(
-                id,
-                lowered,
-                module,
-                formed.nominal_calls(),
-                graph,
-                type_index,
-                plan.clone(),
-            ),
-            None => places::Storage::from_boundaries(
-                id,
-                lowered,
-                module,
-                formed.nominal_calls(),
-                graph,
-                tables,
-                types,
-                type_index,
-                shared.map(|(_, summaries)| summaries.carried_referents),
-                shared.map(|(_, summaries)| summaries.field_overlaps),
-                shared.map(|(_, summaries)| summaries.type_clauses),
-                shared.map(|(_, summaries)| summaries.cleanup_catalog),
-                &mut references,
-                storage_boundaries.clone()?,
-            )?,
-        };
-        storage.formed = Some(formed);
-        storage.layout_properties = Some(layout_properties);
-        storage.carried_referents = shared.map(|(_, summaries)| summaries.carried_referents);
-        // Form the body facts during the first real check. The descriptor
-        // analysis and storage are already live here, including for a witness.
-        // Requirements with no body never request these facts.
-        if formed.structures.is_some() && inputs.get().is_none() {
-            let prior_facts = std::mem::take(&mut tables.knowledge);
-            let prior_propositions = std::mem::take(&mut tables.propositions);
-            let formed_facts = form_body_facts(
+            })?;
+            (
+                analyses.analysis(kind, &reference_graph),
+                analyses.types(),
+                analyses.layout_properties(),
+            )
+        }
+    };
+    let mut storage = match inputs.get().map(|input| &input.storage) {
+        Some(plan) => places::Storage::for_plan(
+            id,
+            lowered,
+            module,
+            formed.nominal_calls(),
+            graph,
+            type_index,
+            plan.clone(),
+        ),
+        None => places::Storage::from_boundaries(
+            id,
+            lowered,
+            module,
+            formed.nominal_calls(),
+            graph,
+            tables,
+            types,
+            type_index,
+            shared.map(|(_, summaries)| summaries.carried_referents),
+            shared.map(|(_, summaries)| summaries.field_overlaps),
+            shared.map(|(_, summaries)| summaries.type_clauses),
+            shared.map(|(_, summaries)| summaries.cleanup_catalog),
+            &mut references,
+            storage_boundaries.clone()?,
+        )?,
+    };
+    storage.formed = Some(formed);
+    storage.layout_properties = Some(layout_properties);
+    storage.carried_referents = shared.map(|(_, summaries)| summaries.carried_referents);
+    // Form the body facts during the first real check. The descriptor
+    // analysis and storage are already live here, including for a witness.
+    // Requirements with no body never request these facts.
+    if formed.structures.is_some() && inputs.get().is_none() {
+        let prior_facts = std::mem::take(&mut tables.knowledge);
+        let prior_propositions = std::mem::take(&mut tables.propositions);
+        let formed_facts = form_body_facts(
+            module,
+            id,
+            lowered,
+            tables,
+            types,
+            (&storage, &mut references),
+        );
+        let mut facts = std::mem::replace(&mut tables.knowledge, prior_facts);
+        let mut propositions = std::mem::replace(&mut tables.propositions, prior_propositions);
+        formed_facts?;
+        facts.share_body();
+        propositions.share_body();
+        let _ = inputs.set(MachineProofInputs {
+            storage: storage.shared_plan(),
+            facts,
+            propositions,
+        });
+    }
+    let ranking_bindings =
+        rankings
+            .as_ref()
+            .map_err(Clone::clone)?
+            .admit(&storage, &mut references, module)?;
+    if fill {
+        storage.owed_are_minted(tables)?;
+        if capture_prepared {
+            captured_prepared = Some(PassOnePreparedReuse {
+                context: std::sync::Arc::new(structure.branch_inputs.context.clone()),
+                loans_clean: None,
+                storage_clean: false,
+            });
+        }
+        if let Some(input) = inputs.get() {
+            tables.knowledge.clone_from(&input.facts);
+            tables.propositions.clone_from(&input.propositions);
+        } else {
+            form_body_facts(
                 module,
                 id,
                 lowered,
                 tables,
                 types,
                 (&storage, &mut references),
-            );
-            let mut facts = std::mem::replace(&mut tables.knowledge, prior_facts);
-            let mut propositions = std::mem::replace(&mut tables.propositions, prior_propositions);
-            formed_facts?;
-            facts.share_body();
-            propositions.share_body();
-            let _ = inputs.set(MachineProofInputs {
-                storage: storage.shared_plan(),
-                facts,
-                propositions,
-            });
+            )?;
         }
-        let ranking_bindings =
-            rankings
-                .as_ref()
-                .map_err(Clone::clone)?
-                .admit(&storage, &mut references, module)?;
-        if fill {
-            storage.owed_are_minted(tables)?;
-            if capture_prepared {
-                captured_prepared = Some(PassOnePreparedReuse {
-                    context: std::sync::Arc::new(structure.branch_inputs.context.clone()),
-                    loans_clean: None,
-                    storage_clean: false,
-                });
-            }
-            if let Some(input) = inputs.get() {
-                tables.knowledge.clone_from(&input.facts);
-                tables.propositions.clone_from(&input.propositions);
-            } else {
-                form_body_facts(
-                    module,
-                    id,
-                    lowered,
-                    tables,
-                    types,
-                    (&storage, &mut references),
-                )?;
-            }
-            fill_contract_facts(module, id, lowered, tables, (&storage, &mut references))?;
-        }
+        fill_contract_facts(module, id, lowered, tables, (&storage, &mut references))?;
+    }
 
-        let result = check(
-            PreparedMachine {
-                formed_body_facts: fill
-                    && inputs.get().is_some()
-                    && (from_owned || formed.structures.is_some()),
-                join_plan,
-                module,
-                lowered,
-                id,
-                types,
-                graph,
-                context,
-                ranking_bindings: &ranking_bindings,
-                normal_guarantees: &normal_guarantees,
-                storage: &storage,
-                references: &mut references,
-            },
-            tables,
-        )?;
-        (ranking_bindings, result)
-    };
-    Ok((
-        Prepared {
-            structure,
-            reference_graph,
-            ranking_bindings,
+    let result = check(
+        PreparedMachine {
+            formed_body_facts: fill
+                && inputs.get().is_some()
+                && (from_owned || formed.structures.is_some()),
+            join_plan,
+            module,
+            lowered,
+            id,
+            types,
+            graph,
+            context,
+            branch_inputs,
+            ranking_bindings: &ranking_bindings,
+            normal_guarantees: &normal_guarantees,
+            storage: &storage,
+            references: &mut references,
         },
-        result,
-        captured_prepared,
-    ))
+        tables,
+    )?;
+    Ok((result, captured_prepared))
 }

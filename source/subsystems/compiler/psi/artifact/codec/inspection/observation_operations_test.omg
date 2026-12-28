@@ -136,25 +136,27 @@ public machine test_literal_index_rejects_partial_tables_and_bounds_probing()
     satisfies ObservationOperationTests::run
     crashes? Trap
 {
-    mutable semantic: [u8; 62];
+    mutable semantic: [u8; 66];
     semantic[0] = 1;
     semantic[10] = |blocks|::TAG_OP_RESULT_SCALAR;
     semantic[11] = 1;
-    semantic[19] = |places|::SCALAR_BOOLEAN;
-    semantic[28] = |scalar|::BOOLEAN_CONSTANT;
-    semantic[31] = 2;
-    semantic[41] = |blocks|::TAG_OP_RESULT_SCALAR;
-    semantic[42] = 3;
-    semantic[49] = 1;
-    semantic[50] = |places|::SCALAR_BOOLEAN;
-    semantic[59] = |scalar|::BOOLEAN_CONSTANT;
-    semantic[60] = 1;
+    semantic[19] = |places|::SCALAR_BOOLEAN_BITS;
+    semantic[20] = 8;
+    semantic[30] = |scalar|::BOOLEAN_CONSTANT;
+    semantic[33] = 2;
+    semantic[43] = |blocks|::TAG_OP_RESULT_SCALAR;
+    semantic[44] = 3;
+    semantic[51] = 1;
+    semantic[52] = |places|::SCALAR_BOOLEAN_BITS;
+    semantic[53] = 8;
+    semantic[63] = |scalar|::BOOLEAN_CONSTANT;
+    semantic[64] = 1;
     let starts: [u64; 1] = [0];
     let counts: [u64; 1] = [2];
     mutable storage: [u8; 8];
     let short: |scalar_literals|::Index = |scalar_literals|::build(@semantic[..], @starts[..], @counts[..], 2, @mutable storage[..4]);
     require_true(short.slots == 0);
-    let truncated: |scalar_literals|::Index = |scalar_literals|::build(@semantic[..61], @starts[..], @counts[..], 2, @mutable storage[..]);
+    let truncated: |scalar_literals|::Index = |scalar_literals|::build(@semantic[..65], @starts[..], @counts[..], 2, @mutable storage[..]);
     require_true(truncated.slots == 0);
     let full: |scalar_literals|::Index = |scalar_literals|::build(@semantic[..], @starts[..], @counts[..], 2, @mutable storage[..]);
     require_true(full.slots == 2);
@@ -172,27 +174,27 @@ public machine test_scalar_literals_require_matching_result_types_and_complete_p
     bytes[0] = 7;
     bytes[10] = |blocks|::TAG_OP_RESULT_SCALAR;
     bytes[11] = 9;
-    bytes[19] = |places|::SCALAR_BOOLEAN;
-    bytes[28] = |scalar|::BOOLEAN_CONSTANT;
+    bytes[19] = |places|::SCALAR_BOOLEAN_BITS;
+    bytes[20] = 8;
+    bytes[30] = |scalar|::BOOLEAN_CONSTANT;
     mutable reader: |wire|::WireReader;
-    mutable operation: |rows|::Operation = |rows|::read_operation(@mutable reader, @bytes[..31]);
-    require_true(operation.scalar.identity == 9 && operation.payload_end == 30 && reader.offset == 31);
+    mutable operation: |rows|::Operation = |rows|::read_operation(@mutable reader, @bytes[..33]);
+    require_true(operation.scalar.identity == 9 && operation.payload_end == 32 && reader.offset == 33);
     let zero: |integer_values|::IntegerValue = |rows|::scalar_literal(operation, @bytes[..]);
     require_true(zero.sign_tag == 2 && zero.low == 0 && zero.high == 0);
-    bytes[29] = 1;
+    bytes[31] = 1;
     let one: |integer_values|::IntegerValue = |rows|::scalar_literal(operation, @bytes[..]);
     require_true(one.sign_tag == 2 && one.low == 1 && one.high == 0);
-    bytes[29] = 2;
+    bytes[31] = 2;
     require_true(|rows|::scalar_literal(operation, @bytes[..]).sign_tag == 0);
-    bytes[29] = 1;
+    bytes[31] = 1;
     operation.scalar.scalar_type.tag = |places|::SCALAR_INTEGER;
     require_true(|rows|::scalar_literal(operation, @bytes[..]).sign_tag == 0);
 
     bytes[19] = |places|::SCALAR_INTEGER;
     bytes[20] = |places|::INT_WIRE_UNSIGNED;
     bytes[21] = 128;
-    bytes[28] = 0;
-    bytes[29] = 0;
+    bytes[30] = 0;
     bytes[31] = |scalar|::INTEGER_CONSTANT;
     bytes[32] = 2;
     bytes[33] = 7;
@@ -208,7 +210,7 @@ public machine test_scalar_literals_require_matching_result_types_and_complete_p
     operation.payload_end = 50;
     require_true(|rows|::scalar_literal(operation, @bytes[..]).sign_tag == 0);
     operation.payload_end = 49;
-    operation.scalar.scalar_type.tag = |places|::SCALAR_BOOLEAN;
+    operation.scalar.scalar_type.tag = |places|::SCALAR_BOOLEAN_BITS;
     require_true(|rows|::scalar_literal(operation, @bytes[..]).sign_tag == 0);
     operation.scalar.scalar_type.tag = |places|::SCALAR_INTEGER;
     operation.scalar.identity = 0;
@@ -278,20 +280,22 @@ public machine test_internal_hint_unsupported_control_and_malformed_record()
 {
     mutable bytes: [u8; 21];
     bytes[0] = 11;
-    bytes[11] = |blocks|::OP_REGISTER_ACCESS_PLAIN;
-    bytes[12] = 6;
-    bytes[13] = 5;
+    bytes[11] = |blocks|::OP_REGISTER_ACCESS_SERVICE;
+    bytes[12] = 0;
+    bytes[13] = 6;
+    bytes[14] = 5;
     mutable reader: |wire|::WireReader;
-    let hint: |rows|::Operation = |rows|::read_operation(@mutable reader, @bytes[..15]);
-    let internal: bool8 = match |operations|::classify_operation(hint, @bytes[..15]) {
+    let hint: |rows|::Operation = |rows|::read_operation(@mutable reader, @bytes[..16]);
+    let internal: bool8 = match |operations|::classify_operation(hint, @bytes[..16]) {
         |operations|::Observation::Internal -> true,
         _ -> false
     };
-    require_true(internal && reader.offset == 15);
+    require_true(internal && reader.offset == 16);
     reader.offset = 0;
     bytes[11] = 135; // ReadTaskRegister
     bytes[12] = 1;
     bytes[13] = 0;
+    bytes[14] = 0;
     let control: |rows|::Operation = |rows|::read_operation(@mutable reader, @bytes[..]);
     let unsupported: bool8 = match |operations|::classify_operation(control, @bytes[..]) {
         |operations|::Observation::Unsupported -> true,
@@ -318,9 +322,9 @@ machine check_observation_tag(
 {
     let operation: |rows|::Operation = |rows|::Operation { identity: 1, tag: tag, .. };
     let payload_required: bool8 = tag == |tags|::OP_BOUNDARY_CALL || tag == 36 || tag == |tags|::OP_TRAPPING_INTEGER || tag == |tags|::OP_FLOAT_RESULT_POLICY
-        || tag == |blocks|::OP_REGISTER_ACCESS_SERVICE || tag == |blocks|::OP_REGISTER_ACCESS_PLAIN;
-    let unsupported: bool8 = !|blocks|::is_assigned_operation_tag(tag) || tag == |blocks|::OP_ATOMIC_ACCESS || tag == |blocks|::OP_ATOMIC_ACCESS_RESTRICTED
-        || tag == 119 || tag == 120 || (tag >= 133 && tag <= 137) || tag == 154;
+        || tag == |blocks|::OP_REGISTER_ACCESS_SERVICE;
+    let unsupported: bool8 = !|blocks|::is_assigned_operation_tag(tag) || tag == |blocks|::OP_ATOMIC_ACCESS || tag == 119 || tag == 120 || (tag >= 133
+        && tag <= 137) || tag == 154;
     mutable empty: [u8; 1];
     let agrees: bool8 = match |operations|::classify_operation(operation, @empty[..0]) {
         |operations|::Observation::Malformed -> payload_required,

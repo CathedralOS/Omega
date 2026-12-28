@@ -153,7 +153,6 @@ mod incoming_calls {
                                 | AbstractOperation::BoundaryCall { .. }
                                 | AbstractOperation::PortWrite { .. }
                                 | AbstractOperation::RegisterAccess { .. }
-                                | AbstractOperation::Call { .. }
                                 | AbstractOperation::IntegerConstant { .. }
                                 | AbstractOperation::IeeeFloatConstant { .. }
                                 | AbstractOperation::FloatResultPolicy { .. }
@@ -247,7 +246,9 @@ mod incoming_calls {
 
             fn constant(id: u64) -> AbstractOperation {
                 AbstractOperation::BooleanConstant {
-                    result_type: semantic_vocabulary::ScalarType::Boolean,
+                    result_type: semantic_vocabulary::ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ),
                     psi_operation: OperationId::new(id).unwrap(),
                     result: ValueId::new(id).unwrap(),
                     value: true,

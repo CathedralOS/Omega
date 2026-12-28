@@ -3995,6 +3995,68 @@ public machine test_emit_alpha_batched_relocatable_link(
     require_ok(final_batch_result.image_byte_length > 31u64 && final_batch_result.encoded_instruction_count == 1u64);
     // Entry stub begins with IMM R1, FRAME_STACK_ORIGIN (opcode 1, reg 1) and ends with HALT 0 (opcode 0, reg 0).
     require_ok(bufs.image_output[0u64] == 1u8 && bufs.image_output[1u64] == 1u8 && bufs.image_output[29u64] == 0u8 && bufs.image_output[30u64] == 0u8);
+
+    // Direct zero-dummy-array `emit_alpha_image`: positive single-function tape and fail-closed refusals.
+    bufs.bound.entry_machine_id = 2u64;
+    let direct_ok: |emitter|::EmittedNativeImage = |emitter|::emit_alpha_image(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(direct_ok.admitted && direct_ok.status == |emitter|::EMIT_OK && direct_ok.object_format == |target_profile_mod|::FMT_ALPHA_TAPE
+        && direct_ok.architecture == |target_profile_mod|::ARCH_ALPHA && direct_ok.image_byte_length >= 31u64);
+
+    let wrong_profile: |emitter|::EmittedNativeImage = |emitter|::emit_alpha_image(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!wrong_profile.admitted && wrong_profile.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_TARGET);
+
+    bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_X86_64;
+    let wrong_arch: |emitter|::EmittedNativeImage = |emitter|::emit_alpha_image(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!wrong_arch.admitted && wrong_arch.status == |emitter|::EMIT_REFUSAL_ARCH_MISMATCH);
+
+    bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_ALPHA;
+    bufs.bound.admitted = false;
+    let unadmitted_alpha: |emitter|::EmittedNativeImage = |emitter|::emit_alpha_image(
+        @bufs.bound,
+        @bufs.bf_functions[..],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!unadmitted_alpha.admitted && unadmitted_alpha.status == |emitter|::EMIT_REFUSAL_NOT_ADMITTED);
 }
 
 machine seed_alpha_chain_batch(

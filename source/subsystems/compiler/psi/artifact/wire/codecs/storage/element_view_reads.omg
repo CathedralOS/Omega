@@ -1,5 +1,4 @@
-// ElementViewRead in block_wire/storage_operations.rs. The descriptor's
-// path selects its encoding. Only the path inside the element selects the opcode.
+// ElementViewRead carries two independent counted paths for the descriptor and the element.
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
@@ -15,31 +14,6 @@ public data ElementViewRead [copy] {
     path: |places|::StructuralPathList;
 }
 
-machine encode_descriptor(
-    writer: @mutable |wire|::WireWriter,
-    bytes: @mutable [u8],
-    source: @|operands|::StructuralArgument
-) -> u8 {
-    let outcome: u8 = match source.path.len == 0 {
-        true -> |wire|::write_id(writer, bytes, source.place),
-        false -> {
-            // A zero place introduces a singleton list of projected arguments.
-            let sentinel: u8 = |wire|::write_u64(writer, bytes, 0);
-            match sentinel == |codec|::CODEC_OK {
-                false -> sentinel,
-                true -> {
-                    let count: u8 = |wire|::write_u32(writer, bytes, 1);
-                    match count == |codec|::CODEC_OK {
-                        false -> count,
-                        true -> |operands|::encode_structural_argument(writer, bytes, source)
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
 public machine encode_element_view_read(
     writer: @mutable |wire|::WireWriter,
     bytes: @mutable [u8],
@@ -49,13 +23,9 @@ public machine encode_element_view_read(
         operation.source.access != |tags|::ACCESS_SHARED_BORROW -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         operation.path.len > |places|::PL_MAX_SEGMENTS || operation.source.path.len > |places|::PL_MAX_SEGMENTS -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
         _ -> {
-            let opcode: u8 = match operation.path.len == 0 {
-                true -> |storage|::OP_ELEMENT_VIEW_READ,
-                false -> |storage|::OP_ELEMENT_VIEW_READ_PROJECTED
-            };
-            let tag: u8 = |wire|::write_u8(writer, bytes, opcode);
+            let tag: u8 = |wire|::write_u8(writer, bytes, |storage|::OP_ELEMENT_VIEW_READ);
             let descriptor: u8 = match tag == |codec|::CODEC_OK {
-                true -> encode_descriptor(writer, bytes, @operation.source),
+                true -> |operands|::encode_structural_argument(writer, bytes, @operation.source),
                 false -> tag
             };
             let index: u8 = match descriptor == |codec|::CODEC_OK {
@@ -70,46 +40,9 @@ public machine encode_element_view_read(
                 true -> |wire|::write_id(writer, bytes, operation.obligation),
                 false -> length
             };
-            match obligation == |codec|::CODEC_OK && operation.path.len != 0 {
+            match obligation == |codec|::CODEC_OK {
                 true -> |places|::encode_structural_path(writer, bytes, @operation.path),
                 false -> obligation
-            }
-        }
-    };
-    outcome
-}
-
-machine decode_descriptor(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    source: @mutable |operands|::StructuralArgument
-) -> u8 {
-    let place: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-    let outcome: u8 = match {
-        place.status != |codec|::CODEC_OK -> place.status,
-        place.value != 0 -> {
-            source.place = place.value;
-            source.access = |tags|::ACCESS_SHARED_BORROW;
-            source.path.len = 0;
-            |codec|::CODEC_OK
-        },
-        _ -> {
-            let count: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-            match {
-                count.status != |codec|::CODEC_OK -> count.status,
-                count.value != 1 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                _ -> {
-                    let status: u8 = |operands|::decode_structural_argument(reader, bytes, source);
-                    match {
-                        status != |codec|::CODEC_OK -> status,
-                        _ -> {
-                            match source.path.len == 0 || source.access != |tags|::ACCESS_SHARED_BORROW {
-                                true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                                false -> |codec|::CODEC_OK
-                            }
-                        }
-                    }
-                }
             }
         }
     };
@@ -119,7 +52,6 @@ machine decode_descriptor(
 machine decode_element(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    projected: bool8,
     operation: @mutable ElementViewRead
 ) -> u8 {
     let index: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -133,16 +65,7 @@ machine decode_element(
             operation.index = index.value;
             operation.length = length.value;
             operation.obligation = obligation.value;
-            match projected {
-                false -> |codec|::CODEC_OK,
-                true -> {
-                    let status: u8 = |places|::decode_structural_path(reader, bytes, @mutable operation.path);
-                    match status == |codec|::CODEC_OK && operation.path.len == 0 {
-                        true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                        false -> status
-                    }
-                }
-            }
+            |places|::decode_structural_path(reader, bytes, @mutable operation.path)
         }
     };
     outcome
@@ -158,13 +81,14 @@ public machine decode_element_view_read(
     let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable cursor, bytes);
     let outcome: u8 = match {
         tag.status != |codec|::CODEC_OK -> tag.status,
-        tag.value != |storage|::OP_ELEMENT_VIEW_READ && tag.value != |storage|::OP_ELEMENT_VIEW_READ_PROJECTED -> |codec|::CODEC_ERR_INVALID_TAG,
+        tag.value != |storage|::OP_ELEMENT_VIEW_READ -> |codec|::CODEC_ERR_INVALID_TAG,
         _ -> {
             mutable decoded: ElementViewRead;
-            let descriptor: u8 = decode_descriptor(@mutable cursor, bytes, @mutable decoded.source);
-            let status: u8 = match descriptor == |codec|::CODEC_OK {
-                false -> descriptor,
-                true -> decode_element(@mutable cursor, bytes, tag.value == |storage|::OP_ELEMENT_VIEW_READ_PROJECTED, @mutable decoded)
+            let descriptor: u8 = |operands|::decode_structural_argument(@mutable cursor, bytes, @mutable decoded.source);
+            let status: u8 = match {
+                descriptor != |codec|::CODEC_OK -> descriptor,
+                decoded.source.access != |tags|::ACCESS_SHARED_BORROW -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                _ -> decode_element(@mutable cursor, bytes, @mutable decoded)
             };
             match status == |codec|::CODEC_OK {
                 false -> status,

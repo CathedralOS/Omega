@@ -1141,6 +1141,32 @@ public machine test_byte_words_atomics_and_assembly_refusal()
     |publisher|::release_arena(move _test_arena);
 }
 
+public machine test_boolean_bindings_keep_the_declared_storage_width()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let builtin: u16 = |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_BOOL);
+    check(builtin == |value_bindings|::pack_scalar_type(|scalar_body|::boolean_storage_type(8)));
+    check_width(1);
+    check_width(8);
+    check_width(24);
+    check_width(4096);
+    check(|value_bindings|::pack_scalar_type(|scalar_body|::ScalarType { tag: 1,.. }) == 0);
+    check(|value_bindings|::unpack_scalar_type(2).tag == 0);
+    check(!|value_bindings|::is_single_word_value_scalar_code(2));
+
+    machine check_width(
+        width: u64
+    )
+        crashes? Trap
+    {
+        let code: u16 = |value_bindings|::pack_scalar_type(|scalar_body|::boolean_storage_type(width));
+        let decoded: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(code);
+        check(|scalar_body|::is_boolean(decoded) && decoded.width as u64 == width);
+    }
+}
+
 public machine test_float_operators_keep_checked_overloads()
     satisfies ExtendedOpcodeTests::run
     reaches |virtual_memory|::OsPageMemory
@@ -5464,9 +5490,10 @@ public machine test_128bit_narrowing_exact_cast_twins()
 }
 
 // Positive and fail-closed negative twins for OP_BORROW_AT:
-// - single typed reference (wire tag 145) from `address` -> affine TAG_REFERENCE
+// - single typed reference (wire tag 145, optional count absent) from `address` -> affine TAG_REFERENCE
 //   with SEG_REFERENT projection in `value_places`,
-// - bounded native slice (wire tag 158) from `u64` base + `u64` count -> affine
+// - bounded native slice (Format 332 wire tag 145 + present optional count, in-memory
+//   `OP_BORROW_AT_BOUNDED_SLICE` selector) from `u64` base + `u64` count -> affine
 //   borrowed byte view or element view;
 // rejects wrong operand types, write-only borrows, slice/count mismatch, and
 // non-reference destinations.
@@ -5567,7 +5594,8 @@ public machine test_borrow_at_and_bounded_slice_twins()
         @workspace.input
     ));
 
-    // Positive twin 3: shared byte slice OP_BORROW_AT (@[u8] from u64 base + u64 count) emits tag 158.
+    // Positive twin 3: shared byte slice OP_BORROW_AT (@[u8] from u64 base + u64 count)
+    // records the bounded-slice selector encoded as Format 332 wire tag 145 + optional count.
     let st_byte_slice: |block_state|::MachineBlockState = |native_borrows|::emit_borrow_at_op(
         @resolved,
         @types,
@@ -5592,7 +5620,8 @@ public machine test_borrow_at_and_bounded_slice_twins()
     let byte_slice_place: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 6u64);
     check(byte_slice_place.id == 3u64 && byte_slice_place.access == |decl_tags|::ACCESS_SHARED_BORROW && byte_slice_place.seg_count == 0u32);
 
-    // Positive twin 4: mutable scalar slice OP_BORROW_AT (@mutable [u64] from u64 base + u64 count) emits tag 158.
+    // Positive twin 4: mutable scalar slice OP_BORROW_AT (@mutable [u64] from u64 base + u64 count)
+    // records the bounded-slice selector encoded as Format 332 wire tag 145 + optional count.
     let st_elem_slice: |block_state|::MachineBlockState = |native_borrows|::emit_borrow_at_op(
         @resolved,
         @types,

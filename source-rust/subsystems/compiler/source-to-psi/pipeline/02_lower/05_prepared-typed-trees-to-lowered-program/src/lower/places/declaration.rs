@@ -1887,7 +1887,7 @@ mod primitive_carrier_tests {
         let mut carriers = PrimitiveCarrierMap::default();
         assert!(carriers.is_empty());
 
-        let scalar_bool = ScalarType::Boolean;
+        let scalar_bool = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
         carriers.record_min(scalar_bool, StructuralTypeId::new(20).unwrap());
         carriers.record_min(scalar_bool, StructuralTypeId::new(5).unwrap());
         carriers.record_min(scalar_bool, StructuralTypeId::new(12).unwrap());

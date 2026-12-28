@@ -1531,9 +1531,10 @@ pub(super) fn scalar_term_from_prepared_const(
     expected_scalar: Option<ScalarType>,
 ) -> Option<(ScalarTerm, ScalarType)> {
     match const_val {
-        prepared_source::side_table::PreparedConstValue::Bool(value) => {
-            Some((ScalarTerm::Boolean(value), ScalarType::Boolean))
-        }
+        prepared_source::side_table::PreparedConstValue::Bool(value) => Some((
+            ScalarTerm::Boolean(value),
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )),
         prepared_source::side_table::PreparedConstValue::Uint(value) => {
             let integer_type = match expected_scalar {
                 Some(ScalarType::Integer(ty)) => ty,
@@ -2061,7 +2062,7 @@ pub(super) fn collect_record_identity_propositions(
         match field.value_type {
             ValueType::Scalar(
                 scalar_type @ (ScalarType::Integer(_)
-                | ScalarType::Boolean
+                | ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
                 | ScalarType::IeeeFloat(_)),
                 _,
             ) => {

@@ -1,7 +1,7 @@
 // Materializes captured local-source entries into a read-only staged snapshot
 // directory and publishes it atomically for `local::snapshot`.
 
-use super::ResolvedLocalSource;
+use super::ResolvedSourceTree;
 use super::{same_source_identity, verify_selected_live_source_unchanged};
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::custody::tree::StorageCustodyKind;
@@ -30,7 +30,7 @@ pub(super) fn materialize_local_snapshot(
     publication: &Path,
     captured: &CapturedLocalTree,
     limits: LocalSourceLimits,
-) -> Result<ResolvedLocalSource, SourceResolveError> {
+) -> Result<ResolvedSourceTree, SourceResolveError> {
     let identity = &captured.normalized.content_identity;
     let pending = PendingMaterializedSnapshot::create_args(
         StorageCustodyKind::LocalSnapshot,
@@ -52,9 +52,9 @@ pub(super) fn materialize_local_snapshot_from_open_parent(
     retained_snapshots: &platform_custody::capability::fs::Dir,
     publication: &Path,
     captured: &CapturedLocalTree,
-    expected_live: &ResolvedLocalSource,
+    expected_live: &ResolvedSourceTree,
     limits: LocalSourceLimits,
-) -> Result<ResolvedLocalSource, SourceResolveError> {
+) -> Result<ResolvedSourceTree, SourceResolveError> {
     let identity = &captured.normalized.content_identity;
     let pending = PendingMaterializedSnapshot::create_from_open_parent_args(
         StorageCustodyKind::LocalSnapshot,
@@ -77,9 +77,9 @@ fn materialize_pending_local_snapshot(
     snapshots: &Path,
     publication: &Path,
     captured: &CapturedLocalTree,
-    expected_live: &ResolvedLocalSource,
+    expected_live: &ResolvedSourceTree,
     limits: LocalSourceLimits,
-) -> Result<ResolvedLocalSource, SourceResolveError> {
+) -> Result<ResolvedSourceTree, SourceResolveError> {
     let identity = &captured.normalized.content_identity;
     let source = pending.root.join(LOCAL_SNAPSHOT_SOURCE);
     pending

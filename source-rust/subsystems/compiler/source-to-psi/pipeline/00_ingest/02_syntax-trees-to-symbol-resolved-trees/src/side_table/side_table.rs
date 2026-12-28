@@ -201,7 +201,7 @@ pub struct ResolutionOptions<'a, 'g> {
     pub imported_interfaces: &'a [ImportedInterfaceSummary],
     pub deferred_test_groups: Option<&'a TestGroups<'g>>,
     /// Per-`SourceId` mask marking bundled stdlib files already verified
-    /// against shipped Format 330 stdlib `.psi` artifacts. Bodies of
+    /// against shipped Format 332 stdlib `.psi` artifacts. Bodies of
     /// unreferenced machines and named conformances in these sources stay
     /// deferred across Stages 02â€“04 until woken by live code or Product policy.
     pub deferred_stdlib_sources: Option<&'a [bool]>,

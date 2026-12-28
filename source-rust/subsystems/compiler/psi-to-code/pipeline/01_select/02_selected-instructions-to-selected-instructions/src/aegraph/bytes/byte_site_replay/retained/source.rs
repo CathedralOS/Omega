@@ -205,21 +205,16 @@ pub(super) fn check_root(machine: &TerminalMachine, root: &super::super::binding
     }
 }
 
-// Captures from before width-indexed booleans used the debug spelling
-// "Boolean" for the byte-sized type. Never erase an explicit width.
 fn trace_type_matches(ty: ScalarType, kind: &str) -> bool {
-    if kind == "Boolean" {
-        return ty == ScalarType::Boolean;
-    }
     format!("{ty:?}").replace(' ', "") == kind
 }
 
 #[test]
-fn legacy_boolean_trace_requires_byte_storage() {
-    assert!(trace_type_matches(ScalarType::Boolean, "Boolean"));
-    let bit = ScalarType::boolean_storage_type(1).unwrap();
-    assert!(!trace_type_matches(bit, "Boolean"));
-    assert!(trace_type_matches(bit, "BooleanBits(BooleanWidth(1))"));
+fn boolean_trace_requires_an_exact_width() {
+    let byte = ScalarType::boolean_storage_type(8).unwrap();
+    assert!(!trace_type_matches(byte, "Boolean"));
+    assert!(!trace_type_matches(byte, "BooleanBits(BooleanWidth(1))"));
+    assert!(trace_type_matches(byte, "BooleanBits(BooleanWidth(8))"));
 }
 
 // Walk backwards from the authored value. A block parameter may be

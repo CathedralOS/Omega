@@ -9,6 +9,7 @@ use proof_admission::{
 use semantic_vocabulary::PropositionContext;
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, Proposition, ScalarTerm};
 use terminal_check_tables::obligations::ObligationKind;
+use terminal_check_tables::{PreparedCompilation, RootPurpose, TerminalCompilation};
 
 fn judge_entry(source: &str) -> RouteVerdict {
     let elaboration = lower_entry_with_core(source);
@@ -150,8 +151,8 @@ ensures result <= 300u32
 
     // Accepted publication passes canonical encoding and execution sealing.
     let accepted = assert_accepted(positive);
-    let published = accepted.publish().unwrap();
-    let bytes = terminal_codec::encode_module(published.artifact.view().module()).unwrap();
+    let (artifact, _, _) = accepted.prepare_publication().unwrap().publish().unwrap();
+    let bytes = terminal_codec::encode_module(artifact.view().module()).unwrap();
     let decoded = terminal_codec::decode_module(&bytes).unwrap();
     terminal_codec::sealing::prepare_received_execution(&decoded)
         .expect("sealed invocation must pass execution preparation");
@@ -492,16 +493,97 @@ machine entry() -> u32 {
 fn judge_publication_accepts_valid_side_table_compilation_and_rejects_unproved() {
     let valid =
         lower_entry_with_core("machine entry(x: u32) -> u32 requires x <= 10u32 { x + 1u32 }");
-    let compilation = crate::SideTableTestCompilation::from_elaboration(valid);
+    let compilation =
+        TerminalCompilation::Prepared(PreparedCompilation::new(RootPurpose::Execution, valid));
     assert!(
         judge_publication(compilation, Default::default()).is_ok(),
         "valid side-table compilation must publish"
     );
 
     let invalid = lower_entry_with_core("machine entry(x: u32) -> u32 { x + 1u32 }");
-    let bad_compilation = crate::SideTableTestCompilation::from_elaboration(invalid);
+    let bad_compilation =
+        TerminalCompilation::Prepared(PreparedCompilation::new(RootPurpose::Execution, invalid));
     assert!(
         judge_publication(bad_compilation, Default::default()).is_err(),
         "unproved arithmetic overflow must fail publication"
+    );
+}
+
+#[test]
+fn element_view_read_demands_entry_content_alongside_leaf_copy() {
+    let source = r#"
+public data Body [copy] {
+    operation_count: u64;
+    tail_count: u64;
+}
+public data Summary [copy] {
+    first_operation: u64;
+    body: Body;
+}
+machine entry(
+    machines: @[Summary],
+    limit: u64,
+    index: u64
+) -> u64 {
+    let outcome: u64 = match index >= machines.length {
+        true -> 0u64,
+        false -> {
+            let row_body: Summary = machines[index];
+            let c: u64 = row_body.body.operation_count;
+            let first: u64 = machines[index].first_operation;
+            match first <= limit && c <= limit - first {
+                true -> first + c,
+                false -> 0u64
+            }
+        }
+    };
+    outcome
+}
+"#;
+    let compilation = TerminalCompilation::Prepared(PreparedCompilation::new(
+        RootPurpose::Execution,
+        lower_entry_with_core(source),
+    ));
+    assert!(
+        judge_publication(compilation, Default::default()).is_ok(),
+        "guarded sum of element-view scalar read and copied-element field must discharge"
+    );
+
+    let bad_source = r#"
+public data Body [copy] {
+    operation_count: u64;
+    tail_count: u64;
+}
+public data Summary [copy] {
+    first_operation: u64;
+    body: Body;
+}
+machine entry(
+    machines: @[Summary],
+    limit: u64,
+    index: u64
+) -> u64 {
+    let outcome: u64 = match index >= machines.length {
+        true -> 0u64,
+        false -> {
+            let row_body: Summary = machines[index];
+            let c: u64 = row_body.body.operation_count;
+            let first: u64 = machines[index].first_operation;
+            match first <= limit {
+                true -> first + c,
+                false -> 0u64
+            }
+        }
+    };
+    outcome
+}
+"#;
+    let bad_compilation = TerminalCompilation::Prepared(PreparedCompilation::new(
+        RootPurpose::Execution,
+        lower_entry_with_core(bad_source),
+    ));
+    assert!(
+        judge_publication(bad_compilation, Default::default()).is_err(),
+        "unguarded sum of element-view scalar read and copied-element field must fail closed"
     );
 }

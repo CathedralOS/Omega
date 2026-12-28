@@ -1678,7 +1678,7 @@ fn feature_probe_branch_blocks_guard_only_dedicated_probe_arms() {
                 )),
                 result: Some(AbstractResult {
                     value: probe_value,
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 }),
             },
             AbstractOperation::Conditional {
@@ -1825,7 +1825,9 @@ fn fold_impossible_cpu_feature_probes_handles_claims_and_short_circuit_and() {
                             event: RegisterAccessEvent::CpuFeatureProbe(feature),
                             result: Some(AbstractResult {
                                 value: probe_value,
-                                scalar_type: ScalarType::Boolean,
+                                scalar_type: ScalarType::BooleanBits(
+                                    semantic_vocabulary::BooleanWidth::BYTE,
+                                ),
                             }),
                         },
                         AbstractOperation::Conditional {
@@ -1852,13 +1854,20 @@ fn fold_impossible_cpu_feature_probes_handles_claims_and_short_circuit_and() {
                     structural_parameters: vec![test_support::parameter_at(50, element_type)],
                     parameters: Vec::new(),
                     operations: vec![
-                        AbstractOperation::Call {
+                        AbstractOperation::CallStructural {
                             psi_operation: test_support::op(2),
                             suspension_crossing: None,
-                            result: ValueId::new(90).unwrap(),
-                            scalar_type: ScalarType::Boolean,
-                            callee: avx2_helper,
+                            callee: AbstractCallTarget::Machine(avx2_helper),
+                            opening: None,
                             arguments: Vec::new(),
+                            structural_arguments: Vec::new(),
+                            claim_transfers: Vec::new(),
+                            result: AbstractStructuralCallResult::Scalar(AbstractResult {
+                                value: ValueId::new(90).unwrap(),
+                                scalar_type: ScalarType::BooleanBits(
+                                    semantic_vocabulary::BooleanWidth::BYTE,
+                                ),
+                            }),
                             requirement_obligations: Vec::new(),
                             crash_continuations: Vec::new(),
                         },
@@ -1981,13 +1990,17 @@ fn fold_impossible_cpu_feature_probes_handles_claims_and_short_circuit_and() {
                         event: RegisterAccessEvent::CpuFeatureProbe(avx2),
                         result: Some(AbstractResult {
                             value: probe_val,
-                            scalar_type: ScalarType::Boolean,
+                            scalar_type: ScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            ),
                         }),
                     },
                     AbstractOperation::BooleanConstant {
                         psi_operation: test_support::op(2),
                         result: false_const,
-                        result_type: ScalarType::Boolean,
+                        result_type: ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
                         value: false,
                     },
                     AbstractOperation::Conditional {
@@ -2005,7 +2018,9 @@ fn fold_impossible_cpu_feature_probes_handles_claims_and_short_circuit_and() {
                             bindings: vec![ValueBinding {
                                 parameter: join_parameter,
                                 argument: false_const,
-                                scalar_type: ScalarType::Boolean,
+                                scalar_type: ScalarType::BooleanBits(
+                                    semantic_vocabulary::BooleanWidth::BYTE,
+                                ),
                             }],
                             structural_bindings: Vec::new(),
                             cleanup_actions: Vec::new(),
@@ -2018,7 +2033,7 @@ fn fold_impossible_cpu_feature_probes_handles_claims_and_short_circuit_and() {
                 structural_parameters: Vec::new(),
                 parameters: vec![AbstractParameter {
                     value: condition_parameter,
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 }],
                 operations: vec![AbstractOperation::Jump {
                     psi_edge: test_support::edge(3),
@@ -2026,7 +2041,9 @@ fn fold_impossible_cpu_feature_probes_handles_claims_and_short_circuit_and() {
                     bindings: vec![ValueBinding {
                         parameter: join_parameter,
                         argument: condition_parameter,
-                        scalar_type: ScalarType::Boolean,
+                        scalar_type: ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
                     }],
                     structural_bindings: Vec::new(),
                     cleanup_actions: Vec::new(),
@@ -2037,7 +2054,7 @@ fn fold_impossible_cpu_feature_probes_handles_claims_and_short_circuit_and() {
                 structural_parameters: Vec::new(),
                 parameters: vec![AbstractParameter {
                     value: join_parameter,
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 }],
                 operations: vec![AbstractOperation::Conditional {
                     condition: join_parameter,
@@ -2062,13 +2079,20 @@ fn fold_impossible_cpu_feature_probes_handles_claims_and_short_circuit_and() {
                 structural_parameters: Vec::new(),
                 parameters: Vec::new(),
                 operations: vec![
-                    AbstractOperation::Call {
+                    AbstractOperation::CallStructural {
                         psi_operation: test_support::op(3),
                         suspension_crossing: None,
-                        result: ValueId::new(91).unwrap(),
-                        scalar_type: ScalarType::Boolean,
-                        callee: avx2_helper,
+                        callee: AbstractCallTarget::Machine(avx2_helper),
+                        opening: None,
                         arguments: Vec::new(),
+                        structural_arguments: Vec::new(),
+                        claim_transfers: Vec::new(),
+                        result: AbstractStructuralCallResult::Scalar(AbstractResult {
+                            value: ValueId::new(91).unwrap(),
+                            scalar_type: ScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            ),
+                        }),
                         requirement_obligations: Vec::new(),
                         crash_continuations: Vec::new(),
                     },
@@ -2122,7 +2146,9 @@ fn inlining_transfers_operation_buffers_and_refreshes_only_changed_evidence() {
                     AbstractOperation::BooleanConstant {
                         psi_operation: op(1),
                         result: val(1),
-                        result_type: ScalarType::Boolean,
+                        result_type: ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
                         value: false,
                     },
                     AbstractOperation::ReturnUnit {
@@ -2216,13 +2242,18 @@ fn inlining_graph_counts_surviving_sites_and_orders_unique_callees_across_ranges
         structural_bindings: Vec::new(),
         cleanup_actions: Vec::new(),
     };
-    let call = |id, callee| AbstractOperation::Call {
+    let call = |id, callee| AbstractOperation::CallStructural {
         psi_operation: op(id),
         suspension_crossing: None,
-        result: val(id),
-        scalar_type: ScalarType::Boolean,
-        callee,
+        callee: AbstractCallTarget::Machine(callee),
+        opening: None,
         arguments: Vec::new(),
+        structural_arguments: Vec::new(),
+        claim_transfers: Vec::new(),
+        result: AbstractStructuralCallResult::Scalar(AbstractResult {
+            value: val(id),
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        }),
         requirement_obligations: Vec::new(),
         crash_continuations: Vec::new(),
     };
@@ -2230,7 +2261,7 @@ fn inlining_graph_counts_surviving_sites_and_orders_unique_callees_across_ranges
         psi_edge: edge(id),
         result: val(6),
         value: val(id),
-        scalar_type: ScalarType::Boolean,
+        scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         cleanup_actions: Vec::new(),
     };
     let mut functions = machines.map(|machine| {
@@ -2243,7 +2274,9 @@ fn inlining_graph_counts_surviving_sites_and_orders_unique_callees_across_ranges
                         AbstractOperation::BooleanConstant {
                             psi_operation: op(1),
                             result: val(1),
-                            result_type: ScalarType::Boolean,
+                            result_type: ScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            ),
                             value: false,
                         },
                         AbstractOperation::Conditional {
@@ -2268,7 +2301,7 @@ fn inlining_graph_counts_surviving_sites_and_orders_unique_callees_across_ranges
         function.machine = machine;
         function.result = AbstractFunctionResult::Scalar(AbstractResult {
             value: val(6),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         });
         function
     });
@@ -2320,13 +2353,20 @@ fn reachability_includes_direct_selected_and_cleanup_calls_and_extra_roots() {
         vec![test_support::entry(
             1,
             vec![
-                AbstractOperation::Call {
+                AbstractOperation::CallStructural {
                     psi_operation: test_support::op(1),
                     suspension_crossing: None,
-                    result: ValueId::new(92).unwrap(),
-                    scalar_type: ScalarType::Boolean,
-                    callee: live_id,
+                    callee: AbstractCallTarget::Machine(live_id),
+                    opening: None,
                     arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    claim_transfers: Vec::new(),
+                    result: AbstractStructuralCallResult::Scalar(AbstractResult {
+                        value: ValueId::new(92).unwrap(),
+                        scalar_type: ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
+                    }),
                     requirement_obligations: Vec::new(),
                     crash_continuations: Vec::new(),
                 },
@@ -2452,13 +2492,20 @@ fn compute_reachable_from_roots_retains_live_provider_candidates_and_prunes_dead
         vec![test_support::entry(
             1,
             vec![
-                AbstractOperation::Call {
+                AbstractOperation::CallStructural {
                     psi_operation: test_support::op(2),
                     suspension_crossing: None,
-                    result: ValueId::new(1).unwrap(),
-                    scalar_type: ScalarType::Boolean,
-                    callee: provider_helper_id,
+                    callee: AbstractCallTarget::Machine(provider_helper_id),
+                    opening: None,
                     arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    claim_transfers: Vec::new(),
+                    result: AbstractStructuralCallResult::Scalar(AbstractResult {
+                        value: ValueId::new(1).unwrap(),
+                        scalar_type: ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
+                    }),
                     requirement_obligations: Vec::new(),
                     crash_continuations: Vec::new(),
                 },

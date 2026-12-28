@@ -31,7 +31,10 @@ fn scalar_call_result_requires_the_exact_call_definition_and_value() {
     for mutation in 0..4 {
         let mut changed = register.clone();
         match mutation {
-            0 => changed.scalar_type = ScalarType::Boolean,
+            0 => {
+                changed.scalar_type =
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+            }
             1 => {
                 changed.origin = VirtualRegisterOrigin::InstructionResult {
                     instruction: SelectedInstructionId(8),

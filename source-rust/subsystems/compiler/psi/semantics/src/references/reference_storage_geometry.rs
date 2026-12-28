@@ -2339,7 +2339,12 @@ mod audit_tests {
             },
         )));
         let mut types = [
-            decl(2, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+            decl(
+                2,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
+            ),
             decl(
                 1,
                 StructuralTypeShape::Mixed {
@@ -2373,7 +2378,10 @@ mod audit_tests {
             case_tag_byte_alignment: 4,
         });
         assert_eq!(
-            scalar_field_storage_geometry(ScalarType::Boolean, carriers),
+            scalar_field_storage_geometry(
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                carriers
+            ),
             Ok((1, 1))
         );
         assert_eq!(

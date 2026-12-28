@@ -64,8 +64,13 @@ impl IssuedLayoutTarget {
                 member(
                     fields.little_endian,
                     TerminalStorageContents::Scalar {
-                        value: TerminalScalarValue::Boolean(self.facts.little_endian),
-                        stored_scalar: ScalarType::Boolean,
+                        value: TerminalScalarValue::BooleanBits(
+                            self.facts.little_endian,
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
+                        stored_scalar: ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
                     },
                 ),
             ],

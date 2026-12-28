@@ -1494,7 +1494,7 @@ pub(super) fn validate_call_memberships(
 fn scalar_lookup_matches_first_declaration_across_sparse_and_duplicate_ids() {
     let declaration = |number| terminal_psi::ValueDeclaration {
         id: ValueId::new(number).unwrap(),
-        scalar_type: ScalarType::Boolean,
+        scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         qualifications: Default::default(),
     };
     let mut machine = crate::module_analyses::tests::machine(1, Vec::new());

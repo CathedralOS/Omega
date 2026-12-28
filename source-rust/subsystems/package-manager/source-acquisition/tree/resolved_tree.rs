@@ -1,4 +1,4 @@
-// Source-neutral tree results (`ResolvedSourceTree` / `ResolvedLocalSource`) and verified package source entries.
+// Source-neutral tree results (`ResolvedSourceTree`) and verified package source entries.
 
 use std::path::PathBuf;
 
@@ -9,8 +9,6 @@ pub struct ResolvedSourceTree {
     pub byte_count: u64,   // Sum of regular-file payload lengths.
     pub content_identity: String, // Formatted `omega-source-tree-v4` SHA-256 digest.
 }
-
-pub type ResolvedLocalSource = ResolvedSourceTree;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedPackageSourceEntry {

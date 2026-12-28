@@ -203,7 +203,16 @@ fn received_value(machine: &TerminalMachine, value: ValueId, budget: usize) -> O
             {
                 return None;
             }
-            _ => {}
+            Terminator::Jump { .. }
+            | Terminator::StructuralCase { .. }
+            | Terminator::EliminateEmpty { .. }
+            | Terminator::InvokeNoNormal { .. }
+            | Terminator::ExternalCompletion { .. }
+            | Terminator::Return { .. }
+            | Terminator::ReturnUnit { .. }
+            | Terminator::ReturnStructural { .. }
+            | Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. } => {}
         }
     }
     origin
@@ -244,7 +253,7 @@ mod tests {
     fn scalar_decl(id: u64) -> ValueDeclaration {
         ValueDeclaration {
             id: ValueId::new(id).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
         }
     }

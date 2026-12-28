@@ -804,7 +804,6 @@ pub(super) fn operation_edges(operation: &AbstractOperation) -> Box<[Optimizatio
         | O::BoundaryCall { .. }
         | O::PortWrite { .. }
         | O::RegisterAccess { .. }
-        | O::Call { .. }
         | O::IntegerConstant { .. }
         | O::IeeeFloatConstant { .. }
         | O::FloatResultPolicy { .. }
@@ -1078,7 +1077,6 @@ fn operation_obligation(operation: &AbstractOperation) -> Option<(ObligationId, 
         | O::BoundaryCall { .. }
         | O::PortWrite { .. }
         | O::RegisterAccess { .. }
-        | O::Call { .. }
         | O::IntegerConstant { .. }
         | O::IeeeFloatConstant { .. }
         | O::FloatResultPolicy { .. }
@@ -1209,7 +1207,6 @@ pub(super) fn operation_node_provenance(
         | O::BoundaryCall { .. }
         | O::PortWrite { .. }
         | O::RegisterAccess { .. }
-        | O::Call { .. }
         | O::IntegerConstant { .. }
         | O::IeeeFloatConstant { .. }
         | O::FloatResultPolicy { .. }
@@ -1257,12 +1254,7 @@ pub fn operation_definition(operation: &AbstractOperation) -> Option<(ValueId, S
         | O::ReadTaskRegister { result, .. }
         | O::ReloadSegmentDescriptors { result, .. }
         | O::ReadSegmentSelector { result, .. } => Some((result.value, result.scalar_type)),
-        O::Call {
-            result,
-            scalar_type,
-            ..
-        }
-        | O::IntegerConstant {
+        O::IntegerConstant {
             result,
             scalar_type,
             ..
@@ -1547,8 +1539,7 @@ fn for_each_direct_use(operation: &AbstractOperation, visit: &mut impl FnMut(Val
                 visit(value);
             }
         }
-        O::Call { arguments, .. }
-        | O::BoundaryCall { arguments, .. }
+        O::BoundaryCall { arguments, .. }
         | O::InvokeNoNormal { arguments, .. }
         | O::ExternalCompletion { arguments, .. } => {
             for &value in arguments {
@@ -1937,7 +1928,6 @@ pub(super) fn collect_places(operation: &AbstractOperation, places: &mut Vec<Pla
         | abstract_operations::AbstractOperation::BoundaryCall { .. }
         | abstract_operations::AbstractOperation::PortWrite { .. }
         | abstract_operations::AbstractOperation::RegisterAccess { .. }
-        | abstract_operations::AbstractOperation::Call { .. }
         | abstract_operations::AbstractOperation::IntegerConstant { .. }
         | abstract_operations::AbstractOperation::IeeeFloatConstant { .. }
         | abstract_operations::AbstractOperation::FloatResultPolicy { .. }
@@ -2095,7 +2085,6 @@ pub fn operation_ownership(operation: &AbstractOperation) -> InlineList<Ownershi
         | O::MachineAddress { .. }
         | O::PortWrite { .. }
         | O::RegisterAccess { .. }
-        | O::Call { .. }
         | O::IntegerConstant { .. }
         | O::IeeeFloatConstant { .. }
         | O::FloatResultPolicy { .. }

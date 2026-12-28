@@ -11,7 +11,6 @@ use prepared_typed_trees_to_lowered_program::{
     lower_side_table_compilation,
 };
 use symbol_resolved_trees_to_typed_trees::LATE_CODE_LAYOUT_REASON;
-use terminal_check_tables::compilation::CompilationForPublication;
 use terminal_check_tables::program::Elaboration;
 use terminal_check_tables::{PreparedCompilation, RootPurpose, TerminalCompilation};
 use terminal_interpreter::{
@@ -23,42 +22,6 @@ use terminal_interpreter::{
 use super::execution::pure_terminal_invocation_account;
 use crate::compile_time_invocations::BuildTimeValue;
 use crate::compile_time_invocations::side_table::SideTableContext;
-
-/// Source-free lowered Terminal Psi wrapper for Stage 06 checking of side-table invocations.
-struct SideTableInvocationCompilation {
-    program: TerminalCompilation,
-}
-
-impl SideTableInvocationCompilation {
-    fn from_elaboration(elaboration: Elaboration) -> Self {
-        artifacts::compile_timings::counters::record_lowered_machines(
-            elaboration.module.machines.len(),
-        );
-        let prepared = PreparedCompilation {
-            root_purpose: RootPurpose::Execution,
-            synchronization_providers: Vec::new(),
-            closure: Ok(elaboration),
-            further: Vec::new(),
-            arrivals: Vec::new(),
-            forms: Vec::new(),
-            witnesses: Vec::new(),
-            specializations: arena::IdTable::default(),
-            selection_witnesses: Vec::new(),
-            mathematics: Default::default(),
-        };
-        Self {
-            program: TerminalCompilation::Prepared(prepared),
-        }
-    }
-}
-
-impl CompilationForPublication for SideTableInvocationCompilation {
-    type Source = ();
-
-    fn into_program_and_source(self) -> (TerminalCompilation, Self::Source) {
-        (self.program, ())
-    }
-}
 
 /// Lowers one prepared compile-time entry specialization directly to canonical
 /// Terminal Psi ([`Elaboration`]) via the zero-copy additive side-table Stage 05
@@ -141,7 +104,13 @@ pub struct CompiledSideTableInvocation {
 
 impl CompiledSideTableInvocation {
     fn from_elaboration(elaboration: Elaboration) -> Result<Self, Vec<Diagnostic>> {
-        let compilation = SideTableInvocationCompilation::from_elaboration(elaboration);
+        artifacts::compile_timings::counters::record_lowered_machines(
+            elaboration.module.machines.len(),
+        );
+        let compilation = TerminalCompilation::Prepared(PreparedCompilation::new(
+            RootPurpose::Execution,
+            elaboration,
+        ));
         artifacts::compile_timings::counters::record_compile_time_judgment();
         let (checked, _advisories) = judge_publication(compilation, Default::default())?;
         let mut timings = CompileTimings::default();

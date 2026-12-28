@@ -123,7 +123,7 @@ impl ProgramGrant {
             .map_err(|error| format!("cannot bind `{logical_path}`: {error}"))?;
         let meaning = build_consent::RestrictedProgramLaunch {
             logical_path: logical_path.into(),
-            image_sha256: image.image_sha256(),
+            image_blake3: image.image_blake3(),
             readable,
             writable,
             timeout_ms,

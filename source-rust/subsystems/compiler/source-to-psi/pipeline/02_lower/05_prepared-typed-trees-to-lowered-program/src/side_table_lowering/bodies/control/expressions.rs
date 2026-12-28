@@ -243,7 +243,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             if matches!(left.kind, ExpressionKind::Boolean(true)) {
                 return Ok(Expression::new(
                     ExpressionKind::Boolean(true),
-                    result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean))),
+                    result_type.or_else(|| {
+                        Some(ValueType::plain(ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        )))
+                    }),
                     source,
                 ));
             }
@@ -254,7 +258,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             if matches!(left.kind, ExpressionKind::Boolean(false)) {
                 return Ok(Expression::new(
                     ExpressionKind::Boolean(false),
-                    result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean))),
+                    result_type.or_else(|| {
+                        Some(ValueType::plain(ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        )))
+                    }),
                     source,
                 ));
             }
@@ -367,7 +375,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     left: std::sync::Arc::new(left),
                     right: std::sync::Arc::new(right),
                 },
-                result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean))),
+                result_type.or_else(|| {
+                    Some(ValueType::plain(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )))
+                }),
                 source,
             )),
             BinaryOperator::Or => Ok(Expression::new(
@@ -376,7 +388,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     left: std::sync::Arc::new(left),
                     right: std::sync::Arc::new(right),
                 },
-                result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean))),
+                result_type.or_else(|| {
+                    Some(ValueType::plain(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )))
+                }),
                 source,
             )),
             other => {
@@ -457,7 +473,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         },
                     };
                     let call_result = if lower_binary_operator(other).is_comparison() {
-                        result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean)))
+                        result_type.or_else(|| {
+                            Some(ValueType::plain(ScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            )))
+                        })
                     } else {
                         match resolved_target {
                             ResolvedSideTableCall::Machine(machine_id) => self
@@ -514,7 +534,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             is_comparison,
                         );
                         let call_result = if is_comparison {
-                            result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean)))
+                            result_type.or_else(|| {
+                                Some(ValueType::plain(ScalarType::BooleanBits(
+                                    semantic_vocabulary::BooleanWidth::BYTE,
+                                )))
+                            })
                         } else {
                             Some(float_type)
                         };
@@ -582,7 +606,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     Policy::of_domain(binary.policy).or(operand_policy)
                 };
                 let effective_result = if strict_op.is_comparison() {
-                    result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean)))
+                    result_type.or_else(|| {
+                        Some(ValueType::plain(ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        )))
+                    })
                 } else {
                     let base = if matches!(strict_op, Strict::ShiftLeft | Strict::ShiftRight) {
                         left.result.or(result_type).or(expected_scalar)
@@ -748,7 +776,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         match syntax.expressions.expression(handle) {
             &ExpressionNode::Boolean(value) => Ok(Expression::new(
                 ExpressionKind::Boolean(value),
-                Some(result_type.unwrap_or_else(|| ValueType::plain(ScalarType::Boolean))),
+                Some(result_type.unwrap_or_else(|| {
+                    ValueType::plain(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ))
+                })),
                 source,
             )),
             ExpressionNode::Integer(literal) => {

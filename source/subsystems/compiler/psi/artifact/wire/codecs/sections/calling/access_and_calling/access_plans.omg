@@ -417,33 +417,25 @@ machine read_access_lifecycle_row(
             match target_status != |codec|::CODEC_OK {
                 true -> target_status,
                 false -> {
-                    let operation: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                    match {
-                        operation.status != |codec|::CODEC_OK -> operation.status,
-                        operation.value != |cat_root|::LIFECYCLE_OP_VIEW -> |codec|::CODEC_ERR_INVALID_TAG,
-                        _ -> {
-                            let execution_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                            let execution_status: u8 = match {
-                                execution_tag.status != |codec|::CODEC_OK -> execution_tag.status,
-                                execution_tag.value == |cat_root|::LIFECYCLE_EXEC_SELECTED_PROVIDER -> |codec|::CODEC_OK,
-                                execution_tag.value == |cat_root|::LIFECYCLE_EXEC_COMPILER_PRIMITIVE -> skip_lifecycle_primitive_profile(reader, bytes),
-                                _ -> |codec|::CODEC_ERR_INVALID_TAG
-                            };
-                            match execution_status != |codec|::CODEC_OK {
-                                true -> execution_status,
-                                false ->
-                                    |cat_root|::read_access_lifecycle_storage_and_tail(
-                                        reader,
-                                        bytes,
-                                        row,
-                                        row_start,
-                                        boundary.value,
-                                        has_target.value,
-                                        operation.value,
-                                        execution_tag.value
-                                    )
-                            }
-                        }
+                    let execution_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                    let execution_status: u8 = match {
+                        execution_tag.status != |codec|::CODEC_OK -> execution_tag.status,
+                        execution_tag.value == |cat_root|::LIFECYCLE_EXEC_SELECTED_PROVIDER -> |codec|::CODEC_OK,
+                        execution_tag.value == |cat_root|::LIFECYCLE_EXEC_COMPILER_PRIMITIVE -> skip_lifecycle_primitive_profile(reader, bytes),
+                        _ -> |codec|::CODEC_ERR_INVALID_TAG
+                    };
+                    match execution_status != |codec|::CODEC_OK {
+                        true -> execution_status,
+                        false ->
+                            |cat_root|::read_access_lifecycle_storage_and_tail(
+                                reader,
+                                bytes,
+                                row,
+                                row_start,
+                                boundary.value,
+                                has_target.value,
+                                execution_tag.value
+                            )
                     }
                 }
             }

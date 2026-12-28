@@ -1,4 +1,4 @@
-use {compiler_build_inputs_build_value}/optimization.omg;
+use {compiler_build_settings}/settings.omg as build_settings;
 use {system}/virtual_memory/virtual_memory.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {build_inputs}/dependency_graph.omg;
@@ -76,11 +76,11 @@ machine returned_application(
     let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
         receiver_type: 12,
         root_id: 41,
-        proof: |receiver|::ProofLimit::Absent,
+        proof: 64,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
-        optimization_slots: |optimization|::initial_optimization_slots(),
+        optimizations: |build_settings|::default_evaluated_optimizations(),
         tests_disabled: true,
-        settings: |returned_settings|::defaults()
+        settings: |returned_settings|::Settings { application_intent: 1, subsystem: 3, .. }
     };
     let admitted: |local|::Admission = |local|::admit(
         result,
@@ -141,11 +141,11 @@ public machine test_executed_paths_survive_publication_reuse_only_for_the_return
     let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
         receiver_type: 12,
         root_id: 41,
-        proof: |receiver|::ProofLimit::Absent,
+        proof: 64,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
-        optimization_slots: |optimization|::initial_optimization_slots(),
+        optimizations: |build_settings|::default_evaluated_optimizations(),
         tests_disabled: true,
-        settings: |returned_settings|::defaults()
+        settings: |returned_settings|::Settings { application_intent: 1, subsystem: 3, .. }
     };
     |fixture|::check(|local|::admit(
         result,
@@ -290,11 +290,11 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
     let package_result: |receiver|::Invocation = |receiver|::Invocation::Completed {
         receiver_type: 12,
         root_id: 41,
-        proof: |receiver|::ProofLimit::Absent,
+        proof: 64,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_PACKAGE, length: 4 },
-        optimization_slots: |optimization|::initial_optimization_slots(),
+        optimizations: |build_settings|::default_evaluated_optimizations(),
         tests_disabled: true,
-        settings: |returned_settings|::defaults()
+        settings: |returned_settings|::Settings { application_intent: 1, subsystem: 3, .. }
     };
     // Negative twin: a Package product role is never admitted as an executable Application.
     |fixture|::check(|local|::admit(
@@ -311,11 +311,11 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
     let app_result: |receiver|::Invocation = |receiver|::Invocation::Completed {
         receiver_type: 12,
         root_id: 41,
-        proof: |receiver|::ProofLimit::Absent,
+        proof: 64,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
-        optimization_slots: |optimization|::initial_optimization_slots(),
+        optimizations: |build_settings|::default_evaluated_optimizations(),
         tests_disabled: true,
-        settings: |returned_settings|::defaults()
+        settings: |returned_settings|::Settings { application_intent: 1, subsystem: 3, .. }
     };
     // Positive: an authenticated native binding with an accounted ticket is admitted.
     |fixture|::check(storage.session.host.roots.issued == 1 && storage.session.host.roots.consumed == 1);
@@ -470,11 +470,11 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
     let custom_proof: |receiver|::Invocation = |receiver|::Invocation::Completed {
         receiver_type: 12,
         root_id: 41,
-        proof: |receiver|::ProofLimit::Terms { value: 128 },
+        proof: 128,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
-        optimization_slots: |optimization|::initial_optimization_slots(),
+        optimizations: |build_settings|::default_evaluated_optimizations(),
         tests_disabled: true,
-        settings: |returned_settings|::defaults()
+        settings: |returned_settings|::Settings { application_intent: 1, subsystem: 3, .. }
     };
     |fixture|::check(|local|::admit(
         custom_proof,
@@ -490,11 +490,11 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
     let zero_proof: |receiver|::Invocation = |receiver|::Invocation::Completed {
         receiver_type: 12,
         root_id: 41,
-        proof: |receiver|::ProofLimit::Terms { value: 0 },
+        proof: 0,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
-        optimization_slots: |optimization|::initial_optimization_slots(),
+        optimizations: |build_settings|::default_evaluated_optimizations(),
         tests_disabled: true,
-        settings: |returned_settings|::defaults()
+        settings: |returned_settings|::Settings { application_intent: 1, subsystem: 3, .. }
     };
     |fixture|::check(|local|::admit(
         zero_proof,
@@ -602,11 +602,11 @@ machine provider_activation(
     |receiver|::Invocation::Completed {
         receiver_type: original.record_type,
         root_id: original.root,
-        proof: |receiver|::ProofLimit::Absent,
+        proof: 64,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
-        optimization_slots: |optimization|::initial_optimization_slots(),
+        optimizations: |build_settings|::default_evaluated_optimizations(),
         tests_disabled: true,
-        settings: |returned_settings|::defaults()
+        settings: |returned_settings|::Settings { application_intent: 1, subsystem: 3, .. }
     }
 }
 
@@ -790,11 +790,11 @@ machine check_provider_package_with_work(
     let child: |receiver|::Invocation = |receiver|::Invocation::Completed {
         root_id: 2,
         receiver_type: 9,
-        optimization_slots: |optimization|::initial_optimization_slots(),
+        optimizations: |build_settings|::default_evaluated_optimizations(),
         tests_disabled: false,
-        proof: |receiver|::ProofLimit::Absent,
+        proof: 64,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_PACKAGE, length: 6 },
-        settings: |returned_settings|::defaults()
+        settings: |returned_settings|::Settings { application_intent: 1, subsystem: 3, .. }
     };
     let h_issued: @[|registrations|::Registration] = |adapter|::issued_slice(host_buffers);
     let host_dependencies: @[|adapter|::Dependency] = |adapter|::dependencies_slice(host_buffers);
@@ -1254,11 +1254,11 @@ machine plan(
     let invocation: |receiver|::Invocation = |receiver|::Invocation::Completed {
         receiver_type: 3,
         root_id: 1,
-        proof: |receiver|::ProofLimit::Absent,
+        proof: 64,
         destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
-        optimization_slots: |optimization|::initial_optimization_slots(),
+        optimizations: |build_settings|::default_evaluated_optimizations(),
         tests_disabled: true,
-        settings: |returned_settings|::defaults()
+        settings: |returned_settings|::Settings { application_intent: 1, subsystem: 3, .. }
     };
     |local|::plan(
         entry,

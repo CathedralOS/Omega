@@ -18,7 +18,7 @@
 mod port_model;
 mod profiles;
 pub use port_model::{ExecutionPortMask, PORT_COUNT, PortPressure, ScheduleEntry};
-pub use profiles::{MicroarchModel, SimdProfile};
+pub use profiles::SimdProfile;
 
 /// Front-end decode, op-cache, and loop-body byte budgets for one CPU microarchitecture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

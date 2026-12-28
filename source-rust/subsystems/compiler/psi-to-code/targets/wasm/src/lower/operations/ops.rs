@@ -797,7 +797,11 @@ pub(in crate::wasm::lower) fn lower_operation(
                     .value_scalars
                     .get(&element_value)
                     .copied()
-                    .unwrap_or(ScalarType::Boolean);
+                    .ok_or_else(|| {
+                        vec![Diagnostic::error(
+                            "scalar array element missing scalar type",
+                        )]
+                    })?;
                 let vt = scalar_to_val_type(sc, context.is_memory64);
                 let vloc = context.get_value_local(element_value, vt);
                 context.record_place_ptr(result.place, output_instructions);
@@ -1260,7 +1264,7 @@ pub(in crate::wasm::lower) fn lower_operation(
                 .value_scalars
                 .get(value)
                 .copied()
-                .unwrap_or(ScalarType::Boolean);
+                .ok_or_else(|| vec![Diagnostic::error("indexed write missing scalar type")])?;
             let vt = scalar_to_val_type(sc, context.is_memory64);
             let vloc = context.get_value_local(*value, vt);
             context.push_value_as_i64(*index, output_instructions);
@@ -1655,31 +1659,6 @@ pub(in crate::wasm::lower) fn lower_operation(
             )?;
             emit_scalar_load(scalar, 0, context.is_memory64, output_instructions);
             output_instructions.push(Instruction::LocalSet(destination));
-        }
-        AbstractOperation::Call {
-            callee,
-            arguments,
-            result,
-            scalar_type,
-            ..
-        } => {
-            let fn_metas = context.fn_metas;
-            if let Some(callee_meta) = fn_metas.get(callee) {
-                for (arg_index, &arg_v) in arguments.iter().enumerate() {
-                    let arg_vt = callee_meta
-                        .sig
-                        .params
-                        .get(arg_index)
-                        .copied()
-                        .unwrap_or(ValType::I32);
-                    context.push_arg_as_type(arg_v, arg_vt, output_instructions);
-                }
-                output_instructions.push(Instruction::Call(callee_meta.wasm_func_idx));
-                let res_vt = scalar_to_val_type(*scalar_type, context.is_memory64);
-                let destination = context.bind_value(*result, res_vt);
-                context.value_scalars.insert(*result, *scalar_type);
-                output_instructions.push(Instruction::LocalSet(destination));
-            }
         }
         AbstractOperation::CallStructural {
             callee,

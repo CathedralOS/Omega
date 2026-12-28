@@ -796,7 +796,6 @@ impl<'a> ReadOnlyAliasIndex<'a> {
                 | Operation::SelectMachine { .. }
                 | Operation::PortWrite { .. }
                 | Operation::RegisterAccess { .. }
-                | Operation::Call { .. }
                 | Operation::IeeeFloatConstant { .. }
                 | Operation::FloatResultPolicy { .. }
                 | Operation::NearestIeeeFloatFusedMultiplyAdd { .. }
@@ -1409,7 +1408,6 @@ impl<'a> ReadOnlyAliasIndex<'a> {
                 | Operation::SelectMachine { .. }
                 | Operation::PortWrite { .. }
                 | Operation::RegisterAccess { .. }
-                | Operation::Call { .. }
                 | Operation::IeeeFloatConstant { .. }
                 | Operation::FloatResultPolicy { .. }
                 | Operation::NearestIeeeFloatFusedMultiplyAdd { .. }

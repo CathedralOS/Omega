@@ -805,7 +805,6 @@ fn lower_typed_id_to_build_type(
     use typed_trees::side_table::{REFERENCE_ACCESS_MUTABLE, TypeKind};
     let primitive_name = match type_id {
         TypeId::UNIT => return Some(LoweredBuildType::Unit),
-        TypeId::BOOL => Some("bool"),
         TypeId::STR => Some("str"),
         TypeId::U8 => Some("u8"),
         TypeId::U16 => Some("u16"),
@@ -1683,7 +1682,9 @@ fn lower_targeted_selection(
                 TypeId::BOOL,
                 Expression::new(
                     ExpressionKind::Boolean(false),
-                    Some(ValueType::plain(ScalarType::Boolean)),
+                    Some(ValueType::plain(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ))),
                     origin,
                 ),
             )),

@@ -965,7 +965,11 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
         let universe = self
             .arena
             .insert(Term::Sort(Sort::Type(Level::Constant(0))));
-        if carrier == FieldCarrier::Clause(ClauseCarrier::Scalar(ScalarType::Boolean)) {
+        if carrier
+            == FieldCarrier::Clause(ClauseCarrier::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )))
+        {
             let two = self.arena.insert(Term::Two);
             return self.declare(key, Declaration::definition(0, universe, two));
         }
@@ -1219,8 +1223,10 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
             for (id, test) in named {
                 let tested = self.arena.apply_arguments(test, &[value]);
                 if self.record_case_value(id, tested) {
-                    self.contents
-                        .push(ScalarTerm::value(id, ScalarType::Boolean));
+                    self.contents.push(ScalarTerm::value(
+                        id,
+                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                    ));
                 }
             }
             return Ok(Some(value));
@@ -1324,7 +1330,7 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
             }
             ScalarTerm::Value {
                 id,
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             } => match self.unique_case_value(*id) {
                 CaseValueMatch::Unique(test) => Ok(test),
                 CaseValueMatch::None => self.entry(Named::Scalar(term.clone()), value_type),
@@ -1387,7 +1393,9 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
         scalar_type: IntegerType,
     ) -> Result<TermHandle, &'static str> {
         let subject = self.carrier(ClauseCarrier::Scalar(ScalarType::Integer(scalar_type)))?;
-        let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::Boolean))?;
+        let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )))?;
         let function = self.arena.insert(Term::Pi {
             domain: subject,
             codomain: boolean,
@@ -1419,7 +1427,9 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
                 let evidence = self.arena.apply_arguments(reflexivity, &[subject]);
                 record_unique_term_handle(&mut bridged, &mut bridged_slots, evidence);
             }
-            let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::Boolean))?;
+            let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )))?;
             let truth = self.scalar(&ScalarTerm::Boolean(true), &[])?;
             let outcome = self.arena.insert(Term::Id {
                 ty: boolean,
@@ -1599,7 +1609,9 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
         scalar_type: IntegerType,
     ) -> Result<TermHandle, &'static str> {
         let subject = self.carrier(ClauseCarrier::Scalar(ScalarType::Integer(scalar_type)))?;
-        let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::Boolean))?;
+        let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )))?;
         let equality = self.integer_equality(scalar_type)?;
         let truth = self.scalar(&ScalarTerm::Boolean(true), &[])?;
         // Under the binders `x` (1) and `y` (0), then the premise (0).
@@ -1641,7 +1653,9 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
         scalar_type: IntegerType,
     ) -> Result<TermHandle, &'static str> {
         let subject = self.carrier(ClauseCarrier::Scalar(ScalarType::Integer(scalar_type)))?;
-        let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::Boolean))?;
+        let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )))?;
         let equality = self.integer_equality(scalar_type)?;
         let truth = self.scalar(&ScalarTerm::Boolean(true), &[])?;
         let subject_var = self.arena.insert(Term::Variable(0));

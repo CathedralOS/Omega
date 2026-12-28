@@ -25,7 +25,10 @@ fn unsigned_64_term(value_id: u64) -> ScalarTerm {
 }
 
 fn boolean_term(value_id: u64) -> ScalarTerm {
-    ScalarTerm::value(ValueId::new(value_id).unwrap(), ScalarType::Boolean)
+    ScalarTerm::value(
+        ValueId::new(value_id).unwrap(),
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    )
 }
 
 fn parameter_value_row(scalar_type: ScalarType, position: u32) -> ValueRow {
@@ -111,7 +114,7 @@ fn late_guided_relations_are_retained_and_contradictions_are_detected() {
             let kind = if offset <= 4 {
                 ScalarType::Integer(integer)
             } else {
-                ScalarType::Boolean
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
             };
             rows.push((group * 6 + offset, kind));
         }
@@ -219,8 +222,14 @@ fn guided_counterexample_solves_join_product_and_rejects_impossible_bound() {
         (1, unsigned_64_scalar),
         (2, unsigned_64_scalar),
         (3, unsigned_64_scalar),
-        (4, ScalarType::Boolean),
-        (5, ScalarType::Boolean),
+        (
+            4,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            5,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ]);
     let first_scalar = unsigned_64_term(1);
     let second_scalar = unsigned_64_term(2);
@@ -276,7 +285,13 @@ fn guided_counterexample_solves_join_product_and_rejects_impossible_bound() {
 fn guided_counterexample_synthesizes_bitfields_and_rejects_conflicting_fields() {
     let int = unsigned_64_type();
     let unsigned_64_scalar = ScalarType::Integer(int);
-    let (values, context) = make_table(&[(1, unsigned_64_scalar), (2, ScalarType::Boolean)]);
+    let (values, context) = make_table(&[
+        (1, unsigned_64_scalar),
+        (
+            2,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+    ]);
     let first_scalar = unsigned_64_term(1);
     let flag = boolean_term(2);
     let top_bits = ScalarTerm::IntegerBitwiseAnd {
@@ -333,7 +348,10 @@ fn guided_counterexample_handles_static_structural_reads_and_enforces_consistenc
         (2, unsigned_64_scalar),
         (3, unsigned_64_scalar),
         (4, unsigned_64_scalar),
-        (5, ScalarType::Boolean),
+        (
+            5,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ]);
     let idx_a = unsigned_64_term(1);
     let idx_b = unsigned_64_term(2);
@@ -399,9 +417,18 @@ fn guided_counterexample_solves_variable_mask_and_boolean_disequality() {
         (1, unsigned_64_scalar),
         (2, unsigned_64_scalar),
         (3, unsigned_64_scalar),
-        (4, ScalarType::Boolean),
-        (5, ScalarType::Boolean),
-        (6, ScalarType::Boolean),
+        (
+            4,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            5,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            6,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ]);
     let first_term = unsigned_64_term(1);
     let second_term = unsigned_64_term(2);
@@ -473,7 +500,10 @@ fn guided_goal_negation_finds_later_falsifying_arm_and_respects_all_zero_twin() 
     let int = unsigned_64_type();
     let unsigned_64_scalar = ScalarType::Integer(int);
     let (values, context) = make_table(&[
-        (1, ScalarType::Boolean),
+        (
+            1,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
         (2, unsigned_64_scalar),
         (3, unsigned_64_scalar),
     ]);
@@ -538,7 +568,10 @@ fn guided_endpoint_models_witness_low_and_high_across_chained_disjunctions() {
     let int = unsigned_64_type();
     let unsigned_64_scalar = ScalarType::Integer(int);
     let (values, context) = make_table(&[
-        (1, ScalarType::Boolean),
+        (
+            1,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
         (2, unsigned_64_scalar),
         (3, unsigned_64_scalar),
     ]);
@@ -575,13 +608,16 @@ fn guided_endpoint_models_witness_low_and_high_across_chained_disjunctions() {
         semantic_vocabulary::IntegerValue::Unsigned(20),
         semantic_vocabulary::IntegerValue::Unsigned(21),
     ];
-    let models = prover.validated_endpoint_values(
+    let models = prover.validated_endpoint_values_for_targets(
         out_id,
         &out,
         int,
-        semantic_vocabulary::IntegerValue::Unsigned(0),
-        semantic_vocabulary::IntegerValue::Unsigned(u64::MAX as u128),
+        (
+            semantic_vocabulary::IntegerValue::Unsigned(0),
+            semantic_vocabulary::IntegerValue::Unsigned(u64::MAX as u128),
+        ),
         &cands,
+        [cands.first().copied(), cands.last().copied()],
     );
     // Positive: concrete models witness both 10 and 20 through the two chained disjunctions.
     assert_eq!(
@@ -606,7 +642,10 @@ fn guided_counterexample_handles_dynamic_index_structural_reads_and_congruence()
         (2, unsigned_64_scalar),
         (3, unsigned_64_scalar),
         (4, unsigned_64_scalar),
-        (5, ScalarType::Boolean),
+        (
+            5,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ]);
     let idx_a = unsigned_64_term(1);
     let idx_b = unsigned_64_term(2);
@@ -671,8 +710,14 @@ fn guided_counterexample_solves_var_orders_and_conjunction_wrapped_short_circuit
         (2, unsigned_64_scalar),
         (3, unsigned_64_scalar),
         (4, unsigned_64_scalar),
-        (5, ScalarType::Boolean),
-        (6, ScalarType::Boolean),
+        (
+            5,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
+        (
+            6,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ]);
     let first_term = unsigned_64_term(1);
     let second_term = unsigned_64_term(2);
@@ -734,10 +779,16 @@ fn guided_counterexample_resolves_equation_definitions_chained_joins_and_structu
         (2, unsigned_64_scalar),
         (3, unsigned_64_scalar),
         (4, unsigned_64_scalar),
-        (5, ScalarType::Boolean),
+        (
+            5,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
         (6, unsigned_64_scalar),
         (7, byte_scalar),
-        (8, ScalarType::Boolean),
+        (
+            8,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     ]);
     let first_term = unsigned_64_term(1);
     let second_term = unsigned_64_term(2);
@@ -998,7 +1049,10 @@ fn guided_counterexample_collects_and_evaluates_integer_math_relations() {
         ),
         (
             ValueId::new(3).unwrap(),
-            parameter_value_row(ScalarType::Boolean, 2),
+            parameter_value_row(
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                2,
+            ),
         ),
     ];
     let context =

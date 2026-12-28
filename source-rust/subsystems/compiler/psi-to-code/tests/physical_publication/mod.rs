@@ -654,7 +654,7 @@ fn check_published_plan(output: &target_lowering::TargetLoweringOutput, entry: M
     let wide =
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     assert_eq!(result.scalar_type, wide);
-    result.scalar_type = ClosedScalarType::Boolean;
+    result.scalar_type = ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
     assert!(
         matches!(
             verify(&reseal(narrowed)),
@@ -822,7 +822,6 @@ fn constant_artifact(through_boundary: bool) -> Arc<CanonicalTerminalArtifact> {
                 scalar_ensures: Vec::new(),
                 program_local_root_introductions: Vec::new(),
                 content_guarantees: Vec::new(),
-                result_reference_regions: Vec::new(),
                 result_lifetimes: None,
                 reference_outputs: Vec::new(),
                 fixed_service_reach: Vec::new(),

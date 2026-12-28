@@ -197,7 +197,9 @@ pub(super) fn excluded(
         };
         let Some(test) = block.operations.iter().position(|row| {
             row.result.as_scalar().is_some_and(|result| {
-                result.id == *condition && result.scalar_type == ScalarType::Boolean
+                result.id == *condition
+                    && result.scalar_type
+                        == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
             })
         }) else {
             continue;

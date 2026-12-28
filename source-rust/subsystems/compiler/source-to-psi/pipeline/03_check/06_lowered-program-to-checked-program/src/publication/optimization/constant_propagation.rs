@@ -252,7 +252,6 @@ impl<'a> Propagation<'a> {
                         | Op::IeeeFloatCompare { .. }
                         | Op::ScalarRepresentationView { .. }
                         | Op::NearestIeeeFloatFusedMultiplyAdd { .. }
-                        | Op::BooleanStructuralField { .. }
                         | Op::ScalarStructuralField { .. }
                         | Op::BooleanNot { .. }
                         | Op::IntegerBitwiseNot { .. }
@@ -389,7 +388,6 @@ impl<'a> Propagation<'a> {
                     | Op::IeeeFloatCompare { .. }
                     | Op::ScalarRepresentationView { .. }
                     | Op::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | Op::BooleanStructuralField { .. }
                     | Op::ScalarStructuralField { .. }
                     | Op::BooleanNot { .. }
                     | Op::BooleanEqual { .. }
@@ -630,7 +628,6 @@ impl<'a> Propagation<'a> {
                     | Op::IeeeFloatCompare { .. }
                     | Op::ScalarRepresentationView { .. }
                     | Op::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | Op::BooleanStructuralField { .. }
                     | Op::ScalarStructuralField { .. }
                     | Op::BooleanNot { .. }
                     | Op::BooleanEqual { .. }
@@ -767,7 +764,6 @@ impl<'a> Propagation<'a> {
                             | Op::IeeeFloatCompare { .. }
                             | Op::ScalarRepresentationView { .. }
                             | Op::NearestIeeeFloatFusedMultiplyAdd { .. }
-                            | Op::BooleanStructuralField { .. }
                             | Op::ScalarStructuralField { .. }
                             | Op::BooleanNot { .. }
                             | Op::BooleanEqual { .. }
@@ -916,7 +912,6 @@ impl<'a> Propagation<'a> {
                             | Op::IeeeFloatCompare { .. }
                             | Op::ScalarRepresentationView { .. }
                             | Op::NearestIeeeFloatFusedMultiplyAdd { .. }
-                            | Op::BooleanStructuralField { .. }
                             | Op::ScalarStructuralField { .. }
                             | Op::BooleanNot { .. }
                             | Op::BooleanEqual { .. }
@@ -1040,7 +1035,6 @@ impl<'a> Propagation<'a> {
             | Op::IeeeFloatCompare { .. }
             | Op::ScalarRepresentationView { .. }
             | Op::NearestIeeeFloatFusedMultiplyAdd { .. }
-            | Op::BooleanStructuralField { .. }
             | Op::ScalarStructuralField { .. }
             | Op::IntegerExactCast { .. }
             | Op::ExactIntegerShiftLeft { .. }

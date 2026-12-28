@@ -1211,8 +1211,7 @@ machine unchanged(
         _ -> {
             let kind: u8 = operations[at].kind;
             let pure_read: bool8 = (kind >= |scalar|::INTEGER_CONSTANT && kind <= |scalar|::INTEGER_WIDEN) || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD
-                || |leaf_checks|::native_checked_integer(kind) || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD
-                || kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP;
+                || |leaf_checks|::native_checked_integer(kind) || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP;
             let sibling: bool8 = kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && operations[at].left == place && place != 0 && operations[at].runtime_index_slot == 0
                 && operations[at].constant != field;
             let scalar_result: bool8 = kind == |structural|::OP_IEEE_FLOAT_CONSTANT || kind == |structural|::OP_IEEE_FLOAT_COMPARE || kind == |structural|::OP_PRIMITIVE_SCALAR_READ

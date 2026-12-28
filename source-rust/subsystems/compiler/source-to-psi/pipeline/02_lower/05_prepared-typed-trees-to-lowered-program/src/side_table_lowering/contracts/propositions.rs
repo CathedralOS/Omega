@@ -273,9 +273,15 @@ pub(super) fn lower_proposition(
             {
                 return lower_proposition(context, &caller_scope, substituted);
             }
-            let (term, scalar_type) =
-                lower_scalar_term(context, scope, expression_handle, Some(ScalarType::Boolean))?;
-            if scalar_type == ScalarType::Boolean {
+            let (term, scalar_type) = lower_scalar_term(
+                context,
+                scope,
+                expression_handle,
+                Some(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
+            )?;
+            if scalar_type == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) {
                 crate::canonical::equal(term, ScalarTerm::Boolean(true), scope.machine_id)
             } else {
                 Err(
@@ -295,9 +301,15 @@ pub(super) fn lower_proposition(
         }
         ExpressionNode::Match(match_expr) => lower_match_proposition(context, scope, match_expr),
         _ => {
-            let (term, scalar_type) =
-                lower_scalar_term(context, scope, expression_handle, Some(ScalarType::Boolean))?;
-            if scalar_type == ScalarType::Boolean {
+            let (term, scalar_type) = lower_scalar_term(
+                context,
+                scope,
+                expression_handle,
+                Some(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
+            )?;
+            if scalar_type == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) {
                 crate::canonical::equal(term, ScalarTerm::Boolean(true), scope.machine_id)
             } else {
                 Err(
@@ -1130,7 +1142,9 @@ pub(super) fn infer_operand_scalar_hint(
                 resolve_indexed_place(context, scope, indexed.collection, indexed.index)?;
             element_type.scalar()
         }
-        ExpressionNode::Boolean(_) => Some(ScalarType::Boolean),
+        ExpressionNode::Boolean(_) => Some(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
         _ => None,
     }
 }
@@ -1158,7 +1172,10 @@ pub(super) fn lower_scalar_term(
         return Ok(term);
     }
     match node {
-        ExpressionNode::Boolean(value) => Ok((ScalarTerm::Boolean(value), ScalarType::Boolean)),
+        ExpressionNode::Boolean(value) => Ok((
+            ScalarTerm::Boolean(value),
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )),
         ExpressionNode::Float(spelling) => {
             let literal = spelling.literal(context.syntax).ok_or_else(|| {
                 Unserved::Expression("invalid float literal in contract clause")
@@ -1720,10 +1737,16 @@ pub(super) fn lower_scalar_term(
             {
                 match prop {
                     Proposition::Truth => {
-                        return Ok((ScalarTerm::Boolean(true), ScalarType::Boolean));
+                        return Ok((
+                            ScalarTerm::Boolean(true),
+                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        ));
                     }
                     Proposition::Falsehood => {
-                        return Ok((ScalarTerm::Boolean(false), ScalarType::Boolean));
+                        return Ok((
+                            ScalarTerm::Boolean(false),
+                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        ));
                     }
                     _ => {}
                 }
@@ -1850,10 +1873,11 @@ pub(super) fn scalar_field_term(
             path,
             scalar_type: integer,
         },
-        ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
+        ScalarType::BooleanBits(width) => ScalarTerm::BooleanField {
             version,
             root,
             path,
+            width,
         },
         ScalarType::IeeeFloat(format) => ScalarTerm::IeeeFloatField {
             version,
@@ -1865,6 +1889,7 @@ pub(super) fn scalar_field_term(
             version,
             root,
             path,
+            width: semantic_vocabulary::BooleanWidth::BYTE,
         },
     }
 }

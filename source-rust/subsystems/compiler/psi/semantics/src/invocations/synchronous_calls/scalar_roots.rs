@@ -240,7 +240,6 @@ mod tests {
             crash_routes: Vec::new(),
             structural_parameters: Vec::new(),
             result: BoundaryMachineResult::Unit,
-            result_reference_regions: Vec::new(),
             result_lifetimes: None,
             requires: Vec::new(),
             normal_qualifications: Vec::new(),
@@ -280,7 +279,7 @@ mod tests {
             .scalar_applications
             .insert(ScalarApplication::Evaluate {
                 entry: TargetMachineCallable::Boundary(boundary),
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             })
             .unwrap();
         let app2 = module
@@ -288,7 +287,7 @@ mod tests {
             .scalar_applications
             .insert(ScalarApplication::Evaluate {
                 entry: TargetMachineCallable::Machine(conditioned_target),
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             })
             .unwrap();
 

@@ -155,7 +155,6 @@ coordinate_free!(
     language_core::atomic::AtomicOrderingPlan,
     language_core::CarryPolicy,
     language_core::CastForm,
-    numeric_literals::EvaluatedConstant,
     language_core::Multiplicity,
     language_core::CallableContractAxes,
     semantic_vocabulary::CrashCause,

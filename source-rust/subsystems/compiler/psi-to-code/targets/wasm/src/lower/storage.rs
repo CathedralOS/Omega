@@ -463,7 +463,15 @@ mod tests {
         let place_1 = PlaceId::new(1).unwrap();
         let place_2 = PlaceId::new(2).unwrap();
 
-        let s1 = frame.alloc_place(place_1, 1, 1, None, Some(ScalarType::Boolean));
+        let s1 = frame.alloc_place(
+            place_1,
+            1,
+            1,
+            None,
+            Some(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+        );
         assert_eq!((s1.offset, s1.size, s1.align), (0, 1, 1));
         // Duplicate allocation returns the existing slot without advancing cursor.
         let s1_again = frame.alloc_place(place_1, 8, 8, None, None);

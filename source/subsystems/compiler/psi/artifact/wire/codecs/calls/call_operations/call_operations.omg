@@ -13,8 +13,10 @@ public const ERR_UNKNOWN_CATALOG_TAG: u32 = 4u32;
 public const ERR_SERVICE_AUTHORITY_MISMATCH: u32 = 5u32;
 public const ERR_DESCRIPTOR_TABLE_REQUIRES_STRUCTURAL: u32 = 6u32;
 public const ERR_INVALID_OPCODE: u32 = 7u32;
+public const ERR_INVALID_BOOLEAN: u32 = 8u32;
 
 public const OP_REGISTER_ACCESS_SERVICE: u8 = 121u8;
+// Retained as an in-memory PublishedStructOp / ScalarOperation selector; retired on the wire in Format 332.
 public const OP_REGISTER_ACCESS_UNPRIVILEGED: u8 = 126u8;
 
 // System register catalog IDs (0..=13), matching AsmSystemRegister::catalog_id.
@@ -520,15 +522,20 @@ machine encode_register_access_validated(
     row: RegisterAccessRow,
     info: CatalogInfo
 ) -> WireCursor {
-    let head: WireCursor = match row.has_service {
-        true -> {
-            let c0: WireCursor = write_u8(buffer, offset, OP_REGISTER_ACCESS_SERVICE);
-            match c0.code != OK {
-                true -> c0,
-                false -> write_u64_le(buffer, c0.offset, row.service_id)
+    let opcode_cursor: WireCursor = write_u8(buffer, offset, OP_REGISTER_ACCESS_SERVICE);
+    let head: WireCursor = match opcode_cursor.code != OK {
+        true -> opcode_cursor,
+        false ->
+            match row.has_service {
+                true -> {
+                    let presence_cursor: WireCursor = write_u8(buffer, opcode_cursor.offset, 1u8);
+                    match presence_cursor.code != OK {
+                        true -> presence_cursor,
+                        false -> write_u64_le(buffer, presence_cursor.offset, row.service_id)
+                    }
+                },
+                false -> write_u8(buffer, opcode_cursor.offset, 0u8)
             }
-        },
-        false -> write_u8(buffer, offset, OP_REGISTER_ACCESS_UNPRIVILEGED)
     };
     let outcome: WireCursor = match head.code != OK {
         true -> head,
@@ -575,12 +582,8 @@ public machine decode_register_access_with_opcode(
         true -> DecodedRegisterAccess { code: r_op.code, offset: offset, row: empty_row() },
         false ->
             match r_op.value == OP_REGISTER_ACCESS_SERVICE {
-                true -> decode_register_access(buffer, r_op.offset, true),
-                false ->
-                    match r_op.value == OP_REGISTER_ACCESS_UNPRIVILEGED {
-                        true -> decode_register_access(buffer, r_op.offset, false),
-                        false -> DecodedRegisterAccess { code: ERR_INVALID_OPCODE, offset: offset, row: empty_row() }
-                    }
+                true -> decode_register_access(buffer, r_op.offset),
+                false -> DecodedRegisterAccess { code: ERR_INVALID_OPCODE, offset: offset, row: empty_row() }
             }
     };
     outcome
@@ -588,18 +591,20 @@ public machine decode_register_access_with_opcode(
 
 public machine decode_register_access(
     buffer: @[u8],
-    offset: u64,
-    requires_service: bool8
+    offset: u64
 ) -> DecodedRegisterAccess {
-    let outcome: DecodedRegisterAccess = match requires_service {
-        true -> {
-            let r_svc: ReadU64 = read_id(buffer, offset);
+    let presence: ReadU8 = read_u8(buffer, offset);
+    let outcome: DecodedRegisterAccess = match {
+        presence.code != OK -> DecodedRegisterAccess { code: presence.code, offset: offset, row: empty_row() },
+        presence.value == 1u8 -> {
+            let r_svc: ReadU64 = read_id(buffer, presence.offset);
             match r_svc.code != OK {
                 true -> DecodedRegisterAccess { code: r_svc.code, offset: offset, row: empty_row() },
                 false -> decode_after_service(buffer, r_svc.offset, true, r_svc.value)
             }
         },
-        false -> decode_after_service(buffer, offset, false, 0u64)
+        presence.value == 0u8 -> decode_after_service(buffer, presence.offset, false, 0u64),
+        _ -> DecodedRegisterAccess { code: ERR_INVALID_BOOLEAN, offset: offset, row: empty_row() }
     };
     outcome
 }

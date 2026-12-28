@@ -184,11 +184,6 @@ fn boundary_logical_result_lifetimes_round_trip_and_reject_missing_frontiers() {
         decoded.interfaces.boundary_machines[0].result_lifetimes,
         module.interfaces.boundary_machines[0].result_lifetimes
     );
-    assert!(
-        decoded.interfaces.boundary_machines[0]
-            .result_reference_regions
-            .is_empty()
-    );
     let mut changed = module.clone();
     changed.interfaces.boundary_machines[0]
         .result_lifetimes

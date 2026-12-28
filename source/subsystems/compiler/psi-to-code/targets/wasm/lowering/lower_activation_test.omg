@@ -288,6 +288,28 @@ public machine test_wasm_fixed_activation_calls_and_coro_header_helpers(
         false
     );
     |wasm_test_support|::require_true(scalar_store_result.ok && scalar_store_result.count == 3u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_F64_STORE);
+    let wide_boolean: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_store_scalar_to_mem(
+        @mutable bufs.ops[..],
+        0u64,
+        0u32,
+        8u64,
+        1u32,
+        |memory_layout|::SCALAR_KIND_BOOL,
+        64u16,
+        false
+    );
+    |wasm_test_support|::require_true(wide_boolean.ok && wide_boolean.count == 4u64 && bufs.ops[2u64].kind == |atomics_and_memory64|::OP_I64_EXTEND_I32_U
+        && bufs.ops[3u64].kind == |atomics_and_memory64|::OP_I64_STORE);
+    |wasm_test_support|::require_true(!|entry|::wasm_emit_store_scalar_to_mem(
+        @mutable bufs.ops[..],
+        0u64,
+        0u32,
+        8u64,
+        1u32,
+        |memory_layout|::SCALAR_KIND_BOOL,
+        0u16,
+        false
+    ).ok);
     // Negative twin: invalid scalar kind fails closed.
     |wasm_test_support|::require_true(!|entry|::wasm_emit_store_scalar_to_mem(@mutable bufs.ops[..], 0u64, 0u32, 8u64, 1u32, 99u8, 64u16, false).ok);
 }

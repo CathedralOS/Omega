@@ -4,7 +4,7 @@ use super::resolution_observations::CapturedLocalSource;
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
 use crate::source_acquisition::limits::CANONICAL_DIRECTORY_MODE;
-use crate::source_acquisition::tree::ResolvedLocalSource;
+use crate::source_acquisition::tree::ResolvedSourceTree;
 use crate::source_acquisition::tree::capture::{
     SourceTreePolicy, canonical_relative_path_bytes, canonical_relative_path_cow,
     excluded_from_capture,
@@ -129,7 +129,7 @@ impl CapturedLocalSource {
         }
         Ok(Self {
             requested_root: root.clone(),
-            normalized: ResolvedLocalSource {
+            normalized: ResolvedSourceTree {
                 root,
                 file_count,
                 byte_count,
@@ -192,7 +192,7 @@ impl CapturedLocalSource {
         }
         Ok(Self {
             requested_root: root.clone(),
-            normalized: ResolvedLocalSource {
+            normalized: ResolvedSourceTree {
                 root,
                 file_count,
                 byte_count,

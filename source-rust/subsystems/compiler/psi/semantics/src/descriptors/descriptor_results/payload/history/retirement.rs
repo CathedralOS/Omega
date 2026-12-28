@@ -261,7 +261,8 @@ pub(super) fn observe_scalar(
 ) -> Option<semantic_vocabulary::Proposition> {
     let comparable = matches!(
         value.scalar_type(),
-        semantic_vocabulary::ScalarType::Integer(_) | semantic_vocabulary::ScalarType::Boolean
+        semantic_vocabulary::ScalarType::Integer(_)
+            | semantic_vocabulary::ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
     );
     if comparable
         && let Some(previous) = contract

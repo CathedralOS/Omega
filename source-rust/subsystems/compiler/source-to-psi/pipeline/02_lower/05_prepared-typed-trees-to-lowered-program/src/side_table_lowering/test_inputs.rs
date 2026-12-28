@@ -7,8 +7,8 @@ use prepared_source::side_table::{PreparedSideTable, SpecId};
 use source_text::{SourceId, SourceSpan};
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::expression::{
-    BinaryOperator, ExpressionHandle, ExpressionNode, TableBinaryExpression, TableCallExpression,
-    TableMemberExpression, TableMembershipExpression,
+    BinaryOperator, CallRow, ExpressionHandle, ExpressionNode, TableBinaryExpression,
+    TableCallExpression, TableMemberExpression, TableMembershipExpression,
 };
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{
@@ -27,7 +27,7 @@ use syntax_trees::types::{
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::side_table::{TypeId, TypedSideTable, TypedSideTableCounts};
 
-use super::{SideTableContext, SideTableLoweringInput, lower_from_side_tables};
+use super::{SideTableContext, SideTableLoweringInput, lower_side_table_compilation};
 
 pub(super) fn fixture_span(start: usize, end: usize) -> SourceSpan {
     SourceSpan {
@@ -207,14 +207,18 @@ pub(super) fn lower_with_specialization(
     prepared: &PreparedSideTable,
     entry_specialization: Option<SpecId>,
 ) -> super::Checked<super::Elaboration> {
-    lower_from_side_tables(SideTableLoweringInput {
-        syntax,
-        dense_index,
-        resolved,
-        typed,
-        prepared,
-        entry_specialization,
-    })
+    lower_side_table_compilation(
+        SideTableLoweringInput {
+            syntax,
+            dense_index,
+            resolved,
+            typed,
+            prepared,
+            entry_specialization,
+        },
+        Default::default(),
+    )
+    .map(|lowered| lowered.elaboration)
 }
 
 pub(super) fn data_definition(name: Identifier, members: HandleSpan<DataMember>) -> DataDefinition {
@@ -456,7 +460,7 @@ pub(super) fn make_call(
         .insert_expression_handles(arguments.iter().copied());
     syntax
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+        .insert(ExpressionNode::Call(CallRow::new(bare_call(
             callee,
             make_identifier(callee_name, source_offset),
             argument_span,
@@ -592,7 +596,7 @@ pub(super) fn make_call_with_arguments(
         .insert_expression_handles(arguments.iter().copied());
     syntax
         .expressions
-        .insert(ExpressionNode::Call(std::sync::Arc::new(bare_call(
+        .insert(ExpressionNode::Call(CallRow::new(bare_call(
             callee,
             target,
             argument_span,

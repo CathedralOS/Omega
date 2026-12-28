@@ -52,12 +52,10 @@ public machine test_selected_pages_keep_source_coordinates()
         |test_helpers|::source_file_span(1, 2, 45),
         |test_helpers|::source_file_span(2, 47, 21)
     ];
-    mutable selected: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_EXPLICIT, flag_len: 3, .. };
-    selected.flags[1] = true;
-    selected.flags[2] = true;
+    let selected_flags: [bool8; 3] = [false, true, true];
     mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
     mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
-    match |batch|::parse_selected(@files[..], bytes, @selected, 9u32, @mutable pages) {
+    match |batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_EXPLICIT, @selected_flags[..], 3u64, 9u32, @mutable pages) {
         |batch|::BatchResult::Complete { count } -> |test_helpers|::require_true(count == 2),
         _ -> {
             crash Trap;
@@ -95,9 +93,16 @@ public machine test_selected_pages_keep_source_coordinates()
             crash Trap;
         }
     };
-    |test_helpers|::require_true(|batch|::parse_selected(@files[..], bytes, @selected, 4294967295u32, @mutable pages) in |batch|::BatchResult::PageCapacity);
-    selected.flag_len = 2;
-    |test_helpers|::require_true(|batch|::parse_selected(@files[..], bytes, @selected, 1u32, @mutable pages) in |batch|::BatchResult::InvalidSource);
+    |test_helpers|::require_true(|batch|::parse_selected_slices(
+        @files[..],
+        bytes,
+        |sources|::SEL_EXPLICIT,
+        @selected_flags[..],
+        3u64,
+        4294967295u32,
+        @mutable pages
+    ) in |batch|::BatchResult::PageCapacity);
+    |test_helpers|::require_true(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_EXPLICIT, @selected_flags[..], 2u64, 1u32, @mutable pages) in |batch|::BatchResult::InvalidSource);
     |syntax|::parsed_text_release(move page);
 
     |packed|::block_release(move pages);
@@ -112,26 +117,26 @@ public machine test_batch_error_precedence_and_storage()
         |test_helpers|::source_file_span(0, 0, 10),
         |test_helpers|::source_file_span(1, 10, 2)
     ];
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
-    match |batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) {
+    match |batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 1u32, @mutable pages) {
         |batch|::BatchResult::Refused { source_id, error } -> |test_helpers|::require_true(source_id == 1 && error in |syntax|::ParseResult::Lex),
         _ -> {
             crash Trap;
         }
     };
     files[1] = |test_helpers|::source_file_span(1, 0, 10);
-    match |batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) {
+    match |batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 1u32, @mutable pages) {
         |batch|::BatchResult::Refused { source_id, error } -> |test_helpers|::require_true(source_id == 0 && error in |syntax|::ParseResult::Parse),
         _ -> {
             crash Trap;
         }
     };
     files[1] = |test_helpers|::source_file_span(1, 11, 2);
-    |test_helpers|::require_true(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) in |batch|::BatchResult::InvalidSource);
+    |test_helpers|::require_true(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 1u32, @mutable pages) in |batch|::BatchResult::InvalidSource);
     files[1] = |test_helpers|::source_file_span(4294967296, 0, 1);
-    |test_helpers|::require_true(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages) in |batch|::BatchResult::InvalidSource);
-    |test_helpers|::require_true(|batch|::parse_selected(@files[0..0], bytes, @all, 0u32, @mutable pages) in |batch|::BatchResult::PageCapacity);
+    |test_helpers|::require_true(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 1u32, @mutable pages) in |batch|::BatchResult::InvalidSource);
+    |test_helpers|::require_true(|batch|::parse_selected_slices(@files[0..0], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 0u32, @mutable pages) in |batch|::BatchResult::PageCapacity);
     |packed|::block_release(move pages);
 }
 
@@ -140,13 +145,13 @@ public machine test_rejects_proposition_regardless_of_origin_even_at_source_zero
     crashes? Trap
 {
     let bytes: @[u8] = "public proposition port_written(port: u16, byte: u8);";
-    let selected: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     mutable files: [|custody|::SourceFile; 1] = [|test_helpers|::source_file_span(0, 0, bytes.length)];
     mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
     files[0].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
-    |test_helpers|::require_true(|batch|::parse_selected(@files[..], bytes, @selected, 1, @mutable pages) in |batch|::BatchResult::Refused);
+    |test_helpers|::require_true(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 1, @mutable pages) in |batch|::BatchResult::Refused);
     files[0].origin = |custody|::SOURCE_ORIGIN_USER;
-    match |batch|::parse_selected(@files[..], bytes, @selected, 1, @mutable pages) {
+    match |batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 1, @mutable pages) {
         |batch|::BatchResult::Refused { source_id, error } -> |test_helpers|::require_true(source_id == 0 && error in |syntax|::ParseResult::Parse),
         _ -> |test_helpers|::require_true(false)
     };

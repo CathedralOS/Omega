@@ -28,6 +28,7 @@ mod facts;
 pub use error::MachineEffectStageError;
 pub use facts::MachineEffectDerivation;
 pub use facts::MachineEffectError;
+pub use facts::PreparedFunctionEffects;
 pub use facts::ValidatedPreAllocationMachineEffects;
 pub use facts::{
     analyze_pre_allocation_machine_effects, machine_alternative_is_transparent,
@@ -62,6 +63,27 @@ pub fn derive_machine_effects<'a, S: SelectedProgramView>(
     catalog: &'a selected_instructions::PreparedMachineEffectCatalog,
 ) -> Result<MachineEffectDerivation<'a>, MachineEffectStageError> {
     analysis::derive(selected, environment, catalog)
+}
+
+/// Validate `catalog` against `environment` once before streaming per-function
+/// machine effects through [`prepare_function_machine_effects`].
+pub fn validate_machine_effect_catalog(
+    environment: &ValidatedTargetRegisterEnvironment,
+    catalog: &selected_instructions::PreparedMachineEffectCatalog,
+) -> Result<(), MachineEffectStageError> {
+    facts::validate_catalog_for_environment(environment, catalog)
+        .map_err(MachineEffectStageError::Analysis)
+}
+
+/// Prepare per-function machine-effect validation indices directly from a single
+/// `SelectedFunction` without wrapping it in a synthetic `SelectedInstructionPlan`.
+pub fn prepare_function_machine_effects<'a>(
+    function: &'a selected_instructions::SelectedFunction,
+    environment: &'a ValidatedTargetRegisterEnvironment,
+    catalog: &'a selected_instructions::PreparedMachineEffectCatalog,
+) -> Result<PreparedFunctionEffects<'a, 'a>, MachineEffectStageError> {
+    facts::prepare_function_effects(function, environment, catalog)
+        .map_err(MachineEffectStageError::Analysis)
 }
 
 #[cfg(test)]

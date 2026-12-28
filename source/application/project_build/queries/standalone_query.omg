@@ -38,7 +38,6 @@ use {compiler_source_to_psi}/driver/source_batch/stages/parse_scalar_source_batc
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typing;
-use {symbol_table}/source_selection.omg;
 use {omega_source}/source_encoding.omg;
 use {wire}/record_views.omg as views;
 
@@ -1560,17 +1559,8 @@ machine reset_query_request_headers(
     inputs: @mutable |sources|::Workspace
 ) {
     inputs.hosted_product = false;
-    inputs.requests.capture_only = false;
-    inputs.requests.count = 0u64;
-    inputs.requests.used = 0u64;
-    inputs.requests.entry_length = 0u64;
-    inputs.requests.local_count = 0u64;
-    inputs.requests.package_count = 0u64;
-    inputs.prepared.units = |prelude|::PreludeSources { .. };
-    inputs.prepared.roots = |source_selection|::SourceRoots { .. };
-    inputs.prepared.file_count = 0u64;
-    inputs.prepared.byte_count = 0u64;
-    inputs.prepared.import_count = 0u64;
+    |authored|::reset(@mutable inputs.requests);
+    |prelude|::reset_prepared_sources(@mutable inputs.prepared);
 }
 
 // Reuse the selected issuer/member pair. Any further local import must
@@ -2084,6 +2074,59 @@ machine scan_query_imports(
     outcome
 }
 
+// A catalog page contributes its outgoing edges once, even through aliases.
+machine assemble_query_pages(
+    key: |provenance|::PackageKeyIdentity,
+    packages: @[|graph|::PackageKeyDigest],
+    private_count: u64,
+    inputs: @mutable |sources|::Workspace,
+    product_pool: @mutable [u8],
+    count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let capacity: u64 = inputs.requests.count +| |authored|::CATALOG_IMPORT_COUNT;
+    let assembled: bool8 = match |dynamic_buffer|::allocate_zeroed::<|authored|::Occurrence>(capacity) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable edges: |dynamic_buffer|::DynamicBuffer<|authored|::Occurrence> = move buffer;
+            mutable active: [bool8; |authored|::CATALOG_FILE_COUNT];
+            mutable expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
+            mutable fault: |local_sources|::AssemblyFault;
+            mutable output: |prelude|::PreparedSourcesHeader;
+            let ok: bool8 = |local_sources|::assemble_product_slices(
+                @mutable fault,
+                key,
+                packages,
+                private_count,
+                |authored|::imports_to_header(@inputs.requests),
+                @inputs.requests.edges[..],
+                @inputs.requests.local_paths[..],
+                @inputs.requests.owners[..],
+                @inputs.requests.paths[..],
+                inputs.requests.packages.length,
+                @mutable inputs.files[..],
+                count,
+                product_pool,
+                inputs.captured.used,
+                @mutable active[..],
+                |dynamic_buffer|::as_mut_slice::<|authored|::Occurrence>(@mutable edges),
+                @mutable expanded[..],
+                @mutable inputs.prepared.imports[..],
+                @mutable output
+            );
+            |dynamic_buffer|::release::<|authored|::Occurrence>(move edges);
+            inputs.prepared.units = output.units;
+            inputs.prepared.roots = output.roots;
+            inputs.prepared.file_count = output.file_count;
+            inputs.prepared.byte_count = output.byte_count;
+            inputs.prepared.import_count = output.import_count;
+            ok
+        }
+    };
+    assembled
+}
+
 machine discover(
     bytes: @[u8],
     files: @[|members|::Entry],
@@ -2111,35 +2154,18 @@ machine discover(
     let outcome: |batch|::BatchResult = match {
         cursor > count || count > |authored|::IMPORT_CAPACITY -> |batch|::BatchResult::InvalidSource,
         cursor == count -> {
-            let assembled: bool8 = match use_deps && dep_packages.count <= dependency_package_slice.length {
-                true ->
-                    |local_sources|::assemble_product(
-                        key,
-                        @dependency_package_slice[..dep_packages.count],
-                        private_count,
-                        @inputs.requests,
-                        @mutable inputs.files[..],
-                        index,
-                        @mutable product_pool[..],
-                        inputs.captured.used,
-                        @mutable inputs.prepared
-                    ),
-                false -> {
-                    mutable empty_packages: [|graph|::PackageKeyDigest; 1];
-                    |local_sources|::assemble_product(
-                        key,
-                        @empty_packages[..0],
-                        private_count,
-                        @inputs.requests,
-                        @mutable inputs.files[..],
-                        index,
-                        @mutable product_pool[..],
-                        inputs.captured.used,
-                        @mutable inputs.prepared
-                    )
-                }
+            let package_count: u64 = match use_deps {
+                true -> dep_packages.count,
+                false -> 0
             };
-            match !assembled {
+            match package_count > dependency_package_slice.length || !assemble_query_pages(
+                    key,
+                    @dependency_package_slice[..package_count],
+                    private_count,
+                    inputs,
+                    product_pool,
+                    index
+                ) {
                 true -> |batch|::BatchResult::InvalidSource,
                 false -> {
                     let length: u64 = inputs.prepared.file_count;

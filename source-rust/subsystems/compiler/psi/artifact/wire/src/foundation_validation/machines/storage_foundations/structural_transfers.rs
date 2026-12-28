@@ -348,14 +348,15 @@ mod tests {
             unreachable!()
         };
         let field = StructuralFieldId::new(1).unwrap();
+        let boolean = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
         fields.push(plain_structural_field(
             1,
             1,
-            StructuralFieldType::Scalar(ScalarType::Boolean),
+            StructuralFieldType::Scalar(boolean),
         ));
         let machine = &mut module.machines[0];
         let value = ValueId::new(1).unwrap();
-        machine.parameters.push(plain_value(1, ScalarType::Boolean));
+        machine.parameters.push(plain_value(1, boolean));
         machine.parameter_order.push(BoundaryParameterKind::Scalar);
         assert_eq!(validated_move(&module), Ok(()));
         module.machines[0].blocks[0].operations.insert(

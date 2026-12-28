@@ -128,15 +128,6 @@ public machine fuse_register_operation_with_liveness(
     }
 }
 
-// Legacy wrapper requiring destination == temporary.
-public machine fuse_register_operation(
-    producer: u32,
-    consumer: u32
-) -> |ldpstp|::OptWord {
-    let dummy: [u32; 1] = [0u32];
-    fuse_register_operation_with_liveness(producer, consumer, @dummy[..], 1u64, AARCH64_ALL_GPRS)
-}
-
 // 1:1 port of `aarch64_arithmetic::fuse_zero_extend_u32`: fuses a 64-bit
 // non-flag-setting arithmetic/shift/multiply immediately followed by an in-place
 // `UBFX Xd, Xd, #0, #32` (`0xd340_7c00 | (d << 5) | d`) into the equivalent
@@ -190,7 +181,7 @@ public machine fuse_zero_extend_u32(
 }
 
 // 1:1 port of `aarch64_arithmetic::fold_register_operations_with_liveness`.
-// Elided instructions are written as `|ldp|::WORD_ELIDED` (`0u32`).
+// Elided instructions are written as `|ldpstp|::WORD_ELIDED` (`0u32`).
 public machine fold_register_operations_with_liveness(
     words: @mutable [u32],
     live_gpr_at_end: u32
@@ -275,13 +266,6 @@ public machine fold_register_operations_with_liveness(
     }
 }
 
-// Conservative wrapper assuming all GPRs are live at region exit.
-public machine fold_register_operations(
-    words: @mutable [u32]
-) -> bool8 {
-    fold_register_operations_with_liveness(words, AARCH64_ALL_GPRS)
-}
-
 // Mirrors `post_alloc_opt/aarch64/arithmetic.rs::fold_store_to_load` (including
 // post-pairing STP forwarding from #27588).
 // - 64-bit same-reg (`str xA, [m]; ldr xA, [m]`): elides load (`WORD_ELIDED`).
@@ -289,7 +273,7 @@ public machine fold_register_operations(
 // - 32-bit (`str wA, [m]; ldr wB, [m]`): rewrites load to `mov wB, wA`
 //   (preserves exact hardware zero-extension into bits 32..63).
 // - Paired `stp xA, xB, [m]` / `stp wA, wB, [m]` tracks both lanes independently.
-// Elided slots are `|ldp|::WORD_ELIDED` (`0u32`).
+// Elided slots are `|ldpstp|::WORD_ELIDED` (`0u32`).
 const S2L_WINDOW: u64 = 8u64;
 
 data ForwardSlot [copy] {
@@ -618,7 +602,7 @@ machine fold_tail_copy_suffix(
 public machine optimize_aarch64_region_and_forward(
     words: @mutable [u32]
 ) -> bool8 {
-    let folded: bool8 = fold_register_operations(words);
+    let folded: bool8 = fold_register_operations_with_liveness(words, AARCH64_ALL_GPRS);
     let neon_folded: bool8 = |neon|::fold_shift_add_words(words, 0u32, false);
     let sub_cmp_folded: bool8 = fold_sub_cmp_pairs(words, 0u64, false);
     let paired: bool8 = |ldpstp|::optimize_aarch64_region(words);
@@ -708,17 +692,6 @@ machine is_gpr_dead_after_window_with_liveness(
         }
     };
     outcome
-}
-
-machine is_gpr_dead_after_window(
-    words: @[u32],
-    cursor: u64,
-    register_number: u32,
-    seen: u64
-) -> bool8
-    requires cursor <= words.length && seen <= ARITH_DEAD_SCAN_WINDOW
-{
-    is_gpr_dead_after_window_with_liveness(words, cursor, register_number, seen, AARCH64_ALL_GPRS)
 }
 
 // Mirrors `arithmetic.rs::fold_zero_stores` with region-exit GPR liveness.
@@ -886,13 +859,6 @@ public machine fold_zero_stores_with_liveness(
         };
         outcome
     }
-}
-
-// Conservative wrapper assuming all GPRs are live at region exit.
-public machine fold_zero_stores(
-    words: @mutable [u32]
-) -> bool8 {
-    fold_zero_stores_with_liveness(words, AARCH64_ALL_GPRS)
 }
 
 data ZeroScanOut [copy] {
@@ -1268,15 +1234,6 @@ public machine fold_add_memory_offsets_with_liveness(
         };
         outcome
     }
-}
-
-// Conservative wrapper assuming all GPRs are live at region exit.
-public machine fold_add_memory_offsets(
-    words: @mutable [u32],
-    scratch_positions: @mutable [u64],
-    scratch_rewritten: @mutable [u32]
-) -> bool8 {
-    fold_add_memory_offsets_with_liveness(words, scratch_positions, scratch_rewritten, AARCH64_ALL_GPRS)
 }
 
 data AddRunOut [copy] {
@@ -1675,14 +1632,6 @@ public machine fold_address_anchors_with_liveness(
         };
         outcome
     }
-}
-
-// Conservative wrapper assuming all GPRs are live at region exit.
-public machine fold_address_anchors(
-    words: @mutable [u32],
-    anchors: @mutable [AnchorSlot]
-) -> bool8 {
-    fold_address_anchors_with_liveness(words, anchors, AARCH64_ALL_GPRS)
 }
 
 // Leaf-package escape range for `fold_q_copy_loads`.

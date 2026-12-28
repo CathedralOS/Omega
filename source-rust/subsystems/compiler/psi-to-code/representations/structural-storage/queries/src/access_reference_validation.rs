@@ -4,7 +4,7 @@ use operation_operands::access_references::AccessReferenceBacking;
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::find_structural_type;
 use terminal_psi::{StructuralTypeDeclaration, TerminalAccessViewPlan};
-use terminal_semantics::validate_resident_owner_fields;
+use terminal_semantics::validate_resident_owner_geometry_in_types;
 
 pub fn validate_backing(
     types: &[StructuralTypeDeclaration],
@@ -33,9 +33,15 @@ pub fn validate_backing(
             {
                 return Err("resident placed backing changed its complete placement");
             }
-            let owner = find_structural_type(types, resident.owner)
-                .ok_or("resident placed backing lost its owner declaration")?;
-            validate_resident_owner_fields(owner, resident.roles.base, resident.roles.length)?;
+            if find_structural_type(types, resident.owner).is_none() {
+                return Err("resident placed backing lost its owner declaration");
+            }
+            validate_resident_owner_geometry_in_types(
+                types,
+                resident.owner,
+                resident.roles.base,
+                resident.roles.length,
+            )?;
             if resident.roles.granted == resident.roles.resident {
                 return Err("resident placed backing aliased its qualification roles");
             }
@@ -45,9 +51,15 @@ pub fn validate_backing(
             {
                 return Err("borrowed placed backing changed its complete placement");
             }
-            let owner = find_structural_type(types, backing.owner)
-                .ok_or("borrowed placed backing lost its owner declaration")?;
-            validate_resident_owner_fields(owner, backing.base, backing.length)?;
+            if find_structural_type(types, backing.owner).is_none() {
+                return Err("borrowed placed backing lost its owner declaration");
+            }
+            validate_resident_owner_geometry_in_types(
+                types,
+                backing.owner,
+                backing.base,
+                backing.length,
+            )?;
         }
     }
     Ok(())
@@ -80,11 +92,7 @@ pub fn borrowed_view_formation(
         .access_lifecycles()
         .iter()
         .find(|plan| plan.boundary == declaration.id)?;
-    // Vacant and resident roles belong to owning/resident lifecycles, not pure borrowed views.
-    if plan.operation != terminal_psi::TerminalAccessLifecycleOperation::View
-        || plan.storage.vacant.is_some()
-        || plan.storage.resident.is_some()
-    {
+    if plan.operation != terminal_psi::TerminalAccessLifecycleOperation::View {
         return None;
     }
     let (path, carrier) =

@@ -101,14 +101,114 @@ machine find_field_by_id(
     outcome
 }
 
-// Validates that `owner` is a record/mixed type containing distinct unique live u64 base and length fields.
+machine all_fields_erased(
+    fields: @[|schema|::StructuralFieldDesc],
+    entry_index: u64
+) -> bool8
+    requires entry_index <= fields.length
+    terminates by fields.length - entry_index
+{
+    let outcome: bool8 = match entry_index < fields.length {
+        false -> true,
+        true ->
+            match fields[entry_index].erased {
+                true -> all_fields_erased(fields, entry_index + 1u64),
+                false -> false
+            }
+    };
+    outcome
+}
+
+machine is_zero_byte_linear_region(
+    decls: @[|schema|::StructuralTypeDesc],
+    fields: @[|schema|::StructuralFieldDesc],
+    child_type_id: u64
+) -> bool8 {
+    let outcome: bool8 = match child_type_id == 0u64 {
+        true -> false,
+        false -> {
+            let child_lookup: |schema|::OptIndex = |schema|::unique_decl_index(decls, child_type_id);
+            match child_lookup.found && child_lookup.index < decls.length {
+                false -> false,
+                true -> {
+                    let child: |schema|::StructuralTypeDesc = decls[child_lookup.index];
+                    let child_range: |schema|::PoolRange = child.members_range;
+                    match child.shape_kind == |schema|::SHAPE_RECORD && child.owns_linear_claim && child_range.start <= child_range.end && child_range.end <= fields.length {
+                        false -> false,
+                        true -> all_fields_erased(@fields[child_range.start..child_range.end], 0u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_backing_range_region_fields(
+    decls: @[|schema|::StructuralTypeDesc],
+    all_fields: @[|schema|::StructuralFieldDesc],
+    owner_fields: @[|schema|::StructuralFieldDesc],
+    field_index: u64,
+    found_region: bool8
+) -> bool8
+    requires field_index <= owner_fields.length
+    terminates by owner_fields.length - field_index
+{
+    let outcome: bool8 = match field_index == owner_fields.length {
+        true -> found_region,
+        false -> {
+            let candidate: |schema|::StructuralFieldDesc = owner_fields[field_index];
+            match candidate.kind == |schema|::FIELD_SCALAR {
+                true -> scan_backing_range_region_fields(decls, all_fields, owner_fields, field_index + 1u64, found_region),
+                false -> {
+                    let valid_region: bool8 = candidate.kind == |schema|::FIELD_STRUCTURAL && candidate.identity != 0u32 && !found_region && is_zero_byte_linear_region(
+                        decls,
+                        all_fields,
+                        candidate.target_or_capacity
+                    );
+                    match valid_region {
+                        false -> false,
+                        true -> scan_backing_range_region_fields(decls, all_fields, owner_fields, field_index + 1u64, true)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `resident_references::backing_range_region_field`: requires a linear
+// `BackedRange` record whose linear custody is held by a single zero-byte
+// structural linear region field. Legacy direct `owns_linear_claim` Extent
+// records fail closed.
+public machine has_backing_range_region_custody(
+    decls: @[|schema|::StructuralTypeDesc],
+    fields: @[|schema|::StructuralFieldDesc],
+    owner: |schema|::StructuralTypeDesc
+) -> bool8 {
+    let outcome: bool8 = match owner.shape_kind == |schema|::SHAPE_RECORD && !owner.owns_linear_claim && owner.multiplicity == |schema|::MULT_LINEAR {
+        false -> false,
+        true -> {
+            let range_value: |schema|::PoolRange = owner.members_range;
+            match range_value.start <= range_value.end && range_value.end <= fields.length {
+                false -> false,
+                true -> scan_backing_range_region_fields(decls, fields, @fields[range_value.start..range_value.end], 0u64, false)
+            }
+        }
+    };
+    outcome
+}
+
+// Validates that `owner` is a linear `BackedRange` record with single zero-byte
+// region custody and distinct unique live u64 base and length fields.
 public machine validate_resident_owner_fields(
+    decls: @[|schema|::StructuralTypeDesc],
     owner: |schema|::StructuralTypeDesc,
     fields: @[|schema|::StructuralFieldDesc],
     base_field_id: u64,
     length_field_id: u64
 ) -> bool8 {
-    let outcome: bool8 = match (owner.shape_kind == |schema|::SHAPE_RECORD || owner.shape_kind == |schema|::SHAPE_MIXED) && base_field_id != length_field_id {
+    let outcome: bool8 = match has_backing_range_region_custody(decls, fields, owner) && base_field_id != 0u64 && length_field_id != 0u64 && base_field_id != length_field_id {
         false -> false,
         true -> {
             let range_value: |schema|::PoolRange = owner.members_range;
@@ -153,7 +253,7 @@ public machine validate_backing(
                             match oidx.found && oidx.index < decls.length {
                                 false -> BACKING_ERR_OWNER_MISSING,
                                 true ->
-                                    match !validate_resident_owner_fields(decls[oidx.index], fields, backing.base_field, backing.length_field) {
+                                    match !validate_resident_owner_fields(decls, decls[oidx.index], fields, backing.base_field, backing.length_field) {
                                         true -> BACKING_ERR_OWNER_FIELDS_INVALID,
                                         false ->
                                             match resident_extra.granted_role == resident_extra.resident_role {
@@ -168,7 +268,7 @@ public machine validate_backing(
                             match oidx.found && oidx.index < decls.length {
                                 false -> BACKING_ERR_OWNER_MISSING,
                                 true ->
-                                    match !validate_resident_owner_fields(decls[oidx.index], fields, backing.base_field, backing.length_field) {
+                                    match !validate_resident_owner_fields(decls, decls[oidx.index], fields, backing.base_field, backing.length_field) {
                                         true -> BACKING_ERR_OWNER_FIELDS_INVALID,
                                         false -> BACKING_OK
                                     }

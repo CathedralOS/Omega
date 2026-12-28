@@ -667,18 +667,8 @@ pub(crate) fn public_result_slots_indexed(
             if destination.path != leaf.path {
                 continue;
             }
-            let index = match region.origin {
-                TerminalDynamicReferenceOrigin::Parameter { argument_index } => argument_index,
-                TerminalDynamicReferenceOrigin::Invocation { carrier_type } => {
-                    let projection = Projection::declared_reference_region(&region.source_path);
-                    origins.push(DescriptorStoredOrigin::Invocation {
-                        carrier_type,
-                        projection,
-                    });
-                    continue;
-                }
-            };
-            let parameter = usize::try_from(index).ok()?;
+            let TerminalDynamicReferenceOrigin::Parameter { argument_index } = region.origin;
+            let parameter = usize::try_from(argument_index).ok()?;
             let (formal, _) = slot.structural_parameter(parameter)?;
             origins.push(public_input_origin_indexed(
                 types,

@@ -190,7 +190,9 @@ fn repeated_inline_fields_share_a_sparse_type_but_keep_their_storage() {
     let mut types = [
         declaration(
             child,
-            StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+            StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
         ),
         declaration(
             root,
@@ -623,7 +625,6 @@ impl Permissions<'_, '_, '_> {
             || !header.membership_requires.is_empty()
             || !header.scalar_domain_requirements.is_empty()
             || !header.reference_outputs.is_empty()
-            || !header.result_reference_regions.is_empty()
             || !header.program_local_root_introductions.is_empty()
             || matches!(&header.result, terminal_psi::BoundaryMachineResult::Structural(result)
                 if !result.qualifications.is_empty() || !result.projected_qualifications.is_empty()
@@ -817,7 +818,6 @@ impl Permissions<'_, '_, '_> {
             || !header.membership_requires.is_empty()
             || !header.scalar_domain_requirements.is_empty()
             || !header.reference_outputs.is_empty()
-            || !header.result_reference_regions.is_empty()
             || !header.program_local_root_introductions.is_empty()
             || arguments.len() != header.scalar_parameters.len()
             || header.structural_parameters.len() != structural_arguments.len()

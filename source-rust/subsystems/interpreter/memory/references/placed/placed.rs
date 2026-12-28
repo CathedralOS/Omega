@@ -255,7 +255,10 @@ impl TerminalExecution<'_> {
             for field in recipe.fields() {
                 let value = match field.value {
                     semantic_vocabulary::ScalarTerm::Boolean(value) => {
-                        crate::TerminalScalarValue::Boolean(value)
+                        crate::TerminalScalarValue::BooleanBits(
+                            value,
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        )
                     }
                     semantic_vocabulary::ScalarTerm::Integer { scalar_type, value } => {
                         crate::TerminalScalarValue::Integer { scalar_type, value }

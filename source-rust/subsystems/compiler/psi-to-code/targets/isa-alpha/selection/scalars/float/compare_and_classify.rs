@@ -227,10 +227,9 @@ impl Selector<'_> {
                 return Err("Alpha IeeeFloatCompare operand type mismatch".into());
             }
         }
-        if self
-            .value_type(destination)
-            .is_some_and(|ty| ty != ClosedScalarType::Boolean)
-        {
+        if self.value_type(destination).is_some_and(|ty| {
+            ty != ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+        }) {
             return Err("Alpha IeeeFloatCompare result must be Boolean".into());
         }
         self.emit_split_ieee_float(Value(left), format, TEMP1, TEMP2, None);
@@ -369,10 +368,9 @@ impl Selector<'_> {
                 ]);
             }
             terminal_psi::FloatResultPolicy::Saturating { eligible, .. } => {
-                if self
-                    .value_type(eligible)
-                    .is_some_and(|ty| ty != ClosedScalarType::Boolean)
-                {
+                if self.value_type(eligible).is_some_and(|ty| {
+                    ty != ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                }) {
                     return Err(
                         "Alpha FloatResultPolicy saturating eligibility must be Boolean".into(),
                     );

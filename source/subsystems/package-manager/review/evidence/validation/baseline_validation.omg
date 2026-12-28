@@ -3,6 +3,8 @@
 // canonical tables.
 // Mirrors `source-rust/subsystems/package-manager/review/evidence/src/record/{authority.rs,baseline/{baseline.rs,validation.rs,external.rs,boundary_owners.rs}}` 1:1.
 
+use encoding/policy/policy_rows.omg;
+
 public const DANGEROUS_CLASS_FILESYSTEM: u8 = 0u8;
 public const DANGEROUS_CLASS_MACHINE_CONTROL: u8 = 1u8;
 public const DANGEROUS_CLASS_PORT_IO: u8 = 2u8;
@@ -47,9 +49,10 @@ public const TYPE_PARAM_CONST: u8 = 1u8;
 public const TYPE_PARAM_VALUE: u8 = 2u8;
 public const TYPE_PARAM_MACHINE: u8 = 3u8;
 
-public const PACKAGE_POLICY_BASELINE_VERSION: u16 = 81u16;
+public const PACKAGE_POLICY_BASELINE_VERSION: u16 = |policy_rows|::PACKAGE_POLICY_BASELINE_VERSION;
 
 public const BASELINE_ERR_UNSUPPORTED_VERSION: u8 = 255u8;
+public const BASELINE_ERR_COMPONENT_MISMATCH: u8 = 26u8;
 public const BASELINE_OK: u8 = 0u8;
 public const BASELINE_ERR_UNORDERED: u8 = 1u8;
 public const BASELINE_ERR_DUPLICATE_EXTERNAL_CALLABLE: u8 = 2u8;
@@ -76,6 +79,39 @@ public const BASELINE_ERR_DEMAND_OPERATOR_TELESCOPE: u8 = 22u8;
 public const BASELINE_ERR_DEMAND_REQUIREMENT_BINDER: u8 = 23u8;
 public const BASELINE_ERR_ASSUMPTION_EMPTY_ROWS: u8 = 24u8;
 public const BASELINE_ERR_ASSUMPTION_UNORDERED_ROWS: u8 = 25u8;
+
+public data BaselineHeaderSummary [copy] {
+    package_identity: u64;
+    callables_package: u64;
+    providers_package: u64;
+    terminal_package: u64;
+    representation_package: u64;
+    schema_version: u16;
+    target_profile: u8;
+    callables_target: u8;
+    providers_target: u8;
+    terminal_target: u8;
+    representation_target: u8;
+}
+
+public machine validate_baseline_headers(
+    header: BaselineHeaderSummary
+) -> u8
+    reaches none
+{
+    let aligned: bool8 = header.callables_package == header.package_identity && header.callables_target == header.target_profile && header.providers_package == header.package_identity
+        && header.providers_target == header.target_profile && header.terminal_package == header.package_identity && header.terminal_target == header.target_profile
+        && header.representation_package == header.package_identity && header.representation_target == header.target_profile;
+    let outcome: u8 = match !aligned {
+        true -> BASELINE_ERR_COMPONENT_MISMATCH,
+        false ->
+            match header.schema_version == PACKAGE_POLICY_BASELINE_VERSION {
+                true -> BASELINE_OK,
+                false -> BASELINE_ERR_UNSUPPORTED_VERSION
+            }
+    };
+    outcome
+}
 
 public data CallableSummary [copy] {
     identity_id: u64;

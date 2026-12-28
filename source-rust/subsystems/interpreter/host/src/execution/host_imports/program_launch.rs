@@ -1553,11 +1553,17 @@ fn encode_captured_result(
         ),
         (
             shape.stdout_truncated,
-            TerminalScalarValue::Boolean(observation.stdout_truncated),
+            TerminalScalarValue::BooleanBits(
+                observation.stdout_truncated,
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ),
         ),
         (
             shape.stderr_truncated,
-            TerminalScalarValue::Boolean(observation.stderr_truncated),
+            TerminalScalarValue::BooleanBits(
+                observation.stderr_truncated,
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ),
         ),
         (shape.elapsed_ns, u64_scalar(observation.elapsed_ns)?),
         (shape.cpu_ns, u64_scalar(observation.cpu_ns)?),
@@ -1619,8 +1625,7 @@ impl ProgramLauncherImport {
                 let valid = matches!(
                     signature.scalar_parameters.as_slice(),
                     [
-                        ScalarType::Boolean
-                            | ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                         timeout
                     ] if *timeout == ScalarType::Integer(u64_type)
                 );

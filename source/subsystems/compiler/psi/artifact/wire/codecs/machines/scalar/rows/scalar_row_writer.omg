@@ -20,7 +20,8 @@ public machine scalar_type_to_wire(
                 contract_id: scalar_type.contract_id,
                 ..
             },
-        |scalar|::is_boolean(scalar_type) -> |places|::ScalarTypeWire {
+        scalar_type.tag == |places|::SCALAR_BOOLEAN_BITS ->
+            |places|::ScalarTypeWire {
                 tag: scalar_type.tag,
                 sub_tag: 0u8,
                 width_bits: scalar_type.width,
@@ -188,9 +189,17 @@ public machine write_operation(
             },
         _ -> write_value_decl(output_bytes, prefix.offset, operation.result)
     };
-    let operation_kind_write_result: |codec_bytes|::WriteResult = match value_declaration_write_result.ok {
-        true -> |codec_bytes|::write_byte(output_bytes, value_declaration_write_result.next_pos, operation.kind),
-        false -> value_declaration_write_result
+    let operation_kind_write_result: |codec_bytes|::WriteResult = match {
+        !value_declaration_write_result.ok -> value_declaration_write_result,
+        operation.kind == |scalar|::SCALAR_CALL -> {
+            let direct_call_bytes: [u8; 2] = [|scalar|::SCALAR_CALL, |blocks|::DIRECT_CALL_KIND_SCALAR];
+            |codec_bytes|::write_bytes(output_bytes, value_declaration_write_result.next_pos, @direct_call_bytes[..])
+        },
+        operation.kind == |scalar|::UNIT_CALL -> {
+            let direct_call_bytes: [u8; 2] = [|scalar|::SCALAR_CALL, |blocks|::DIRECT_CALL_KIND_UNIT];
+            |codec_bytes|::write_bytes(output_bytes, value_declaration_write_result.next_pos, @direct_call_bytes[..])
+        },
+        _ -> |codec_bytes|::write_byte(output_bytes, value_declaration_write_result.next_pos, operation.kind)
     };
     let operands_write_result: |codec_bytes|::WriteResult = match operation_kind_write_result.ok {
         true -> write_op_operands(arguments, output_bytes, operation_kind_write_result.next_pos, operation),
@@ -488,7 +497,7 @@ machine write_arguments(
     outcome
 }
 
-// A single Equal(Value(id, Boolean), Boolean(expected)) occupies 25 bytes
+// A single Equal(Value(id, Boolean), Boolean(expected)) occupies 27 bytes
 // between the site count and the empty frontier. See read_boolean_guard.
 machine write_guarded_crash(
     output_bytes: @mutable [u8],
@@ -499,7 +508,7 @@ machine write_guarded_crash(
     let fail: |terminator|::WireCursor = |terminator|::WireCursor { code: |terminator|::ERR_INVALID_TAG, offset: offset };
     let outcome: |terminator|::WireCursor = match {
         head.tag != |terminator|::TAG_CRASH || head.primary_id == 0 || (head.aux_tag != 1 && head.aux_tag != 2) -> fail,
-        offset > output_bytes.length || output_bytes.length - offset < 43 -> fail,
+        offset > output_bytes.length || output_bytes.length - offset < 45 -> fail,
         _ -> {
             mutable writer: |wire|::WireWriter = |wire|::writer_new();
             writer.offset = offset;
@@ -512,12 +521,12 @@ machine write_guarded_crash(
             _ = |wire|::write_u32(@mutable writer, output_bytes, 1);
             _ = |wire|::write_u8(@mutable writer, output_bytes, 1);
             _ = |wire|::write_id(@mutable writer, output_bytes, guard.value);
-            _ = |wire|::write_u8(@mutable writer, output_bytes, |places|::SCALAR_BOOLEAN);
+            _ = |places|::encode_scalar_type_wire(@mutable writer, output_bytes, scalar_type_to_wire(|scalar|::boolean_storage_type(8)));
             _ = |wire|::write_u32(@mutable writer, output_bytes, 1);
             _ = |wire|::write_u8(@mutable writer, output_bytes, 2);
             _ = |wire|::write_bool(@mutable writer, output_bytes, guard.expected);
             _ = |wire|::write_u32(@mutable writer, output_bytes, 0);
-            match writer.offset == offset + 43 {
+            match writer.offset == offset + 45 {
                 true -> |terminator|::WireCursor { code: |terminator|::OK, offset: writer.offset },
                 false -> fail
             }

@@ -119,7 +119,7 @@ pub fn conventional_atomic_once_layout_closed(
                 // logical payload when the source declaration did not spell `u8`.
                 terminal_psi::types::atomic_once_outcome_cases(
                     declaration,
-                    ScalarType::Boolean,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     custody,
                 )
             })

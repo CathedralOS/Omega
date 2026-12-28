@@ -458,17 +458,17 @@ machine build_rich_structural_machine(
     |support|::put_id(@mutable writer, buffer, 13u64);
     |support|::put_bool(@mutable writer, buffer, false);
 
-    // Op 3: Unit result, StructuralScalarFieldStore ranged (tag 75)
+    // Op 3: Unit result, StructuralScalarFieldStore with range obligation (canonical tag 46 + OptionalId)
     |support|::put_id(@mutable writer, buffer, 3u64);
     |support|::put_bool(@mutable writer, buffer, false);
     |support|::put_bool(@mutable writer, buffer, false);
     |support|::put_u8(@mutable writer, buffer, 0u8); // Unit
-    |support|::put_u8(@mutable writer, buffer, 75u8);
+    |support|::put_u8(@mutable writer, buffer, 46u8);
     |support|::put_id(@mutable writer, buffer, 1u64);
     |support|::put_len(@mutable writer, buffer, 0u64);
     |support|::put_id(@mutable writer, buffer, 13u64);
     |support|::put_id(@mutable writer, buffer, 3u64);
-    |support|::put_id(@mutable writer, buffer, 102u64);
+    |support|::put_optional_id(@mutable writer, buffer, true, 102u64);
     |support|::put_bool(@mutable writer, buffer, false);
 
     // Op 4: Structural result (with establishment + claim), EstablishRecord (tag 68)
@@ -482,7 +482,7 @@ machine build_rich_structural_machine(
     |support|::put_zero_lengths(@mutable writer, buffer, 3u64);
     |support|::put_len(@mutable writer, buffer, 1u64); // qualification_establishments
     |support|::put_id(@mutable writer, buffer, 88u64);
-    |support|::put_u64(@mutable writer, buffer, 3u64);
+    |support|::put_u32(@mutable writer, buffer, 3u32);
     |support|::put_len(@mutable writer, buffer, 1u64); // claims
     |support|::put_id(@mutable writer, buffer, 51u64);
     |support|::put_len(@mutable writer, buffer, 0u64);
@@ -528,27 +528,28 @@ machine build_rich_structural_machine(
     |support|::put_id(@mutable writer, buffer, 12u64);
     |support|::put_u8(@mutable writer, buffer, 1u8);
     |support|::put_zero_lengths(@mutable writer, buffer, 5u64);
-    |support|::put_u8(@mutable writer, buffer, 111u8); // EstablishReference + storage
+    |support|::put_u8(@mutable writer, buffer, 69u8); // EstablishReference (canonical + bool has_storage)
     write_structural_argument(@mutable writer, buffer, 1u64, 2u8);
+    |support|::put_bool(@mutable writer, buffer, true);
     |support|::put_id(@mutable writer, buffer, 3u64); // byte_offset
     |support|::put_u8(@mutable writer, buffer, 2u8); // window_end
     |support|::put_id(@mutable writer, buffer, 4u64);
     |support|::put_id(@mutable writer, buffer, window_obligation);
     |support|::put_bool(@mutable writer, buffer, false);
 
-    // Op 7: Unit result, ReleaseReference projected (tag 108)
+    // Op 7: Unit result, ReleaseReference projected (canonical tag 70 + path)
     |support|::put_id(@mutable writer, buffer, 7u64);
     |support|::put_bool(@mutable writer, buffer, false);
     |support|::put_bool(@mutable writer, buffer, false);
     |support|::put_u8(@mutable writer, buffer, 0u8); // Unit
-    |support|::put_u8(@mutable writer, buffer, 108u8); // ReleaseReference projected
+    |support|::put_u8(@mutable writer, buffer, 70u8); // ReleaseReference
     |support|::put_id(@mutable writer, buffer, 2u64);
     |support|::put_len(@mutable writer, buffer, 1u64);
     |support|::put_u8(@mutable writer, buffer, |places|::SEG_FIELD);
     |support|::put_u32(@mutable writer, buffer, 6u32);
     |support|::put_bool(@mutable writer, buffer, false);
 
-    // Op 8: Unit result, CallUnit (tag 34) with static_reach_binding, required_contract,
+    // Op 8: Unit result, DirectCall CallUnit (canonical tag 33 + kind 2) with static_reach_binding, required_contract,
     // erased scalar term (multi-row BooleanNot(Value)), erased proof term (Formal),
     // structural argument, claim transfer, crash route with Proposition::Truth, and suspension_crossing
     |support|::put_id(@mutable writer, buffer, 8u64);
@@ -557,7 +558,8 @@ machine build_rich_structural_machine(
     |support|::put_bool(@mutable writer, buffer, true);
     |support|::put_id(@mutable writer, buffer, 90u64); // required_contract
     |support|::put_u8(@mutable writer, buffer, 0u8); // Unit
-    |support|::put_u8(@mutable writer, buffer, 34u8); // CallUnit
+    |support|::put_u8(@mutable writer, buffer, 33u8); // DirectCall
+    |support|::put_u8(@mutable writer, buffer, 2u8); // DirectCallKind::Unit
     |support|::put_id(@mutable writer, buffer, 19u64); // callee
     |support|::put_len(@mutable writer, buffer, 1u64); // arguments
     |support|::put_id(@mutable writer, buffer, 3u64);
@@ -606,7 +608,7 @@ machine build_rich_structural_machine(
     |support|::put_bool(@mutable writer, buffer, false);
     |support|::put_u8(@mutable writer, buffer, 1u8); // Scalar
     |support|::put_id(@mutable writer, buffer, 5u64);
-    |support|::put_u8(@mutable writer, buffer, |places|::SCALAR_BOOLEAN);
+    |support|::put_bool8_scalar_type(@mutable writer, buffer);
     |support|::put_u64(@mutable writer, buffer, 0u64);
     |support|::put_u8(@mutable writer, buffer, 159u8); // CpuSupports
     |support|::put_u8(@mutable writer, buffer, 0u8); // X86_64
@@ -663,6 +665,7 @@ machine build_rich_structural_machine(
     |support|::put_id(@mutable writer, buffer, 4u64);
     |support|::put_u8(@mutable writer, buffer, 4u8); // ReceivePublish
     |support|::put_u8(@mutable writer, buffer, 2u8); // Receive
+    |support|::put_optional_id(@mutable writer, buffer, false, 0u64);
     |support|::put_bool(@mutable writer, buffer, false);
 
     // Op 11 stores value 4 at runtime index 3. Only the index owns the bound.
@@ -670,13 +673,14 @@ machine build_rich_structural_machine(
     |support|::put_bool(@mutable writer, buffer, false);
     |support|::put_bool(@mutable writer, buffer, false);
     |support|::put_u8(@mutable writer, buffer, 0); // Unit
-    |support|::put_u8(@mutable writer, buffer, 90); // WriteOnlyPrimitiveStoreProjected
+    |support|::put_u8(@mutable writer, buffer, 43); // WriteOnlyPrimitiveStore
     |support|::put_id(@mutable writer, buffer, 1);
     |support|::put_len(@mutable writer, buffer, 1);
     |support|::put_u8(@mutable writer, buffer, |places|::SEG_RUNTIME_INDEX);
     |support|::put_id(@mutable writer, buffer, 3);
     |support|::put_id(@mutable writer, buffer, 106);
     |support|::put_id(@mutable writer, buffer, 4);
+    |support|::put_optional_id(@mutable writer, buffer, false, 0u64);
     |support|::put_bool(@mutable writer, buffer, false);
 
     // Jump terminator (tag 14)
@@ -1155,7 +1159,7 @@ public machine test_operation_terminator_and_assembly_exit_refusals()
     require_mutated_prefix_error(@mutable buffer[..], encoded_length, 0u64, operation_tag_offset, 0u8, |codec|::CODEC_ERR_INVALID_TAG);
     require_mutated_prefix_error(@mutable buffer[..], encoded_length, 0u64, operation_tag_offset, 48u8, |codec|::CODEC_ERR_INVALID_TAG);
     require_mutated_prefix_error(@mutable buffer[..], encoded_length, 0u64, operation_tag_offset, 109u8, |codec|::CODEC_ERR_INVALID_TAG);
-    require_mutated_prefix_error(@mutable buffer[..], encoded_length, 0u64, operation_tag_offset, 160u8, |codec|::CODEC_ERR_INVALID_TAG);
+    require_mutated_prefix_error(@mutable buffer[..], encoded_length, 0u64, operation_tag_offset, 161u8, |codec|::CODEC_ERR_INVALID_TAG);
 
     // Invalid Terminator tag (22) and retired borrowed cleanup tags (3 and 5)
     require_mutated_prefix_error(@mutable buffer[..], encoded_length, 0u64, terminator_tag_offset, 22u8, |codec|::CODEC_ERR_INVALID_TAG);
@@ -1688,18 +1692,19 @@ public machine test_element_view_read_and_subslice_bind_obligations()
     |support|::put_zero_lengths(@mutable writer, @mutable buffer[..], 4u64);
     |support|::put_len(@mutable writer, @mutable buffer[..], 2u64); // 2 operations
 
-    // Op 21: OP_ELEMENT_VIEW_READ (81u8) with place=1, index=3, length=4, obligation=201.
+    // Op 21: OP_ELEMENT_VIEW_READ (160u8) with place=1, index=3, length=4, obligation=201.
     |support|::put_id(@mutable writer, @mutable buffer[..], 21u64);
     |support|::put_bool(@mutable writer, @mutable buffer[..], false);
     |support|::put_bool(@mutable writer, @mutable buffer[..], false);
     |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8); // Scalar
     write_u32_value_declaration(@mutable writer, @mutable buffer[..], 5u64, 0u64);
-    |support|::put_u8(@mutable writer, @mutable buffer[..], 81u8);
-    |support|::put_u64(@mutable writer, @mutable buffer[..], 1u64); // direct view place_id
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 160u8);
+    write_structural_argument(@mutable writer, @mutable buffer[..], 1u64, 2u8);
     |support|::put_id(@mutable writer, @mutable buffer[..], 3u64); // index
     |support|::put_id(@mutable writer, @mutable buffer[..], 4u64); // length
     let read_obligation_offset: u64 = writer.offset;
     |support|::put_id(@mutable writer, @mutable buffer[..], 201u64); // obligation
+    |support|::put_u32(@mutable writer, @mutable buffer[..], 0u32); // whole scalar element
     |support|::put_bool(@mutable writer, @mutable buffer[..], false);
 
     // Op 22: OP_ELEMENT_VIEW_SUBSLICE (114u8) with source=(1, SharedBorrow), start=6, end=7, length=4, obligation=202.
@@ -1863,7 +1868,7 @@ public machine test_mixed_proof_application_consumes_each_argument()
     |support|::put_u32(@mutable writer, @mutable bytes[..], 0);
     let second: u64 = writer.offset;
     |support|::put_u8(@mutable writer, @mutable bytes[..], 1);
-    |support|::put_string(@mutable writer, @mutable bytes[..], "bool");
+    |support|::put_string(@mutable writer, @mutable bytes[..], "bool8");
     |support|::put_len(@mutable writer, @mutable bytes[..], 1);
     |support|::put_u8(@mutable writer, @mutable bytes[..], 2);
     |support|::put_bool(@mutable writer, @mutable bytes[..], true);
@@ -2006,12 +2011,13 @@ public machine test_structural_leaf_copy_and_store_field_bind_projection_obligat
     |support|::put_id(@mutable writer, @mutable buffer[..], 205u64);
     |support|::put_bool(@mutable writer, @mutable buffer[..], false);
 
-    // Op 32: OP_STORE_STRUCTURAL_FIELD_REPLACE (118u8) dest=2, path=[SEG_RUNTIME_INDEX(6u8, index=7, obligation=206)], field=3, value=(5, Owned, []).
+    // Op 32: StoreStructuralField ReplaceDiscardable (canonical 78u8 + mode 1u8) dest=2, path=[SEG_RUNTIME_INDEX(6u8, index=7, obligation=206)], field=3, value=(5, Owned, []).
     |support|::put_id(@mutable writer, @mutable buffer[..], 32u64);
     |support|::put_bool(@mutable writer, @mutable buffer[..], false);
     |support|::put_bool(@mutable writer, @mutable buffer[..], false);
     |support|::put_u8(@mutable writer, @mutable buffer[..], 0u8); // Unit
-    |support|::put_u8(@mutable writer, @mutable buffer[..], 118u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 78u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 1u8);
     |support|::put_id(@mutable writer, @mutable buffer[..], 2u64);
     |support|::put_len(@mutable writer, @mutable buffer[..], 1u64);
     |support|::put_u8(@mutable writer, @mutable buffer[..], 6u8);
@@ -2099,14 +2105,15 @@ public machine test_scalar_and_byte_view_field_stores_bind_projection_obligation
     |support|::put_id(@mutable writer, @mutable buffer[..], 205u64);
     |support|::put_id(@mutable writer, @mutable buffer[..], 2u64);
     |support|::put_id(@mutable writer, @mutable buffer[..], 9u64);
+    |support|::put_optional_id(@mutable writer, @mutable buffer[..], false, 0u64);
     |support|::put_bool(@mutable writer, @mutable buffer[..], false);
 
-    // Op 42: StructuralScalarFieldStore ranged (75u8) dest=1, path=[SEG_RUNTIME_INDEX(6, index=4, obligation=206)], field=2, value=9, range_ob=207.
+    // Op 42: StructuralScalarFieldStore with range obligation (canonical 46u8 + OptionalId) dest=1, path=[SEG_RUNTIME_INDEX(6, index=4, obligation=206)], field=2, value=9, range_ob=207.
     |support|::put_id(@mutable writer, @mutable buffer[..], 42u64);
     |support|::put_bool(@mutable writer, @mutable buffer[..], false);
     |support|::put_bool(@mutable writer, @mutable buffer[..], false);
     |support|::put_u8(@mutable writer, @mutable buffer[..], 0u8);
-    |support|::put_u8(@mutable writer, @mutable buffer[..], 75u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 46u8);
     |support|::put_id(@mutable writer, @mutable buffer[..], 1u64);
     |support|::put_len(@mutable writer, @mutable buffer[..], 1u64);
     |support|::put_u8(@mutable writer, @mutable buffer[..], 6u8);
@@ -2114,10 +2121,10 @@ public machine test_scalar_and_byte_view_field_stores_bind_projection_obligation
     |support|::put_id(@mutable writer, @mutable buffer[..], 206u64);
     |support|::put_id(@mutable writer, @mutable buffer[..], 2u64);
     |support|::put_id(@mutable writer, @mutable buffer[..], 9u64);
-    |support|::put_id(@mutable writer, @mutable buffer[..], 207u64);
+    |support|::put_optional_id(@mutable writer, @mutable buffer[..], true, 207u64);
     |support|::put_bool(@mutable writer, @mutable buffer[..], false);
 
-    // Op 43: StructuralByteViewFieldStore (100u8) dest=1, path=[SEG_RUNTIME_INDEX(6, index=5, obligation=208)], field=2, src=8.
+    // Op 43: StructuralByteViewFieldStore (canonical 100u8 + OptionalId::None) dest=1, path=[SEG_RUNTIME_INDEX(6, index=5, obligation=208)], field=2, src=8.
     |support|::put_id(@mutable writer, @mutable buffer[..], 43u64);
     |support|::put_bool(@mutable writer, @mutable buffer[..], false);
     |support|::put_bool(@mutable writer, @mutable buffer[..], false);
@@ -2131,14 +2138,15 @@ public machine test_scalar_and_byte_view_field_stores_bind_projection_obligation
     |support|::put_id(@mutable writer, @mutable buffer[..], 208u64);
     |support|::put_u64(@mutable writer, @mutable buffer[..], 2u64);
     |support|::put_id(@mutable writer, @mutable buffer[..], 8u64);
+    |support|::put_optional_id(@mutable writer, @mutable buffer[..], false, 0u64);
     |support|::put_bool(@mutable writer, @mutable buffer[..], false);
 
-    // Op 44: StructuralByteViewFieldStore predicated (106u8) dest=1, path=[SEG_RUNTIME_INDEX(6, index=6, obligation=209)], field=2, src=8, pred_ob=210.
+    // Op 44: StructuralByteViewFieldStore predicated (canonical 100u8 + OptionalId::Some) dest=1, path=[SEG_RUNTIME_INDEX(6, index=6, obligation=209)], field=2, src=8, pred_ob=210.
     |support|::put_id(@mutable writer, @mutable buffer[..], 44u64);
     |support|::put_bool(@mutable writer, @mutable buffer[..], false);
     |support|::put_bool(@mutable writer, @mutable buffer[..], false);
     |support|::put_u8(@mutable writer, @mutable buffer[..], 0u8);
-    |support|::put_u8(@mutable writer, @mutable buffer[..], 106u8);
+    |support|::put_u8(@mutable writer, @mutable buffer[..], 100u8);
     |support|::put_id(@mutable writer, @mutable buffer[..], 1u64);
     |support|::put_len(@mutable writer, @mutable buffer[..], 1u64);
     |support|::put_u8(@mutable writer, @mutable buffer[..], 6u8);
@@ -2146,7 +2154,7 @@ public machine test_scalar_and_byte_view_field_stores_bind_projection_obligation
     |support|::put_id(@mutable writer, @mutable buffer[..], 209u64);
     |support|::put_u64(@mutable writer, @mutable buffer[..], 2u64);
     |support|::put_id(@mutable writer, @mutable buffer[..], 8u64);
-    |support|::put_id(@mutable writer, @mutable buffer[..], 210u64);
+    |support|::put_optional_id(@mutable writer, @mutable buffer[..], true, 210u64);
     |support|::put_bool(@mutable writer, @mutable buffer[..], false);
 
     // ReturnUnit terminator

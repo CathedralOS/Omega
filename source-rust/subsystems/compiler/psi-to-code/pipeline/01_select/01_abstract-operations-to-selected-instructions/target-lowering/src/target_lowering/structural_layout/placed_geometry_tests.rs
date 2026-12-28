@@ -200,7 +200,9 @@ fn typed_byte_element_loan_retains_exact_expected_carrier() {
         }),
         StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer)),
         StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer)),
-        StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+        StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
     ]
     .into_iter()
     .enumerate()

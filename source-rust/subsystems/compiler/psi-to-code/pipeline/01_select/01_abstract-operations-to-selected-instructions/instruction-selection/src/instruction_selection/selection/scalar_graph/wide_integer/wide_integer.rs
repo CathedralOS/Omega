@@ -205,7 +205,7 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
             SelectedInstructionId(super::next_index(self.builder.instructions.len())?);
         self.builder.registers.push(VirtualRegister {
             id,
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             class: self.builder.class,
             origin: VirtualRegisterOrigin::InstructionScratch {
                 instruction,

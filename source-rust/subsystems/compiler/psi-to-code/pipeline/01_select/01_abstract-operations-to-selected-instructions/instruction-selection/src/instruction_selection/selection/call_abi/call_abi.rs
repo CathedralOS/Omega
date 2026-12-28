@@ -519,7 +519,9 @@ pub(crate) fn validate_with_resolved_key(
                 call.result_placement
                     .as_ref()
                     .map(|placement| placement.shape)
-                    == scalar_shape(ScalarType::Boolean)
+                    == scalar_shape(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ))
             }
             target_vocabulary::InstallationCallRole::Work => call
                 .result_placement

@@ -573,9 +573,12 @@ impl FilesystemAdapter {
                     return Err("required output settlement needs an Output path".into());
                 }
                 if action == Operation::CanComplete {
-                    Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Boolean(
-                        runtime.can_complete(obligation, relative)?,
-                    )))
+                    Ok(TerminalEffectResult::Scalar(
+                        TerminalScalarValue::BooleanBits(
+                            runtime.can_complete(obligation, relative)?,
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
+                    ))
                 } else {
                     runtime.complete_output(obligation, relative)?;
                     mint(markers, &self.host.account, result, 0, || {

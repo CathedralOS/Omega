@@ -442,24 +442,29 @@ fn emit_resident_slice(
     Ok(())
 }
 
-fn atomic_scalar_geometry(scalar: Option<ScalarType>, is_memory64: bool) -> (u8, u32, bool, bool) {
+fn atomic_scalar_geometry(scalar: ScalarType, is_memory64: bool) -> Option<(u8, u32, bool, bool)> {
     match scalar {
-        Some(ScalarType::Boolean) => (1, 0, false, false),
-        Some(ScalarType::Integer(it)) => {
-            let signed = it.sign() == IntegerSign::Signed;
-            let bits = crate::wasm::lower::scalar::integer_bit_width(it, is_memory64);
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => {
+            Some((1, 0, false, false))
+        }
+        ScalarType::Integer(integer) => {
+            let signed = integer.sign() == IntegerSign::Signed;
+            let bits = if integer.is_address() {
+                if is_memory64 { 64 } else { 32 }
+            } else {
+                integer.bits()?
+            };
             match bits {
-                8 => (1, 0, false, signed),
-                16 => (2, 1, false, signed),
-                32 => (4, 2, false, signed),
-                _ => (8, 3, true, signed),
+                8 => Some((1, 0, false, signed)),
+                16 => Some((2, 1, false, signed)),
+                32 => Some((4, 2, false, signed)),
+                64 => Some((8, 3, true, signed)),
+                _ => None,
             }
         }
-        Some(ScalarType::IeeeFloat(fmt)) => match fmt {
-            IeeeFloatFormat::Binary32 => (4, 2, false, false),
-            IeeeFloatFormat::Binary64 => (8, 3, true, false),
-        },
-        _ => (8, 3, true, false),
+        ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => Some((4, 2, false, false)),
+        ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => Some((8, 3, true, false)),
+        ScalarType::BooleanBits(_) | ScalarType::Callable(_) => None,
     }
 }
 
@@ -531,14 +536,19 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
         }
         AbstractAtomicEvent::Fence { .. } => None,
     };
-    let scalar = context.resolve_atomic_scalar(tip_ty, tip_scalar.or(event_scalar));
+    let Some(scalar) = context.resolve_atomic_scalar(tip_ty, tip_scalar.or(event_scalar)) else {
+        return diag_err("atomic operation missing scalar type");
+    };
     // Wasm Threads has no 128-bit atomic instructions; fail closed rather than emitting a
     // non-atomic or locking fallback.
-    if matches!(scalar, Some(ScalarType::Integer(integer)) if integer.bits() == Some(128)) {
+    if matches!(scalar, ScalarType::Integer(integer) if integer.bits() == Some(128)) {
         return diag_err("WebAssembly does not provide a lock-free 128-bit compare-exchange");
     }
-    let (byte_size, _align_log2, is_64, is_signed) =
-        atomic_scalar_geometry(scalar, context.is_memory64);
+    let Some((byte_size, _align_log2, is_64, is_signed)) =
+        atomic_scalar_geometry(scalar, context.is_memory64)
+    else {
+        return diag_err("unsupported WebAssembly atomic scalar type");
+    };
     let memarg = Some(MemArg::new(u32::from(byte_size), 0));
     let op_vt = if is_64 { ValType::I64 } else { ValType::I32 };
 
@@ -764,7 +774,7 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
                 output_instructions.push(Instruction::LocalGet(prior_loc));
                 sign_extend_subword_atomic(byte_size, is_signed, output_instructions);
                 emit_scalar_store(
-                    scalar.unwrap_or(ScalarType::Boolean),
+                    scalar,
                     field_offset,
                     context.is_memory64,
                     output_instructions,
@@ -785,7 +795,7 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
                     output_instructions.push(Instruction::LocalGet(rep_loc));
                 }
                 emit_scalar_store(
-                    scalar.unwrap_or(ScalarType::Boolean),
+                    scalar,
                     field_offset,
                     context.is_memory64,
                     output_instructions,
@@ -1530,16 +1540,6 @@ pub(in crate::wasm::lower) fn collect_sorted_worker_machines(
                             push_worker(func.machine);
                         }
                     }
-                    AbstractOperation::Call {
-                        callee,
-                        suspension_crossing: Some(_),
-                        ..
-                    } => {
-                        push_worker(func.machine);
-                        if func_by_id.contains_key(callee) {
-                            push_worker(*callee);
-                        }
-                    }
                     AbstractOperation::CallStructural {
                         callee: AbstractCallTarget::Machine(callee),
                         suspension_crossing: Some(_),
@@ -1613,7 +1613,6 @@ pub(in crate::wasm::lower) fn collect_sorted_worker_machines(
                     | AbstractOperation::SelectMachine { .. }
                     | AbstractOperation::PortWrite { .. }
                     | AbstractOperation::RegisterAccess { .. }
-                    | AbstractOperation::Call { .. }
                     | AbstractOperation::IntegerConstant { .. }
                     | AbstractOperation::IeeeFloatConstant { .. }
                     | AbstractOperation::FloatResultPolicy { .. }
@@ -1672,15 +1671,6 @@ pub(in crate::wasm::lower) fn collect_sorted_worker_machines(
             for blk in &func.blocks {
                 for operation in &blk.operations {
                     match operation {
-                        AbstractOperation::Call {
-                            callee,
-                            suspension_crossing: Some(_),
-                            ..
-                        } if workers.contains_key(callee) && *callee != mid => {
-                            if !set.contains(callee) {
-                                set.push(*callee);
-                            }
-                        }
                         AbstractOperation::CallStructural {
                             callee: AbstractCallTarget::Machine(callee),
                             suspension_crossing: Some(_),
@@ -1781,7 +1771,6 @@ pub(in crate::wasm::lower) fn collect_sorted_worker_machines(
                         | AbstractOperation::SelectMachine { .. }
                         | AbstractOperation::PortWrite { .. }
                         | AbstractOperation::RegisterAccess { .. }
-                        | AbstractOperation::Call { .. }
                         | AbstractOperation::IntegerConstant { .. }
                         | AbstractOperation::IeeeFloatConstant { .. }
                         | AbstractOperation::FloatResultPolicy { .. }
@@ -1926,6 +1915,17 @@ pub(in crate::wasm::lower) fn resolve_slice_ptr_len(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn atomic_boolean_requires_byte_storage() {
+        for width in [1, 8, 16, 64] {
+            let scalar = super::ScalarType::boolean_storage_type(width).unwrap();
+            assert_eq!(
+                super::atomic_scalar_geometry(scalar, false),
+                (width == 8).then_some((1, 0, false, false))
+            );
+        }
+    }
+
     #[test]
     fn single_range_float_predicates_match_ieee754_boundaries() {
         let f32_cases: &[(f32, bool, bool)] = &[

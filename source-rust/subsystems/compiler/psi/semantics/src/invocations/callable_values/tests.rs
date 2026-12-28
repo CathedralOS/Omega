@@ -90,7 +90,6 @@ fn module() -> TerminalModule {
             proof_result: TerminalMachineResult::Unit,
             entry_claim_paths: Vec::new(),
             result_claim_paths: Vec::new(),
-            result_reference_regions: Vec::new(),
             proof: MachineContract::empty(ContractId::new(1).unwrap()),
             evidence_contract: Vec::new(),
             envelope: TerminalCallableEnvelope {
@@ -221,7 +220,6 @@ fn boundary(id: u64, returns_callable: bool) -> terminal_psi::BoundaryMachineDec
         } else {
             BoundaryMachineResult::Unit
         },
-        result_reference_regions: Vec::new(),
         result_lifetimes: Some(Vec::new()),
         requires: Vec::new(),
         membership_requires: Vec::new(),
@@ -916,7 +914,9 @@ fn callable_reborrows_do_not_erase_declaration_requirements() {
     second.owns_linear_claim = true;
     assert!(refuses(&[first.clone(), second.clone()]));
     second.owns_linear_claim = false;
-    first.shape = StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean);
+    first.shape = StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+        semantic_vocabulary::BooleanWidth::BYTE,
+    ));
     second.shape = first.shape.clone();
     assert!(refuses(&[first.clone(), second]));
 }

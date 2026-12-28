@@ -360,6 +360,57 @@ machine hosted_text_length(
     }
 }
 
+// Direct Stage 04 emission entry point for Alpha bootstrap tapes.
+// Validates profile, admission, and Alpha target/ABI/codec invariants fail-closed
+// and invokes the tiered Alpha encoder directly with zero hosted scratch or storage.
+public machine emit_alpha_image(
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
+    selected_profile: u8,
+    image_output: @mutable [u8]
+) -> EmittedNativeImage
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    reaches |virtual_memory|::OsPageMemory
+{
+    let imports_ok: bool8 = imports_match_profile(@bound.external_imports, selected_profile, 0u64);
+    let entry_ok: bool8 = |publication|::entry_matches_profile(bound.entry, selected_profile);
+    let has_realization: bool8 = |target_profile_mod|::profile_has_native_realization(selected_profile);
+    transition {
+        !imports_ok -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile),
+        !bound.admitted -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, 0u64, selected_profile),
+        selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP ->
+            failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
+        !entry_ok || !has_realization -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
+        bound.target_arch != |bound_ir|::BOUND_ARCH_ALPHA || bound.abi != |bound_ir|::BOUND_ABI_ALPHA || bound.frame_protocol_codec != |bound_ir|::BOUND_CODEC_ALPHA ->
+            failed_emit(EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
+        _ ->
+            encode_alpha_tiered(
+                bound,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                selected_profile,
+                image_output
+            )
+    }
+}
+
 // A fresh request consumes any pending continuation, even on failure.
 // Keep text and relocations private until every function has an offset.
 public machine emit_batch(
@@ -406,49 +457,71 @@ public machine emit_batch(
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: EmittedNativeImage = match |hosted_image|::create_hosted_storage(first == 0u64 && bound.function_count == total) {
-        |hosted_image|::HostedStorageOutcome::Failed -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, first, selected_profile),
-        |hosted_image|::HostedStorageOutcome::Ok { storage as initial } -> {
-            mutable storage: |hosted_image|::HostedStorage = move initial;
-            let result: EmittedNativeImage = emit_batch_with_storage(
-                @mutable storage,
-                text_store,
-                bound,
-                bf_functions,
-                bf_parameter_moves,
-                bf_blocks,
-                bf_instructions,
-                bf_terminators,
-                bf_trapping,
-                bf_arg_rows,
-                selected_profile,
-                selections,
-                workspace,
-                functions,
-                function_offsets,
-                slot_calls,
-                call_patch_offsets,
-                calls,
-                nodes,
-                stack,
-                path,
-                contributors,
-                block_ids,
-                block_offsets,
-                patch_text_offsets,
-                patch_target_blocks,
-                patch_kinds,
-                patch_cond_codes,
-                flags_dead_after_cache,
-                signature_scratch,
-                container_scratch,
-                image_output,
-                first,
-                total
-            );
-            |hosted_image|::release_hosted_storage(move storage);
-            result
-        }
+    let outcome: EmittedNativeImage = match selected_profile == |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP {
+        true -> {
+            workspace.pending_functions = 0u64;
+            match first == 0u64 && total == bound.function_count {
+                true ->
+                    emit_alpha_image(
+                        bound,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        selected_profile,
+                        image_output
+                    ),
+                false -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, first, selected_profile)
+            }
+        },
+        false ->
+            match |hosted_image|::create_hosted_storage(first == 0u64 && bound.function_count == total) {
+                |hosted_image|::HostedStorageOutcome::Failed -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, first, selected_profile),
+                |hosted_image|::HostedStorageOutcome::Ok { storage as initial } -> {
+                    mutable storage: |hosted_image|::HostedStorage = move initial;
+                    let result: EmittedNativeImage = emit_batch_with_storage(
+                        @mutable storage,
+                        text_store,
+                        bound,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        selected_profile,
+                        selections,
+                        workspace,
+                        functions,
+                        function_offsets,
+                        slot_calls,
+                        call_patch_offsets,
+                        calls,
+                        nodes,
+                        stack,
+                        path,
+                        contributors,
+                        block_ids,
+                        block_offsets,
+                        patch_text_offsets,
+                        patch_target_blocks,
+                        patch_kinds,
+                        patch_cond_codes,
+                        flags_dead_after_cache,
+                        signature_scratch,
+                        container_scratch,
+                        image_output,
+                        first,
+                        total
+                    );
+                    |hosted_image|::release_hosted_storage(move storage);
+                    result
+                }
+            }
     };
     outcome
 }
@@ -554,10 +627,8 @@ public machine emit_batch_with_storage(
                 first,
                 total
             ),
-        bound.target_arch != |bound_ir|::BOUND_ARCH_ALPHA || bound.abi != |bound_ir|::BOUND_ABI_ALPHA || bound.frame_protocol_codec != |bound_ir|::BOUND_CODEC_ALPHA ->
-            failed_emit(EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
-        first == 0 && total == bound.function_count ->
-            encode_alpha_tiered(
+        first == 0u64 && total == bound.function_count ->
+            emit_alpha_image(
                 bound,
                 bf_functions,
                 bf_parameter_moves,

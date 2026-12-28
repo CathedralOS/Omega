@@ -284,7 +284,7 @@ machine publish_diamond_cfg_module(
     buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let name_start: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::diamond");
     let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
 
     buffers.publish_input.params[0u64] = |canonical_publish|::PublishedParameter {
         value: |scalar_body|::ScalarValue { id: 1u64, scalar_type: bool_type },

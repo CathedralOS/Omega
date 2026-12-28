@@ -21,7 +21,6 @@ public const VALUE_LOANS_RETAINED: u8 = 2u8;
 
 public const TARGET_MACHINE: u8 = 1u8;
 public const TARGET_BOUNDARY: u8 = 2u8;
-public const TARGET_DYNAMIC: u8 = 5u8;
 public const TARGET_CALLABLE: u8 = 6u8;
 
 public const CAP_UNRESOLVED: u8 = 0u8;
@@ -84,7 +83,7 @@ public data SuspensionLoanRec [copy] {
 public machine validate_call_target_tag(
     tag: u8
 ) -> u32 {
-    transition tag == TARGET_MACHINE || tag == TARGET_BOUNDARY || tag == TARGET_DYNAMIC || tag == TARGET_CALLABLE {
+    transition tag == TARGET_MACHINE || tag == TARGET_BOUNDARY || tag == TARGET_CALLABLE {
         true -> OK,
         false -> ERR_INVALID_TAG
     }

@@ -341,7 +341,7 @@ public machine test_integer_values_admits_and_valid_endpoints()
         contract_id: 0u64
     };
     let bad_tag_t: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
-        tag: |places|::SCALAR_BOOLEAN,
+        tag: |places|::SCALAR_BOOLEAN_BITS,
         sub_tag: |places|::INT_WIRE_UNSIGNED,
         width_bits: 32u16,
         contract_id: 0u64

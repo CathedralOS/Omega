@@ -72,11 +72,12 @@ pub(crate) fn form(
     // Preparation closed the cell's storage integer. A Boolean cell keeps
     // its own type; every other atomic cell's logical type is that same
     // integer, so the declaration must name it.
-    let closed_logical = if logical_type == ScalarType::Boolean {
-        ClosedScalarType::Boolean
-    } else {
-        ClosedScalarType::Integer(*scalar_type)
-    };
+    let closed_logical =
+        if logical_type == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) {
+            ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+        } else {
+            ClosedScalarType::Integer(*scalar_type)
+        };
     if closed_logical.as_checking() != logical_type
         || target_vocabulary::atomic_storage_integer_type_closed(*event, closed_logical)?
             != *scalar_type

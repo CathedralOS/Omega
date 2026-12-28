@@ -109,11 +109,17 @@ fn is_proof_gated_boolean_view_indexed(
     {
         return None;
     }
-    let StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean) = referent.shape else {
+    let StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+        semantic_vocabulary::BooleanWidth::BYTE,
+    )) = referent.shape
+    else {
         return None;
     };
     matches!(
-        crate::ScalarRepresentationViewPair::classify(stored, ScalarType::Boolean),
+        crate::ScalarRepresentationViewPair::classify(
+            stored,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+        ),
         Some(crate::ScalarRepresentationViewPair::ByteBoolean { .. })
     )
     .then_some(stored)
@@ -1340,8 +1346,9 @@ mod tests {
             viewed_source_is_total(&module, &types, None, ty(2), &path),
             Ok(true)
         );
-        module.types.structural_types[0].shape =
-            StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean);
+        module.types.structural_types[0].shape = StructuralTypeShape::PrimitiveScalar(
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        );
         let types = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(
             &module.types.structural_types,
         );
@@ -1489,7 +1496,12 @@ mod tests {
         let mut module = TerminalModule::declarations();
         module.types.structural_types = vec![
             declaration(1, StructuralTypeShape::PrimitiveScalar(scalar(8))),
-            declaration(2, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+            declaration(
+                2,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
+            ),
             declaration(
                 3,
                 StructuralTypeShape::Record {
@@ -2116,8 +2128,18 @@ mod tests {
         module.types.structural_types = vec![
             declaration(1, StructuralTypeShape::PrimitiveScalar(u32_scalar)),
             declaration(2, StructuralTypeShape::PrimitiveScalar(u32_scalar)),
-            declaration(3, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
-            declaration(4, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+            declaration(
+                3,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
+            ),
+            declaration(
+                4,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
+            ),
             declaration(
                 5,
                 StructuralTypeShape::Reference {
@@ -2216,7 +2238,7 @@ mod tests {
             .push(ScalarPrimitiveQualification {
                 structural_type: ty(4),
                 value_type: semantic_vocabulary::QualifiedScalarType {
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     qualifications: ScalarQualificationSetId::new(1),
                 },
             });

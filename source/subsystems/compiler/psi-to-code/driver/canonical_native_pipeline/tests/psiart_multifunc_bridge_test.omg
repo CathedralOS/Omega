@@ -2121,7 +2121,7 @@ public machine test_psiart_v4_unary_not_widen_and_saturating_ops_five_stage_nati
     let name_start: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
     let u32_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32u16);
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
 
     // v1 = 7u32; v2 = widen(v1) -> u64; v3 = ~v2; v4 = ~v3; v5 = saturating_add(v4, v2); v6 = true; v7 = !v6; return v5
     bufs.publish_input.ops[0] = |scalar_body|::ScalarOperation {
@@ -2470,7 +2470,7 @@ public machine test_signed_i64_compare_and_shr_preserves_signedness_through_five
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
     let i64_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
 
     bufs.publish_input.ops[0] = |scalar_body|::ScalarOperation {
         id: 1u64,
@@ -2628,7 +2628,7 @@ public machine test_diamond_phi_block_params_psiart_v4_five_stage_native(
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
     let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
 
     // Block 4 parameter: v6: u64
     bufs.publish_input.blocks.params[0] = |scalar_body|::ScalarValue { id: 6u64, scalar_type: word_type };
@@ -2850,7 +2850,7 @@ public machine test_signed_loop_backedge_with_block_params_five_stage_native(
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
     let i64_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
 
     // Header block 2 parameters: v3: i64 (index), v4: i64 (accumulator)
     bufs.publish_input.blocks.params[0] = |scalar_body|::ScalarValue { id: 3u64, scalar_type: i64_type };
@@ -3072,7 +3072,7 @@ public machine test_psiart_v4_signed_and_unsigned_saturating_arithmetic_five_sta
     let name_start: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
     let i64_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
 
     bufs.publish_input.ops[0] = |scalar_body|::ScalarOperation {
         id: 1u64,
@@ -3478,7 +3478,7 @@ public machine test_psiart_v4_conditional_crash_exit_five_stage_native(
     let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
     let chk_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::checked");
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
 
     bufs.publish_input.params[0] = |canonical_publish|::PublishedParameter {
         value: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_type },
@@ -3664,7 +3664,7 @@ public machine test_psiart_v4_parallel_phi_swap_and_conditional_edge_args_five_s
     let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
     let swap_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::swap_select");
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
 
     // Machine 2 params: a = v1, b = v2
     bufs.publish_input.params[0] = |canonical_publish|::PublishedParameter {
@@ -3928,7 +3928,7 @@ public machine test_psiart_v4_narrow_wrapping_not_shift_and_mixed_sign_cmp_five_
     let u8_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8u16);
     let i8_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(8u16);
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
 
     // Machine 2 params: a: u8 (v1), b: u8 (v2), neg: i8 (v3), u: u64 (v4)
     bufs.publish_input.params[0] = |canonical_publish|::PublishedParameter {
@@ -4221,7 +4221,7 @@ public machine test_psiart_v4_narrow_saturating_u8_i8_five_stage_native(
     let u8_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8u16);
     let i8_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(8u16);
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(8);
 
     bufs.publish_input.params[0] = |canonical_publish|::PublishedParameter {
         value: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u8_type },

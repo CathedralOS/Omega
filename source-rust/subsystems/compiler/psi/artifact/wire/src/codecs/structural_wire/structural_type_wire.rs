@@ -22,15 +22,10 @@ use super::wire_fields::{
 };
 use crate::sections::semantic_module::wire::bounded_count;
 
-/// A record keeps its invariant regardless of how its fields are laid
-/// out. Its existing requires wrapper encloses the ordinary storage shape;
-/// declarations without clauses keep their original shape encoding.
-// @Volatile: Shape tags (1..=24, with intentional gaps) and the `RECORD_WITH_REQUIRES`
-// prefix wrapper are fixed by `encoding.md` and `spec_tag_tables`.
-const RECORD_WITH_REQUIRES: u8 = 17;
-const SUM_WITH_REQUIRES: u8 = 18;
+// @Volatile: Shape tags (1..=24, with intentional gaps) are fixed by `encoding.md`
+// and `spec_tag_tables`. Ordinary records (`1`, `10`, `13`, `14`, `15`), `Sum` (`3`),
+// and `TargetSum` (`22`) unconditionally serialize their `requires` clause list.
 const TARGET_SUM: u8 = 22;
-const TARGET_SUM_WITH_REQUIRES: u8 = 23;
 const FINITE_FAMILY: u8 = 24;
 
 delegated_fields! {
@@ -134,13 +129,19 @@ fn validate_encodable_shape(declaration: &StructuralTypeDeclaration) -> Result<(
     if !declaration.requires.is_empty()
         && !matches!(
             declaration.shape,
-            StructuralTypeShape::Record { .. }
-                | StructuralTypeShape::Sum { .. }
+            StructuralTypeShape::Record {
+                storage: StructuralRecordStorage::Packed
+                    | StructuralRecordStorage::Authored(_)
+                    | StructuralRecordStorage::TargetLayout(_)
+                    | StructuralRecordStorage::AccessView(_)
+                    | StructuralRecordStorage::Accessor(_),
+                ..
+            } | StructuralTypeShape::Sum { .. }
                 | StructuralTypeShape::TargetSum { .. }
         )
     {
         return Err(CodecError::MalformedStructuralFoundation(
-            "only a record or a sum declares requires clauses",
+            "only an ordinary record or a sum declares requires clauses",
         ));
     }
     Ok(())
@@ -174,12 +175,9 @@ pub(crate) fn encode_structural_type(
             Access::write(writer, access)?;
         }
         StructuralTypeShape::PrimitiveScalar(scalar_type) => {
-            writer.u8(if declaration.scalar_restriction.is_some() {
-                12
-            } else {
-                6
-            });
+            writer.u8(6);
             Scalar::write(writer, scalar_type)?;
+            writer.boolean(declaration.scalar_restriction.is_some());
             if let Some(restriction) = &declaration.scalar_restriction {
                 encode_structural_field_type(writer, restriction)?;
             }
@@ -198,9 +196,6 @@ pub(crate) fn encode_structural_type(
             Optional::<Access>::write(writer, access)?;
         }
         StructuralTypeShape::Record { fields, storage } => {
-            if !declaration.requires.is_empty() {
-                writer.u8(RECORD_WITH_REQUIRES);
-            }
             writer.u8(match storage {
                 StructuralRecordStorage::Packed => 1,
                 StructuralRecordStorage::FiniteFamily => FINITE_FAMILY,
@@ -228,6 +223,9 @@ pub(crate) fn encode_structural_type(
                     encode_authored_field_storage(writer, field.storage.as_ref())?;
                 }
             }
+            if !matches!(storage, StructuralRecordStorage::FiniteFamily) {
+                List::<Proposition>::write(writer, &declaration.requires)?;
+            }
         }
         StructuralTypeShape::FixedArray { element, length } => {
             writer.u8(2);
@@ -245,12 +243,9 @@ pub(crate) fn encode_structural_type(
             }
         }
         StructuralTypeShape::Sum { cases } => {
-            writer.u8(if declaration.requires.is_empty() {
-                3
-            } else {
-                SUM_WITH_REQUIRES
-            });
+            writer.u8(3);
             List::<CaseDecl>::write(writer, cases)?;
+            List::<Proposition>::write(writer, &declaration.requires)?;
         }
         StructuralTypeShape::TargetSum {
             storage,
@@ -260,23 +255,17 @@ pub(crate) fn encode_structural_type(
             let terminal_psi::StructuralSumStorage::Target(application) = storage else {
                 unreachable!("validated above");
             };
-            writer.u8(if declaration.requires.is_empty() {
-                TARGET_SUM
-            } else {
-                TARGET_SUM_WITH_REQUIRES
-            });
+            writer.u8(TARGET_SUM);
             writer.u32(application.0);
             List::<FieldDecl>::write(writer, fields)?;
             List::<CaseDecl>::write(writer, cases)?;
+            List::<Proposition>::write(writer, &declaration.requires)?;
         }
         StructuralTypeShape::Mixed { fields, cases } => {
             writer.u8(5);
             List::<FieldDecl>::write(writer, fields)?;
             List::<CaseDecl>::write(writer, cases)?;
         }
-    }
-    if !declaration.requires.is_empty() {
-        List::<Proposition>::write(writer, &declaration.requires)?;
     }
     Ok(())
 }
@@ -295,31 +284,20 @@ pub(crate) fn decode_structural_type(
     let multiplicity = Multiplicity::read(reader)?;
     let nominal_cleanup = Optional::<NominalCleanup>::read(reader)?;
     let mut scalar_restriction = None;
-    let tag = reader.u8()?;
-    let declares_requires = matches!(
-        tag,
-        RECORD_WITH_REQUIRES | SUM_WITH_REQUIRES | TARGET_SUM_WITH_REQUIRES
-    );
-    let shape_tag = if tag == RECORD_WITH_REQUIRES {
-        let storage_tag = reader.u8()?;
-        if !matches!(storage_tag, 1 | 10 | 13 | 14 | 15) {
-            return Err(CodecError::MalformedStructuralFoundation(
-                "record requires wrapper must contain an ordinary record storage shape",
-            ));
-        }
-        storage_tag
-    } else {
-        tag
-    };
-    let shape = match shape_tag {
+    let mut requires = Vec::new();
+    let shape = match reader.u8()? {
         FINITE_FAMILY => StructuralTypeShape::Record {
             storage: StructuralRecordStorage::FiniteFamily,
             fields: List::<FieldDecl>::read(reader)?,
         },
-        1 => StructuralTypeShape::Record {
-            storage: StructuralRecordStorage::Packed,
-            fields: List::<FieldDecl>::read(reader)?,
-        },
+        1 => {
+            let fields = List::<FieldDecl>::read(reader)?;
+            requires = List::<Proposition>::read(reader)?;
+            StructuralTypeShape::Record {
+                storage: StructuralRecordStorage::Packed,
+                fields,
+            }
+        }
         2 => StructuralTypeShape::FixedArray {
             element: Id::read(reader)?,
             length: match reader.u8()? {
@@ -328,20 +306,35 @@ pub(crate) fn decode_structural_type(
                 tag => return Err(CodecError::InvalidTag("ArrayExtent", tag)),
             },
         },
-        TARGET_SUM | TARGET_SUM_WITH_REQUIRES => StructuralTypeShape::TargetSum {
-            storage: terminal_psi::StructuralSumStorage::Target(LayoutApplicationId(reader.u32()?)),
-            fields: List::<FieldDecl>::read(reader)?,
-            cases: List::<CaseDecl>::read(reader)?,
-        },
-        3 | SUM_WITH_REQUIRES => StructuralTypeShape::Sum {
-            cases: List::<CaseDecl>::read(reader)?,
-        },
+        TARGET_SUM => {
+            let storage =
+                terminal_psi::StructuralSumStorage::Target(LayoutApplicationId(reader.u32()?));
+            let fields = List::<FieldDecl>::read(reader)?;
+            let cases = List::<CaseDecl>::read(reader)?;
+            requires = List::<Proposition>::read(reader)?;
+            StructuralTypeShape::TargetSum {
+                storage,
+                fields,
+                cases,
+            }
+        }
+        3 => {
+            let cases = List::<CaseDecl>::read(reader)?;
+            requires = List::<Proposition>::read(reader)?;
+            StructuralTypeShape::Sum { cases }
+        }
         4 => StructuralTypeShape::ByteSequence(Carrier::read(reader)?),
         5 => StructuralTypeShape::Mixed {
             fields: List::<FieldDecl>::read(reader)?,
             cases: List::<CaseDecl>::read(reader)?,
         },
-        6 => StructuralTypeShape::PrimitiveScalar(Scalar::read(reader)?),
+        6 => {
+            let carrier = Scalar::read(reader)?;
+            if reader.boolean()? {
+                scalar_restriction = Some(decode_structural_field_type(reader)?);
+            }
+            StructuralTypeShape::PrimitiveScalar(carrier)
+        }
         7 => StructuralTypeShape::Reference {
             referent: Id::read(reader)?,
             access: Access::read(reader)?,
@@ -352,6 +345,7 @@ pub(crate) fn decode_structural_type(
         },
         tag @ (10 | 14 | 15) => {
             let (geometry, fields) = decode_authored_record_fields(reader)?;
+            requires = List::<Proposition>::read(reader)?;
             let storage = match tag {
                 10 => StructuralRecordStorage::Authored(geometry),
                 14 => StructuralRecordStorage::AccessView(geometry),
@@ -359,15 +353,12 @@ pub(crate) fn decode_structural_type(
             };
             StructuralTypeShape::Record { fields, storage }
         }
-        12 => {
-            let carrier = Scalar::read(reader)?;
-            scalar_restriction = Some(decode_structural_field_type(reader)?);
-            StructuralTypeShape::PrimitiveScalar(carrier)
+        13 => {
+            let storage = StructuralRecordStorage::TargetLayout(LayoutApplicationId(reader.u32()?));
+            let fields = List::<FieldDecl>::read(reader)?;
+            requires = List::<Proposition>::read(reader)?;
+            StructuralTypeShape::Record { storage, fields }
         }
-        13 => StructuralTypeShape::Record {
-            storage: StructuralRecordStorage::TargetLayout(LayoutApplicationId(reader.u32()?)),
-            fields: List::<FieldDecl>::read(reader)?,
-        },
         16 => StructuralTypeShape::AtomicCell(
             decode_structural_field_type(reader)?
                 .atomic_cell_type()
@@ -384,20 +375,6 @@ pub(crate) fn decode_structural_type(
             )?,
         },
         tag => return Err(CodecError::InvalidTag("StructuralTypeShape", tag)),
-    };
-    let requires = if declares_requires {
-        let requires: Vec<_> = List::<Proposition>::read(reader)?;
-        if requires.is_empty() {
-            // The tags without clauses already say "none"; a second
-            // spelling of no clauses would give one declaration two
-            // encodings.
-            return Err(CodecError::MalformedStructuralFoundation(
-                "a declaration tagged with requires clauses declares none",
-            ));
-        }
-        requires
-    } else {
-        Vec::new()
     };
     Ok(StructuralTypeDeclaration {
         declaration_identity,
@@ -426,11 +403,9 @@ pub(crate) fn encode_authored_field_storage(
             byte_offset,
             stored_scalar,
         }) => {
-            writer.u8(if stored_scalar.is_some() { 2 } else { 1 });
+            writer.u8(1);
             writer.u64(*byte_offset);
-            if let Some(scalar) = stored_scalar {
-                Scalar::write(writer, scalar)?;
-            }
+            Optional::<Scalar>::write(writer, stored_scalar)?;
         }
         Some(AuthoredFieldStorage::Repeated {
             byte_offset,
@@ -463,11 +438,7 @@ pub(crate) fn decode_authored_field_storage(
         0 => None,
         1 => Some(AuthoredFieldStorage::Scalar {
             byte_offset: reader.u64()?,
-            stored_scalar: None,
-        }),
-        2 => Some(AuthoredFieldStorage::Scalar {
-            byte_offset: reader.u64()?,
-            stored_scalar: Some(Scalar::read(reader)?),
+            stored_scalar: Optional::<Scalar>::read(reader)?,
         }),
         3 => Some(AuthoredFieldStorage::Repeated {
             byte_offset: reader.u64()?,
@@ -591,72 +562,76 @@ mod tests {
     #[test]
     fn record_requires_preserve_the_storage_shape_and_ordered_clauses() {
         // Geometry and predicates are independent. Each existing storage
-        // shape must keep its clauses in the same authored order.
+        // shape carries its clauses directly under its canonical shape tag.
         let geometry = AuthoredRecordStorage {
             byte_size: 0,
             byte_alignment: 1,
         };
-        for storage in [
-            StructuralRecordStorage::Packed,
-            StructuralRecordStorage::Authored(geometry),
-            StructuralRecordStorage::TargetLayout(LayoutApplicationId(1)),
-            StructuralRecordStorage::AccessView(geometry),
-            StructuralRecordStorage::Accessor(geometry),
+        for (storage, expected_tag) in [
+            (StructuralRecordStorage::Packed, 1u8),
+            (StructuralRecordStorage::Authored(geometry), 10),
+            (
+                StructuralRecordStorage::TargetLayout(LayoutApplicationId(1)),
+                13,
+            ),
+            (StructuralRecordStorage::AccessView(geometry), 14),
+            (StructuralRecordStorage::Accessor(geometry), 15),
         ] {
             let declaration = invariant_record(storage);
-            let wrapped = round_trip_type(&declaration);
-            let offset = shape_offset(&wrapped);
-            assert_eq!(wrapped[offset], RECORD_WITH_REQUIRES);
+            let with_clauses = round_trip_type(&declaration);
+            let offset = shape_offset(&with_clauses);
+            assert_eq!(with_clauses[offset], expected_tag);
 
             let mut plain = declaration;
             plain.requires.clear();
             let ordinary = round_trip_type(&plain);
-            assert_eq!(wrapped[..offset], ordinary[..offset]);
-            assert_eq!(wrapped[offset + 1..ordinary.len() + 1], ordinary[offset..]);
+            assert_eq!(ordinary[offset], expected_tag);
+            assert_eq!(with_clauses[..offset + 1], ordinary[..offset + 1]);
         }
 
         let mut sum = invariant_record(StructuralRecordStorage::Packed);
         sum.declaration_identity = TerminalIdentityIndex(17);
-        let mut field =
-            plain_structural_field(1, 3, StructuralFieldType::Scalar(ScalarType::Boolean));
+        let mut field = plain_structural_field(
+            1,
+            3,
+            StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+        );
         field.declaration_identity = TerminalIdentityIndex(19);
         let mut case = plain_structural_case(1, 2, vec![field]);
         case.declaration_identity = TerminalIdentityIndex(18);
         sum.shape = StructuralTypeShape::Sum { cases: vec![case] };
         let bytes = round_trip_type(&sum);
-        assert_eq!(bytes[shape_offset(&bytes)], SUM_WITH_REQUIRES);
+        assert_eq!(bytes[shape_offset(&bytes)], 3);
     }
 
     #[test]
-    fn record_requires_refuse_nonrecords_empty_clauses_and_truncation() {
+    fn retired_structural_type_wrapper_tags_and_truncation_fail_closed() {
         let declaration = invariant_record(StructuralRecordStorage::Packed);
         let bytes = round_trip_type(&declaration);
         let offset = shape_offset(&bytes);
-        for tag in [RECORD_WITH_REQUIRES, SUM_WITH_REQUIRES, 2, 6, 19] {
-            let mut wrong = bytes.clone();
-            wrong[offset + 1] = tag;
+        for retired_tag in [12u8, 17, 18, 23] {
+            let mut retired = bytes.clone();
+            retired[offset] = retired_tag;
             assert_eq!(
-                decode_structural_type(&mut Reader::new(&wrong)),
-                Err(CodecError::MalformedStructuralFoundation(
-                    "record requires wrapper must contain an ordinary record storage shape"
-                ))
+                decode_structural_type(&mut Reader::new(&retired)),
+                Err(CodecError::InvalidTag("StructuralTypeShape", retired_tag))
             );
         }
         for length in [offset, offset + 1, bytes.len() - 1] {
             assert!(decode_structural_type(&mut Reader::new(&bytes[..length])).is_err());
         }
-        let mut plain = declaration;
-        plain.requires.clear();
-        let mut empty = round_trip_type(&plain);
-        empty.insert(offset, RECORD_WITH_REQUIRES);
-        let mut writer = Writer::default();
-        writer.len("test empty clauses", 0).unwrap();
-        empty.extend(writer.finish());
+        let finite_family_with_requires = invariant_record(StructuralRecordStorage::FiniteFamily);
         assert_eq!(
-            decode_structural_type(&mut Reader::new(&empty)),
+            encode_structural_type(&mut Writer::default(), &finite_family_with_requires),
             Err(CodecError::MalformedStructuralFoundation(
-                "a declaration tagged with requires clauses declares none"
+                "only an ordinary record or a sum declares requires clauses"
             ))
+        );
+        assert_eq!(
+            decode_authored_field_storage(&mut Reader::new(&[2u8, 0, 0, 0, 0, 0, 0, 0, 0])),
+            Err(CodecError::InvalidTag("AuthoredFieldStorage", 2))
         );
     }
 

@@ -141,6 +141,52 @@ impl<'a> MachineEffectDerivation<'a> {
     }
 }
 
+/// Validate once that `catalog` matches `environment`'s target, register
+/// constraint catalog, and selected constraint keys for single-function streaming.
+pub fn validate_catalog_for_environment(
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    catalog: &PreparedMachineEffectCatalog,
+) -> Result<(), MachineEffectError> {
+    if target_register_environment_identity(
+        environment.target(),
+        environment.physical(),
+        environment.constraints(),
+        environment.reservations(),
+        &environment.selected_keys_ref().rows,
+    ) != environment.identity()
+    {
+        return Err(MachineEffectError::RegisterEnvironmentMismatch);
+    }
+    validate_catalog_roots(
+        environment.target(),
+        environment.constraints(),
+        &environment.selected_keys_ref().rows,
+        catalog,
+    )
+}
+
+/// Prepare per-function machine-effect validation indices directly from a single
+/// `SelectedFunction` without constructing a whole-program `SelectedInstructionPlan`.
+/// Callers must validate `catalog` against `environment` once via
+/// [`validate_catalog_for_environment`] before streaming functions.
+pub fn prepare_function_effects<'a>(
+    function: &'a SelectedFunction,
+    environment: &'a register_environment::ValidatedTargetRegisterEnvironment,
+    catalog: &'a PreparedMachineEffectCatalog,
+) -> Result<PreparedFunctionEffects<'a, 'a>, MachineEffectError> {
+    let calls = SortedCalls::build(&function.calls)?;
+    let foreign_calls = ForeignCallIndex::build(&function.normalized_foreign_calls);
+    Ok(PreparedFunctionEffects {
+        function,
+        calls,
+        foreign_calls,
+        physical: environment.physical(),
+        constraints: environment.constraints(),
+        catalog,
+        _lifetime: std::marker::PhantomData,
+    })
+}
+
 /// Reusable per-function validation context for streaming machine-effect alternatives
 /// without allocating `BlockMachineEffects` or `InstructionMachineEffects`.
 pub struct PreparedFunctionEffects<'derivation, 'plan> {

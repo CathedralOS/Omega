@@ -2,9 +2,7 @@
 // path/Git selection compatibility with the selected source lineage and
 // navigation.
 
-use super::super::{
-    CanonicalDependencySourceRequest, CanonicalSourceClosureSubjectError, usage::Budget,
-};
+use super::super::{CanonicalSourceClosureSubjectError, DependencySourceRequest, usage::Budget};
 use super::source::{validate_git_selection, validate_request_bytes};
 use crate::declarations::AliasName;
 use crate::resolution::graph::ResolvedSourceIdentity;
@@ -12,7 +10,7 @@ use crate::resolution::source::PackageSourceNavigation;
 use build_consent::source_acquisition::{ImmutableSourceResolution, SourceLineage};
 
 pub(in super::super) fn validate_dependency_selection_kind(
-    request: &CanonicalDependencySourceRequest,
+    request: &DependencySourceRequest,
     requester_lineage: &SourceLineage,
     requester_resolution: &ImmutableSourceResolution,
     selected: &ResolvedSourceIdentity,
@@ -20,7 +18,7 @@ pub(in super::super) fn validate_dependency_selection_kind(
     budget: &mut Budget,
 ) -> Result<(), CanonicalSourceClosureSubjectError> {
     match request {
-        CanonicalDependencySourceRequest::Bundled { name, .. } => {
+        DependencySourceRequest::Bundled { name, .. } => {
             if selected.key().name() != name
                 || !matches!(
                     selected.key().source_lineage(),
@@ -37,7 +35,7 @@ pub(in super::super) fn validate_dependency_selection_kind(
                 ));
             }
         }
-        CanonicalDependencySourceRequest::Path { .. } => match selected.key().source_lineage() {
+        DependencySourceRequest::Path { .. } => match selected.key().source_lineage() {
             SourceLineage::Bundled { library, .. } => {
                 if !matches!(requester_lineage, SourceLineage::Bundled { library: owner, .. } if owner == library)
                     || selected_navigation != &PackageSourceNavigation::Root
@@ -65,7 +63,7 @@ pub(in super::super) fn validate_dependency_selection_kind(
                 }
             }
         },
-        CanonicalDependencySourceRequest::Git {
+        DependencySourceRequest::Git {
             repository,
             revision,
             selection: package_selection,
@@ -86,25 +84,25 @@ pub(in super::super) fn validate_dependency_selection_kind(
 }
 
 pub(in super::super) fn validate_dependency_request(
-    request: &CanonicalDependencySourceRequest,
+    request: &DependencySourceRequest,
     maximum_request_bytes: usize,
 ) -> Result<(), CanonicalSourceClosureSubjectError> {
     match request {
-        CanonicalDependencySourceRequest::Bundled {
+        DependencySourceRequest::Bundled {
             explicit_alias,
             name,
         } => {
             validate_optional_alias(explicit_alias.as_ref())?;
             validate_request_bytes(name.as_str().as_bytes(), maximum_request_bytes)
         }
-        CanonicalDependencySourceRequest::Path {
+        DependencySourceRequest::Path {
             explicit_alias,
             location,
         } => {
             validate_optional_alias(explicit_alias.as_ref())?;
             validate_request_bytes(location.as_bytes(), maximum_request_bytes)
         }
-        CanonicalDependencySourceRequest::Git {
+        DependencySourceRequest::Git {
             explicit_alias,
             repository,
             revision,

@@ -310,7 +310,6 @@ impl OperationKind {
             | Self::EstablishStructuralArray { .. }
             | Self::EstablishZeroedStructural { .. }
             | Self::EstablishStructuralLocal { .. }
-            | Self::BooleanStructuralField { .. }
             | Self::ScalarStructuralField { .. } => {}
         }
     }

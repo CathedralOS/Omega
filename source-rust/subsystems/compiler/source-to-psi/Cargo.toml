@@ -52,6 +52,7 @@ source-syntax = { path = "source-syntax" }
 application-identity = { path = "../psi/identities/applications" }
 layout-planning = { path = "../psi/semantics/default-integer-layouts" }
 numeric-literals = { path = "../foundation/numeric-literals" }
+numerics = { path = "../foundation/numerics" }
 source-admission = { path = "representations/source-files/custody" }
 source-text = { path = "../../../foundation/source-text" }
 bignum = { path = "../../../foundation/bignum" }
@@ -76,7 +77,6 @@ terminal-work = { path = "../psi/semantics/work" }
 tokens = { path = "representations/tokens" }
 
 [dev-dependencies]
-numerics = { path = "../foundation/numerics" }
 proof-admission = { path = "../psi/semantics/proofs/bounded" }
 lowered-program-to-checked-program = { path = "pipeline/03_check/06_lowered-program-to-checked-program", features = ["test-support"] }
 prepared-typed-trees-to-lowered-program = { path = "pipeline/02_lower/05_prepared-typed-trees-to-lowered-program", features = ["test-support"] }

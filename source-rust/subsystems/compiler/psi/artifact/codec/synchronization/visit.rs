@@ -447,7 +447,6 @@ pub(super) fn operation(kind: &OperationKind) -> SynchronizationRow {
         | IeeeFloatCompare { .. }
         | ScalarRepresentationView { .. }
         | NearestIeeeFloatFusedMultiplyAdd { .. }
-        | BooleanStructuralField { .. }
         | ScalarStructuralField { .. }
         | BooleanNot { .. }
         | BooleanEqual { .. }

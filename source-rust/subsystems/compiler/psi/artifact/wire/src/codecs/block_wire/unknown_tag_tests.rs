@@ -16,7 +16,7 @@ fn module_with_one_operation() -> (TerminalModule, Vec<u8>, usize) {
         suspension_crossing: None,
         result: OperationResult::Scalar(ValueDeclaration {
             id: ValueId::new(1).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             qualifications: ScalarQualificationSetId::ZERO,
         }),
         kind: OperationKind::BooleanConstant { value: true },
@@ -59,6 +59,42 @@ fn unassigned_operation_tags_71_and_72_reject() {
             decode_module(&changed),
             Err(CodecError::InvalidTag("OperationKind", rejected)) if rejected == tag
         ));
+    }
+}
+
+#[test]
+fn format_332_retired_operation_tags_and_invalid_subtags_reject() {
+    use super::{Reader, decode_operation_kind};
+
+    let (_, bytes, tag_offset) = module_with_one_operation();
+    for retired_tag in [
+        34, 38, 39, 41, 50, 75, 89, 90, 102, 106, 108, 111, 116, 118, 126, 131, 157, 158,
+    ] {
+        let changed = replace_table(&bytes, OPERATIONS, |rows| rows[tag_offset] = retired_tag);
+        assert!(
+            matches!(
+                decode_module(&changed),
+                Err(CodecError::InvalidTag("OperationKind", rejected)) if rejected == retired_tag
+            ),
+            "retired Format 332 operation tag {retired_tag} must fail closed"
+        );
+    }
+
+    for invalid_call_kind in [0, 6, 255] {
+        assert_eq!(
+            decode_operation_kind(&mut Reader::new(&[33, invalid_call_kind])),
+            Err(CodecError::InvalidTag("DirectCallKind", invalid_call_kind))
+        );
+    }
+
+    for invalid_store_mode in [3, 4, 255] {
+        assert_eq!(
+            decode_operation_kind(&mut Reader::new(&[78, invalid_store_mode])),
+            Err(CodecError::InvalidTag(
+                "StructuralStoreMode",
+                invalid_store_mode
+            ))
+        );
     }
 }
 

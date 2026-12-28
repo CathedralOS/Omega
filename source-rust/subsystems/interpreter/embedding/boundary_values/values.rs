@@ -110,14 +110,6 @@ pub(crate) mod aggregates;
 
 pub(crate) use aggregates::AggregatePlan;
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct TerminalStructuralBooleanFieldValue {
-    pub argument_index: u32,
-    pub path: Vec<StructuralPathSegment>,
-    pub field: StructuralFieldId,
-    pub value: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalStructuralPrimitiveValue {
     pub argument_index: u32,
@@ -262,8 +254,10 @@ pub(crate) fn scalar_from_view(
     use semantic_vocabulary::ScalarType;
     use terminal_semantics::ScalarViewValue;
     match (target, viewed) {
-        (ScalarType::Boolean, ScalarViewValue::Boolean(value)) => {
-            Ok(TerminalScalarValue::Boolean(value))
+        (ScalarType::BooleanBits(width), ScalarViewValue::Boolean(value, view_width))
+            if width == view_width =>
+        {
+            Ok(TerminalScalarValue::BooleanBits(value, width))
         }
         (ScalarType::Integer(scalar_type), ScalarViewValue::Integer(value)) => {
             Ok(TerminalScalarValue::Integer { scalar_type, value })
@@ -285,7 +279,9 @@ pub(crate) fn scalar_view_value(
             Err(malformed())
         }
         TerminalScalarValue::HostAddress { .. } => Err(host_address_mixed()),
-        TerminalScalarValue::BooleanBits(value, _) => Ok(ScalarViewValue::Boolean(*value)),
+        TerminalScalarValue::BooleanBits(value, width) => {
+            Ok(ScalarViewValue::Boolean(*value, *width))
+        }
         TerminalScalarValue::Integer { value, .. } => Ok(ScalarViewValue::Integer(*value)),
         TerminalScalarValue::IeeeFloat(value) => Ok(ScalarViewValue::IeeeFloat(*value)),
         TerminalScalarValue::UndeterminedNaN(_) => Err(undetermined_nan_bits()),
@@ -443,8 +439,9 @@ mod scalar_aggregate_tests {
                 .is_err()
         );
         let mut bad = record_payload.clone();
-        bad.fields[0].contents =
-            crate::boundary::values::scalar_contents(TerminalScalarValue::Boolean(true));
+        bad.fields[0].contents = crate::boundary::values::scalar_contents(
+            TerminalScalarValue::BooleanBits(true, semantic_vocabulary::BooleanWidth::BYTE),
+        );
         assert!(
             bad.validate_scalar_against(&record_declaration, |_| None)
                 .is_err()

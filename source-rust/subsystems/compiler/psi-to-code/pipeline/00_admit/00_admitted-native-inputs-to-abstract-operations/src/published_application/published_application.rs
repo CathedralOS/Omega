@@ -105,9 +105,13 @@ fn prepare_published_application<Publisher>(
                 target::ForeignSharedLibraryExportTarget::Unresolved
                 | target::ForeignSharedLibraryExportTarget::Data { .. } => None,
             };
-            let matching_machine = publication
-                .selected_export_machine(target_name, path, explicit)
-                .filter(|&machine| module.machine(machine).is_some());
+            let matching_machine =
+                publication
+                    .exported_machine(target_name, path)
+                    .filter(|&machine| {
+                        !explicit.is_some_and(|expected| machine.get() != expected)
+                            && module.machine(machine).is_some()
+                    });
             match (matching_data, matching_machine) {
                 (Some(data), None) => {
                     let mut relocations = Vec::with_capacity(data.relocations.len());

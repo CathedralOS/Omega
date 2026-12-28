@@ -8,7 +8,6 @@ use super::symbols::{
     names_file_alias, with_identifier_path_segments, with_prefix_and_str_path_segments,
     with_str_path_segments,
 };
-use crate::source_symbols::is_builtin_type_spelling;
 use language_core::build_operations::BuildOperation;
 use source_text::{SourceId, SourceSpan};
 use symbol_resolved_trees::side_table::{

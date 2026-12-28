@@ -2172,7 +2172,7 @@ public machine ensure_project_compiler_identity(
     outcome
 }
 
-// Path A: Opens and cryptographically verifies a shipped Format 330 bundled
+// Path A: Opens and cryptographically verifies a shipped Format 332 bundled
 // Build `.psi` artifact via zero-copy OS `mmap` when enabled (not `--verify`
 // and not `--floor-only`), failing closed cleanly to `Miss` on any mismatch.
 public machine open_project_stdlib_build(

@@ -18,31 +18,10 @@ machine assert_true(
     }
 }
 
-public machine test_choice_encoding_and_tags()
+public machine test_owner_encoding_and_tags()
     satisfies BuildProviderIdentityAndDefaultsTests::run
     crashes? Trap
 {
-    let declaration_rows: [|provider_identity_and_defaults|::SelectionRowShape; 2] = [
-        |provider_identity_and_defaults|::SelectionRowShape { is_operator_family: false, record_constant_count: 0u64 },
-        |provider_identity_and_defaults|::SelectionRowShape { is_operator_family: false, record_constant_count: 0u64 }
-    ];
-    let declarations_code: u8 = |provider_identity_and_defaults|::select_choice_encoding(@declaration_rows[..], 2u64);
-    assert_true(declarations_code == |provider_identity_and_defaults|::CHOICE_ENCODING_DECLARATIONS);
-
-    let family_rows: [|provider_identity_and_defaults|::SelectionRowShape; 2] = [
-        |provider_identity_and_defaults|::SelectionRowShape { is_operator_family: false, record_constant_count: 0u64 },
-        |provider_identity_and_defaults|::SelectionRowShape { is_operator_family: true, record_constant_count: 0u64 }
-    ];
-    let family_code: u8 = |provider_identity_and_defaults|::select_choice_encoding(@family_rows[..], 2u64);
-    assert_true(family_code == |provider_identity_and_defaults|::CHOICE_ENCODING_OPERATOR_FAMILIES);
-
-    let constant_rows: [|provider_identity_and_defaults|::SelectionRowShape; 2] = [
-        |provider_identity_and_defaults|::SelectionRowShape { is_operator_family: true, record_constant_count: 0u64 },
-        |provider_identity_and_defaults|::SelectionRowShape { is_operator_family: false, record_constant_count: 2u64 }
-    ];
-    let constant_code: u8 = |provider_identity_and_defaults|::select_choice_encoding(@constant_rows[..], 2u64);
-    assert_true(constant_code == |provider_identity_and_defaults|::CHOICE_ENCODING_RECORD_CONSTANTS);
-
     let anonymous_owner: |provider_identity_and_defaults|::SourceOwnerFrame = |provider_identity_and_defaults|::encode_source_owner(
         false,
         |provider_identity_and_defaults|::DEPENDENCY_SCOPE_PRODUCT,

@@ -2,11 +2,9 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 
-const TAG_SCALAR_BOOLEAN: u8 = 1u8;
 const TAG_SCALAR_INTEGER: u8 = 2u8;
 const TAG_SCALAR_IEEE_FLOAT: u8 = 3u8;
 const TAG_SCALAR_CALLABLE: u8 = 4u8;
-const TAG_SCALAR_BOOLEAN_BITS: u8 = 5u8;
 const TAG_UNIT_RESULT: u8 = 255u8;
 public const CALLABLE_CODE_BASE: u16 = 10000u16;
 public const CALLABLE_CODE_MAX_CONTRACT: u64 = 55535u64;
@@ -45,16 +43,16 @@ public machine is_fixed_int_code(
 public machine is_single_word_value_scalar_code(
     code: u16
 ) -> bool8 {
-    (code >= 2u16 && code <= 5u16) || (code >= 101u16 && code <= 164u16) || (code >= 201u16 && code <= 264u16) || (code >= 1001u16 && code <= 5096u16)
+    (code >= 3u16 && code <= 5u16) || (code >= 101u16 && code <= 164u16) || (code >= 201u16 && code <= 264u16) || (code >= 1001u16 && code <= 5096u16)
         || code > CALLABLE_CODE_BASE
 }
 
 public machine pack_builtin_type_id(
     type_id: u32
 ) -> u16 {
-    transition type_id {
+    let code: u16 = match type_id {
         |typed_table|::TYPE_U64 -> 164u16,
-        |typed_table|::TYPE_BOOL -> 2u16,
+        |typed_table|::TYPE_BOOL -> pack_scalar_type(|scalar_body|::boolean_storage_type(8)),
         |typed_table|::TYPE_U32 -> 132u16,
         |typed_table|::TYPE_U8 -> 108u16,
         |typed_table|::TYPE_U16 -> 116u16,
@@ -70,7 +68,8 @@ public machine pack_builtin_type_id(
         |typed_table|::TYPE_F64 -> 5u16,
         |typed_table|::TYPE_UNTYPED_INT -> 164u16,
         _ -> 0u16
-    }
+    };
+    code
 }
 
 public machine pack_scalar_type(
@@ -93,11 +92,10 @@ public machine pack_scalar_type(
                 !scalar_type.is_address && scalar_type.width == 128u16 && scalar_type.signed -> 7u16,
                 _ -> 0u16
             },
-        scalar_type.tag == TAG_SCALAR_BOOLEAN -> 2u16,
         scalar_type.tag == TAG_UNIT_RESULT -> 1u16,
         scalar_type.tag == TAG_SCALAR_IEEE_FLOAT && scalar_type.width == 32u16 -> 4u16,
         scalar_type.tag == TAG_SCALAR_IEEE_FLOAT && scalar_type.width == 64u16 -> 5u16,
-        scalar_type.tag == TAG_SCALAR_BOOLEAN_BITS && scalar_type.width > 0u16 && scalar_type.width <= 4096u16 -> 1000u16 + scalar_type.width,
+        |scalar_body|::is_boolean(scalar_type) && scalar_type.width > 0u16 && scalar_type.width <= 4096u16 -> 1000u16 + scalar_type.width,
         _ -> 0u16
     };
     outcome
@@ -108,7 +106,6 @@ public machine unpack_scalar_type(
 ) -> |scalar_body|::ScalarType {
     transition {
         code >= 101u16 && code <= 164u16 -> |scalar_body|::ScalarType { tag: TAG_SCALAR_INTEGER, width: code - 100u16, .. },
-        code == 2u16 -> |scalar_body|::ScalarType { tag: TAG_SCALAR_BOOLEAN, .. },
         code >= 201u16 && code <= 264u16 -> |scalar_body|::ScalarType {
                 tag: TAG_SCALAR_INTEGER,
                 width: code - 200u16,
@@ -122,7 +119,7 @@ public machine unpack_scalar_type(
         code == 5u16 -> |scalar_body|::ScalarType { tag: TAG_SCALAR_IEEE_FLOAT, width: 64u16, .. },
         code == 6u16 -> |scalar_body|::ScalarType { tag: TAG_SCALAR_INTEGER, width: 128u16, .. },
         code == 7u16 -> |scalar_body|::ScalarType { tag: TAG_SCALAR_INTEGER, width: 128u16, signed: true, .. },
-        code >= 1001u16 && code <= 5096u16 -> |scalar_body|::ScalarType { tag: TAG_SCALAR_BOOLEAN_BITS, width: code - 1000u16, .. },
+        code >= 1001u16 && code <= 5096u16 -> |scalar_body|::boolean_storage_type((code - 1000u16) as u64),
         code > CALLABLE_CODE_BASE -> |scalar_body|::ScalarType {
                 tag: TAG_SCALAR_CALLABLE,
                 contract_id: (code - CALLABLE_CODE_BASE) as u64,

@@ -27,8 +27,6 @@
 // from the lowered Terminal Psi operations.
 
 use source_declarations::declaration_selection;
-#[cfg(test)]
-use source_symbol_table::source_symbols;
 
 /// Shared upper bound for packed column slabs streamed into Stage 07.
 pub(crate) const MACHINE_WAVE: usize = 256;
@@ -84,7 +82,7 @@ pub use side_table_lowering::{
     SideTableOpaqueRepresentationInput, SideTableProviderMethodInput,
     SideTableProviderSelectionInput, SideTableScratchStats, SideTableTarget,
     attach_side_table_program_entry_contracts, attach_side_table_provider_selections,
-    build_side_table_entry_arrival_witnesses, lower_from_side_tables, lower_side_table_compilation,
+    build_side_table_entry_arrival_witnesses, lower_side_table_compilation,
     lower_side_table_declaration_forms, lower_side_table_declaration_forms_for_sources,
 };
 

@@ -123,7 +123,7 @@ public machine encode_u64_field_bounds(
         path[0] = |structural_fields|::CanonicalStructuralSegment { tag: |structural_fields|::SEG_FIELD, value: field };
         let outcome: u8 = match {
             field == 0 -> |err|::CODEC_ERR_ZERO_IDENTITY,
-            |wire|::write_len(writer, bytes, 1) != |err|::CODEC_OK || |wire|::write_u8(writer, bytes, |leaf|::CURRENT_FIELD) != |err|::CODEC_OK ->
+            |wire|::write_len(writer, bytes, 1) != |err|::CODEC_OK || |wire|::write_u8(writer, bytes, |leaf|::CURRENT_FIELD) != |err|::CODEC_OK || |wire|::write_u8(writer, bytes, |leaf|::VERSION_CURRENT) != |err|::CODEC_OK ->
                 |err|::CODEC_ERR_UNEXPECTED_END,
             |wire|::write_id(writer, bytes, 1) != |err|::CODEC_OK -> |err|::CODEC_ERR_UNEXPECTED_END,
             |structural_fields|::encode_canonical_structural_path(writer, bytes, @path[..], 1) != |err|::CODEC_OK -> |err|::CODEC_ERR_UNEXPECTED_END,
@@ -146,17 +146,13 @@ public machine decode_structural_requirements(
 ) -> ReadRequirements {
     let start: u64 = reader.offset;
     let count: |wire|::ReadU64Result = |tables|::read_list(reader, bytes, |tables|::ListKind::Clauses);
-    let status: u8 = match count.status == |err|::CODEC_OK && count.value == 0 {
-        true -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        false -> count.status
-    };
-    transition status == |err|::CODEC_OK {
+    transition count.status == |err|::CODEC_OK {
         true -> ReadRequirements {
-                status: status,
+                status: count.status,
                 start: start,
                 end: reader.offset,
                 clause_count: count.value
             },
-        false -> ReadRequirements { status: status, start: 0, end: 0, clause_count: 0 }
+        false -> ReadRequirements { status: count.status, start: 0, end: 0, clause_count: 0 }
     }
 }

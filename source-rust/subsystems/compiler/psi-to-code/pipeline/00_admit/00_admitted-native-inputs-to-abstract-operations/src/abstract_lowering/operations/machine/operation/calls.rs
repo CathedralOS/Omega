@@ -264,13 +264,15 @@ pub(super) fn lower(
             crash_continuations,
         } => {
             let result = operation.result.expect_scalar();
-            AbstractOperation::Call {
+            AbstractOperation::CallStructural {
                 psi_operation: operation.id,
                 suspension_crossing: operation.suspension_crossing,
-                result: result.id,
-                scalar_type: result.scalar_type,
-                callee: *callee,
+                callee: (*callee).into(),
+                opening: None,
                 arguments: arguments.to_vec(),
+                structural_arguments: Vec::new(),
+                claim_transfers: Vec::new(),
+                result: AbstractStructuralCallResult::Scalar(result.into()),
                 requirement_obligations: requirement_obligations.to_vec(),
                 crash_continuations: crash_continuations.to_vec(),
             }

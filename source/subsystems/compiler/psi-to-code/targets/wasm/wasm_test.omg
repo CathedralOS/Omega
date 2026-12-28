@@ -2515,6 +2515,12 @@ public machine test_wasm_codec_validator_wit_and_storage_soundness(
     ).ok);
 
     let cfg32: |mlay|::WasmTargetLayoutConfig = |mlay|::wasm32_layout_config();
+    |wasm_test_support|::require_true(|mlay|::scalar_size_align(cfg32, |mlay|::SCALAR_KIND_BOOL, 0u32).byte_size == 0u64);
+    |wasm_test_support|::require_true(|mlay|::scalar_size_align(cfg32, |mlay|::SCALAR_KIND_BOOL, 17u32).byte_size == 4u64);
+    |wasm_test_support|::require_true(|mlay|::scalar_size_align(cfg32, |mlay|::SCALAR_KIND_BOOL, 129u32).byte_align == 8u64);
+    |wasm_test_support|::require_true(|lower_storage_and_scalar|::scalar_load_opcode(|mlay|::SCALAR_KIND_BOOL, 10u16, false, false) == |lower_storage_and_scalar|::WASM_MEM_OP_I32_LOAD16_U);
+    |wasm_test_support|::require_true(|lower_storage_and_scalar|::scalar_store_opcode(|mlay|::SCALAR_KIND_BOOL, 33u16, false) == |lower_storage_and_scalar|::WASM_MEM_OP_I64_STORE);
+    |wasm_test_support|::require_true(|lower_storage_and_scalar|::scalar_store_opcode(|mlay|::SCALAR_KIND_BOOL, 65u16, false) == |lower_storage_and_scalar|::WASM_MEM_OP_NONE);
     |wasm_test_support|::require_true(|mlay|::scalar_size_align(cfg32, 99u8, 32u32).byte_size == 0u64);
     |wasm_test_support|::require_true(|mlay|::scalar_size_align(cfg32, |mlay|::SCALAR_KIND_INT, 0u32).byte_size == 0u64);
     |wasm_test_support|::require_true(|mlay|::scalar_size_align(cfg32, |mlay|::SCALAR_KIND_INT, 96u32).byte_size == 0u64);
@@ -5228,6 +5234,18 @@ public machine test_wasm_atomic_event_and_bswap_emitters(
         @mutable output_operations[..],
         @mutable local_types[..]
     ).ok);
+    mutable invalid: |ops_atomic_and_bswap|::AtomicEventRequest = |ops_atomic_and_bswap|::AtomicEventRequest {
+        event_kind: |ops_atomic_and_bswap|::ATOMIC_EVENT_LOAD,
+        scalar_type: |abstract_operation_program|::integer_type(24u16, false),
+        result_local: 1u32,
+        result_val_type: |atomics_and_memory64|::VALTYPE_I32,
+        exchanged_tag: 1u32,
+        is_observing: true,
+        ..
+    };
+    |wasm_test_support|::require_true(!emit_atomic_event(invalid, 4u32, @mutable output_operations[..], @mutable local_types[..]).ok);
+    invalid.scalar_type = |abstract_operation_program|::SCALAR_TYPE_INVALID;
+    |wasm_test_support|::require_true(!emit_atomic_event(invalid, 4u32, @mutable output_operations[..], @mutable local_types[..]).ok);
 
     // 5. Compact `bswap32` (11 ops) and `bswap64` (24 ops) with exact rotate opcodes.
     let bswap32_result: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_bswap32(1u32, @mutable output_operations[..], 0u64);

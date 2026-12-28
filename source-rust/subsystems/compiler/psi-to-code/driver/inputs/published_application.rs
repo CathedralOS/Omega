@@ -604,8 +604,11 @@ fn resolve_saved_shared_library_roots(
             | target::ForeignSharedLibraryExportTarget::Data { .. } => None,
         };
         let matching_machine = publication
-            .selected_export_machine(target_name, path, explicit)
-            .filter(|&machine| module.machine(machine).is_some());
+            .exported_machine(target_name, path)
+            .filter(|&machine| {
+                !explicit.is_some_and(|expected| machine.get() != expected)
+                    && module.machine(machine).is_some()
+            });
         match (matching_data, matching_machine) {
             (Some(data), None) => {
                 for reloc in &data.relocations {

@@ -445,7 +445,9 @@ impl Description<'_> {
         let flag = |value| {
             expression(
                 ExpressionKind::Boolean(value),
-                ValueType::plain(ScalarType::Boolean),
+                ValueType::plain(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
             )
         };
         let mut members = vec![text(self.identity)];

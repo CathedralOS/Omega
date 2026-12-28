@@ -682,41 +682,11 @@ machine direct_provider_candidates_valid(
     outcome
 }
 
-// Mirrors `synchronization/transfers.rs::direct` (`#18944`, `#19068`):
-// checks every machine, operation, suspension crossing, site, and plan across
-// the direct call graph, even when `plans` is empty.
-public machine direct_suspension_graph_admits_waits(
-    globals: DirectGraphGlobals,
-    machines: @[DirectGraphMachineRow],
-    operations: @[DirectGraphOpRow],
-    plans: @[SuspensionPlanRow],
-    sites: @[SuspensionPlanRow],
-    waits: @[BuildCallSite],
-    covered: @mutable [bool8]
-) -> bool8 {
-    let empty_descriptors: [u64; 0] = [];
-    let empty_candidates: [DirectGraphProviderCandidateRow; 0] = [];
-    let empty_boundaries: [u64; 0] = [];
-    direct_suspension_graph_admits_waits_with_tables(
-        globals,
-        machines,
-        operations,
-        plans,
-        sites,
-        waits,
-        @empty_descriptors[..],
-        @empty_candidates[..],
-        @empty_boundaries[..],
-        false,
-        covered
-    )
-}
-
 // Mirrors `synchronization/transfers.rs::review_crossings` (`portable = false`)
 // with explicit descriptor and provider-candidate tables. Task activation demands
 // remain disallowed in direct mode; callback applications and installed
 // interrupt registrations remain disallowed in all modes.
-public machine direct_suspension_graph_admits_waits_with_tables(
+public machine direct_suspension_graph_admits_waits(
     globals: DirectGraphGlobals,
     machines: @[DirectGraphMachineRow],
     ops: @[DirectGraphOpRow],

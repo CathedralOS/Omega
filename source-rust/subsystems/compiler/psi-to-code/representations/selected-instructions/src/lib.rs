@@ -87,7 +87,6 @@ pub use effects::{
     validate_machine_effect_catalog,
 };
 pub use identity::{SelectedBlockId, SelectedInstructionId, VirtualRegisterId};
-pub use instructions::VectorOpMetadata as VectorOpDescriptor;
 pub use instructions::{
     AccessorScalarForm, FloatResultPolicyForm, FloatResultPolicyKind, FrameSlotAccess,
     FrameSlotAccessKind, IeeeFloatArithmeticForm, IeeeFloatArithmeticOperation,
@@ -159,10 +158,8 @@ pub struct SelectedInstructionPlan {
 
 impl SelectedInstructionPlan {
     pub fn uses_private_windows_x64(&self, machine: MachineId) -> bool {
-        self.target == NativeTarget::windows_x64()
-            && self.contracts.function_abi(machine).is_some_and(|abi| {
-                abi.call_plan.policy == calling_conventions::CallingPolicy::SystemVAMD64
-            })
+        self.contracts
+            .uses_private_windows_x64(self.target, machine)
     }
 
     pub fn function(&self, machine: MachineId) -> Option<&SelectedFunction> {

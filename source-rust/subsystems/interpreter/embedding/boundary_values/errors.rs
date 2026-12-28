@@ -146,14 +146,6 @@ pub enum TerminalInterpretError {
         argument_index: u32,
         field: StructuralFieldId,
     },
-    StructuralBooleanFieldArgumentInvalid {
-        argument_index: u32,
-        field: StructuralFieldId,
-    },
-    StructuralBooleanFieldMissing {
-        source: PlaceId,
-        field: StructuralFieldId,
-    },
     BoundaryQualificationMissing {
         boundary: BoundaryMachineId,
         argument_index: u32,
@@ -348,8 +340,6 @@ impl TerminalInterpretError {
             | other @ Self::StructuralIdentityExhausted
             | other @ Self::StructuralScalarFieldMissing { .. }
             | other @ Self::StructuralScalarFieldArgumentInvalid { .. }
-            | other @ Self::StructuralBooleanFieldArgumentInvalid { .. }
-            | other @ Self::StructuralBooleanFieldMissing { .. }
             | other @ Self::BoundaryQualificationMissing { .. }
             | other @ Self::ClaimTransferMismatch
             | other @ Self::OwnedValueCustodyMismatch { .. }
@@ -492,8 +482,6 @@ impl std::fmt::Display for TerminalInterpretError {
             | other @ Self::StructuralIdentityExhausted
             | other @ Self::StructuralScalarFieldMissing { .. }
             | other @ Self::StructuralScalarFieldArgumentInvalid { .. }
-            | other @ Self::StructuralBooleanFieldArgumentInvalid { .. }
-            | other @ Self::StructuralBooleanFieldMissing { .. }
             | other @ Self::BoundaryQualificationMissing { .. }
             | other @ Self::ClaimTransferMismatch
             | other @ Self::OwnedValueCustodyMismatch { .. }

@@ -1,8 +1,0 @@
-use policy_rows_encoding_test.omg as pre_test;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "policy_rows_encoding" };
-    _ = builder.tests.group::<|pre_test|::PolicyRowsEncodingTests::run>();
-}

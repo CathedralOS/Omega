@@ -447,9 +447,14 @@ impl TerminalExecution<'_> {
                 if let Some(restriction) =
                     self.captured_scalar_restriction(&fragment.storage, access, source_owner)?
                 {
-                    let unrestricted = matches!(restriction,
-                    StructuralFieldType::Scalar(scalar) if scalar != semantic_vocabulary::ScalarType::Boolean)
-                        || matches!(restriction, StructuralFieldType::IeeeFloat(_));
+                    let unrestricted = matches!(
+                        restriction,
+                        StructuralFieldType::Scalar(scalar)
+                            if !matches!(scalar, semantic_vocabulary::ScalarType::BooleanBits(_))
+                    ) || matches!(
+                        restriction,
+                        StructuralFieldType::IeeeFloat(_)
+                    );
                     if access != StructuralAccess::SharedBorrow && !unrestricted {
                         return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                             "projected host scalar replacement requires its original field restrictions",

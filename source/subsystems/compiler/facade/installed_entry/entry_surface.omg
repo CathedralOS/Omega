@@ -285,8 +285,8 @@ machine encode_with_scratch(
     let root: |receiver|::Receiver = register(id_starts, id_lens, id_pool, @mutable cursors, application, path);
     let first: |receiver|::Receiver = parent(id_starts, id_lens, id_pool, @mutable cursors, |text|::text(@entries.items[1].owner));
     let second: |receiver|::Receiver = parent(id_starts, id_lens, id_pool, @mutable cursors, |text|::text(@entries.items[0].owner));
-    let argument: u32 = intern(id_starts, id_lens, id_pool, @mutable cursors, |text|::text(@calling.argument));
-    let policy: |receiver|::Receiver = register(id_starts, id_lens, id_pool, @mutable cursors, |text|::text(@calling.application), "Calling");
+    let argument: u32 = intern(id_starts, id_lens, id_pool, @mutable cursors, |dynamic_buffer|::as_slice::<u8>(@calling.argument));
+    let policy: |receiver|::Receiver = register(id_starts, id_lens, id_pool, @mutable cursors, |dynamic_buffer|::as_slice::<u8>(@calling.applied), "Calling");
     let outcome: u64 = match {
         !physical.ok || !semantic.ok || argument == 0 || root.trait_name == 0 -> 0,
         root.application == 0 || policy.application == 0 || first.application == 0 || second.application == 0 -> 0,

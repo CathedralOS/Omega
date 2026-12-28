@@ -3,9 +3,10 @@
 
 use super::arena::{INLINE_RECURSION_DEPTH, Rows, Slices, Span, postorder};
 use semantic_vocabulary::{
-    ByteSequencePredicate, CanonicalStructuralPathSegment as Segment, ClauseDeclaration,
-    ContentPlaceVersion, IeeeFloatFormat, IeeeFloatValue, IntegerType, IntegerValue, PlaceId,
-    ScalarApplicationId, ScalarReadProjection, ScalarTerm, ScalarType, ValueId,
+    BooleanWidth, ByteSequencePredicate, CanonicalStructuralPathSegment as Segment,
+    ClauseDeclaration, ContentPlaceVersion, IeeeFloatFormat, IeeeFloatValue, IntegerType,
+    IntegerValue, PlaceId, ScalarApplicationId, ScalarReadProjection, ScalarTerm, ScalarType,
+    ValueId,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -45,7 +46,7 @@ macro_rules! term_forms {
             Boolean(bool), IeeeFloatLiteral(IeeeFloatValue),
             DeclarationApplication(ClauseDeclaration, ScalarType),
             StructuralRead(PlaceId, Span, ScalarType),
-            BooleanField(ContentPlaceVersion, PlaceId, Span),
+            BooleanField(ContentPlaceVersion, PlaceId, Span, BooleanWidth),
             IntegerField(ContentPlaceVersion, PlaceId, Span, IntegerType),
             IeeeFloatField(ContentPlaceVersion, PlaceId, Span, IeeeFloatFormat),
             ViewExtent(PlaceId, Span, IntegerType),
@@ -73,8 +74,8 @@ macro_rules! term_forms {
                         }));
                         Kind::StructuralRead(*root, self.reads.intern(steps), *scalar_type)
                     }
-                    ScalarTerm::BooleanField { version, root, path } =>
-                        Kind::BooleanField(*version, *root, self.paths.intern(path)),
+                    ScalarTerm::BooleanField { version, root, path, width } =>
+                        Kind::BooleanField(*version, *root, self.paths.intern(path), *width),
                     ScalarTerm::IntegerField { version, root, path, scalar_type } =>
                         Kind::IntegerField(*version, *root, self.paths.intern(path), *scalar_type),
                     ScalarTerm::IeeeFloatField { version, root, path, format } =>
@@ -107,8 +108,8 @@ macro_rules! term_forms {
                             ReadStep::Index => ScalarReadProjection::Index(Box::new(children.next().expect("index operand"))),
                         }).collect()
                     },
-                    Kind::BooleanField(version, root, span) => ScalarTerm::BooleanField {
-                        version, root, path: self.paths.get(span).to_vec()
+                    Kind::BooleanField(version, root, span, width) => ScalarTerm::BooleanField {
+                        version, root, path: self.paths.get(span).to_vec(), width
                     },
                     Kind::IntegerField(version, root, span, scalar_type) => ScalarTerm::IntegerField {
                         version, root, path: self.paths.get(span).to_vec(), scalar_type

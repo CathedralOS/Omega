@@ -1,7 +1,10 @@
 // Support recognizer in `vectorize` that proves a unary callee performs an
 // exact wrapping `i32 -> i16` low-halfword narrowing via two zero-offset bit views.
 
-use abstract_operations::{AbstractOperation as Operation, AbstractOperationPlan};
+use abstract_operations::{
+    AbstractCallTarget, AbstractOperation as Operation, AbstractOperationPlan,
+    AbstractStructuralCallResult,
+};
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, MachineId, ScalarType, ValueId};
 use terminal_psi::{StructuralAccess, StructuralPathSegment};
 
@@ -58,11 +61,13 @@ fn bit_view(
     source: IntegerType,
     target: IntegerType,
 ) -> Option<ValueId> {
-    let Operation::Call {
-        callee,
+    let Operation::CallStructural {
+        callee: AbstractCallTarget::Machine(callee),
+        opening: None,
         arguments,
-        result,
-        scalar_type,
+        structural_arguments,
+        claim_transfers,
+        result: AbstractStructuralCallResult::Scalar(result),
         suspension_crossing: None,
         requirement_obligations,
         crash_continuations,
@@ -72,7 +77,9 @@ fn bit_view(
         return None;
     };
     if arguments.as_slice() != [argument]
-        || *scalar_type != ScalarType::Integer(target)
+        || !structural_arguments.is_empty()
+        || !claim_transfers.is_empty()
+        || result.scalar_type != ScalarType::Integer(target)
         || !requirement_obligations.is_empty()
         || !crash_continuations.is_empty()
     {
@@ -126,12 +133,12 @@ fn bit_view(
         && storage.stored_scalar == Some(value.scalar_type)
         && *read == reference.place
         && path.as_slice() == [StructuralPathSegment::Referent]
-        && *storage_scalar == *scalar_type
-        && loaded.scalar_type == *scalar_type
+        && *storage_scalar == result.scalar_type
+        && loaded.scalar_type == result.scalar_type
         && *released == reference.place
         && release_path.is_empty()
         && returned == loaded.value)
-        .then_some(*result)
+        .then_some(result.value)
 }
 
 pub(super) fn wraps_word_to_halfword(plan: &AbstractOperationPlan, callee: MachineId) -> bool {
@@ -379,13 +386,18 @@ mod tests {
                         target_type: wide,
                         operand: v_in,
                     },
-                    Operation::Call {
+                    Operation::CallStructural {
                         psi_operation: op_id,
                         suspension_crossing: None,
-                        result: v_bits,
-                        scalar_type: ScalarType::Integer(bits),
-                        callee: view_word_id,
+                        callee: AbstractCallTarget::Machine(view_word_id),
+                        opening: None,
                         arguments: vec![v_wide],
+                        structural_arguments: Vec::new(),
+                        claim_transfers: Vec::new(),
+                        result: AbstractStructuralCallResult::Scalar(AbstractResult {
+                            value: v_bits,
+                            scalar_type: ScalarType::Integer(bits),
+                        }),
                         requirement_obligations: Vec::new(),
                         crash_continuations: Vec::new(),
                     },
@@ -411,13 +423,18 @@ mod tests {
                         target_type: low,
                         operand: v_masked,
                     },
-                    Operation::Call {
+                    Operation::CallStructural {
                         psi_operation: op_id,
                         suspension_crossing: None,
-                        result: v_half,
-                        scalar_type: ScalarType::Integer(halfword),
-                        callee: view_half_id,
+                        callee: AbstractCallTarget::Machine(view_half_id),
+                        opening: None,
                         arguments: vec![v_low],
+                        structural_arguments: Vec::new(),
+                        claim_transfers: Vec::new(),
+                        result: AbstractStructuralCallResult::Scalar(AbstractResult {
+                            value: v_half,
+                            scalar_type: ScalarType::Integer(halfword),
+                        }),
                         requirement_obligations: Vec::new(),
                         crash_continuations: Vec::new(),
                     },

@@ -276,7 +276,7 @@ public machine test_entry_emission_and_publication_facts()
     let functions: [|publication|::PublicationFunctionSpan; 1] = [|publication|::PublicationFunctionSpan { machine_id: 1u64, operation_count: 3u32, sites_start: 0u64, sites_len: 3u64, literals_start: 0u64, literals_len: 1u64, calls_start: 0u64, calls_len: 1u64 }];
     let empty_catalog: [u8; 0] = [];
     mutable digest_encoder: |digest_encoder|::DomainDigestEncoder;
-    |test_support|::require_true(|publication|::seal_publication_facts(
+    let sealed: |publication|::PublicationSealResult = |publication|::seal_publication_facts(
         @mutable digest_encoder,
         @functions[..],
         @sites[..],
@@ -284,7 +284,8 @@ public machine test_entry_emission_and_publication_facts()
         @literal_bytes[..],
         @call_targets[..],
         @empty_catalog[..]
-    ).error == |publication|::PUB_OK);
+    );
+    |test_support|::require_true(sealed.error == |publication|::PUB_OK);
 
     let site_ordinal: |publication|::OptU32 = |publication|::publication_site_ordinal(@sites[..], |publication|::PROV_OPERATION, 2u64);
     |test_support|::require_true(site_ordinal.some && site_ordinal.value == 1u32);
@@ -339,6 +340,96 @@ public machine test_entry_emission_and_publication_facts()
         @invalid_kind_calls[..],
         @empty_catalog[..]
     ).error == |publication|::PUB_ERR_INVALID_TAG);
+
+    // v4 publication sealing with explicit `boundary_owners`: empty owners matches `seal_publication_facts`,
+    // non-empty valid owner subset shifts the v4 digest, and unknown / duplicate / out-of-order owners fail closed.
+    let empty_owners: [u64; 0] = [];
+    let sealed_empty_owners: |publication|::PublicationSealResult = |publication|::seal_publication_facts_with_boundary_owners(
+        @mutable digest_encoder,
+        @functions[..],
+        @sites[..],
+        @literals[..],
+        @literal_bytes[..],
+        @call_targets[..],
+        @empty_owners[..],
+        @empty_catalog[..]
+    );
+    |test_support|::require_true(sealed_empty_owners.error == |publication|::PUB_OK);
+    |test_support|::require_true(|target_profile|::bytes_eq(@sealed.identity[..], @sealed_empty_owners.identity[..]));
+
+    let valid_owners: [u64; 1] = [1u64];
+    let sealed_with_owner: |publication|::PublicationSealResult = |publication|::seal_publication_facts_with_boundary_owners(
+        @mutable digest_encoder,
+        @functions[..],
+        @sites[..],
+        @literals[..],
+        @literal_bytes[..],
+        @call_targets[..],
+        @valid_owners[..],
+        @empty_catalog[..]
+    );
+    |test_support|::require_true(sealed_with_owner.error == |publication|::PUB_OK);
+    |test_support|::require_true(!|target_profile|::bytes_eq(@sealed.identity[..], @sealed_with_owner.identity[..]));
+
+    let unknown_owners: [u64; 1] = [99u64];
+    |test_support|::require_true(|publication|::seal_publication_facts_with_boundary_owners(
+        @mutable digest_encoder,
+        @functions[..],
+        @sites[..],
+        @literals[..],
+        @literal_bytes[..],
+        @call_targets[..],
+        @unknown_owners[..],
+        @empty_catalog[..]
+    ).error == |publication|::PUB_ERR_BOUNDARY_OWNERS_INVALID);
+
+    let duplicate_owners: [u64; 2] = [1u64, 1u64];
+    |test_support|::require_true(|publication|::seal_publication_facts_with_boundary_owners(
+        @mutable digest_encoder,
+        @functions[..],
+        @sites[..],
+        @literals[..],
+        @literal_bytes[..],
+        @call_targets[..],
+        @duplicate_owners[..],
+        @empty_catalog[..]
+    ).error == |publication|::PUB_ERR_BOUNDARY_OWNERS_INVALID);
+
+    let two_functions: [|publication|::PublicationFunctionSpan; 2] = [
+        functions[0u64],
+        |publication|::PublicationFunctionSpan {
+            machine_id: 2u64,
+            operation_count: 0u32,
+            sites_start: 0u64,
+            sites_len: 0u64,
+            literals_start: 0u64,
+            literals_len: 0u64,
+            calls_start: 0u64,
+            calls_len: 0u64
+        }
+    ];
+    let ordered_two_owners: [u64; 2] = [1u64, 2u64];
+    |test_support|::require_true(|publication|::seal_publication_facts_with_boundary_owners(
+        @mutable digest_encoder,
+        @two_functions[..],
+        @sites[..],
+        @literals[..],
+        @literal_bytes[..],
+        @call_targets[..],
+        @ordered_two_owners[..],
+        @empty_catalog[..]
+    ).error == |publication|::PUB_OK);
+    let reversed_two_owners: [u64; 2] = [2u64, 1u64];
+    |test_support|::require_true(|publication|::seal_publication_facts_with_boundary_owners(
+        @mutable digest_encoder,
+        @two_functions[..],
+        @sites[..],
+        @literals[..],
+        @literal_bytes[..],
+        @call_targets[..],
+        @reversed_two_owners[..],
+        @empty_catalog[..]
+    ).error == |publication|::PUB_ERR_BOUNDARY_OWNERS_INVALID);
 }
 
 public machine test_arithmetic_and_operations()
@@ -368,18 +459,25 @@ public machine test_arithmetic_and_operations()
     |test_support|::require_true(!|arithmetic|::trapping_form_from_ordinal(|arithmetic|::TRAPPING_FORM_COUNT).some);
 
     // Atomic storage integer closure.
-    let boolean_load: |operations|::AtomicStorageResult = |operations|::atomic_storage_integer_type_closed(
+    let unsigned_8: |arithmetic|::ClosedIntegerDesc = |test_support|::fixed_unsigned(8u16);
+    |test_support|::require_true(!|operations|::atomic_storage_integer_type_closed(
         |operations|::ATOMIC_LOAD,
         |operations|::ORDER_ACQUIRE,
         |operations|::SCALAR_BOOL,
         unsigned_64
+    ).valid);
+    let boolean_load: |operations|::AtomicStorageResult = |operations|::atomic_storage_integer_type_closed(
+        |operations|::ATOMIC_LOAD,
+        |operations|::ORDER_ACQUIRE,
+        |operations|::SCALAR_BOOL,
+        unsigned_8
     );
     |test_support|::require_true(boolean_load.valid && boolean_load.integer.bits == 8u16 && boolean_load.integer.sign == |arithmetic|::SIGN_UNSIGNED);
     |test_support|::require_true(!|operations|::atomic_storage_integer_type_closed(
         |operations|::ATOMIC_RMW,
         |operations|::ORDER_ACQ_REL,
         |operations|::SCALAR_BOOL,
-        unsigned_64
+        unsigned_8
     ).valid);
     |test_support|::require_true(!|operations|::atomic_storage_integer_type_closed(
         |operations|::ATOMIC_LOAD,
@@ -673,7 +771,7 @@ public machine test_boundary_execution_and_realizations()
     |test_support|::require_true(|boundary|::ieee_float_op_rounding_direction(|boundary|::ieee_float_op_simple(|boundary|::FOP_ADD)) == |boundary|::ROUND_NONE);
     let float64_type: |boundary|::ScalarTypeDesc = |test_support|::scalar_type_desc(|operations|::SCALAR_FLOAT, 64u16);
     let float32_type: |boundary|::ScalarTypeDesc = |test_support|::scalar_type_desc(|operations|::SCALAR_FLOAT, 32u16);
-    let boolean_type: |boundary|::ScalarTypeDesc = |test_support|::scalar_type_desc(|operations|::SCALAR_BOOL, 1u16);
+    let boolean_type: |boundary|::ScalarTypeDesc = |test_support|::scalar_type_desc(|operations|::SCALAR_BOOL, 8u16);
     let unsigned64_type: |boundary|::ScalarTypeDesc = |test_support|::scalar_type_desc(|operations|::SCALAR_INTEGER, 64u16);
     let three_float64: [|boundary|::ScalarTypeDesc; 3] = [float64_type, float64_type, float64_type];
     let one_float32: [|boundary|::ScalarTypeDesc; 1] = [float32_type];
@@ -1054,6 +1152,20 @@ public machine test_values_and_identity_codec()
         @catalog_bytes[..]
     );
     |test_support|::require_true(|entry_contract|::digest32_eq(@first_digest, @second_digest));
+
+    let boolean: |arithmetic|::ClosedIntegerDesc = |arithmetic|::ClosedIntegerDesc {
+        carrier: |arithmetic|::CARRIER_FIXED,
+        sign: |arithmetic|::SIGN_UNSIGNED,
+        bits: 8u16
+    };
+    |digest_encoder|::dde_init(@mutable first_encoder, @domain[..]);
+    |identity_codec|::encode_scalar_type(@mutable first_encoder, |identity_codec|::WIRE_SCALAR_BOOL, boolean, 0u8, 0u64);
+    let encoded_boolean: [u8; 32] = |digest_encoder|::dde_finish(@first_encoder);
+    |digest_encoder|::dde_init(@mutable second_encoder, @domain[..]);
+    let expected_boolean: [u8; 3] = [4u8, 8u8, 0u8];
+    |digest_encoder|::dde_raw(@mutable second_encoder, @expected_boolean[..]);
+    let expected_digest: [u8; 32] = |digest_encoder|::dde_finish(@second_encoder);
+    |test_support|::require_true(|entry_contract|::digest32_eq(@encoded_boolean, @expected_digest));
 
     // RISC-V register and calling-policy wire tags produce distinct canonical digests.
     |digest_encoder|::dde_init(@mutable first_encoder, @domain[..]);

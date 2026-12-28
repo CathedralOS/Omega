@@ -13,7 +13,7 @@ use crate::source_acquisition::limits::{
     SOURCE_BYTE_ABSOLUTE_LIMIT, SOURCE_DEPTH_ABSOLUTE_LIMIT,
 };
 use crate::source_acquisition::local::resolution_observations::CapturedLocalSource;
-use crate::source_acquisition::tree::ResolvedLocalSource;
+use crate::source_acquisition::tree::ResolvedSourceTree;
 use crate::source_acquisition::tree::identity::SourceIdentityHasher;
 use crate::source_acquisition::{LocalSourceLimits, SourceResolveError, SourceResolver};
 use std::sync::Arc;
@@ -118,7 +118,7 @@ impl GitWorkspaceSession {
                         &crate::source_acquisition::selection::SourceCaptureRequest::entire_tree(),
                     ),
                     requested_root: root.clone(),
-                    normalized: ResolvedLocalSource {
+                    normalized: ResolvedSourceTree {
                         root,
                         file_count,
                         byte_count,

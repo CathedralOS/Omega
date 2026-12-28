@@ -47,13 +47,21 @@ pub fn resident_reference_plan(
 /// Returns `Some((region_field_identity, region_structural_type))` when `carrier`
 /// is a linear backing-range record (`BackedRange`) whose linear custody is held
 /// by a single zero-byte structural linear field (such as
-/// `region [erased]: Region in Backed`), or `None` when `carrier` owns its
-/// linear claim directly (legacy `Extent`).
+/// `region [erased]: Region in Backed`).
 pub fn backing_range_region_field(
     module: &TerminalModule,
     carrier: StructuralTypeId,
 ) -> Option<(terminal_psi::TerminalIdentityIndex, StructuralTypeId)> {
-    let declaration = module.structural_type(carrier)?;
+    backing_range_region_field_in_types(&module.types.structural_types, carrier)
+}
+
+/// Catalog-slice variant of [`backing_range_region_field`] for stages that hold
+/// only `&[StructuralTypeDeclaration]`.
+pub fn backing_range_region_field_in_types(
+    types: &[terminal_psi::StructuralTypeDeclaration],
+    carrier: StructuralTypeId,
+) -> Option<(terminal_psi::TerminalIdentityIndex, StructuralTypeId)> {
+    let declaration = terminal_psi::find_structural_type(types, carrier)?;
     if declaration.owns_linear_claim
         || declaration.multiplicity != terminal_psi::StructuralMultiplicity::Linear
     {
@@ -68,7 +76,7 @@ pub fn backing_range_region_field(
             continue;
         }
         let child_type = field.field_type.as_structural()?;
-        let child_declaration = module.structural_type(child_type)?;
+        let child_declaration = terminal_psi::find_structural_type(types, child_type)?;
         let is_zero_byte_record = matches!(
             &child_declaration.shape,
             StructuralTypeShape::Record {
@@ -87,8 +95,7 @@ pub fn backing_range_region_field(
 }
 
 /// Checks whether a backing storage value of type `carrier` carries `granted`
-/// either at root (direct linear `Extent`) or on its zero-byte linear `region`
-/// field (`BackedRange`).
+/// on its zero-byte linear `region` field (`BackedRange`).
 pub fn backing_has_granted_domain(
     module: &TerminalModule,
     carrier: StructuralTypeId,
@@ -96,16 +103,15 @@ pub fn backing_has_granted_domain(
     qualifications: &[semantic_vocabulary::StructuralDomainId],
     projected_qualifications: &[terminal_psi::StructuralPathQualification],
 ) -> bool {
-    if let Some((region_identity, _)) = backing_range_region_field(module, carrier) {
-        let (region_domains, _) = terminal_psi::StructuralPathQualification::select(
-            qualifications,
-            projected_qualifications,
-            &[terminal_psi::StructuralPathSegment::Field(region_identity)],
-        );
-        region_domains.contains(&granted)
-    } else {
-        qualifications.contains(&granted)
-    }
+    let Some((region_identity, _)) = backing_range_region_field(module, carrier) else {
+        return false;
+    };
+    let (region_domains, _) = terminal_psi::StructuralPathQualification::select(
+        qualifications,
+        projected_qualifications,
+        &[terminal_psi::StructuralPathSegment::Field(region_identity)],
+    );
+    region_domains.contains(&granted)
 }
 
 pub(crate) fn validate_resident_owner_geometry(
@@ -114,25 +120,19 @@ pub(crate) fn validate_resident_owner_geometry(
     base: semantic_vocabulary::StructuralFieldId,
     length: semantic_vocabulary::StructuralFieldId,
 ) -> Result<(), &'static str> {
-    let declaration = module
-        .structural_type(carrier)
-        .ok_or("placement extent carrier is absent")?;
-    let has_linear_custody =
-        declaration.owns_linear_claim || backing_range_region_field(module, carrier).is_some();
-    validate_resident_owner_fields_with_custody(declaration, has_linear_custody, base, length)
+    validate_resident_owner_geometry_in_types(&module.types.structural_types, carrier, base, length)
 }
 
-pub fn validate_resident_owner_fields(
-    declaration: &terminal_psi::StructuralTypeDeclaration,
+pub fn validate_resident_owner_geometry_in_types(
+    types: &[terminal_psi::StructuralTypeDeclaration],
+    carrier: StructuralTypeId,
     base: semantic_vocabulary::StructuralFieldId,
     length: semantic_vocabulary::StructuralFieldId,
 ) -> Result<(), &'static str> {
-    validate_resident_owner_fields_with_custody(
-        declaration,
-        declaration.owns_linear_claim,
-        base,
-        length,
-    )
+    let declaration = terminal_psi::find_structural_type(types, carrier)
+        .ok_or("placement extent carrier is absent")?;
+    let has_linear_custody = backing_range_region_field_in_types(types, carrier).is_some();
+    validate_resident_owner_fields_with_custody(declaration, has_linear_custody, base, length)
 }
 
 fn validate_resident_owner_fields_with_custody(
@@ -306,7 +306,21 @@ mod tests {
             ScalarType::Integer(IntegerType::address(64).unwrap()),
         );
         base.id = source.base;
-        let owner = record_declaration(true, vec![length, base]);
+        let region_id = StructuralTypeId::new(3).unwrap();
+        let mut region = record_declaration(true, Vec::new());
+        region.id = region_id;
+        region.multiplicity = StructuralMultiplicity::Linear;
+        let region_field = StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: StructuralFieldId::new(3).unwrap(),
+            identity: TerminalIdentityIndex(3),
+            relevance: BindingRelevance::Erased,
+            field_type: StructuralFieldType::Structural(region_id),
+            storage: None,
+        };
+        let mut owner = record_declaration(false, vec![length.clone(), base.clone(), region_field]);
+        owner.multiplicity = StructuralMultiplicity::Linear;
         let carrier = owner.id;
         let referent = StructuralTypeId::new(high_bit + 1).unwrap();
         let result_type = StructuralTypeId::new(2).unwrap();
@@ -316,8 +330,12 @@ mod tests {
             referent,
             access: SharedBorrow,
         };
+        let legacy_extent_id = StructuralTypeId::new(4).unwrap();
+        let mut legacy_extent = record_declaration(true, vec![length, base]);
+        legacy_extent.id = legacy_extent_id;
+        legacy_extent.multiplicity = StructuralMultiplicity::Linear;
         let mut module = TerminalModule::declarations();
-        module.types.structural_types = vec![owner, result];
+        module.types.structural_types = vec![owner, result, region, legacy_extent];
         module.types.structural_domains = vec![
             domain(source.resident, carrier),
             domain(source.granted, carrier),
@@ -331,6 +349,40 @@ mod tests {
         module.access.access_view_plans.push(plan(referent));
         assert_eq!(select(&module, MutableBorrow, source), Ok(referent));
         assert!(select(&module, WriteOnlyBorrow, source).is_err());
+        // Negative twin: legacy direct `owns_linear_claim` Extent without a region field fails closed.
+        assert!(
+            resident_reference_plan(&module, legacy_extent_id, result_type, SharedBorrow, source)
+                .is_err()
+        );
+        // Granted-domain checks accept projected region domain on BackedRange and fail closed on root/legacy Extent.
+        let projected_granted = [terminal_psi::StructuralPathQualification {
+            path: vec![terminal_psi::StructuralPathSegment::Field(
+                TerminalIdentityIndex(3),
+            )]
+            .into_boxed_slice(),
+            domain: source.granted,
+        }];
+        assert!(backing_has_granted_domain(
+            &module,
+            carrier,
+            source.granted,
+            &[],
+            &projected_granted,
+        ));
+        assert!(!backing_has_granted_domain(
+            &module,
+            carrier,
+            source.granted,
+            &[source.granted],
+            &[],
+        ));
+        assert!(!backing_has_granted_domain(
+            &module,
+            legacy_extent_id,
+            source.granted,
+            &[source.granted],
+            &[],
+        ));
         assert!(
             select(
                 &module,
@@ -350,7 +402,7 @@ mod tests {
     }
 
     #[test]
-    fn resident_owner_fields_require_linear_record_with_address_base_and_u64_length() {
+    fn resident_owner_fields_require_backed_range_with_address_base_and_u64_length() {
         let base = StructuralFieldId::new(1).unwrap();
         let length = StructuralFieldId::new(2).unwrap();
         let address_scalar = ScalarType::Integer(IntegerType::address(64).unwrap());
@@ -358,46 +410,84 @@ mod tests {
             ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
         let invalid_signed_length =
             ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+        let carrier = StructuralTypeId::new(1).unwrap();
+        let region_id = StructuralTypeId::new(2).unwrap();
+        let mut region = record_declaration(true, Vec::new());
+        region.id = region_id;
+        region.multiplicity = StructuralMultiplicity::Linear;
+        let region_field = StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: StructuralFieldId::new(3).unwrap(),
+            identity: TerminalIdentityIndex(3),
+            relevance: BindingRelevance::Erased,
+            field_type: StructuralFieldType::Structural(region_id),
+            storage: None,
+        };
+        let make_backed = |fields: Vec<StructuralFieldDeclaration>| {
+            let mut record = record_declaration(false, fields);
+            record.multiplicity = StructuralMultiplicity::Linear;
+            vec![record, region.clone()]
+        };
 
-        let valid = record_declaration(
+        let valid = make_backed(vec![
+            scalar_field(1, BindingRelevance::Erased, invalid_signed_length),
+            scalar_field(1, BindingRelevance::Relevant, address_scalar),
+            scalar_field(2, BindingRelevance::Relevant, length_scalar),
+            region_field.clone(),
+        ]);
+        assert!(validate_resident_owner_geometry_in_types(&valid, carrier, base, length).is_ok());
+
+        // Legacy direct `owns_linear_claim` Extent without a `Region` field fails closed.
+        let mut legacy_extent = record_declaration(
             true,
             vec![
-                scalar_field(1, BindingRelevance::Erased, invalid_signed_length),
                 scalar_field(1, BindingRelevance::Relevant, address_scalar),
                 scalar_field(2, BindingRelevance::Relevant, length_scalar),
             ],
         );
-        assert!(validate_resident_owner_fields(&valid, base, length).is_ok());
+        legacy_extent.multiplicity = StructuralMultiplicity::Linear;
+        assert!(
+            validate_resident_owner_geometry_in_types(&[legacy_extent], carrier, base, length)
+                .is_err()
+        );
 
         // Non-linear owner and duplicate field IDs fail closed.
-        let non_linear = record_declaration(
-            false,
-            vec![
-                scalar_field(1, BindingRelevance::Relevant, address_scalar),
-                scalar_field(2, BindingRelevance::Relevant, length_scalar),
-            ],
+        let non_linear = vec![
+            record_declaration(
+                false,
+                vec![
+                    scalar_field(1, BindingRelevance::Relevant, address_scalar),
+                    scalar_field(2, BindingRelevance::Relevant, length_scalar),
+                    region_field.clone(),
+                ],
+            ),
+            region.clone(),
+        ];
+        assert!(
+            validate_resident_owner_geometry_in_types(&non_linear, carrier, base, length).is_err()
         );
-        assert!(validate_resident_owner_fields(&non_linear, base, length).is_err());
-        assert!(validate_resident_owner_fields(&valid, base, base).is_err());
+        assert!(validate_resident_owner_geometry_in_types(&valid, carrier, base, base).is_err());
 
         // Signed length or non-address base fails closed immediately.
-        let wrong_length = record_declaration(
-            true,
-            vec![
-                scalar_field(1, BindingRelevance::Relevant, address_scalar),
-                scalar_field(2, BindingRelevance::Relevant, invalid_signed_length),
-                scalar_field(2, BindingRelevance::Relevant, length_scalar),
-            ],
+        let wrong_length = make_backed(vec![
+            scalar_field(1, BindingRelevance::Relevant, address_scalar),
+            scalar_field(2, BindingRelevance::Relevant, invalid_signed_length),
+            scalar_field(2, BindingRelevance::Relevant, length_scalar),
+            region_field.clone(),
+        ]);
+        assert!(
+            validate_resident_owner_geometry_in_types(&wrong_length, carrier, base, length)
+                .is_err()
         );
-        assert!(validate_resident_owner_fields(&wrong_length, base, length).is_err());
 
-        let wrong_base = record_declaration(
-            true,
-            vec![
-                scalar_field(1, BindingRelevance::Relevant, length_scalar),
-                scalar_field(2, BindingRelevance::Relevant, length_scalar),
-            ],
+        let wrong_base = make_backed(vec![
+            scalar_field(1, BindingRelevance::Relevant, length_scalar),
+            scalar_field(2, BindingRelevance::Relevant, length_scalar),
+            region_field,
+        ]);
+        assert!(
+            validate_resident_owner_geometry_in_types(&wrong_base, carrier, base, length).is_err()
         );
-        assert!(validate_resident_owner_fields(&wrong_base, base, length).is_err());
     }
 }

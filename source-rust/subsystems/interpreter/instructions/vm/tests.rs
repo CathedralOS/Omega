@@ -477,7 +477,9 @@ fn fast_edge_distinguishes_self_rebind_swap_from_direct_binding() {
                     OperationId::new(4).unwrap(),
                     OperationResult::Scalar(ValueDeclaration {
                         id: cmp_flag.id,
-                        scalar_type: ScalarType::Boolean,
+                        scalar_type: ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
                         qualifications: Default::default(),
                     }),
                     OperationKind::IntegerLessThan {
@@ -709,7 +711,7 @@ fn fast_return_rejects_mismatched_scalar_type_and_result_kind() {
     callee.id = callee_id;
     let bad_bool = ValueDeclaration {
         id: ValueId::new(1).unwrap(),
-        scalar_type: ScalarType::Boolean,
+        scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         qualifications: Default::default(),
     };
     callee.contract.parameters = Vec::new();
@@ -782,7 +784,7 @@ fn fast_return_rejects_mismatched_scalar_type_and_result_kind() {
     match &mut std::sync::Arc::get_mut(&mut tampered.blocks).unwrap()[0].terminator {
         CompiledTerminator::FastReturnScalar { expected_type, .. } => {
             assert_eq!(*expected_type, ScalarType::Integer(u64_ty()));
-            *expected_type = ScalarType::Boolean;
+            *expected_type = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
         }
         other @ CompiledTerminator::FastJump(_)
         | other @ CompiledTerminator::FastConditional { .. }

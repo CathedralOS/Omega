@@ -4,7 +4,7 @@ use semantic_vocabulary::{
     BlockId, EdgeId, PlaceId, Proposition, ScalarTerm, ScalarType, StructuralPlaceKind, ValueId,
 };
 use terminal_check_tables::values::{Justification, KnowledgeRow, ValueOrigin};
-use terminal_check_tables::{FactId, KnowledgeId, MachineTables, ProgramPoint};
+use terminal_check_tables::{KnowledgeId, MachineTables, ProgramPoint, PropId};
 use terminal_psi::{ScalarBlockInvariant, SuccessorEdge, TerminalMachine, Terminator};
 
 use crate::arrivals::block;
@@ -44,7 +44,7 @@ pub(super) fn arrival(terminator: &Terminator, edge: EdgeId) -> Option<(BlockId,
 /// Row IDs stay stable as inference strengthens a predicate or a wave weakens it.
 pub(crate) struct BlockPredicates<'a> {
     blocks: Vec<BlockPredicate<'a>>, // Indexed by dense block slot (BlockId - 1).
-    pub(super) truth: FactId,        // Interned Proposition::Truth in the current MachineTables.
+    pub(super) truth: PropId,        // Interned Proposition::Truth in the current MachineTables.
     edge_arm_hints: Vec<(EdgeId, BlockId, u32)>, // Sorted by EdgeId: exact disjunct index produced for an incoming edge.
     edge_arm_hints_sorted: bool,
 }
@@ -52,7 +52,7 @@ pub(crate) struct BlockPredicates<'a> {
 #[derive(Clone, Default)]
 struct BlockPredicate<'a> {
     row: Option<KnowledgeId>, // First BlockInvariant knowledge row for this block; stable across weakening.
-    required: Option<FactId>, // Mandatory declared predicate floor; defaults to truth if absent.
+    required: Option<PropId>, // Mandatory declared predicate floor; defaults to truth if absent.
     authored: Option<&'a ScalarBlockInvariant>, // First authored invariant row for this block, if any.
 }
 
@@ -133,7 +133,7 @@ impl<'a> BlockPredicates<'a> {
         &mut self,
         tables: &mut MachineTables,
         block: BlockId,
-        proposition: FactId,
+        proposition: PropId,
     ) -> KnowledgeId {
         let justification = Justification::BlockInvariant { block };
         let id = tables.knowledge.push(KnowledgeRow {
@@ -154,13 +154,13 @@ impl<'a> BlockPredicates<'a> {
         self.blocks.get(block_position(block))?.authored
     }
 
-    pub(super) fn record_required(&mut self, block: BlockId, proposition: FactId) {
+    pub(super) fn record_required(&mut self, block: BlockId, proposition: PropId) {
         if let Some(entry) = self.blocks.get_mut(block_position(block)) {
             entry.required.get_or_insert(proposition);
         }
     }
 
-    pub(super) fn required(&self, block: BlockId) -> FactId {
+    pub(super) fn required(&self, block: BlockId) -> PropId {
         self.blocks
             .get(block_position(block))
             .and_then(|entry| entry.required)
@@ -438,7 +438,7 @@ pub(super) fn available_value(
             }
             _ => false,
         },
-        Some((ValueOrigin::Operation(operation), ScalarType::Boolean)) => {
+        Some((ValueOrigin::Operation(operation), ScalarType::BooleanBits(_))) => {
             let point = ProgramPoint::AfterOperation(operation);
             dominates(point)
                 && dominating_bindings
@@ -454,7 +454,7 @@ pub(super) fn available_value(
                                 operation.kind,
                                 terminal_psi::OperationKind::ByteSequenceEqual { .. }
                                     | terminal_psi::OperationKind::ByteSequencePredicate { .. }
-                                    | terminal_psi::OperationKind::BooleanStructuralField { .. }
+                                    | terminal_psi::OperationKind::ScalarStructuralField { .. }
                             )
                     })
         }
@@ -466,7 +466,7 @@ pub(super) fn available_value(
                 after: Some(operation),
                 ..
             },
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         ))
         | Some((
             ValueOrigin::Operation(operation),

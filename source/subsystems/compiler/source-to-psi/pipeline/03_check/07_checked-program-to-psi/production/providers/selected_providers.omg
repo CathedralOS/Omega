@@ -53,7 +53,7 @@ machine spelling(
     id: u32
 ) -> @[u8] {
     transition id {
-        |types|::TYPE_BOOL -> "bool",
+        |types|::TYPE_BOOL -> "bool8",
         |types|::TYPE_U8 -> "u8",
         |types|::TYPE_U16 -> "u16",
         |types|::TYPE_U32 -> "u32",

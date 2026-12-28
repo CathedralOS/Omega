@@ -17,7 +17,7 @@ pub(crate) fn module(meaning: NumericIntrinsic) -> TerminalModule {
     let signature = meaning.signature().unwrap();
     let result = match signature.result {
         NumericResult::Primitive(primitive) => ScalarType::from_numeric_type(primitive).unwrap(),
-        NumericResult::Boolean => ScalarType::Boolean,
+        NumericResult::Boolean => ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         NumericResult::FloatClass => panic!("this helper creates scalar boundaries"),
     };
     let mut boundary = plain_boundary_machine(1, 3);

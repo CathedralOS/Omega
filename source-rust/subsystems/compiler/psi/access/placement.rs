@@ -128,8 +128,6 @@ pub struct TerminalAccessStorage {
     pub base: semantic_vocabulary::StructuralFieldId,
     pub length: semantic_vocabulary::StructuralFieldId,
     pub granted: semantic_vocabulary::StructuralDomainId,
-    pub vacant: Option<semantic_vocabulary::StructuralDomainId>,
-    pub resident: Option<semantic_vocabulary::StructuralDomainId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,8 +142,6 @@ impl TerminalAccessStorage {
             && self.base == other.base
             && self.length == other.length
             && self.granted == other.granted
-            && self.vacant == other.vacant
-            && self.resident == other.resident
     }
 
     pub fn owner_storage_path(
@@ -160,21 +156,6 @@ impl TerminalAccessStorage {
     pub fn owner_carrier(&self) -> semantic_vocabulary::StructuralTypeId {
         match self.owner {
             TerminalAccessOwner::Extent => self.carrier,
-        }
-    }
-
-    pub fn owned_content(
-        &self,
-    ) -> Result<
-        (
-            semantic_vocabulary::StructuralDomainId,
-            semantic_vocabulary::StructuralDomainId,
-        ),
-        &'static str,
-    > {
-        match (self.vacant, self.resident) {
-            (Some(vacant), Some(resident)) => Ok((vacant, resident)),
-            _ => Err("owned access lifecycle lost its exact content qualification roles"),
         }
     }
 }

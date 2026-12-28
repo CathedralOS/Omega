@@ -53,6 +53,31 @@ pub enum AllocatorAvailabilityRequirement {
     ActiveResidentImmediateU64MultiUseRematerialization,
 }
 
+/// Materialize the allocator availability policy for `requirement` against
+/// `environment` once per session so streaming functions do not recompute it.
+pub fn materialize_availability_for_environment(
+    environment: &ValidatedTargetRegisterEnvironment,
+    requirement: AllocatorAvailabilityRequirement,
+    has_fixed_activations: bool,
+) -> Result<ValidatedAllocatorAvailability, OptimizedAllocationLegalityCustodyError> {
+    match requirement {
+        AllocatorAvailabilityRequirement::AllEnvironmentAllocatableViews => {
+            policies::all_environment_allocatable_views_for_environment(
+                environment,
+                has_fixed_activations,
+            )
+        }
+        AllocatorAvailabilityRequirement::FramelessLeafCallerSavedViews => {
+            policies::frameless_leaf_caller_saved_views_for_environment(environment)
+        }
+        AllocatorAvailabilityRequirement::ActiveResidentImmediateU64MultiUseRematerialization => {
+            policies::active_resident_immediate_u64_multi_use_rematerialization_v1_for_environment(
+                environment,
+            )
+        }
+    }
+}
+
 fn materialize_availability(
     ranges: &StagedOptimizedLiveRanges,
     requirement: AllocatorAvailabilityRequirement,
@@ -87,6 +112,21 @@ pub fn stage_optimized_allocation_legality_for_recovery<
     stage_optimized_allocation_legality_before_recovery::<Workers>(
         ranges,
         requirement,
+        only_missing_views,
+    )
+}
+
+/// Stage allocation legality for recovery using a pre-materialized
+/// `ValidatedAllocatorAvailability` (avoiding per-function availability hashing).
+pub fn stage_optimized_allocation_legality_for_recovery_with_availability<
+    Workers: optimization_core::function_ranges::FunctionRanges,
+>(
+    ranges: StagedOptimizedLiveRanges,
+    availability: ValidatedAllocatorAvailability,
+) -> Result<PreparedAllocationLegality, OptimizedAllocationLegalityCustodyError> {
+    compute::compute_allocation_legality_for_recovery::<Workers>(
+        ranges,
+        availability,
         only_missing_views,
     )
 }

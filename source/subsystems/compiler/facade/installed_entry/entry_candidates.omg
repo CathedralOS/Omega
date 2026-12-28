@@ -2,7 +2,6 @@
 // Keep target-specific tables out of the source-to-Psi frontend.
 use {compiler_source_to_psi}/driver/source_batch/entry/installed_publication.omg;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_sources.omg as provenance;
-use {compiler_source_to_psi}/driver/source_batch/entry/entry_policy.omg as policy_text;
 use entry_identity.omg as identity;
 use entry_surface.omg as surface_codec;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_plan.omg as plans;
@@ -417,7 +416,7 @@ machine append_projection(
                         @surface_bytes[..surface],
                         @names.policy_machine.bytes[..machine_name],
                         @names.policy_entry.bytes[..entry_name],
-                        |policy_text|::text(@names.calling.proof_declaration),
+                        |dynamic_buffer|::as_slice::<u8>(@names.calling.proof),
                         names.calling.callable_length,
                         |signatures|::Formals {
                             checked_extent: false,

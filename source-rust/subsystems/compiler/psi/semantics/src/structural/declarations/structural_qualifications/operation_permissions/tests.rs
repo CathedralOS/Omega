@@ -123,7 +123,7 @@ fn governed_scalar_discovery_walks_target_sums_and_atomic_cells() {
             id: governed_domain,
             semantic_domain: DomainSemanticId::new(1).unwrap(),
             identity: TerminalIdentityIndex(1),
-            carrier: ScalarType::Boolean,
+            carrier: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             predicate: None,
             establishment_routes: None,
             required_memberships: None,
@@ -133,7 +133,7 @@ fn governed_scalar_discovery_walks_target_sums_and_atomic_cells() {
             id: ungoverned_domain,
             semantic_domain: DomainSemanticId::new(2).unwrap(),
             identity: TerminalIdentityIndex(2),
-            carrier: ScalarType::Boolean,
+            carrier: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             predicate: None,
             establishment_routes: None,
             required_memberships: None,
@@ -192,9 +192,11 @@ fn governed_scalar_discovery_walks_target_sums_and_atomic_cells() {
         make_type(
             atomic_id,
             StructuralTypeShape::AtomicCell(
-                StructuralFieldType::Atomic(ScalarType::Boolean)
-                    .atomic_cell_type()
-                    .unwrap(),
+                StructuralFieldType::Atomic(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                ))
+                .atomic_cell_type()
+                .unwrap(),
             ),
         ),
         make_type(
@@ -204,7 +206,9 @@ fn governed_scalar_discovery_walks_target_sums_and_atomic_cells() {
                 fields: vec![make_field(
                     shared_field_id,
                     BindingRelevance::Relevant,
-                    StructuralFieldType::Scalar(ScalarType::Boolean),
+                    StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )),
                 )],
                 cases: Vec::new(),
             },
@@ -221,7 +225,9 @@ fn governed_scalar_discovery_walks_target_sums_and_atomic_cells() {
                     fields: vec![make_field(
                         case_field_id,
                         BindingRelevance::Relevant,
-                        StructuralFieldType::Scalar(ScalarType::Boolean),
+                        StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        )),
                     )],
                 }],
             },
@@ -250,7 +256,9 @@ fn governed_scalar_discovery_walks_target_sums_and_atomic_cells() {
                 fields: vec![make_field(
                     erased_field_id,
                     BindingRelevance::Erased,
-                    StructuralFieldType::Scalar(ScalarType::Boolean),
+                    StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )),
                 )],
                 cases: vec![StructuralCaseDeclaration {
                     declaration_identity: Default::default(),
@@ -259,7 +267,9 @@ fn governed_scalar_discovery_walks_target_sums_and_atomic_cells() {
                     fields: vec![make_field(
                         ungoverned_field_id,
                         BindingRelevance::Relevant,
-                        StructuralFieldType::Scalar(ScalarType::Boolean),
+                        StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        )),
                     )],
                 }],
             },
@@ -272,7 +282,7 @@ fn governed_scalar_discovery_walks_target_sums_and_atomic_cells() {
         .push(ScalarPrimitiveQualification {
             structural_type: atomic_id,
             value_type: QualifiedScalarType {
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                 qualifications: governed_set,
             },
         });
@@ -289,7 +299,7 @@ fn governed_scalar_discovery_walks_target_sums_and_atomic_cells() {
             .push(ScalarFieldQualification {
                 field,
                 value_type: QualifiedScalarType {
-                    scalar_type: ScalarType::Boolean,
+                    scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
                     qualifications,
                 },
             });

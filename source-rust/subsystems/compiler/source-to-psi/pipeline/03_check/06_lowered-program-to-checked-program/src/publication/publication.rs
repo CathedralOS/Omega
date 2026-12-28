@@ -201,7 +201,7 @@ pub fn judge_publication_with_analyses<Input: CompilationForPublication>(
         // inputs. Inferred knowledge may never become its own premise.
         closure.elaboration.tables.machines = std::mem::take(&mut reuse.lowered_inputs);
         // Reclaim Pass-1 tables, stripped diagnostic names, and worker-side
-        // Format 330 fingerprint buffers from `PendingOptimization::new` before
+        // Format 332 fingerprint buffers from `PendingOptimization::new` before
         // `apply_closure` allocates optimization workspaces.
         if closure.elaboration.module.machines.len() >= 256 {
             worker_budget::purge_phase_memory();
@@ -613,6 +613,7 @@ fn route_defect(detail: &str) -> Diagnostic {
 mod tests {
     use super::*;
     use std::sync::Arc;
+    use terminal_check_tables::{PreparedCompilation, RootPurpose, TerminalCompilation};
 
     #[test]
     fn an_unsupported_contract_goal_identifies_its_proof_limit() {
@@ -902,16 +903,23 @@ mod tests {
         ])
         .unwrap()
         .closure;
-        let published = closure.publish_invocation().unwrap();
-        assert_eq!(
-            published.artifact.view().module(),
-            &closure.elaboration().module
-        );
-        assert_eq!(published.seals.module, published.artifact.view().identity());
-        assert_eq!(published.seals.seals, closure.seals());
-        assert!(closure.publish().is_err());
+        let (artifact, seals, _) = closure
+            .prepare_publication()
+            .unwrap()
+            .publish_invocation()
+            .unwrap();
+        assert_eq!(artifact.view().module(), &closure.elaboration().module);
+        assert_eq!(seals.module, artifact.view().identity());
+        assert_eq!(seals.seals, closure.seals());
+        assert!(closure.prepare_publication().unwrap().publish().is_err());
         let portable = accept_compilation(vec![Ok(accepted())]).unwrap().closure;
-        assert!(portable.publish_invocation().is_err());
+        assert!(
+            portable
+                .prepare_publication()
+                .unwrap()
+                .publish_invocation()
+                .is_err()
+        );
     }
 
     #[test]
@@ -923,8 +931,12 @@ mod tests {
             let RouteVerdict::Accepted(closure) = crate::judge(Ok(stated)).unwrap() else {
                 panic!("the call and its normal successor must check together");
             };
-            let invocation = closure.publish_invocation().unwrap();
-            let view = invocation.artifact.view();
+            let (artifact, _, _) = closure
+                .prepare_publication()
+                .unwrap()
+                .publish_invocation()
+                .unwrap();
+            let view = artifact.view();
             let entry = &view.module().machines[0];
             let (block, call) = entry
                 .blocks
@@ -1091,7 +1103,7 @@ machine pause() suspends? {}
         assert_eq!(diagnostics[26].message, "different message");
     }
 
-    fn lower_source_for_publication(text: &str) -> impl CompilationForPublication {
+    fn lower_source_for_publication(text: &str) -> TerminalCompilation {
         let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0xb7; 32]).unwrap();
         let mut sources = crate::source_inputs::SourceMap::default();
         let source = sources
@@ -1116,7 +1128,10 @@ machine pause() suspends? {}
                 top_level_bindings: Vec::new(),
             })
             .expect("fixture must lower");
-        crate::SideTableTestCompilation::from_elaboration(elaboration)
+        TerminalCompilation::Prepared(PreparedCompilation::new(
+            RootPurpose::Execution,
+            elaboration,
+        ))
     }
 
     #[test]
@@ -1364,9 +1379,10 @@ machine pause() suspends? {}
         let selections =
             PsiOptimizationSelections::new([PsiOptimization::ControlFlowCleanup]).unwrap();
         judge_publication(
-            crate::SideTableTestCompilation::from_elaboration(
+            TerminalCompilation::Prepared(PreparedCompilation::new(
+                RootPurpose::Execution,
                 crate::test_pipeline::lower_entry_with_core(valid_source),
-            ),
+            )),
             PublicationJudgmentRequest {
                 selections: selections.clone(),
                 ..Default::default()
@@ -1378,9 +1394,10 @@ machine pause() suspends? {}
         let invalid_source = valid_source.replace("valid: 1u64", "valid: 0u64");
         assert!(
             judge_publication(
-                crate::SideTableTestCompilation::from_elaboration(
-                    crate::test_pipeline::lower_entry_with_core(&invalid_source)
-                ),
+                TerminalCompilation::Prepared(PreparedCompilation::new(
+                    RootPurpose::Execution,
+                    crate::test_pipeline::lower_entry_with_core(&invalid_source),
+                )),
                 PublicationJudgmentRequest {
                     selections,
                     ..Default::default()
@@ -1389,6 +1406,113 @@ machine pause() suspends? {}
             .is_err(),
             "unproved owned cleanup requires contract must remain refused"
         );
+    }
+
+    #[test]
+    fn proof_check_elision_preserves_mutual_tail_scanner_entry_invariant() {
+        let source = r#"
+machine scan_end(text: @[u8], position: u64) -> u64
+    requires position <= text.length
+    ensures result >= position && result <= text.length
+    terminates by text.length - position
+    reaches none
+{
+    transition position >= text.length {
+        true -> position,
+        false -> scan_end(text, position + 1u64)
+    }
+}
+
+machine scan_outer(text: @[u8], position: u64)
+    requires position <= text.length
+    terminates?
+    reaches none
+{
+    let finished: bool8 = position >= text.length;
+    let is_comment: bool8 = !finished && text[position] == 47u8 && text.length > 1u64 && position < text.length - 1u64 && text[position + 1u64] == 47u8;
+    let enter_string: bool8 = !finished && !is_comment && text[position] == 34u8;
+    let next_position: u64 = match finished {
+        true -> text.length,
+        false ->
+            match is_comment {
+                true -> {
+                    let newline_at: u64 = scan_end(text, position + 2u64);
+                    match newline_at < text.length {
+                        true -> newline_at + 1u64,
+                        false -> text.length
+                    }
+                },
+                false -> position + 1u64
+            }
+    };
+    let out_of_bounds: bool8 = finished || next_position > text.length;
+    transition {
+        out_of_bounds -> {},
+        enter_string -> scan_string(text, next_position, next_position),
+        _ -> scan_outer(text, next_position)
+    }
+}
+
+machine scan_string(text: @[u8], string_start: u64, position: u64)
+    requires string_start <= position && position <= text.length
+    terminates?
+    reaches none
+{
+    let finished: bool8 = position >= text.length;
+    let is_escape: bool8 = !finished && text[position] == 92u8 && text.length > 1u64 && position < text.length - 1u64;
+    let exit_string: bool8 = !finished && !is_escape && text[position] == 34u8;
+    let next_position: u64 = match finished {
+        true -> text.length,
+        false ->
+            match is_escape {
+                true -> position + 2u64,
+                false ->
+                    match exit_string {
+                        true -> position + 1u64,
+                        false -> {
+                            let at_flag_start: bool8 = text[position] == 45u8 && text.length > 2u64 && position < text.length - 2u64 && text[position + 1u64] == 45u8;
+                            match at_flag_start {
+                                false -> position + 1u64,
+                                true -> scan_end(text, position + 3u64)
+                            }
+                        }
+                    }
+            }
+    };
+    let stop_scan: bool8 = finished || next_position > text.length;
+    transition {
+        stop_scan -> {},
+        exit_string -> scan_outer(text, next_position),
+        _ -> scan_string(text, string_start, next_position)
+    }
+}
+
+machine entry() terminates? reaches none {
+    scan_outer("hello", 0u64);
+}
+"#;
+        use ::optimization::{PsiOptimization, PsiOptimizationSelections};
+        let elaboration = crate::test_pipeline::lower_entry_with_core(source);
+        for selections in [
+            PsiOptimizationSelections::new([
+                PsiOptimization::ControlFlowCleanup,
+                PsiOptimization::ProofCheckElision,
+            ])
+            .unwrap(),
+            PsiOptimizationSelections::new(PsiOptimization::ALL).unwrap(),
+        ] {
+            judge_publication(
+                TerminalCompilation::Prepared(PreparedCompilation::new(
+                    RootPurpose::Execution,
+                    elaboration.clone(),
+                )),
+                PublicationJudgmentRequest {
+                    selections,
+                    ..Default::default()
+                },
+            )
+            .expect("ProofCheckElision must preserve the mutual tail scanner entry invariant");
+        }
     }
 }
 

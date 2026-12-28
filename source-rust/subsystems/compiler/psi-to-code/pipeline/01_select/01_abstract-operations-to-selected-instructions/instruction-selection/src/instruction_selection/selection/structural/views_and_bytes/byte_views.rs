@@ -666,7 +666,10 @@ pub(crate) fn byte_predicate(
     let integer =
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).map_err(|_| invalid())?);
     let (_, count, _, count_type) = builder.resolve(operand.length()).ok_or_else(|| invalid())?;
-    if result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean
+    if result.scalar_type
+        != semantic_vocabulary::ClosedScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )
         || count_type.as_checking() != integer
     {
         return Err(invalid());
@@ -705,7 +708,10 @@ pub(crate) fn byte_equal(
         builder.resolve(left.length()).ok_or_else(|| invalid())?;
     let (_, right_count, _, right_count_type) =
         builder.resolve(right.length()).ok_or_else(|| invalid())?;
-    if result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean
+    if result.scalar_type
+        != semantic_vocabulary::ClosedScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )
         || left_count_type.as_checking() != integer
         || right_count_type.as_checking() != integer
     {

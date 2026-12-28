@@ -58,6 +58,14 @@ pub trait CompilationForPublication {
     fn into_program_and_source(self) -> (TerminalCompilation, Self::Source);
 }
 
+impl CompilationForPublication for TerminalCompilation {
+    type Source = ();
+
+    fn into_program_and_source(self) -> (TerminalCompilation, Self::Source) {
+        (self, ())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct GenericForms {
     pub template: SymbolHandle,

@@ -1625,7 +1625,11 @@ public machine test_foreign_call_result_counts_normalization_and_provenance()
     |support|::assert_true(|foreign_call_transport|::scalar_result_normalization_kind(|foreign_call_transport|::SCALAR_FLOAT32, 0u16, false) == |foreign_call_transport|::NORM_FLOAT32_TO_BITS);
     |support|::assert_true(|foreign_call_transport|::scalar_result_normalization_kind(|foreign_call_transport|::SCALAR_FLOAT64, 0u16, false) == |foreign_call_transport|::NORM_FLOAT64_TO_BITS);
     |support|::assert_true(|foreign_call_transport|::scalar_result_normalization_kind(|foreign_call_transport|::SCALAR_FLOAT64, 0u16, true) == |foreign_call_transport|::NORM_COPY_I64);
-    |support|::assert_true(|foreign_call_transport|::scalar_result_normalization_kind(|foreign_call_transport|::SCALAR_BOOL, 0u16, false) == |foreign_call_transport|::NORM_ZERO_EXTEND_U8);
+    |support|::assert_true(|foreign_call_transport|::scalar_result_normalization_kind(|foreign_call_transport|::SCALAR_BOOL, 0u16, false) == |foreign_call_transport|::NORM_NONE);
+    |support|::assert_true(|foreign_call_transport|::scalar_result_normalization_kind(|foreign_call_transport|::SCALAR_BOOL, 8u16, false) == |foreign_call_transport|::NORM_ZERO_EXTEND_U8);
+    |support|::assert_true(|foreign_call_transport|::scalar_result_normalization_kind(|foreign_call_transport|::SCALAR_BOOL, 16u16, false) == |foreign_call_transport|::NORM_ZERO_EXTEND_U16);
+    |support|::assert_true(|foreign_call_transport|::scalar_result_normalization_kind(|foreign_call_transport|::SCALAR_BOOL, 32u16, false) == |foreign_call_transport|::NORM_ZERO_EXTEND_U32);
+    |support|::assert_true(|foreign_call_transport|::scalar_result_normalization_kind(|foreign_call_transport|::SCALAR_BOOL, 64u16, false) == |foreign_call_transport|::NORM_COPY_I64);
     |support|::assert_true(|foreign_call_transport|::scalar_result_normalization_kind(|foreign_call_transport|::SCALAR_UNSIGNED_INT, 16u16, false) == |foreign_call_transport|::NORM_ZERO_EXTEND_U16);
     |support|::assert_true(|foreign_call_transport|::scalar_result_normalization_kind(|foreign_call_transport|::SCALAR_SIGNED_INT, 32u16, false) == |foreign_call_transport|::NORM_SIGN_EXTEND_I32);
     |support|::assert_true(|foreign_call_transport|::scalar_result_normalization_kind(|foreign_call_transport|::SCALAR_CALLABLE, 0u16, false) == |foreign_call_transport|::NORM_NONE);

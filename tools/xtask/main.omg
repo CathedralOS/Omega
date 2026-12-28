@@ -1,5 +1,5 @@
 // Entry point and CLI dispatch for the pure-Omega repository task runner (`tools/xtask`).
-// Mirrors the legacy `tools/xtask/src/main.rs` command surface and strictly names the portable IR `Psi`.
+// Pure-Omega `xtask` CLI entrypoint; strictly names the portable IR `Psi`.
 
 use bootstrap_tools/alpha_forge.omg;
 use bootstrap_tools/gamma_invoke.omg;

@@ -106,35 +106,6 @@ public machine prv_may_omit_unreached_generic_method(
     )
 }
 
-public machine prv_expand_declared_domains_sorted(
-    defs: @[|preparation_and_structural|::DomainDefinitionEntry],
-    def_count: u64,
-    edges: @[u64],
-    roots: @[u64],
-    root_count: u64,
-    has_private_owner: bool8,
-    private_owner_package: u64,
-    work_stack: @mutable [u64],
-    visited_flags: @mutable [bool8],
-    declared_sorted: @mutable [u64]
-) -> |preparation_and_structural|::ExpandDomainsOutcome
-    requires def_count <= defs.length
-    requires root_count <= roots.length
-{
-    |preparation_and_structural|::expand_declared_domains_sorted(
-        defs,
-        def_count,
-        edges,
-        roots,
-        root_count,
-        has_private_owner,
-        private_owner_package,
-        work_stack,
-        visited_flags,
-        declared_sorted
-    )
-}
-
 public machine prv_project_boundary_callable_policy(
     is_installation: bool8,
     declared_reach_count: u64,

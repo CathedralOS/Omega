@@ -649,7 +649,7 @@ machine framed_requirements(
 ) -> bool8 {
     mutable reader: |decl_wire|::WireReader = |decl_wire|::reader_new();
     let list: |requirements|::ReadRequirements = |requirements|::decode_structural_requirements(@mutable reader, bytes);
-    list.status == |decl_err|::CODEC_OK && list.end == bytes.length
+    list.status == |decl_err|::CODEC_OK && list.clause_count > 0u64 && list.end == bytes.length
 }
 
 // One clause with a single literal predicate. This is the complete
@@ -881,12 +881,15 @@ machine sum_req_write_case_field(
         writer,
         bytes,
         |int_leaves|::CURRENT_FIELD
-    ) == |decl_err|::CODEC_OK && |decl_wire|::write_id(writer, bytes, 1u64) == |decl_err|::CODEC_OK && |decl_fields|::encode_canonical_structural_path(
+    ) == |decl_err|::CODEC_OK && |decl_wire|::write_u8(writer, bytes, |int_leaves|::VERSION_CURRENT) == |decl_err|::CODEC_OK && |decl_wire|::write_id(
         writer,
         bytes,
-        @path[..],
-        2u64
-    ) == |decl_err|::CODEC_OK && |places|::encode_integer_type_wire(writer, bytes, scalar) == |decl_err|::CODEC_OK
+        1u64
+    ) == |decl_err|::CODEC_OK && |decl_fields|::encode_canonical_structural_path(writer, bytes, @path[..], 2u64) == |decl_err|::CODEC_OK && |places|::encode_integer_type_wire(
+        writer,
+        bytes,
+        scalar
+    ) == |decl_err|::CODEC_OK
 }
 
 machine sum_req_write_bound_atom(
@@ -1784,6 +1787,10 @@ public data CanonicalPublishScratch<'storage> {
     domain_route_decl_idx: @'storage mutable [u32];
     domain_route_target_idx: @'storage mutable [u32];
     service_id_idx: @'storage mutable [u32];
+    contract_require_pool: @'storage mutable [u8];
+    contract_require_starts: @'storage mutable [u64];
+    contract_require_lengths: @'storage mutable [u64];
+    contract_require_order: @'storage mutable [u64];
     boundary_sources: @'storage mutable [|acall|::BoundarySource];
     boundary_parameter_types: @'storage mutable [u32];
     checked_boundaries: @'storage mutable [u64];
@@ -2412,9 +2419,6 @@ machine scalar_spec_to_wire(
     spec: PublishedScalarSpec
 ) -> |places|::ScalarTypeWire {
     transition {
-        // An omitted width and explicit bool8 share the original one-byte encoding.
-        spec.kind == SCALAR_KIND_BOOL && (spec.width == 0 || spec.width == |places|::BOOLEAN_STORAGE_BITS) ->
-            |places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN, .. },
         spec.kind == SCALAR_KIND_BOOL -> |places|::ScalarTypeWire {
                 tag: |places|::SCALAR_BOOLEAN_BITS,
                 width_bits: spec.width,
@@ -2509,10 +2513,10 @@ public machine is_valid_atomic_scalar_wire(
 ) -> bool8 {
     let width: u16 = scalar.width_bits;
     let standard_width: bool8 = width == 8u16 || width == 16u16 || width == 32u16 || width == 64u16;
-    let bool_wire: |places|::ScalarTypeWire = publication_type(|scalar|::boolean_type());
+    let bool_wire: |places|::ScalarTypeWire = publication_type(|scalar|::boolean_storage_type(8u64));
     let outcome: bool8 = match {
         scalar.contract_id != 0u64 -> false,
-        scalar.tag == |places|::SCALAR_BOOLEAN -> same_scalar_wire(scalar, bool_wire),
+        scalar.tag == |places|::SCALAR_BOOLEAN_BITS -> same_scalar_wire(scalar, bool_wire),
         scalar.tag == |places|::SCALAR_INTEGER && (scalar.sub_tag == |places|::INT_WIRE_SIGNED || scalar.sub_tag == |places|::INT_WIRE_UNSIGNED) ->
             standard_width || (scalar.sub_tag == |places|::INT_WIRE_UNSIGNED && width == 128u16),
         _ -> false
@@ -2554,7 +2558,7 @@ public machine atomic_cell_type(
     ) {
         |identity|::append(output, writer, "named(name(Atomic");
         match {
-            wire_scalar.tag == |places|::SCALAR_BOOLEAN -> |identity|::append(output, writer, "Bool"),
+            wire_scalar.tag == |places|::SCALAR_BOOLEAN_BITS -> |identity|::append(output, writer, "Bool"),
             wire_scalar.tag == |places|::SCALAR_INTEGER && wire_scalar.sub_tag == |places|::INT_WIRE_SIGNED -> {
                 |identity|::append(output, writer, "I");
                 |identity|::decimal(output, writer, wire_scalar.width_bits as u64);
@@ -3059,8 +3063,7 @@ machine scalar_spelling(
     scalar_type: |scalar|::ScalarType
 ) {
     match {
-        scalar_type.tag == |places|::SCALAR_BOOLEAN -> |identity|::append(output, writer, "bool"),
-        scalar_type.tag == |places|::SCALAR_BOOLEAN_BITS && scalar_type.width > 0u16 && scalar_type.width <= 4096u16 -> {
+        |scalar|::is_boolean(scalar_type) -> {
             |identity|::append(output, writer, "bool");
             |identity|::decimal(output, writer, scalar_type.width as u64);
         },
@@ -4096,7 +4099,6 @@ machine primitive_cell(
             match {
                 row.id != storage || row.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR || row.multiplicity != |decl_tags|::MULTIPLICITY_UNRESTRICTED -> invalid,
                 cell.contract_id != 0 || !is_valid_scalar_wire(cell) -> invalid,
-                cell.tag == |places|::SCALAR_BOOLEAN && !same_scalar_wire(cell, publication_type(|scalar|::boolean_type())) -> invalid,
                 cell.tag == |places|::SCALAR_INTEGER && cell.sub_tag != |places|::INT_WIRE_SIGNED && cell.sub_tag != |places|::INT_WIRE_UNSIGNED && cell.sub_tag != |places|::INT_WIRE_ADDRESS ->
                     invalid,
                 _ -> cell
@@ -5746,11 +5748,22 @@ machine encode_publication(
     let outcome: CanonicalPublishResult = match !prepared || rows.length != input.candidate_count || edges.length < rows.length || output_bytes.length < header_length {
         true -> fail,
         false -> {
+            // Calling signatures come from the published bindings. The other
+            // extension groups have empty lists and no folded target.
+            mutable empty_headers: [u8; |semantic_sections|::PROOF_HEADER_BYTES];
             let semantic_result: |codec_bytes|::WriteResult = |semantic_sections|::encode_semantic_module(
                 input,
                 scratch,
                 rows,
-                @mutable output_bytes[header_length..]
+                @mutable output_bytes[header_length..],
+                @empty_headers[..],
+                @empty_headers[..|semantic_sections|::SCALAR_HEADER_BYTES],
+                @empty_headers[..|semantic_sections|::FOLDED_HEADER_BYTES],
+                @empty_headers[..|semantic_sections|::MIDDLE_HEADER_BYTES],
+                @empty_headers[..|semantic_sections|::QUALIFICATION_HEADER_BYTES],
+                @empty_headers[..|semantic_sections|::ACCESS_HEADER_BYTES],
+                @empty_headers[..|semantic_sections|::EXPORTS_HEADER_BYTES],
+                @empty_headers[..|semantic_sections|::TAIL_HEADER_BYTES]
             );
             match !semantic_result.ok || semantic_result.next_pos > output_bytes.length - header_length {
                 true -> fail,

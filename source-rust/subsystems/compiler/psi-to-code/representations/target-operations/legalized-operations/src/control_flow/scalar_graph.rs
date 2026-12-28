@@ -93,7 +93,12 @@ impl LegalizedScalarFunction {
             root,
             &location.path,
         )
-        .is_some_and(|cell| cell.scalar_type() == semantic_vocabulary::ScalarType::Boolean)
+        .is_some_and(|cell| {
+            cell.scalar_type()
+                == semantic_vocabulary::ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )
+        })
     }
 
     /// Visits every closed scalar type referenced in this function (parameters,
@@ -125,7 +130,9 @@ impl LegalizedScalarFunction {
                             && scalar_type.bits() == 8
                             && self.atomic_access_is_boolean(location)
                         {
-                            visit(ClosedScalarType::Boolean);
+                            visit(ClosedScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            ));
                         } else {
                             visit(ClosedScalarType::Integer(*scalar_type));
                         }
@@ -1725,9 +1732,6 @@ impl LegalizedStructuralCaseSource {
         }
     }
 }
-
-/// Pointer slot carried from the target operation.
-pub type LegalizedCasePointerSlot = target_vocabulary::TargetCasePointerSlot;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegalizedPrivilegeExitRegisters {

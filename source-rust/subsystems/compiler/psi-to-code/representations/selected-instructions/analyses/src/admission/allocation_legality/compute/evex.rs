@@ -250,6 +250,77 @@ impl<'a> EvexVl<'a> {
         self.eligible_into(index, &mut out, &mut scratch);
         out
     }
+
+    pub(crate) fn eligible_single_function_into(
+        target: target::NativeTarget,
+        contracts: &selected_instructions::SelectedProgramContracts,
+        function: &selected_instructions::SelectedFunction,
+        out: &mut Vec<bool>,
+        scratch: &mut Vec<Option<bool>>,
+    ) {
+        out.clear();
+        if target.architecture != Architecture::X86_64 {
+            return;
+        }
+        let deployment = contracts.x86_deployment_features().with_implied();
+        let needs_evex_scan =
+            deployment.contains(Avx512vl) || function_has_avx512vl_probe(function);
+        if !needs_evex_scan {
+            return;
+        }
+        let functions = [function];
+        let has_avx512vl = compute_x86_entry_feature(&functions, contracts, Avx512vl)
+            .first()
+            .copied()
+            .unwrap_or(false);
+        let has_avx512bw = compute_x86_entry_feature(&functions, contracts, Avx512bw)
+            .first()
+            .copied()
+            .unwrap_or(false);
+        let mut entry = if has_avx512vl {
+            deployment.with(Avx512vl)
+        } else {
+            deployment
+        };
+        if has_avx512bw {
+            entry = entry.with(Avx512bw);
+        }
+        let features = entry.with_implied();
+        let facts = if function.instructions().any(|row| {
+            matches!(
+                row.kind,
+                Kind::RegisterAccess {
+                    operation: RegisterOperation::CpuFeatureProbe(_)
+                }
+            )
+        }) {
+            let policies = target_cpu_feature_policies(
+                contracts
+                    .profile()
+                    .unwrap_or(target::TargetProfile::LinuxX64),
+                features,
+                &[],
+            );
+            let Ok(Some(policies)) = policies else {
+                return;
+            };
+            Some(analyze_feature_availability(function, policies))
+        } else if features.contains(Avx512vl) {
+            None
+        } else {
+            return;
+        };
+        eligible_registers_into(
+            function,
+            |block| {
+                facts
+                    .as_ref()
+                    .map_or(features, |facts| facts.x86_features_at_block(block))
+            },
+            out,
+            scratch,
+        );
+    }
 }
 
 /// High short views require an encodable form at every occurrence, including

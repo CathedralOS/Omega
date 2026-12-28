@@ -76,6 +76,21 @@ pub struct PreparedCompilation {
 }
 
 impl PreparedCompilation {
+    pub fn new(root_purpose: RootPurpose, elaboration: Elaboration) -> Self {
+        Self {
+            root_purpose,
+            synchronization_providers: Vec::new(),
+            closure: Ok(elaboration),
+            further: Vec::new(),
+            arrivals: Vec::new(),
+            forms: Vec::new(),
+            witnesses: Vec::new(),
+            specializations: arena::IdTable::default(),
+            selection_witnesses: Vec::new(),
+            mathematics: Default::default(),
+        }
+    }
+
     pub fn lowered_instruction_count(&self) -> u64 {
         let mut total = self
             .closure

@@ -111,7 +111,8 @@ pub(crate) const MAGIC: &[u8; 8] = b"PSITERM\0";
 // boundary static-callback delegation.
 // Marker 330 separates flat machine, block and operation tables.
 // Marker 331 adds `assembly_verbatim: Flag` on `TerminalMachine` and register event 0x509 (`CpuNop`).
-pub(crate) const FORMAT_MARKER: u16 = 331;
+// Marker 332 carries an explicit width on every Boolean scalar and removes remaining legacy/dual wire encodings.
+pub(crate) const FORMAT_MARKER: u16 = 332;
 
 pub(crate) const FINGERPRINT_DOMAIN: &[u8] = b"psi-terminal-semantic-fingerprint\0";
 
@@ -149,7 +150,7 @@ pub fn encode_closed_execution_module(
     Ok((bytes, types))
 }
 
-/// Validates and streams `module` directly into canonical Format 330 wire bytes
+/// Validates and streams `module` directly into canonical Format 332 wire bytes
 /// wave-by-wave, dropping each wave of machines immediately and returning the
 /// compact `(bytes, types, identity)` without retaining `TerminalModule`.
 pub fn encode_closed_execution_module_consuming(
@@ -181,7 +182,7 @@ pub fn decode_module(bytes: &[u8]) -> Result<TerminalModule, CodecError> {
     decode_closed_parts(bytes).map(|(module, _)| module)
 }
 
-/// Decodes canonical Format 330 semantic bytes that were already verified and
+/// Decodes canonical Format 332 semantic bytes that were already verified and
 /// sealed inside this process (for transparent lazy rehydration after
 /// in-process wire compaction) without re-running whole-module analyses or
 /// hitting default external receive work limits.
@@ -201,7 +202,7 @@ pub fn decode_closed_parts(
     decode_closed_parts_within(bytes, &mut account, &[])
 }
 
-/// Decodes a canonical Format 330 `PSITERM\0` body and validates its scalar
+/// Decodes a canonical Format 332 `PSITERM\0` body and validates its scalar
 /// qualifications, canonical table ordering, and callable catalog without
 /// re-running untrusted-wire structural foundation replay. Callers must first
 /// cryptographically verify whole-file BLAKE3, exact current compiler binary

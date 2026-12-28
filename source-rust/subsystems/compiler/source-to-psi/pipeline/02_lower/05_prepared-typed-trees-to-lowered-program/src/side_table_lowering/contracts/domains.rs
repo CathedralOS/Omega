@@ -84,7 +84,7 @@ pub(in super::super) fn scalar_type_to_type_id(
     scalar_type: ScalarType,
 ) -> Option<TypeId> {
     match scalar_type {
-        ScalarType::Boolean => Some(TypeId::BOOL),
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => Some(TypeId::BOOL),
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => Some(TypeId::F32),
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => Some(TypeId::F64),
         ScalarType::Integer(int_ty) => {
@@ -244,10 +244,11 @@ fn bind_value_parameters_to_record_fields(
                 path,
                 scalar_type: integer_type,
             },
-            ScalarType::Boolean => ScalarTerm::BooleanField {
+            ScalarType::BooleanBits(width) => ScalarTerm::BooleanField {
                 version: ContentPlaceVersion::Current,
                 root: root_place,
                 path,
+                width,
             },
             _ => continue,
         };
@@ -1106,10 +1107,11 @@ fn lower_nested_field_value_indices(
                 path: sibling_path,
                 scalar_type: integer_type,
             }),
-            ScalarType::Boolean => Some(ScalarTerm::BooleanField {
+            ScalarType::BooleanBits(width) => Some(ScalarTerm::BooleanField {
                 version: ContentPlaceVersion::Current,
                 root: root_place,
                 path: sibling_path,
+                width,
             }),
             _ => None,
         }
@@ -1203,10 +1205,11 @@ fn lower_nested_field_value_indices(
                 path: actual_path,
                 scalar_type: integer_type,
             },
-            ScalarType::Boolean => ScalarTerm::BooleanField {
+            ScalarType::BooleanBits(width) => ScalarTerm::BooleanField {
                 version: ContentPlaceVersion::Current,
                 root: root_place,
                 path: actual_path,
+                width,
             },
             _ => return Err(invalid()),
         };

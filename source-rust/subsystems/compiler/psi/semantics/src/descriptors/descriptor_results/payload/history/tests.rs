@@ -15,7 +15,10 @@ fn position(block: u64) -> DescriptorPosition {
 fn condition(value: u64) -> Proposition {
     Proposition::Equal(
         ScalarTerm::Boolean(true),
-        ScalarTerm::value(ValueId::new(value).unwrap(), ScalarType::Boolean),
+        ScalarTerm::value(
+            ValueId::new(value).unwrap(),
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        ),
     )
 }
 
@@ -54,8 +57,14 @@ fn forked_history(branches: &[u64]) -> (DescriptorMachine, PayloadMembershipCont
         .into(),
         payload_entry_predicates: Some((
             semantic_vocabulary::PropositionContext::from_value_types([
-                (ValueId::new(1).unwrap(), ScalarType::Boolean),
-                (ValueId::new(2).unwrap(), ScalarType::Boolean),
+                (
+                    ValueId::new(1).unwrap(),
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                ),
+                (
+                    ValueId::new(2).unwrap(),
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                ),
             ])
             .unwrap(),
             vec![condition(2)],
@@ -183,7 +192,9 @@ fn predicate_edge_captures_both_arrival_routes_before_instance_retirement() {
             ..crate::fixtures::structural_type(
                 source.carrier,
                 TerminalIdentityIndex(1),
-                StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
             )
         }];
         machine.places.push(DescriptorPlace::local(selected));
@@ -629,7 +640,9 @@ fn private_memberships_require_an_owned_image_and_a_disjoint_write() {
     let scalar = crate::fixtures::structural_type(
         StructuralTypeId::new(2).unwrap(),
         TerminalIdentityIndex(2),
-        StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+        StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
     );
     let array = StructuralTypeDeclaration {
         id: contract.carrier,
@@ -678,7 +691,9 @@ fn an_unexposed_local_keeps_the_grant_on_its_pointer_but_not_on_the_referent() {
     let scalar = crate::fixtures::structural_type(
         StructuralTypeId::new(3).unwrap(),
         TerminalIdentityIndex(3),
-        StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+        StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
     );
     let reference = StructuralTypeDeclaration {
         id: StructuralTypeId::new(2).unwrap(),
@@ -735,7 +750,12 @@ fn retained_payload_snapshot_survives_later_writes_retirement_and_closure() {
 
     let root = PlaceId::new(1).unwrap();
     let path = vec![DescriptorPathSegment::FixedIndex(0)];
-    let value = |id| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Boolean);
+    let value = |id| {
+        ScalarTerm::value(
+            ValueId::new(id).unwrap(),
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )
+    };
     let domain = |id| StructuralDomainId::new(id).unwrap();
     let mut requirements = vec![
         condition(1),
@@ -1146,7 +1166,12 @@ fn immutable_shared_borrow_preserves_private_grants_across_unknown_direct_call()
             shape,
         )
     };
-    let plain = scalar_ty(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean));
+    let plain = scalar_ty(
+        1,
+        StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
+    );
     let atomic = scalar_ty(2, StructuralTypeShape::AtomicCell(AtomicCellType::Boolean));
     let opaque = scalar_ty(3, StructuralTypeShape::Opaque);
     let mut_ref = scalar_ty(
@@ -1347,7 +1372,12 @@ fn callee_parameter_write_ceiling_accounts_for_shared_mutation_and_typed_memory(
             shape,
         )
     };
-    let plain = scalar_ty(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean));
+    let plain = scalar_ty(
+        1,
+        StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
+    );
     let atomic = scalar_ty(2, StructuralTypeShape::AtomicCell(AtomicCellType::Boolean));
     let opaque = scalar_ty(3, StructuralTypeShape::Opaque);
     let types = [plain.clone(), atomic.clone(), opaque.clone()];
@@ -1527,7 +1557,12 @@ fn callee_parameter_write_ceiling_resolves_view_and_byte_sequence_parameters() {
         shape,
         scalar_restriction: None,
     };
-    let plain = make_ty(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean));
+    let plain = make_ty(
+        1,
+        StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
+    );
     let mut_bytes = make_ty(
         2,
         StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access: None }),
@@ -1832,7 +1867,12 @@ fn resident_extent_view_write_targets_preserve_caller_write_frame_and_fail_close
         shape,
         scalar_restriction: None,
     };
-    let plain = make_ty(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean));
+    let plain = make_ty(
+        1,
+        StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
+    );
     let mut_bytes = make_ty(
         2,
         StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access: None }),

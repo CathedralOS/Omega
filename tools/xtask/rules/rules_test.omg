@@ -188,6 +188,76 @@ public machine test_retired_corpus_and_tool_script_moves()
     require_true(has_new);
 }
 
+public machine test_retired_compat_paths_rejected_on_add()
+    satisfies MemorySuite::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    let retired_paths: [@[u8]; 15] = [
+        "tools/xtask/foundation/bytes.omg",
+        "source-rust/subsystems/compiler/build/inputs/build_execution/build_value/build_value.rs",
+        "source/subsystems/compiler/build/inputs/build_execution/build-value/build.omg",
+        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_symbols/mod.rs",
+        "source/subsystems/package-manager/review/evidence/membership-and-acceptance/build.omg",
+        "source/subsystems/package-manager/review/evidence/rows-and-text/build.omg",
+        "source/subsystems/package-manager/review/evidence/validation/baseline-and-external-checks/build.omg",
+        "source/subsystems/package-manager/review/evidence/encoding/policy_rows_encoding/build.omg",
+        "source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/declarations/constant_preparation.rs",
+        "source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/types/preparation.rs",
+        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/owner_rows.rs",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/tables/owner_rows.omg",
+        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_tables.rs",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/tables/source_tables.omg",
+        "source/subsystems/package-manager/review/compare/review-fingerprints-and-rendering/comparison_fingerprints.omg"
+    ];
+    check_retired_cases(@retired_paths[..], 0u64);
+
+    mutable normal_paths: |text_list|::TextList = |text_list|::text_list_create();
+    |text_list|::text_list_append(@mutable normal_paths, "source/subsystems/compiler/build/settings/settings.omg");
+    |text_list|::text_list_append(@mutable normal_paths, "source/subsystems/package-manager/review/evidence/encoding/policy/policy_rows_encoding.omg");
+    mutable violations: |text_list|::TextList = |text_list|::text_list_create();
+    |hygiene|::diff_hygiene_violations("AA", @normal_paths, @mutable violations);
+    let normal_count: u64 = |text_list|::text_list_count(@violations);
+    |text_list|::text_list_release(move violations);
+    |text_list|::text_list_release(move normal_paths);
+    require_equal_u64(normal_count, 0u64);
+
+    machine check_retired_cases(
+        cases: @[@[u8]],
+        case_index: u64
+    )
+        requires case_index <= cases.length
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        match case_index >= cases.length {
+            true -> {},
+            false -> {
+                let candidate_path: @[u8] = cases[case_index];
+                mutable candidate_list: |text_list|::TextList = |text_list|::text_list_create();
+                |text_list|::text_list_append(@mutable candidate_list, candidate_path);
+                mutable found: |text_list|::TextList = |text_list|::text_list_create();
+                |hygiene|::diff_hygiene_violations("A", @candidate_list, @mutable found);
+                let added_rejected: bool8 = |text_list|::text_list_count(@found) == 1u64 && list_any_contains_both(@found, candidate_path, "AGENTS.md", 0u64);
+                |text_list|::text_list_clear(@mutable found);
+                |hygiene|::diff_hygiene_violations("D", @candidate_list, @mutable found);
+                let deleted_allowed: bool8 = |text_list|::text_list_count(@found) == 0u64;
+                |text_list|::text_list_release(move found);
+                |text_list|::text_list_release(move candidate_list);
+                require_true(added_rejected && deleted_allowed);
+            }
+        };
+        transition case_index >= cases.length {
+            true -> {},
+            false -> check_retired_cases(cases, case_index + 1u64)
+        }
+    }
+}
+
 public machine test_gate_and_proof_lines()
     satisfies MemorySuite::run
     terminates?

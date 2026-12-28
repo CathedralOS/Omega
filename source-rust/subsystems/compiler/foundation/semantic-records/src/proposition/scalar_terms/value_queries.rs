@@ -22,14 +22,14 @@ impl ScalarTerm {
             Self::IntegerField { scalar_type, .. } | Self::ViewExtent { scalar_type, .. } => {
                 ScalarType::Integer(*scalar_type)
             }
+            Self::BooleanField { width, .. } => ScalarType::BooleanBits(*width),
             Self::Boolean(_)
-            | Self::BooleanField { .. }
             | Self::ByteSequencePredicate { .. }
             | Self::BooleanNot { .. }
             | Self::BooleanEqual { .. }
             | Self::IntegerEqual { .. }
             | Self::IntegerLessThan { .. }
-            | Self::IntegerLessOrEqual { .. } => ScalarType::Boolean,
+            | Self::IntegerLessOrEqual { .. } => ScalarType::BooleanBits(crate::BooleanWidth::BYTE),
             Self::Integer { scalar_type, .. }
             | Self::WideInteger { scalar_type, .. }
             | Self::IntegerBitwiseNot { scalar_type, .. }

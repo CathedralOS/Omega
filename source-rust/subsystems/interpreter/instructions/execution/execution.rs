@@ -367,7 +367,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                                             .ok_or(TerminalInterpretError::UnsupportedSemanticVariant(
                                                 "CPU feature query requires observations for its ISA",
                                             ))?;
-                                        self.store_scalar(operation, TerminalScalarValue::Boolean(supported))?
+                                        self.store_scalar(operation, TerminalScalarValue::BooleanBits(supported, semantic_vocabulary::BooleanWidth::BYTE))?
                                     }
                                     OperationKind::FixedArrayLength { .. } => {
                                         let machine = self.program.machine(self.current_machine)?;
@@ -693,7 +693,6 @@ impl<'artifact> TerminalExecution<'artifact> {
                                     BooleanConstant => flow execute_boolean_constant,
                                     StructuralCaseMembership => flow execute_structural_case_membership,
                                     StructuralLeafCopy | StructuralCaseLeafCopy => advance execute_structural_leaf_copy,
-                                    BooleanStructuralField => flow execute_boolean_structural_field,
                                     ScalarStructuralField => flow execute_scalar_structural_field,
                                     BooleanNot => flow execute_boolean_not,
                                     BooleanEqual => flow execute_boolean_equal,

@@ -25,7 +25,7 @@ public machine test_store_opcodes()
     satisfies StorageOperationsTests::run
     crashes? Trap
 {
-    // StoreStructuralField opcode selection: Vacant+streaming rejected.
+    // StoreStructuralField opcode selection (Format 332: always canonical 78; Vacant+streaming rejected).
     let s_vac: |storage_operations|::OpcodeSelection = |storage_operations|::select_store_structural_field_opcode(
         |storage_operations|::DISPOSITION_VACANT,
         false
@@ -35,22 +35,22 @@ public machine test_store_opcodes()
         |storage_operations|::DISPOSITION_REPLACE_DISCARDABLE,
         false
     );
-    assert_true(s_rep.code == |storage_operations|::OK && s_rep.opcode == 118u8);
+    assert_true(s_rep.code == |storage_operations|::OK && s_rep.opcode == 78u8);
     let s_str: |storage_operations|::OpcodeSelection = |storage_operations|::select_store_structural_field_opcode(
         |storage_operations|::DISPOSITION_REPLACE_DISCARDABLE,
         true
     );
-    assert_true(s_str.code == |storage_operations|::OK && s_str.opcode == 157u8);
+    assert_true(s_str.code == |storage_operations|::OK && s_str.opcode == 78u8);
     let s_bad: |storage_operations|::OpcodeSelection = |storage_operations|::select_store_structural_field_opcode(
         |storage_operations|::DISPOSITION_VACANT,
         true
     );
     assert_true(s_bad.code == |storage_operations|::ERR_STREAMING_REQUIRES_REPLACE);
 
-    // WriteOnlyPrimitiveStore opcode selection (43 / 90 / 116).
+    // WriteOnlyPrimitiveStore opcode selection (Format 332: always canonical 43).
     assert_true(|storage_operations|::select_write_only_primitive_store_opcode(false, 0u32) == 43u8);
-    assert_true(|storage_operations|::select_write_only_primitive_store_opcode(false, 2u32) == 90u8);
-    assert_true(|storage_operations|::select_write_only_primitive_store_opcode(true, 0u32) == 116u8);
+    assert_true(|storage_operations|::select_write_only_primitive_store_opcode(false, 2u32) == 43u8);
+    assert_true(|storage_operations|::select_write_only_primitive_store_opcode(true, 0u32) == 43u8);
 }
 
 public machine test_storage_operations_entrypoints_wiring()
@@ -58,7 +58,11 @@ public machine test_storage_operations_entrypoints_wiring()
     crashes? Trap
 {
     assert_true(|storage_operations|::select_write_only_primitive_store_opcode(false, 0u32) == 43u8);
-    assert_true(|storage_operations|::select_optional_step_opcode(81u8, 92u8, 1u32) == 92u8);
+    assert_true(|storage_operations|::select_optional_step_opcode(
+        |storage_operations|::OP_WRITE_ONLY_PRIMITIVE_STORE,
+        |storage_operations|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        1u32
+    ) == |storage_operations|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED);
 
     mutable reader: |wire|::WireReader;
     let empty_buffer: [u8; 1] = [0u8];

@@ -2512,7 +2512,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let u64_ty = ValueType::plain(ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
         ));
-        let boolean_type = ValueType::plain(ScalarType::Boolean);
+        let boolean_type = ValueType::plain(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        ));
         let mut is_ref_qualified = false;
         let mut cursor = type_arg_ref;
         for _ in 0..16 {

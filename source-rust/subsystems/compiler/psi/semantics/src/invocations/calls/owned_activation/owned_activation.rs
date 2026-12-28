@@ -813,7 +813,6 @@ fn checked_reply(
         || boundary.attachment.is_some()
         || boundary.numeric_intrinsic.is_some()
         || source.contract == [0; 32]
-        || !boundary.result_reference_regions.is_empty()
         || !only_declared_inputs(boundary)
         || text(specialized.template.identity()) != Some(source_owner("park").as_str())
         || text(specialized.template_entry.identity()) != Some(source_owner("park::entry").as_str())
@@ -1165,7 +1164,9 @@ mod preparation_commitment_tests {
             id: StructuralFieldId::new(1).unwrap(),
             identity: TerminalIdentityIndex::ABSENT,
             relevance: BindingRelevance::Relevant,
-            field_type: StructuralFieldType::Scalar(ScalarType::Boolean),
+            field_type: StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
             storage: None,
         };
         let carrier = StructuralTypeDeclaration {
@@ -1179,7 +1180,9 @@ mod preparation_commitment_tests {
             descriptor_cleanup: false,
             has_erased_lifetimes: false,
             nominal_cleanup: None,
-            shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+            shape: StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
             scalar_restriction: None,
             requires: Vec::new(),
         };

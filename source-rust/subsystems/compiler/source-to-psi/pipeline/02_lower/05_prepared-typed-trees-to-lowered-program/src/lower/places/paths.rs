@@ -1107,11 +1107,14 @@ impl<'a> Lowering<'a> {
                                     scalar_type,
                                 }
                             }
-                            ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
-                                version: semantic_vocabulary::ContentPlaceVersion::Current,
-                                root: dest_root,
-                                path,
-                            },
+                            ScalarType::BooleanBits(width) => {
+                                semantic_vocabulary::ScalarTerm::BooleanField {
+                                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                                    root: dest_root,
+                                    path,
+                                    width,
+                                }
+                            }
                             _ => {
                                 return Err(
                                     self.internal("value index has an unsupported scalar carrier")
@@ -1224,10 +1227,11 @@ impl<'a> Lowering<'a> {
                     path: path.clone(),
                     scalar_type,
                 },
-                ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
+                ScalarType::BooleanBits(width) => semantic_vocabulary::ScalarTerm::BooleanField {
                     version: semantic_vocabulary::ContentPlaceVersion::Current,
                     root: subject,
                     path: path.clone(),
+                    width,
                 },
                 _ => {
                     return Err(self.internal("value index has an unsupported scalar carrier"));
@@ -1245,10 +1249,11 @@ impl<'a> Lowering<'a> {
                     path,
                     scalar_type,
                 },
-                ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
+                ScalarType::BooleanBits(width) => semantic_vocabulary::ScalarTerm::BooleanField {
                     version: semantic_vocabulary::ContentPlaceVersion::Current,
                     root: place,
                     path,
+                    width,
                 },
                 _ => unreachable!("checked above"),
             };

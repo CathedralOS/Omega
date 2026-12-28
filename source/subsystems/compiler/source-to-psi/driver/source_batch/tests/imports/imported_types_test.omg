@@ -175,13 +175,13 @@ machine check_architecture(
     files[2].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
     files[1].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     files[2].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     mutable pages_entry: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
     mutable first: |resolve_batch|::ResolvedPage;
     mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 1, import_ordinal: 0, declaration_source_id: 2 }];
-    |test_helpers|::require_true(|batch|::parse_selected(@files[..], @storage[..limit], @all, 1, pages) in |batch|::BatchResult::Complete);
+    |test_helpers|::require_true(|batch|::parse_selected_slices(@files[..], @storage[..limit], |sources|::SEL_ALL, @no_flags[..], 0u64, 1, pages) in |batch|::BatchResult::Complete);
     |test_helpers|::require_true(|packed|::read(|packed|::view(pages), 0, @mutable pages_entry));
     |test_helpers|::require_true(|resolve_batch|::resolve_imported_with_entry(
         entry,
@@ -1444,11 +1444,11 @@ public machine test_product_query_filenames_belong_to_the_same_package()
     files[1].path = |custody|::TextSpan { start: path +| 8, len: 8 };
     files[1].has_package_identity = true;
     files[1].package_identity = files[0].package_identity;
-    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let no_flags: [bool8; 0] = [];
     mutable pages: |packed|::Block = |test_helpers|::open_packed_block();
     mutable bindings: [|resolve_batch|::ResolvedPage; 1];
     mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
-    |test_helpers|::require_true(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
+    |test_helpers|::require_true(|batch|::parse_selected_slices(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 1, @mutable pages) in |batch|::BatchResult::Complete);
     |test_helpers|::require_true(pages.packed_count >= 2);
     |test_helpers|::require_true(resolve(entry, files[0], bytes, |packed|::view(@pages), @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
     |test_helpers|::require_true(|provenance|::package_key_eq(symbols.product_package, files[0].package_identity));

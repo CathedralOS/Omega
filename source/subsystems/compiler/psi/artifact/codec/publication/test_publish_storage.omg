@@ -78,6 +78,7 @@ public const TEST_BLOCK_EXTS: u64 = 512u64;
 public const TEST_CASE_SUCCS: u64 = 512u64;
 public const TEST_EVIDENCE_PAYLOAD: u64 = 32768u64;
 public const TEST_CONTRACT_PROPS: u64 = 512u64;
+public const TEST_REQUIRE_BYTES: u64 = TEST_CONTRACT_PROPS * |evidence|::SCALAR_CONTRACT_PROP_BYTE_BOUND;
 public const TEST_CALLABLE_CONTRACTS: u64 = 256u64;
 public const TEST_CALLABLE_CONTRACT_PARAMS: u64 = 2048u64;
 public const TEST_CALLABLE_DESCRIPTORS: u64 = 1024u64;
@@ -287,7 +288,11 @@ public data TestPublishScratchStorage {
     nominal_fields: [|layout|::NativeNominalField; TEST_STRUCTURAL_FIELDS];
     wire_domains: [|acall|::BoundaryDomainReqWire; TEST_BOUNDARY_REQUIRES];
     wire_struct_params: [|acall|::BoundaryStructuralParamWire; TEST_BOUNDARY_STRUCT_PARAMS];
-    scalar_req_buf: [u8; 4096u64];
+    scalar_req_buf: [u8; 4u64 + TEST_REQUIRE_BYTES];
+    contract_require_pool: [u8; TEST_REQUIRE_BYTES];
+    contract_require_starts: [u64; TEST_CONTRACT_PROPS];
+    contract_require_lengths: [u64; TEST_CONTRACT_PROPS];
+    contract_require_order: [u64; TEST_CONTRACT_PROPS];
     structural_args_tmp: [|spwire|::StructuralArgument; TEST_STRUCT_ARGS];
     block_indegree: [u16; TEST_BLOCKS];
     block_peeled: [bool8; TEST_BLOCKS];
@@ -609,7 +614,11 @@ public machine bind_test_scratch<'storage>(
     ensures result.nominal_fields.length == TEST_STRUCTURAL_FIELDS
     ensures result.wire_domains.length == TEST_BOUNDARY_REQUIRES
     ensures result.wire_struct_params.length == TEST_BOUNDARY_STRUCT_PARAMS
-    ensures result.scalar_req_buf.length == 4096u64
+    ensures result.scalar_req_buf.length == 4u64 + TEST_REQUIRE_BYTES
+    ensures result.contract_require_pool.length == TEST_REQUIRE_BYTES
+    ensures result.contract_require_starts.length == TEST_CONTRACT_PROPS
+    ensures result.contract_require_lengths.length == TEST_CONTRACT_PROPS
+    ensures result.contract_require_order.length == TEST_CONTRACT_PROPS
     ensures result.structural_args_tmp.length == TEST_STRUCT_ARGS
     ensures result.block_indegree.length == TEST_BLOCKS
     ensures result.block_peeled.length == TEST_BLOCKS
@@ -715,6 +724,10 @@ public machine bind_test_scratch<'storage>(
         wire_domains: @mutable storage.wire_domains[..],
         wire_struct_params: @mutable storage.wire_struct_params[..],
         scalar_req_buf: @mutable storage.scalar_req_buf[..],
+        contract_require_pool: @mutable storage.contract_require_pool[..],
+        contract_require_starts: @mutable storage.contract_require_starts[..],
+        contract_require_lengths: @mutable storage.contract_require_lengths[..],
+        contract_require_order: @mutable storage.contract_require_order[..],
         structural_args_tmp: @mutable storage.structural_args_tmp[..],
         block_indegree: @mutable storage.block_indegree[..],
         block_peeled: @mutable storage.block_peeled[..],
@@ -943,7 +956,11 @@ public machine require_test_scratch(
     ensures scratch.nominal_fields.length == TEST_STRUCTURAL_FIELDS
     ensures scratch.wire_domains.length == TEST_BOUNDARY_REQUIRES
     ensures scratch.wire_struct_params.length == TEST_BOUNDARY_STRUCT_PARAMS
-    ensures scratch.scalar_req_buf.length == 4096u64
+    ensures scratch.scalar_req_buf.length == 4u64 + TEST_REQUIRE_BYTES
+    ensures scratch.contract_require_pool.length == TEST_REQUIRE_BYTES
+    ensures scratch.contract_require_starts.length == TEST_CONTRACT_PROPS
+    ensures scratch.contract_require_lengths.length == TEST_CONTRACT_PROPS
+    ensures scratch.contract_require_order.length == TEST_CONTRACT_PROPS
     ensures scratch.structural_args_tmp.length == TEST_STRUCT_ARGS
     ensures scratch.block_indegree.length == TEST_BLOCKS
     ensures scratch.block_peeled.length == TEST_BLOCKS
@@ -982,9 +999,11 @@ public machine require_test_scratch(
             && scratch.metadata.length == 1 && scratch.prov_bfs.length == 1 && scratch.encode_arena.length == TEST_ENCODE_ARENA && scratch.identity_table_bytes.length == TEST_IDENTITY_TEXT
             && scratch.dfs_visits.length == TEST_SERVICES && scratch.sorted_service_ids.length == TEST_SERVICES && scratch.wire_routes.length == TEST_DOMAIN_ROUTES
             && scratch.nominal_fields.length == TEST_STRUCTURAL_FIELDS && scratch.wire_domains.length == TEST_BOUNDARY_REQUIRES && scratch.wire_struct_params.length == TEST_BOUNDARY_STRUCT_PARAMS
-            && scratch.scalar_req_buf.length == 4096u64 && scratch.structural_args_tmp.length == TEST_STRUCT_ARGS && scratch.block_indegree.length == TEST_BLOCKS
-            && scratch.block_peeled.length == TEST_BLOCKS && scratch.contract_env_a.length == TEST_CONTRACT_ENV && scratch.contract_env_b.length == TEST_CONTRACT_ENV
-            && scratch.id_text_tmp_a.length == TEST_ID_TMP_BYTES && scratch.id_text_tmp_b.length == TEST_ID_TMP_BYTES && scratch.id_text_tmp_c.length == TEST_ID_TMP_BYTES {
+            && scratch.scalar_req_buf.length == 4u64 + TEST_REQUIRE_BYTES && scratch.contract_require_pool.length == TEST_REQUIRE_BYTES && scratch.contract_require_starts.length == TEST_CONTRACT_PROPS
+            && scratch.contract_require_lengths.length == TEST_CONTRACT_PROPS && scratch.contract_require_order.length == TEST_CONTRACT_PROPS
+            && scratch.structural_args_tmp.length == TEST_STRUCT_ARGS && scratch.block_indegree.length == TEST_BLOCKS && scratch.block_peeled.length == TEST_BLOCKS
+            && scratch.contract_env_a.length == TEST_CONTRACT_ENV && scratch.contract_env_b.length == TEST_CONTRACT_ENV && scratch.id_text_tmp_a.length == TEST_ID_TMP_BYTES
+            && scratch.id_text_tmp_b.length == TEST_ID_TMP_BYTES && scratch.id_text_tmp_c.length == TEST_ID_TMP_BYTES {
         true -> {},
         false -> {
             crash Trap;

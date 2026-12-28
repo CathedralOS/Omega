@@ -1216,7 +1216,6 @@ mod tests {
                     additional_input_qualifications: ThinList::new(),
                 }],
                 result: BoundaryMachineResult::Scalar(integer(64).into()),
-                result_reference_regions: Vec::new(),
                 result_lifetimes: None,
                 requires: Vec::new(),
                 normal_qualifications: Vec::new(),

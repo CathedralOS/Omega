@@ -451,7 +451,12 @@ mod tests {
         };
         let mut module = TerminalModule::declarations();
         module.types.structural_types = vec![
-            declaration(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+            declaration(
+                1,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+                    semantic_vocabulary::BooleanWidth::BYTE,
+                )),
+            ),
             declaration(
                 2,
                 StructuralTypeShape::Reference {

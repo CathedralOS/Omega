@@ -110,8 +110,7 @@ impl ReviewedProgram {
         }
     }
 
-    // @Cleanup: name says `image_sha256` for historical callers, but the digest is BLAKE3.
-    pub fn image_sha256(&self) -> [u8; 32] {
+    pub fn image_blake3(&self) -> [u8; 32] {
         wire::crypto::blake3::hash(&self.0).into()
     }
 

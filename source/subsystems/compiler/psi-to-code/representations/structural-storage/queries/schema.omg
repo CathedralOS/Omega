@@ -76,6 +76,8 @@ public data StructuralTypeDesc [copy] {
     id: u64;
     identity: u32;
     shape_kind: u8;
+    multiplicity: u8;
+    owns_linear_claim: bool8;
     // Record/Mixed: fields_range; Sum: cases_range.
     members_range: PoolRange;
     // FixedArray / ElementView: element type; Reference: referent type.

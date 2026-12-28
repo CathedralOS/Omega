@@ -39,7 +39,7 @@ pub use authority_review::unsafe_authority::{
     ReviewedUnsafeOrigin, ReviewedUnsafePath, ReviewedUnsafeUse,
 };
 
-pub use declaration_review::services::ReviewedServiceDeclaration as SourceFreeServiceDeclaration;
+pub use declaration_review::services::ReviewedServiceDeclaration;
 pub use preparations::ReviewedPreparation;
 
 use diagnostics::Diagnostic;
@@ -291,7 +291,7 @@ pub struct SourceFreePackageReviewInputs<'a> {
     pub summary: &'a source_compiler::publication::AcceptedTerminalSummary,
     pub owner_token: [u8; 32], // Program fingerprint that must match `sources`'s custody seal.
     pub sources: &'a CheckedSourceCustody,
-    pub service_declarations: &'a [SourceFreeServiceDeclaration],
+    pub service_declarations: &'a [ReviewedServiceDeclaration],
     pub targets: &'a [source_compiler::compile_product::source_targets::SourceTarget],
     pub entry_contract_entries: &'a [(
         semantic_vocabulary::ServiceId,

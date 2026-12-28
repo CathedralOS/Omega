@@ -403,8 +403,6 @@ fn representation_bits(
 ) -> Option<u64> {
     let row = context.typed.type_pool.row(field_type)?;
     match row.kind {
-        // Legacy truth fields occupy one bit in existing packed plans.
-        TypeKind::Bool if row.is_truth_only_boolean() => Some(1),
         TypeKind::Bool => row.boolean_width(),
         TypeKind::Int if row.data_second == 0 => target.pointer_size.checked_mul(8),
         TypeKind::Int => Some(u64::from(row.data_second)),
@@ -469,13 +467,6 @@ fn side_table_type_geometry_inner(
         TypeKind::Unit | TypeKind::Never => Ok((
             StorageGeometry {
                 byte_size: 0,
-                byte_alignment: 1,
-            },
-            PlanLaidSchemaFieldKind::Scalar,
-        )),
-        TypeKind::Bool if row.is_truth_only_boolean() => Ok((
-            StorageGeometry {
-                byte_size: 1,
                 byte_alignment: 1,
             },
             PlanLaidSchemaFieldKind::Scalar,
@@ -2181,8 +2172,9 @@ fn reflects_fixed_width_fields_independently_of_pointer_size() {
         pointer_alignment: 4,
         ..Default::default()
     };
+    assert_eq!(representation_bits(&context, TypeId::BOOL, &target), None);
+    assert!(side_table_type_geometry(&context, TypeId::BOOL, &target).is_err());
     for (id, width) in [
-        (TypeId::BOOL, 1),
         (bit, 1),
         (byte, 8),
         (flag, 24),
@@ -2193,7 +2185,6 @@ fn reflects_fixed_width_fields_independently_of_pointer_size() {
     }
     assert!(side_table_type_geometry(&context, oversized, &target).is_err());
     for (id, size, alignment) in [
-        (TypeId::BOOL, 1, 1),
         (bit, 1, 1),
         (byte, 1, 1),
         (flag, 3, 4),

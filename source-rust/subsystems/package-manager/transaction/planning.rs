@@ -7,7 +7,7 @@ use crate::declarations::{
     plan_git_revision_from_source,
 };
 use crate::lock::PackageLock;
-use crate::resolution::graph::{CanonicalDependencySourceRequest, CanonicalSourceClosureSubject};
+use crate::resolution::graph::CanonicalSourceClosureSubject;
 use crate::review::inspect_source::PackageSourceRequest;
 use crate::review::inspect_source::SourceAdapter;
 use build_consent::source_acquisition::GitSourceRequest;
@@ -78,7 +78,7 @@ pub(super) fn update(
             .iter()
             .filter(|edge| edge.selected().key().source_lineage() == selected.source_lineage())
         {
-            let CanonicalDependencySourceRequest::Git {
+            let DependencySourceRequest::Git {
                 explicit_alias,
                 repository,
                 revision: before_revision,

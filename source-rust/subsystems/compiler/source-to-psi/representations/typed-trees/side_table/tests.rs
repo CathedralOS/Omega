@@ -109,6 +109,7 @@ fn explicit_boolean_widths_survive_type_pool_roundtrip() {
     let mut pool = TypePool::new();
     assert_eq!(pool.intern_boolean(0), None);
     assert_eq!(pool.row(TypeId::BOOL).unwrap().boolean_width(), None);
+    assert_eq!(pool.scalar_name(TypeId::BOOL), None);
     assert_eq!(pool.row(TypeId::U8).unwrap().boolean_width(), None);
     let widths = [1, 8, 1 << 32, (1 << 32) + 8, u64::MAX];
     let ids = widths.map(|width| pool.intern_boolean(width).unwrap());

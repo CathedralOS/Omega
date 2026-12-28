@@ -437,10 +437,11 @@ impl ClauseBindings for PlaceFields<'_> {
     ) -> Result<ScalarTerm, Self::Error> {
         let (path, _) = self.resolve_path(root, path)?;
         Ok(match value_type {
-            ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
+            ScalarType::BooleanBits(width) => ScalarTerm::BooleanField {
                 version,
                 root,
                 path,
+                width,
             },
             ScalarType::Integer(scalar_type) => ScalarTerm::IntegerField {
                 version,
@@ -589,10 +590,11 @@ impl ClauseBindings for MemberFields<'_> {
     ) -> Result<ScalarTerm, Self::Error> {
         let path = self.path(root, path)?;
         Ok(match value_type {
-            ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
+            ScalarType::BooleanBits(width) => ScalarTerm::BooleanField {
                 version,
                 root,
                 path,
+                width,
             },
             ScalarType::Integer(scalar_type) => ScalarTerm::IntegerField {
                 version,
@@ -820,8 +822,18 @@ mod tests {
         let act_field_id = StructuralFieldId::new(2).expect("nonzero");
         let nested_type = StructuralTypeId::new(1).expect("nonzero");
 
-        let pub_scalar = [field(1, StructuralFieldType::Scalar(ScalarType::Boolean))];
-        let act_scalar = [field(2, StructuralFieldType::Scalar(ScalarType::Boolean))];
+        let pub_scalar = [field(
+            1,
+            StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+        )];
+        let act_scalar = [field(
+            2,
+            StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
+        )];
         let act_structural = [field(2, StructuralFieldType::Structural(nested_type))];
 
         assert_eq!(

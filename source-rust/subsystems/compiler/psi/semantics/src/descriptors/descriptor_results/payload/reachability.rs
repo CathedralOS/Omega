@@ -761,7 +761,7 @@ fn require(conditions: &mut Conditions, mut term: &ScalarTerm, mut polarity: boo
             ScalarTerm::Boolean(value) => return (*value == polarity).then_some(()),
             ScalarTerm::Value {
                 id,
-                scalar_type: ScalarType::Boolean,
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             } => {
                 return match conditions.insert(*id, polarity) {
                     Some(previous) if previous != polarity => None,

@@ -1713,7 +1713,33 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                     &mut type_worklist,
                 );
             }
-            _ => {}
+            TypeKind::Machine => {
+                for &param in typed
+                    .typed
+                    .type_pool
+                    .arguments_slice(row.data_first, row.data_second)
+                {
+                    if let Some(param_type) = TypeId::new(param) {
+                        enqueue_type(param_type, &mut visited_types, &mut type_worklist);
+                    }
+                }
+                if let Some(result_type) = TypeId::new(row.data_third) {
+                    enqueue_type(result_type, &mut visited_types, &mut type_worklist);
+                }
+            }
+            TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Never
+            | TypeKind::Str
+            | TypeKind::Int
+            | TypeKind::Float
+            | TypeKind::UntypedInt
+            | TypeKind::UntypedFloat
+            | TypeKind::GenericParam
+            | TypeKind::MathematicalSort
+            | TypeKind::MathematicalInteger
+            | TypeKind::PolicyInteger
+            | TypeKind::ConstInteger => {}
         }
     }
 

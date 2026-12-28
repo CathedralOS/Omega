@@ -2032,7 +2032,7 @@ public machine test_indexed_membership_retains_the_case_owner_stride_and_subscri
         mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 1 };
         mutable operation: |body|::ScalarOperation = |body|::ScalarOperation {
             kind: |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP,
-            result: |body|::ScalarValue { id: 5, scalar_type: |body|::boolean_type() },
+            result: |body|::ScalarValue { id: 5, scalar_type: |body|::boolean_storage_type(8) },
             ..
         };
         mutable pool: |body|::RuntimeIndexPool;

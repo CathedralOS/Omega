@@ -9,31 +9,318 @@ use {source_complexity}/lengths_and_summaries.omg as complexity_sum;
 use {source_complexity}/paths.omg as complexity_paths;
 use {source_complexity}/report.omg as complexity_rep;
 
-// Only the complexity command requests a graph. Its path tables survive
-// the wave so that calls can follow callees in either direction.
-public data ExtractionWorkspace [copy] {
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// The CLI reuses these columns for the baseline and candidate. Each buffer
+// starts unmapped and grows to the active program's machine or block count.
+public data ExtractionWorkspace [linear] {
+    requested: bool8;
     state: Extraction;
     cursor: ExtractCursor;
-    machines: [|complexity_paths|::PathMachine; 512];
-    blocks: [|complexity_paths|::PathBlock; 512];
-    operations: [|complexity_paths|::PathOperation; 10240];
-    edges: [|complexity_paths|::PathEdge; 1024];
-    header_params: [|complexity_ie|::HeaderParam; 512];
-    structural_params: [|complexity_paths|::StructuralParam; 1];
-    scalar_args: [u64; 8192];
-    view_args: [|complexity_paths|::StructuralViewArg; 1];
-    cleanup_actions: [|complexity_paths|::CleanupAction; 1];
-    cycle_blocks: [u64; 512];
-    cycle_disc_index: [u64; 512];
-    cycle_lowlink: [u64; 512];
-    cycle_flags: [u8; 512];
-    cycle_tarjan_stack: [u64; 512];
-    cycle_dfs_node: [u64; 512];
-    cycle_dfs_edge_cursor: [u64; 512];
-    name_bytes: [u8; 32768];
-    machine_ids: [u64; 512];
-    name_starts: [u64; 512];
-    name_lengths: [u64; 512];
+    graph: PathTables;
+    cycle: CycleScratch;
+    names: MachineNames;
+}
+
+public data WorkspaceOutcome {
+    case Failed;
+    case Ready(workspace: ExtractionWorkspace);
+}
+
+public machine create_workspace(
+) -> WorkspaceOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: WorkspaceOutcome = match create_graph() {
+        PathTablesOutcome::Failed -> WorkspaceOutcome::Failed,
+        PathTablesOutcome::Ready { tables as graph } ->
+            match create_cycle() {
+                CycleScratchOutcome::Failed -> {
+                    release_graph(move graph);
+                    WorkspaceOutcome::Failed
+                },
+                CycleScratchOutcome::Ready { tables as cycle } ->
+                    match create_names() {
+                        MachineNamesOutcome::Failed -> {
+                            release_cycle(move cycle);
+                            release_graph(move graph);
+                            WorkspaceOutcome::Failed
+                        },
+                        MachineNamesOutcome::Ready { tables as names } ->
+                            WorkspaceOutcome::Ready {
+                                workspace: ExtractionWorkspace {
+                                    requested: false,
+                                    state: Extraction::Invalid,
+                                    cursor: ExtractCursor { .. },
+                                    graph: move graph,
+                                    cycle: move cycle,
+                                    names: move names
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine release_workspace(
+    workspace: ExtractionWorkspace
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { graph, cycle, names, .. } = move workspace;
+    release_names(move names);
+    release_cycle(move cycle);
+    release_graph(move graph);
+}
+
+public data PathTables [linear] {
+    machines: |dynamic_buffer|::DynamicBuffer<|complexity_paths|::PathMachine>;
+    blocks: |dynamic_buffer|::DynamicBuffer<|complexity_paths|::PathBlock>;
+    operations: |dynamic_buffer|::DynamicBuffer<|complexity_paths|::PathOperation>;
+    edges: |dynamic_buffer|::DynamicBuffer<|complexity_paths|::PathEdge>;
+    cycle_blocks: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+data PathTablesOutcome {
+    case Failed;
+    case Ready(tables: PathTables);
+}
+
+machine create_graph(
+) -> PathTablesOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PathTablesOutcome = match |dynamic_buffer|::allocate::<|complexity_paths|::PathMachine>(0) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PathTablesOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as machines } ->
+            match |dynamic_buffer|::allocate::<|complexity_paths|::PathBlock>(0) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|complexity_paths|::PathMachine>(move machines);
+                    PathTablesOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as blocks } ->
+                    match |dynamic_buffer|::allocate::<|complexity_paths|::PathOperation>(0) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|complexity_paths|::PathBlock>(move blocks);
+                            |dynamic_buffer|::release::<|complexity_paths|::PathMachine>(move machines);
+                            PathTablesOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as operations } ->
+                            match |dynamic_buffer|::allocate::<|complexity_paths|::PathEdge>(0) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|complexity_paths|::PathOperation>(move operations);
+                                    |dynamic_buffer|::release::<|complexity_paths|::PathBlock>(move blocks);
+                                    |dynamic_buffer|::release::<|complexity_paths|::PathMachine>(move machines);
+                                    PathTablesOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as edges } ->
+                                    match |dynamic_buffer|::allocate::<u64>(0) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|complexity_paths|::PathEdge>(move edges);
+                                            |dynamic_buffer|::release::<|complexity_paths|::PathOperation>(move operations);
+                                            |dynamic_buffer|::release::<|complexity_paths|::PathBlock>(move blocks);
+                                            |dynamic_buffer|::release::<|complexity_paths|::PathMachine>(move machines);
+                                            PathTablesOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as cycle_blocks } ->
+                                            PathTablesOutcome::Ready {
+                                                tables: PathTables {
+                                                    machines: move machines,
+                                                    blocks: move blocks,
+                                                    operations: move operations,
+                                                    edges: move edges,
+                                                    cycle_blocks: move cycle_blocks
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_graph(
+    tables: PathTables
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { machines, blocks, operations, edges, cycle_blocks } = move tables;
+    |dynamic_buffer|::release::<u64>(move cycle_blocks);
+    |dynamic_buffer|::release::<|complexity_paths|::PathEdge>(move edges);
+    |dynamic_buffer|::release::<|complexity_paths|::PathOperation>(move operations);
+    |dynamic_buffer|::release::<|complexity_paths|::PathBlock>(move blocks);
+    |dynamic_buffer|::release::<|complexity_paths|::PathMachine>(move machines);
+}
+
+public data CycleScratch [linear] {
+    cycle_disc_index: |dynamic_buffer|::DynamicBuffer<u64>;
+    cycle_lowlink: |dynamic_buffer|::DynamicBuffer<u64>;
+    cycle_flags: |dynamic_buffer|::DynamicBuffer<u8>;
+    cycle_tarjan_stack: |dynamic_buffer|::DynamicBuffer<u64>;
+    cycle_dfs_node: |dynamic_buffer|::DynamicBuffer<u64>;
+    cycle_dfs_edge_cursor: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+data CycleScratchOutcome {
+    case Failed;
+    case Ready(tables: CycleScratch);
+}
+
+machine create_cycle(
+) -> CycleScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CycleScratchOutcome = match |dynamic_buffer|::allocate::<u64>(0) {
+        |dynamic_buffer|::CreateOutcome::Failed -> CycleScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as cycle_disc_index } ->
+            match |dynamic_buffer|::allocate::<u64>(0) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move cycle_disc_index);
+                    CycleScratchOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as cycle_lowlink } ->
+                    match |dynamic_buffer|::allocate::<u8>(0) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move cycle_lowlink);
+                            |dynamic_buffer|::release::<u64>(move cycle_disc_index);
+                            CycleScratchOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as cycle_flags } ->
+                            match |dynamic_buffer|::allocate::<u64>(0) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move cycle_flags);
+                                    |dynamic_buffer|::release::<u64>(move cycle_lowlink);
+                                    |dynamic_buffer|::release::<u64>(move cycle_disc_index);
+                                    CycleScratchOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as cycle_tarjan_stack } ->
+                                    match |dynamic_buffer|::allocate::<u64>(0) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move cycle_tarjan_stack);
+                                            |dynamic_buffer|::release::<u8>(move cycle_flags);
+                                            |dynamic_buffer|::release::<u64>(move cycle_lowlink);
+                                            |dynamic_buffer|::release::<u64>(move cycle_disc_index);
+                                            CycleScratchOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as cycle_dfs_node } ->
+                                            match |dynamic_buffer|::allocate::<u64>(0) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u64>(move cycle_dfs_node);
+                                                    |dynamic_buffer|::release::<u64>(move cycle_tarjan_stack);
+                                                    |dynamic_buffer|::release::<u8>(move cycle_flags);
+                                                    |dynamic_buffer|::release::<u64>(move cycle_lowlink);
+                                                    |dynamic_buffer|::release::<u64>(move cycle_disc_index);
+                                                    CycleScratchOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as cycle_dfs_edge_cursor } ->
+                                                    CycleScratchOutcome::Ready {
+                                                        tables: CycleScratch {
+                                                            cycle_disc_index: move cycle_disc_index,
+                                                            cycle_lowlink: move cycle_lowlink,
+                                                            cycle_flags: move cycle_flags,
+                                                            cycle_tarjan_stack: move cycle_tarjan_stack,
+                                                            cycle_dfs_node: move cycle_dfs_node,
+                                                            cycle_dfs_edge_cursor: move cycle_dfs_edge_cursor
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_cycle(
+    tables: CycleScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        cycle_disc_index,
+        cycle_lowlink,
+        cycle_flags,
+        cycle_tarjan_stack,
+        cycle_dfs_node,
+        cycle_dfs_edge_cursor
+    } = move tables;
+    |dynamic_buffer|::release::<u64>(move cycle_dfs_edge_cursor);
+    |dynamic_buffer|::release::<u64>(move cycle_dfs_node);
+    |dynamic_buffer|::release::<u64>(move cycle_tarjan_stack);
+    |dynamic_buffer|::release::<u8>(move cycle_flags);
+    |dynamic_buffer|::release::<u64>(move cycle_lowlink);
+    |dynamic_buffer|::release::<u64>(move cycle_disc_index);
+}
+
+public data MachineNames [linear] {
+    machine_ids: |dynamic_buffer|::DynamicBuffer<u64>;
+    name_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    name_starts: |dynamic_buffer|::DynamicBuffer<u64>;
+    name_lengths: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+data MachineNamesOutcome {
+    case Failed;
+    case Ready(tables: MachineNames);
+}
+
+machine create_names(
+) -> MachineNamesOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: MachineNamesOutcome = match |dynamic_buffer|::allocate::<u64>(0) {
+        |dynamic_buffer|::CreateOutcome::Failed -> MachineNamesOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as machine_ids } ->
+            match |dynamic_buffer|::allocate::<u8>(0) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move machine_ids);
+                    MachineNamesOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as name_bytes } ->
+                    match |dynamic_buffer|::allocate::<u64>(0) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move name_bytes);
+                            |dynamic_buffer|::release::<u64>(move machine_ids);
+                            MachineNamesOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as name_starts } ->
+                            match |dynamic_buffer|::allocate::<u64>(0) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move name_starts);
+                                    |dynamic_buffer|::release::<u8>(move name_bytes);
+                                    |dynamic_buffer|::release::<u64>(move machine_ids);
+                                    MachineNamesOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as name_lengths } ->
+                                    MachineNamesOutcome::Ready {
+                                        tables: MachineNames {
+                                            machine_ids: move machine_ids,
+                                            name_bytes: move name_bytes,
+                                            name_starts: move name_starts,
+                                            name_lengths: move name_lengths
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_names(
+    tables: MachineNames
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { machine_ids, name_bytes, name_starts, name_lengths } = move tables;
+    |dynamic_buffer|::release::<u64>(move name_lengths);
+    |dynamic_buffer|::release::<u64>(move name_starts);
+    |dynamic_buffer|::release::<u8>(move name_bytes);
+    |dynamic_buffer|::release::<u64>(move machine_ids);
 }
 
 data ExtractCursor [copy] {
@@ -365,7 +652,9 @@ machine collect(
     program: @|lowered_ir|::LoweredProgram,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     output: @mutable ExtractionWorkspace
-) -> Extraction {
+) -> Extraction
+    reaches |virtual_memory|::OsPageMemory
+{
     let first: u64 = program.wave_start as u64;
     let end: u64 = program.wave_end as u64;
     let total: u64 = program.machine_count as u64;
@@ -376,34 +665,52 @@ machine collect(
         },
         false -> {}
     };
+    // Blocks are cumulative. Instruction rows are re-used by each wave.
+    let block_count: u64 = program.block_count as u64;
+    let operation_count: u64 = output.cursor.op_count +| (program.inst_count as u64);
     let outcome: Extraction = match {
         first >= end || end > total || total > program.machines.length -> Extraction::Invalid,
         !(output.state in Extraction::Ready) -> output.state,
         output.cursor.machine_count != first -> Extraction::Invalid,
-        total > output.machines.length || total > output.machine_ids.length -> Extraction::Capacity,
+        block_count > program.blocks.length || (program.inst_count as u64) > program.insts.length -> Extraction::Invalid,
+        !|dynamic_buffer|::resize_zeroed_in_place::<|complexity_paths|::PathMachine>(@mutable output.graph.machines, total) -> Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<|complexity_paths|::PathBlock>(@mutable output.graph.blocks, block_count) -> Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<|complexity_paths|::PathOperation>(@mutable output.graph.operations, operation_count) ->
+            Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<|complexity_paths|::PathEdge>(@mutable output.graph.edges, block_count + block_count) ->
+            Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable output.graph.cycle_blocks, block_count) -> Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable output.cycle.cycle_disc_index, block_count) -> Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable output.cycle.cycle_lowlink, block_count) -> Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable output.cycle.cycle_flags, block_count) -> Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable output.cycle.cycle_tarjan_stack, block_count) -> Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable output.cycle.cycle_dfs_node, block_count) -> Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable output.cycle.cycle_dfs_edge_cursor, block_count) -> Extraction::Capacity,
+        !|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable output.names.machine_ids, total) -> Extraction::Capacity,
+        total > output.graph.machines.length || total > output.names.machine_ids.length -> Extraction::Capacity,
         _ -> {
             let next: ExtractCursor = collect_machines(
                 program,
                 first,
                 end,
-                @mutable output.machines[..],
-                @mutable output.blocks[..],
-                @mutable output.operations[..],
-                @mutable output.edges[..],
-                @mutable output.cycle_blocks[..],
-                @mutable output.cycle_disc_index[..],
-                @mutable output.cycle_lowlink[..],
-                @mutable output.cycle_flags[..],
-                @mutable output.cycle_tarjan_stack[..],
-                @mutable output.cycle_dfs_node[..],
-                @mutable output.cycle_dfs_edge_cursor[..],
-                @mutable output.machine_ids[..],
+                |dynamic_buffer|::as_mut_slice::<|complexity_paths|::PathMachine>(@mutable output.graph.machines),
+                |dynamic_buffer|::as_mut_slice::<|complexity_paths|::PathBlock>(@mutable output.graph.blocks),
+                |dynamic_buffer|::as_mut_slice::<|complexity_paths|::PathOperation>(@mutable output.graph.operations),
+                |dynamic_buffer|::as_mut_slice::<|complexity_paths|::PathEdge>(@mutable output.graph.edges),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable output.graph.cycle_blocks),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable output.cycle.cycle_disc_index),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable output.cycle.cycle_lowlink),
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable output.cycle.cycle_flags),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable output.cycle.cycle_tarjan_stack),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable output.cycle.cycle_dfs_node),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable output.cycle.cycle_dfs_edge_cursor),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable output.names.machine_ids),
                 output.cursor
             );
             output.cursor = next;
             match {
                 next.machine_count != end -> Extraction::Capacity,
-                end == total && !|machine_selection|::pack_display_names(resolved, program, @mutable output.name_bytes[..], @mutable output.name_starts[..], @mutable output.name_lengths[..]) ->
+                end == total && !|machine_selection|::pack_display_names(resolved, program, @mutable output.names.name_bytes, @mutable output.names.name_starts, @mutable output.names.name_lengths) ->
                     Extraction::Names,
                 _ -> Extraction::Ready { count: end }
             }
@@ -415,14 +722,15 @@ machine collect(
 public machine collect_wave(
     program: @|lowered_ir|::LoweredProgram,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    paths: @mutable [ExtractionWorkspace]
-) -> bool8 {
-    let outcome: bool8 = match {
-        paths.length == 0 -> true,
-        paths.length != 1 -> false,
-        _ -> {
-            let state: Extraction = collect(program, resolved, @mutable paths[0]);
-            paths[0].state = state;
+    output: @mutable ExtractionWorkspace
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match output.requested {
+        false -> true,
+        true -> {
+            let state: Extraction = collect(program, resolved, output);
+            output.state = state;
             !(state in Extraction::Invalid)
         }
     };

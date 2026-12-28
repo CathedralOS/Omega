@@ -517,7 +517,7 @@ public machine test_restricted_byte_store_binds_both_obligations()
     satisfies ScalarArrayStoresTests::run
     crashes? Trap
 {
-    mutable bytes: [u8; 132];
+    mutable bytes: [u8; 134];
     bytes[0] = 1;
     bytes[8] = 2;
     bytes[12] = |places|::SEG_FIELD;
@@ -526,58 +526,64 @@ public machine test_restricted_byte_store_binds_both_obligations()
     bytes[18] = 11;
     bytes[26] = 13;
     bytes[34] = 23;
-    bytes[42] = 14;
-    let restricted: u8 = |storage_ops|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED;
-    let ordinary: u8 = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    bytes[42] = 1;
+    bytes[43] = 14;
+    mutable bytes_ordinary: [u8; 43];
+    |support|::write_chunk(@mutable bytes_ordinary[..], 0, @bytes[..42]);
+    bytes_ordinary[42] = 0;
     // The same obligations on the whole array have no preceding field.
-    mutable whole: [u8; 45];
+    mutable whole: [u8; 46];
     whole[0] = 1;
     whole[8] = 1;
     whole[12] = |places|::SEG_RUNTIME_INDEX;
     whole[13] = 11;
     whole[21] = 13;
     whole[29] = 23;
-    whole[37] = 14;
-    |support|::require_true(decode(@whole[..], restricted, 4));
-    |support|::require_true(!decode(@whole[..], restricted, 0));
-    |support|::require_true(!decode(@whole[..37], ordinary, 4));
-    whole[37] = 13;
-    |support|::require_true(!decode(@whole[..], restricted, 4));
+    whole[37] = 1;
+    whole[38] = 14;
+    mutable whole_ordinary: [u8; 38];
+    |support|::write_chunk(@mutable whole_ordinary[..], 0, @whole[..37]);
+    whole_ordinary[37] = 0;
+    |support|::require_true(decode(@whole[..], true, 4));
+    |support|::require_true(!decode(@whole[..], true, 0));
+    |support|::require_true(!decode(@whole_ordinary[..], false, 4));
+    whole[38] = 13;
+    |support|::require_true(!decode(@whole[..], true, 4));
 
-    |support|::require_true(decode(@bytes[..50], restricted, 5));
-    |support|::require_true(!decode(@bytes[..42], restricted, 5));
-    |support|::require_true(!decode(@bytes[..42], ordinary, 5));
-    |support|::require_true(!decode(@bytes[..50], restricted, 1));
-    |support|::require_true(decode(@bytes[..42], ordinary, 1));
-    bytes[42] = 13;
-    |support|::require_true(!decode(@bytes[..50], restricted, 5));
+    |support|::require_true(decode(@bytes[..51], true, 5));
+    |support|::require_true(!decode(@bytes[..43], true, 5));
+    |support|::require_true(!decode(@bytes_ordinary[..], false, 5));
+    |support|::require_true(!decode(@bytes[..51], true, 1));
+    |support|::require_true(decode(@bytes_ordinary[..], false, 1));
+    bytes[43] = 13;
+    |support|::require_true(!decode(@bytes[..51], true, 5));
 
     // The declaration constrains the first byte. An unknown index can
     // select it, so the receiving obligation must imply its exact limit.
-    bytes[42] = 14;
+    bytes[43] = 14;
     |support|::write_chunk(
         @mutable bytes[..],
-        50,
-        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x02\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\0\0\0\0\0\0\0\x02\x08\0\x01\0\0\0\x03\x02\x08\0\x02\x7f\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        51,
+        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x02\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\0\0\0\0\0\0\0\x02\x08\0\x01\0\0\0\x03\x02\x08\0\x02\x7f\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
-    |support|::require_true(decode(@bytes[..122], restricted, 5));
-    bytes[106] = 126;
-    |support|::require_true(!decode(@bytes[..122], restricted, 5));
-    bytes[106] = 127;
-    bytes[86] = 2;
-    |support|::require_true(!decode(@bytes[..122], restricted, 5));
+    |support|::require_true(decode(@bytes[..124], true, 5));
+    bytes[108] = 126;
+    |support|::require_true(!decode(@bytes[..124], true, 5));
+    bytes[108] = 127;
+    bytes[88] = 2;
+    |support|::require_true(!decode(@bytes[..124], true, 5));
 
     // A proof covering the new byte cannot justify a changed antecedent.
-    bytes[86] = 1;
-    bytes[54] = 3;
-    |support|::write_chunk(@mutable bytes[..], 122, "\x02\x08\0\0\0\0\x01\0\0\0");
-    |support|::require_true(!decode(@bytes[..], restricted, 5));
-    |support|::write_chunk(@mutable bytes[..], 58, "\x01\x01\x08\0\0\0\0\x01\0\0\0");
-    |support|::require_true(decode(@bytes[..69], restricted, 5));
+    bytes[88] = 1;
+    bytes[55] = 3;
+    |support|::write_chunk(@mutable bytes[..], 124, "\x02\x08\0\0\0\0\x01\0\0\0");
+    |support|::require_true(!decode(@bytes[..], true, 5));
+    |support|::write_chunk(@mutable bytes[..], 59, "\x01\x01\x08\0\0\0\0\x01\0\0\0");
+    |support|::require_true(decode(@bytes[..70], true, 5));
 
     machine decode(
         bytes: @[u8],
-        kind: u8,
+        has_obligation: bool8,
         predicates: u8
     ) -> bool8 {
         mutable locals: |homes|::Locals;
@@ -585,9 +591,9 @@ public machine test_restricted_byte_store_binds_both_obligations()
         locals.total = 2;
         locals.member_count = 1;
         locals.slots[0] = |homes|::Place { live: true, count: 2, .. };
-        let payload: u64 = match bytes.length > 50 {
+        let payload: u64 = match bytes.length > 51 {
             true -> {
-                locals.slots[0].requirements = |inputs|::RequirementSpan { start: 50, end: bytes.length };
+                locals.slots[0].requirements = |inputs|::RequirementSpan { start: 51, end: bytes.length };
                 locals.scalars[0] = |places|::ScalarTypeWire {
                     tag: |places|::SCALAR_INTEGER,
                     sub_tag: |places|::INT_WIRE_UNSIGNED,
@@ -595,7 +601,7 @@ public machine test_restricted_byte_store_binds_both_obligations()
                     ..
                 };
                 locals.scalars[1] = locals.scalars[0];
-                50
+                51
             },
             false -> bytes.length
         };
@@ -639,7 +645,7 @@ public machine test_restricted_byte_store_binds_both_obligations()
         mutable pool: |body|::RuntimeIndexPool;
         mutable rows: [|body|::RuntimeIndex; 1];
         mutable position: |cursor|::Cursor;
-        mutable operation: |body|::ScalarOperation = |support|::unit_operation(kind);
+        mutable operation: |body|::ScalarOperation = |support|::unit_operation(|structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED);
         mutable routes: |crash_routes|::RoutePool;
         mutable results_pool: |body|::RecordResultPool;
         mutable result_rows: [|inputs|::RecordResult; 0];
@@ -668,7 +674,7 @@ public machine test_restricted_byte_store_binds_both_obligations()
             false -> false,
             true -> {
                 let index: |body|::RuntimeIndex = |body|::get_runtime_index(@pool, @rows[..], operation.runtime_index_slot);
-                position.offset == payload && operation.right == 23 && index.obligation == 13 && match kind == |storage_ops|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED {
+                position.offset == payload && operation.right == 23 && index.obligation == 13 && match has_obligation {
                     true -> operation.store_obligation == 14 && operation.store_predicates == 4,
                     false -> operation.store_obligation == 0 && operation.store_predicates == 0
                 }
@@ -790,8 +796,9 @@ public machine test_runtime_record_element_leaf()
     ));
     |support|::require_true(position.offset == bytes.length && operation.right == 23);
 
-    // The specialized store carries the declaration ID after the path.
-    mutable store: [u8; 50];
+    // The specialized store carries the declaration ID after the path
+    // and a trailing OptionalId (0 = None) in Format 332.
+    mutable store: [u8; 51];
     store[0] = 1;
     store[8] = 2;
     store[12] = |places|::SEG_FIELD;
@@ -801,6 +808,7 @@ public machine test_runtime_record_element_leaf()
     store[26] = 13;
     store[34] = 3;
     store[42] = 23;
+    store[50] = 0;
     operation = |support|::unit_operation(|structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE);
     mutable routes: |crash_routes|::RoutePool;
     mutable results_pool: |body|::RecordResultPool;
@@ -844,7 +852,7 @@ public machine test_runtime_record_element_leaf()
     locals.first_member[1] = 1;
     locals.written_parameters = 0;
     layout.first[0] = 1;
-    mutable root_store: [u8; 45];
+    mutable root_store: [u8; 46];
     |support|::write_chunk(@mutable root_store[..], 0, @store[..12]);
     |support|::write_chunk(@mutable root_store[..], 12, @store[17..]);
     root_store[8] = 1;
@@ -869,7 +877,7 @@ public machine test_runtime_record_element_leaf()
         @mutable layout,
         true
     ));
-    |support|::require_true(position.offset == 45 && locals.written_parameters == 20 && rows[0].field == 2 && rows[0].element_fields == 2);
+    |support|::require_true(position.offset == root_store.length && locals.written_parameters == 20 && rows[0].field == 2 && rows[0].element_fields == 2);
 
     |support|::require_true(!|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_OWNED));
     |support|::require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_MUTABLE_BORROW));
@@ -1081,12 +1089,12 @@ public machine test_projected_record_array_and_record_array_element_stores()
 
     // The count field has a domain predicate. A store to any element of
     // the array preserves it. A write to the count itself still needs proof.
-    mutable constrained: [u8; 105];
+    mutable constrained: [u8; 106];
     |support|::write_chunk(@mutable constrained[..], 0, @dyn_rec_wire[..]);
     |support|::write_chunk(
         @mutable constrained[..],
         42,
-        "\x01\0\0\0\x01\0\0\0\x05\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x05\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        "\x01\0\0\0\x01\0\0\0\x05\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x05\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     locals.slots[0].requirements = |inputs|::RequirementSpan { start: 42, end: constrained.length };
     locals.scalars[0] = |body|::scalar_type_to_wire(layout.fields[0]);
@@ -1101,7 +1109,7 @@ public machine test_projected_record_array_and_record_array_element_stores()
         false,
         @mutable runtime_store
     ));
-    constrained[69] = 2;
+    constrained[70] = 2;
     |support|::require_scalar_projection_from_start(false, @constrained[..], @mutable operation, @locals, @layout, false, @mutable runtime_store);
 }
 
@@ -1393,16 +1401,17 @@ public machine test_runtime_indexed_record_element_replace()
     member.width = 6;
     |support|::require_true(|views|::member_view_extent(@locals, @decode_store.layout, 3, member, locals.slots[0], 11) == 0);
 
-    // Wire (51B): tag(1B), dest(8B), path_len=1(4B), SEG_RUNTIME_INDEX(1B), idx=5(8B), obl=9(8B), field=0(8B), src=2(8B), ACCESS_OWNED(1B), src_path_len=0(4B).
-    mutable wire: [u8; 51];
-    wire[0] = |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE;
+    // Wire (52B): tag(1B)=78, mode(1B)=1(Replace), dest(8B), path_len=1(4B), SEG_RUNTIME_INDEX(1B), idx=5(8B), obl=9(8B), field=0(8B), src=2(8B), ACCESS_OWNED(1B), src_path_len=0(4B).
+    mutable wire: [u8; 52];
+    wire[0] = |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT;
     wire[1] = 1u8;
-    wire[9] = 1u8;
-    wire[13] = |places|::SEG_RUNTIME_INDEX;
-    wire[14] = 5u8;
-    wire[22] = 9u8;
-    wire[38] = 2u8;
-    wire[46] = |tags|::ACCESS_OWNED;
+    wire[2] = 1u8;
+    wire[10] = 1u8;
+    wire[14] = |places|::SEG_RUNTIME_INDEX;
+    wire[15] = 5u8;
+    wire[23] = 9u8;
+    wire[39] = 2u8;
+    wire[47] = |tags|::ACCESS_OWNED;
 
     let produced: |results|::DecodeOperationResult = |support|::decoded_ok_result();
     let site: |body|::CallSite = |body|::CallSite { .. };
@@ -1424,7 +1433,7 @@ public machine test_runtime_indexed_record_element_replace()
     locals.slots[0].view_mutable = true;
 
     // Negative twin 2: zero obligation ID fails closed.
-    wire[22] = 0u8;
+    wire[23] = 0u8;
     cursor_position.offset = 1u64;
     operation = |support|::kind_operation(20u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE);
     |support|::require_true(!|support|::read_operands_at(
@@ -1437,7 +1446,7 @@ public machine test_runtime_indexed_record_element_replace()
         @produced,
         false
     ));
-    wire[22] = 9u8;
+    wire[23] = 9u8;
 
     // Negative twin 3: mismatched source field type (u16 vs u32) fails closed.
     decode_store.layout.fields[1] = |body|::unsigned_type(16);
@@ -1475,7 +1484,7 @@ public machine test_runtime_indexed_record_element_replace()
         && |body|::get_runtime_index(@decode_store.runtime_indices, @decode_store.runtime_rows[..], operation.runtime_index_slot).extent == 0u64);
 
     // Positive 2: fixed [Mix; 2] record array runtime-indexed replace succeeds (extent=2, constant=fields_per_element=3, constant_high=0).
-    wire[1] = 3u8;
+    wire[2] = 3u8;
     cursor_position.offset = 1u64;
     operation = |support|::kind_operation(21u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE);
     |support|::require_true(|support|::read_operands_at(
@@ -1643,18 +1652,19 @@ public machine test_field_runtime_indexed_replace_and_copy_operands_twins()
     let site: |body|::CallSite = |body|::CallSite { .. };
     let empty_produced: |results|::DecodeOperationResult = |support|::decoded_ok_result();
 
-    // Wire (56B): tag(1B), dest(8B)=1, path_len(4B)=2, SEG_FIELD(1B), field(4B)=7, SEG_RUNTIME_INDEX(1B), idx(8B)=5, obl(8B)=9, field(8B)=0, src(8B)=2, ACCESS_OWNED(1B), src_path_len(4B)=0.
-    mutable replace_wire: [u8; 56];
-    replace_wire[0] = |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE;
+    // Wire (57B): tag(1B)=78, mode(1B)=1(Replace), dest(8B)=1, path_len(4B)=2, SEG_FIELD(1B), field(4B)=7, SEG_RUNTIME_INDEX(1B), idx(8B)=5, obl(8B)=9, field(8B)=0, src(8B)=2, ACCESS_OWNED(1B), src_path_len(4B)=0.
+    mutable replace_wire: [u8; 57];
+    replace_wire[0] = |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT;
     replace_wire[1] = 1u8;
-    replace_wire[9] = 2u8;
-    replace_wire[13] = |places|::SEG_FIELD;
-    replace_wire[14] = 7u8;
-    replace_wire[18] = |places|::SEG_RUNTIME_INDEX;
-    replace_wire[19] = 5u8;
-    replace_wire[27] = 9u8;
-    replace_wire[43] = 2u8;
-    replace_wire[51] = |tags|::ACCESS_OWNED;
+    replace_wire[2] = 1u8;
+    replace_wire[10] = 2u8;
+    replace_wire[14] = |places|::SEG_FIELD;
+    replace_wire[15] = 7u8;
+    replace_wire[19] = |places|::SEG_RUNTIME_INDEX;
+    replace_wire[20] = 5u8;
+    replace_wire[28] = 9u8;
+    replace_wire[44] = 2u8;
+    replace_wire[52] = |tags|::ACCESS_OWNED;
     // Positive 1: OP_STORE_STRUCTURAL_FIELD_REPLACE with [Field, RuntimeIndex] sets constant=elem_width(2), constant_high=0, rt_idx.field=first+1(3).
     mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 1u64 };
     mutable replace_op: |body|::ScalarOperation = |support|::kind_operation(30u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE);

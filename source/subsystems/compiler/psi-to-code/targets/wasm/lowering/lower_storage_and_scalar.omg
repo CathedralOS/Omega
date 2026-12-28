@@ -222,7 +222,11 @@ public machine scalar_to_val_type(
     is_memory64: bool8
 ) -> u8 {
     let outcome: u8 = match scalar_kind == |mlay|::SCALAR_KIND_BOOL {
-        true -> |atomics_and_memory64|::VALTYPE_I32,
+        true ->
+            match bit_width >= 1u16 && bit_width <= 4096u16 {
+                true -> |atomics_and_memory64|::VALTYPE_I32,
+                false -> WASM_MEM_OP_NONE
+            },
         _ ->
             match scalar_kind == |mlay|::SCALAR_KIND_ADDRESS {
                 true ->
@@ -283,7 +287,14 @@ public machine scalar_load_opcode(
     is_memory64: bool8
 ) -> u8 {
     let outcome: u8 = match scalar_kind == |mlay|::SCALAR_KIND_BOOL {
-        true -> WASM_MEM_OP_I32_LOAD8_U,
+        true ->
+            match |mlay|::boolean_storage_size(bit_width as u32) {
+                1u64 -> WASM_MEM_OP_I32_LOAD8_U,
+                2u64 -> WASM_MEM_OP_I32_LOAD16_U,
+                4u64 -> WASM_MEM_OP_I32_LOAD,
+                8u64 -> WASM_MEM_OP_I64_LOAD,
+                _ -> WASM_MEM_OP_NONE
+            },
         _ ->
             match scalar_kind == |mlay|::SCALAR_KIND_ADDRESS {
                 true ->
@@ -343,7 +354,14 @@ public machine scalar_store_opcode(
     is_memory64: bool8
 ) -> u8 {
     let outcome: u8 = match scalar_kind == |mlay|::SCALAR_KIND_BOOL {
-        true -> WASM_MEM_OP_I32_STORE8,
+        true ->
+            match |mlay|::boolean_storage_size(bit_width as u32) {
+                1u64 -> WASM_MEM_OP_I32_STORE8,
+                2u64 -> WASM_MEM_OP_I32_STORE16,
+                4u64 -> WASM_MEM_OP_I32_STORE,
+                8u64 -> WASM_MEM_OP_I64_STORE,
+                _ -> WASM_MEM_OP_NONE
+            },
         _ ->
             match scalar_kind == |mlay|::SCALAR_KIND_ADDRESS {
                 true ->
@@ -658,9 +676,9 @@ machine push_scalar_op(
     requires state.count <= output_operations.length
     ensures result.count <= output_operations.length
 {
-    let outcome: |atomics_and_memory64|::EmitStreamResult = match !
-    state.ok {
-        true -> |atomics_and_memory64|::EmitStreamResult { ok: false, count: state.count }, false -> {
+    let outcome: |atomics_and_memory64|::EmitStreamResult = match !state.ok {
+        true -> |atomics_and_memory64|::EmitStreamResult { ok: false, count: state.count },
+        false -> {
             match state.count < output_operations.length {
                 false -> |atomics_and_memory64|::EmitStreamResult { ok: false, count: state.count },
                 true -> {
@@ -669,8 +687,7 @@ machine push_scalar_op(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 

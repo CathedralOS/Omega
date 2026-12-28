@@ -1,4 +1,4 @@
-// Explicit shipped Format 330 bundled `omega::` stdlib `.psi` discovery,
+// Explicit shipped Format 332 bundled `omega::` stdlib `.psi` discovery,
 // live domain-separated BLAKE3 source digests, zero-copy OS `mmap` Path A
 // (Build `.psi`) and Path B (Product `.psi` ledger) loaders, and explicit
 // atomic self-verifying emitters (`wiki/spec/build/compiler_storage.md`).

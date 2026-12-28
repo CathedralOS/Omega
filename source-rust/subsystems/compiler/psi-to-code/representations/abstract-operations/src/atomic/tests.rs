@@ -69,7 +69,9 @@ fn declaration() -> StructuralTypeDeclaration {
                     id: StructuralFieldId::new(1).unwrap(),
                     identity: TerminalIdentityIndex(3),
                     relevance: BindingRelevance::Relevant,
-                    field_type: StructuralFieldType::Scalar(ScalarType::Boolean),
+                    field_type: StructuralFieldType::Scalar(ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    )),
                     storage: None,
                 }],
             }],
@@ -144,7 +146,9 @@ fn atomic_reference_and_unknown_payloads_retain_alias_uncertainty() {
                 let StructuralTypeShape::Sum { cases } = &mut declaration.shape else {
                     unreachable!()
                 };
-                cases[0].fields[0].field_type = StructuralFieldType::Atomic(ScalarType::Boolean);
+                cases[0].fields[0].field_type = StructuralFieldType::Atomic(
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                );
             }
             1 => {
                 declaration.shape = StructuralTypeShape::Reference {
@@ -171,7 +175,9 @@ fn all_cases_and_closed_children_constrain_storage_reach() {
     let mut outer = declaration();
     let mut child = declaration();
     child.id = StructuralTypeId::new(2).unwrap();
-    child.shape = StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean);
+    child.shape = StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+        semantic_vocabulary::BooleanWidth::BYTE,
+    ));
     let StructuralTypeShape::Sum { cases } = &mut outer.shape else {
         unreachable!()
     };

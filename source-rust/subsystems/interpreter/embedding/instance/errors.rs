@@ -115,8 +115,6 @@ impl TerminalInstanceError {
                 | TerminalInterpretError::StructuralIdentityExhausted
                 | TerminalInterpretError::StructuralScalarFieldMissing { .. }
                 | TerminalInterpretError::StructuralScalarFieldArgumentInvalid { .. }
-                | TerminalInterpretError::StructuralBooleanFieldArgumentInvalid { .. }
-                | TerminalInterpretError::StructuralBooleanFieldMissing { .. }
                 | TerminalInterpretError::BoundaryQualificationMissing { .. }
                 | TerminalInterpretError::ClaimTransferMismatch
                 | TerminalInterpretError::OwnedValueCustodyMismatch { .. }

@@ -1997,7 +1997,7 @@ public machine test_stage07_section6_rev4_and_tier6a_psi_native_reuse()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let semantic: [u8; 12] = "PSITERM\0\x4a\x01\x8f\0";
+    let semantic: [u8; 12] = "PSITERM\0\x4c\x01\x8f\0";
     mutable enc: |digest_enc|::DomainDigestEncoder;
     |digest_enc|::dde_init(@mutable enc, "psi-terminal-semantic-fingerprint\0");
     |digest_enc|::dde_bytes(@mutable enc, @semantic[..]);

@@ -344,12 +344,6 @@ impl<'a> Analysis<'a> {
                 source,
                 path,
                 field,
-                ..
-            }
-            | Op::BooleanStructuralField {
-                source,
-                path,
-                field,
             } => {
                 let mut path = static_path(path);
                 path.push(AffineSegment::Static(Segment::Field(*field)));

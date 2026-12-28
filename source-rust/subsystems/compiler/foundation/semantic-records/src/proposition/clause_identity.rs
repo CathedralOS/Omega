@@ -320,7 +320,8 @@ impl ClauseIdentity {
                     }
                 }
                 ClauseOperand::CaseTest { subject, .. } => {
-                    if value.carrier != ClauseCarrier::Scalar(ScalarType::Boolean)
+                    if value.carrier
+                        != ClauseCarrier::Scalar(ScalarType::BooleanBits(crate::BooleanWidth::BYTE))
                         || *subject as usize >= position
                         || !matches!(
                             self.values[*subject as usize].carrier,

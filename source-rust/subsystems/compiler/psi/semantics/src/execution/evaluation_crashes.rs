@@ -239,7 +239,9 @@ fn require_formed_scalar(term: &ScalarTerm) -> Result<bool, String> {
         _ if !closed => Ok(false),
         _ => {
             let defined = match term.scalar_type() {
-                ScalarType::Boolean => term.boolean_value().is_some(),
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => {
+                    term.boolean_value().is_some()
+                }
                 ScalarType::Integer(_) => term.integer_value().is_some(),
                 _ => false,
             };

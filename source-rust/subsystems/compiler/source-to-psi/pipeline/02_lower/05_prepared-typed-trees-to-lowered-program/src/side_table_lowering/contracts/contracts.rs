@@ -571,7 +571,10 @@ fn maybe_synthesize_pure_boolean_literal_ensures(
         || !signature.ensures.is_empty()
         || !matches!(
             signature.result,
-            Some(ValueType::Scalar(ScalarType::Boolean, _))
+            Some(ValueType::Scalar(
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                _
+            ))
         )
     {
         return Ok(());
@@ -854,10 +857,11 @@ fn bind_value_indices(
                 path,
                 scalar_type,
             },
-            ScalarType::Boolean => ScalarTerm::BooleanField {
+            ScalarType::BooleanBits(width) => ScalarTerm::BooleanField {
                 version: ContentPlaceVersion::Current,
                 root: place,
                 path,
+                width,
             },
             _ => return Err(invalid()),
         };

@@ -167,16 +167,24 @@ machine leaf(
             }
         },
         tag == 35 -> {
-            let root: u64 = |wire|::read_id(reader, bytes).value;
+            let version_read: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            let root_read: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
             mutable path: |homes|::FieldPath;
             mutable key: |homes|::FieldKey;
             let payload: bool8 = subject.selected != 0;
             match {
-                root == 0 || root != subject.root -> invalid,
+                version_read.status != |err|::CODEC_OK || version_read.value != 2u8 -> invalid,
+                root_read.status != |err|::CODEC_OK || root_read.value == 0 || root_read.value != subject.root -> invalid,
                 |homes|::read_field_path(reader, bytes, false, @mutable path) != |err|::CODEC_OK -> invalid,
                 payload && (path.len != 2 || path.segments[0].tag != |paths|::SEG_CASE || path.segments[0].value != subject.selected) -> invalid,
                 !bind_key(@path, @mutable key, match payload { true -> 1, false -> 0 }) -> invalid,
-                _ -> lookup(fields, 0, @key, |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value))
+                _ -> {
+                    let scalar_read: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
+                    match scalar_read.status == |err|::CODEC_OK {
+                        true -> lookup(fields, 0, @key, |scalar|::admitted_type(scalar_read.value)),
+                        false -> invalid
+                    }
+                }
             }
         },
         _ -> invalid

@@ -98,7 +98,6 @@ pub fn materialize_selected_fixed_occurrences(
         FixedOccurrenceScratch::default,
         |scratch, index| {
             process_single_function_fixed_occurrences(
-                base_plan,
                 &base_plan.functions[index],
                 index,
                 function_count,
@@ -126,7 +125,7 @@ pub fn materialize_selected_fixed_occurrences(
 /// recycled worker scratch without cloning whole plans or hashing per-function
 /// rewrite receipts.
 pub(crate) fn materialize_single_function_fixed_occurrences(
-    base_plan: &SelectedInstructionPlan,
+    target: target::NativeTarget,
     function: &SelectedFunction,
     function_index: usize,
     function_count: usize,
@@ -134,12 +133,11 @@ pub(crate) fn materialize_single_function_fixed_occurrences(
     budget: OptimizationWorkBudget,
     scratch: &mut FixedOccurrenceScratch,
 ) -> Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError> {
-    if base_plan.target != environment.target() {
+    if target != environment.target() {
         return Err(FixedOccurrencesError::SourceMismatch);
     }
     let copy_rows = resolve_copy_rows(environment)?;
     process_single_function_fixed_occurrences(
-        base_plan,
         function,
         function_index,
         function_count,
@@ -174,7 +172,6 @@ fn resolve_copy_rows(
 }
 
 fn process_single_function_fixed_occurrences(
-    base_plan: &SelectedInstructionPlan,
     function: &SelectedFunction,
     function_index: usize,
     function_count: usize,
@@ -279,7 +276,12 @@ fn process_single_function_fixed_occurrences(
         .and_then(|steps| steps.checked_add(settlement_steps))
         .and_then(|steps| steps.checked_add(function_count))
         .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-    let required_budget = super::required_rewrite_budget(base_plan, function, budget)
+    let required_budget =
+        selected_instruction_analyses::rewriting::required_function_rewrite_budget(
+            function_count,
+            function,
+            budget,
+        )
         .ok_or(FixedOccurrencesError::IdentityOverflow)?;
     let registers_len = function.virtual_registers.len();
     super::charge_steps(
@@ -1559,7 +1561,9 @@ fn admit_copy_kind(
     let payload = match (kind, register.scalar_type) {
         (
             SelectedInstructionKind::CopyI64 | SelectedInstructionKind::CopyFloat64,
-            ScalarType::Callable(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_),
+            ScalarType::Callable(_)
+            | ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+            | ScalarType::IeeeFloat(_),
         ) => true,
         (
             SelectedInstructionKind::CopyI64 | SelectedInstructionKind::CopyFloat64,

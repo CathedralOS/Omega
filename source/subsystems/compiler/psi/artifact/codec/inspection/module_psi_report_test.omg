@@ -265,7 +265,8 @@ machine put_call_operation(
     |fixture|::put_bytes(writer, target, "\0\0\x01"); // static_reach=None, required_contract=None, result=Scalar
     |fixture|::put_id(writer, target, result_value_id);
     |fixture|::put_bytes(writer, target, "\x02\x02\x20\0\0\0\0\0\0\0\0\0");
-    |fixture|::put_u8(writer, target, 33u8); // OperationKind::Call
+    |fixture|::put_u8(writer, target, 33u8); // OperationKind::DirectCall
+    |fixture|::put_u8(writer, target, 1u8); // DirectCallKind::Call
     |fixture|::put_id(writer, target, callee_id);
     |fixture|::put_zero_u32_list(writer, target, 5u64);
     |fixture|::put_u8(writer, target, 0u8); // suspension_crossing = None
@@ -340,7 +341,8 @@ machine put_machine_body(
             |fixture|::put_id(writer, target, 2u64);
             |fixture|::put_bytes(writer, target, "\0\0\x01");
             |fixture|::put_id(writer, target, 4u64);
-            |fixture|::put_u8(writer, target, |places|::SCALAR_BOOLEAN);
+            |fixture|::put_u8(writer, target, |places|::SCALAR_BOOLEAN_BITS);
+            |fixture|::put_u16(writer, target, |places|::BOOLEAN_STORAGE_BITS);
             |fixture|::put_u64(writer, target, 0u64);
             |fixture|::put_u8(writer, target, 66u8);
             |fixture|::put_id(writer, target, 7u64);
@@ -1226,7 +1228,6 @@ machine put_boundary_machine_with_details(
     |fixture|::put_bytes(writer, target, "\0\0"); // unconditional_termination, attachment = None
     |fixture|::put_zero_u32_list(writer, target, 4u64); // parameter_order, scalar_parameters, crash_routes, structural_parameters
     |fixture|::put_u8(writer, target, |tags|::CALL_RESULT_UNIT);
-    |fixture|::put_u32(writer, target, 0u32); // reference_regions
     |fixture|::put_bool(writer, target, false); // result_lifetimes = None
     // requires: 1 entry (arg=0, path=[Field(TerminalIdentityIndex(2))], domain=1)
     |fixture|::put_u32(writer, target, 1u32);
@@ -1256,7 +1257,8 @@ machine put_rich_machine_contract(
     // 4. parameters (runtime_scalars): [ValueId(1): Boolean, quals=0]
     |fixture|::put_u32(writer, target, 1u32);
     |fixture|::put_id(writer, target, 1u64);
-    |fixture|::put_u8(writer, target, |places|::SCALAR_BOOLEAN);
+    |fixture|::put_u8(writer, target, |places|::SCALAR_BOOLEAN_BITS);
+    |fixture|::put_u16(writer, target, |places|::BOOLEAN_STORAGE_BITS);
     |fixture|::put_u64(writer, target, 0u64);
     // 5. parameter_order: [Scalar, Structural]
     |fixture|::put_u32(writer, target, 2u32);
@@ -1326,7 +1328,7 @@ machine verify_boundary_and_contract_report(
     expect_segment(
         actual,
         @mutable position,
-        "signature machine=machine:1 runtime_scalars=[ValueDeclaration { id: ValueId(1), scalar_type: Boolean, qualifications: ScalarQualificationSetId(0) }] erased_scalars=[ValueDeclaration { id: ValueId(2), scalar_type: Integer(IntegerType { kind: Fixed(Bits(32)), sign: Unsigned }), qualifications: ScalarQualificationSetId(0) }] erased_proofs=[source:parameter:0:ServiceA]\n"
+        "signature machine=machine:1 runtime_scalars=[ValueDeclaration { id: ValueId(1), scalar_type: BooleanBits(BooleanWidth(8)), qualifications: ScalarQualificationSetId(0) }] erased_scalars=[ValueDeclaration { id: ValueId(2), scalar_type: Integer(IntegerType { kind: Fixed(Bits(32)), sign: Unsigned }), qualifications: ScalarQualificationSetId(0) }] erased_proofs=[source:parameter:0:ServiceA]\n"
     );
     expect_segment(
         actual,
@@ -1734,8 +1736,9 @@ machine put_machine_bodies_m1(
     put_place_argument(writer, target, 2u64, |tags|::ACCESS_OWNED);
     |fixture|::put_bool(writer, target, false);
 
-    // Op 5: StoreStructuralField (tag 118: ReplaceDiscardable, streaming=false, dest=3, path=[Field(2)], field=None, value=(2, [], Owned))
-    put_unit_op_header(writer, target, 5u64, 118u8);
+    // Op 5: StoreStructuralField (tag 78, mode 1: ReplaceDiscardable, streaming=false, dest=3, path=[Field(2)], field=None, value=(2, [], Owned))
+    put_unit_op_header(writer, target, 5u64, 78u8);
+    |fixture|::put_u8(writer, target, 1u8);
     |fixture|::put_id(writer, target, 3u64);
     |fixture|::put_u32(writer, target, 1u32);
     |fixture|::put_u8(writer, target, |places|::SEG_FIELD);
@@ -1749,21 +1752,23 @@ machine put_machine_bodies_m1(
     put_place_argument(writer, target, 3u64, |tags|::ACCESS_OWNED);
     |fixture|::put_bool(writer, target, false);
 
-    // Op 7: PrimitiveScalarRead (tag 89: source=1, path=[Field(2)])
+    // Op 7: PrimitiveScalarRead (tag 62: source=1, path=[Field(2)])
     |fixture|::put_id(writer, target, 7u64);
     |fixture|::put_bytes(writer, target, "\0\0\x01"); // Scalar result
     |fixture|::put_id(writer, target, 1u64);
-    |fixture|::put_u8(writer, target, |places|::SCALAR_BOOLEAN);
+    |fixture|::put_u8(writer, target, |places|::SCALAR_BOOLEAN_BITS);
+    |fixture|::put_u16(writer, target, |places|::BOOLEAN_STORAGE_BITS);
     |fixture|::put_u64(writer, target, 0u64);
-    |fixture|::put_u8(writer, target, 89u8);
+    |fixture|::put_u8(writer, target, 62u8);
     |fixture|::put_id(writer, target, 1u64);
     |fixture|::put_u32(writer, target, 1u32);
     |fixture|::put_u8(writer, target, |places|::SEG_FIELD);
     |fixture|::put_u32(writer, target, 2u32);
     |fixture|::put_bool(writer, target, false);
 
-    // Op 8: CallUnit (tag 34: callee=2, args=[1], struct_args=[(3, Owned, [])], transfers=[(9, 0, [])])
-    put_unit_op_header(writer, target, 8u64, 34u8);
+    // Op 8: CallUnit (tag 33, kind 2: callee=2, args=[1], struct_args=[(3, Owned, [])], transfers=[(9, 0, [])])
+    put_unit_op_header(writer, target, 8u64, 33u8);
+    |fixture|::put_u8(writer, target, 2u8);
     |fixture|::put_id(writer, target, 2u64); // callee=machine:2
     |fixture|::put_u32(writer, target, 1u32);
     |fixture|::put_id(writer, target, 1u64); // runtime_scalars=[ValueId(1)]
@@ -2170,7 +2175,7 @@ public machine test_atomic_rows_are_local_only_for_execution(
     summary.counts.machine_count = 1;
     mutable sync_summary: |machine_body|::MachineSyncSummary;
     |machine_body|::record_sync_op_tag(@mutable sync_summary, 93u8, false);
-    |machine_body|::record_sync_op_tag(@mutable sync_summary, 131u8, false);
+    |machine_body|::record_sync_op_tag(@mutable sync_summary, 93u8, false);
     |machine_body|::record_sync_op_tag(@mutable sync_summary, 119u8, false);
     |machine_body|::record_sync_term_tag(@mutable sync_summary, 1u8);
     buffers.slices.machines[0].body.machine_id = 1;
@@ -2198,7 +2203,7 @@ public machine test_only_native_review_discharges_plain_pause(
     summary.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
     summary.counts.machine_count = 1;
     mutable sync_summary: |machine_body|::MachineSyncSummary;
-    |machine_body|::record_sync_op_tag(@mutable sync_summary, 126u8, false);
+    |machine_body|::record_sync_op_tag(@mutable sync_summary, 121u8, false);
     |machine_body|::record_sync_term_tag(@mutable sync_summary, 0u8);
     bufs.slices.machines[0].body.machine_id = 1;
     bufs.slices.machines[0].body.sync = sync_summary;
@@ -2211,11 +2216,14 @@ public machine test_only_native_review_discharges_plain_pause(
         0,
         false
     ));
-    mutable encoded_row: [u8; 6] = [0u8, 0u8, 0u8, 126u8, 6u8, 5u8];
+    mutable encoded_row: [u8; 7] = [0u8, 0u8, 0u8, 121u8, 0u8, 6u8, 5u8];
     |fixture|::require_ok(|machine_body|::plain_cpu_pause(@encoded_row[..], 0, 3, 0, false));
     |fixture|::require_ok(!|machine_body|::plain_cpu_pause(@encoded_row[..], 0, 3, 1, false));
     |fixture|::require_ok(!|machine_body|::plain_cpu_pause(@encoded_row[..], 0, 3, 0, true));
-    encoded_row[4] = 8;
+    encoded_row[5] = 8;
+    |fixture|::require_ok(!|machine_body|::plain_cpu_pause(@encoded_row[..], 0, 3, 0, false));
+    encoded_row[5] = 6;
+    encoded_row[4] = 1;
     |fixture|::require_ok(!|machine_body|::plain_cpu_pause(@encoded_row[..], 0, 3, 0, false));
     bufs.slices.machines[0].body.sync.cpu_pause_rows = 1;
     |fixture|::require_ok(|report|::matches_native_calls_with_exits("", @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 0, 0, false));

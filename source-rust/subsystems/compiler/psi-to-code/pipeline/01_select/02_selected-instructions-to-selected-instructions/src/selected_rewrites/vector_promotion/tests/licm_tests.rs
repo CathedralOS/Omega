@@ -1797,7 +1797,9 @@ fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
                     field_byte_offset: 0,
                     parameter: LegalizedValueDefinition {
                         value: ValueId::new(3).unwrap(),
-                        scalar_type: ClosedScalarType::Boolean,
+                        scalar_type: ClosedScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
                         definition_site: ValueDefinitionSite::BlockParameter {
                             block: BlockId::new(2).unwrap(),
                             position: 0,

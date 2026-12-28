@@ -220,7 +220,6 @@ fn execute_provider_fixture(fixture: Fixture) {
             )
         })
         .expect("the produced program retains its reference boundary");
-    assert!(boundary.result_reference_regions.is_empty());
     let groups = boundary.result_lifetimes.as_ref().unwrap();
     assert_eq!(groups.len(), 1);
     assert!(groups[0].inputs.is_empty());

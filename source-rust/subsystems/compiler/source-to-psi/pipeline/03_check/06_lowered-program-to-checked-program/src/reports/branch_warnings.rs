@@ -1213,8 +1213,8 @@ fn collect_prop_value_ids<'a>(
                     }
                     opaque_out.push((term, semantic_vocabulary::ScalarType::Integer(*scalar_type)));
                 }
-                ScalarTerm::BooleanField { .. } => {
-                    opaque_out.push((term, semantic_vocabulary::ScalarType::Boolean));
+                ScalarTerm::BooleanField { width, .. } => {
+                    opaque_out.push((term, semantic_vocabulary::ScalarType::BooleanBits(*width)));
                 }
                 ScalarTerm::StructuralRead {
                     path, scalar_type, ..
@@ -1307,7 +1307,12 @@ fn collect_prop_value_ids<'a>(
                     }
                 }
                 ScalarTerm::ByteSequencePredicate { .. } => {
-                    opaque_out.push((term, semantic_vocabulary::ScalarType::Boolean));
+                    opaque_out.push((
+                        term,
+                        semantic_vocabulary::ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
+                    ));
                 }
                 ScalarTerm::IeeeFloatLiteral(_)
                 | ScalarTerm::IeeeFloatField { .. }

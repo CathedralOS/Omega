@@ -1,15 +1,15 @@
-// build_value/configuration.rs reads the optional tests.disabled setting.
-// The interpreter materializes every scalar in its zeroed input. An absent
-// declaration defaults to enabled, but a lost declared cell is an error.
+// A Build must declare tests.disabled (with no unknown subfields) and return its materialized Boolean cell.
+use {backend_target}/target_profile.omg;
 use {omega_interpreter}/memory/storage.omg;
 use host/bindings/binding_arguments.omg as arguments;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
 use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/error.omg as codec;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as wire_types;
 
 public data Selection [copy] {
-    case Absent;
     case Invalid;
     case Declared(path: |storage|::PathKey);
 }
@@ -22,7 +22,8 @@ public machine flag(
         |records|::NamedField::Found { value } ->
             match value.field_type {
                 |fields|::FieldType::Scalar { value as scalar } ->
-                    match |places|::boolean_width(scalar) == |places|::BOOLEAN_STORAGE_BITS && value.header.identity != 0 {
+                    match value.header.relevance == |fields|::TAG_RELEVANCE_RELEVANT && |places|::boolean_width(scalar) == |places|::BOOLEAN_STORAGE_BITS
+                            && value.header.identity != 0 {
                         true -> Selection::Declared {
                                 path: |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, value.header.identity as u64)
                             },
@@ -42,22 +43,93 @@ public machine select(
     receiver: u64
 ) -> Selection {
     let outcome: Selection = match |records|::find_field(semantic, identities, types, receiver, "tests") {
-        |records|::NamedField::Absent -> Selection::Absent,
         |records|::NamedField::Found { value as tests } ->
-            match tests.field_type {
-                |fields|::FieldType::Structural { type_id } -> {
-                    let disabled: |records|::NamedField = |records|::find_field(semantic, identities, types, type_id, "disabled");
-                    match {
-                        disabled in |records|::NamedField::Absent -> Selection::Absent,
-                        tests.header.identity == 0 -> Selection::Invalid,
-                        _ -> flag(disabled, |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, tests.header.identity as u64))
+            match tests.header.relevance == |fields|::TAG_RELEVANCE_RELEVANT && tests.header.identity != 0u32 {
+                false -> Selection::Invalid,
+                true ->
+                    match tests.field_type {
+                        |fields|::FieldType::Structural { type_id } -> {
+                            let position: u64 = |records|::structural_type_position(types, type_id);
+                            match position >= types.length {
+                                true -> Selection::Invalid,
+                                false -> {
+                                    let row: |records|::StructuralRow = types[position];
+                                    let payload_end: u64 = row.payload_end;
+                                    let declaration: |records|::DeclarationFields = |records|::declaration_fields(semantic, row);
+                                    match !|wire_types|::is_record_storage_tag(row.header.shape.shape_tag) || declaration.fields_start == 0u64
+                                            || payload_end > semantic.length || declaration.fields_start > payload_end {
+                                        true -> Selection::Invalid,
+                                        false -> {
+                                            let parent: |storage|::PathKey = |storage|::path_append(
+                                                |storage|::empty_path(),
+                                                |storage|::SEG_KIND_FIELD,
+                                                tests.header.identity as u64
+                                            );
+                                            walk_tests_fields(
+                                                semantic,
+                                                identities,
+                                                parent,
+                                                @semantic[..payload_end],
+                                                declaration.fields_start,
+                                                declaration.field_count,
+                                                Selection::Invalid
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> Selection::Invalid
                     }
-                },
-                _ -> Selection::Invalid
             },
         _ -> Selection::Invalid
     };
     outcome
+
+    machine walk_tests_fields(
+        semantic: @[u8],
+        identities: @[|prefix|::IdentitySlot],
+        parent: |storage|::PathKey,
+        bytes_slice: @[u8],
+        offset: u64,
+        remaining: u64,
+        found: Selection
+    ) -> Selection
+        terminates by remaining
+    {
+        mutable field_decl: |fields|::FieldDeclaration;
+        let outcome: Selection = match {
+            remaining == 0u64 -> found,
+            |fields|::decode_field(bytes_slice, offset, @mutable field_decl) != |codec|::CODEC_OK -> Selection::Invalid,
+            field_decl.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || field_decl.header.identity == 0u32 -> Selection::Invalid,
+            _ -> {
+                let id_index: u64 = field_decl.header.identity as u64;
+                match id_index >= identities.length {
+                    true -> Selection::Invalid,
+                    false -> {
+                        let slot: |prefix|::IdentitySlot = identities[id_index];
+                        match slot.start >= slot.end || slot.end > semantic.length {
+                            true -> Selection::Invalid,
+                            false -> {
+                                let name: @[u8] = @semantic[slot.start..slot.end];
+                                match |target_profile|::bytes_eq(name, "disabled") && (found in Selection::Invalid) {
+                                    false -> Selection::Invalid,
+                                    true -> {
+                                        let next_found: Selection = flag(|records|::NamedField::Found { value: field_decl }, parent);
+                                        match next_found in Selection::Invalid {
+                                            true -> Selection::Invalid,
+                                            false -> walk_tests_fields(semantic, identities, parent, bytes_slice, field_decl.end, remaining - 1u64, next_found)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 public data Setting [copy] {
@@ -73,7 +145,6 @@ public machine read(
 ) -> Setting {
     let outcome: Setting = match selected {
         Selection::Invalid -> Setting::Invalid,
-        Selection::Absent -> Setting::Clear,
         Selection::Declared { path } -> {
             let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, root, path);
             match {

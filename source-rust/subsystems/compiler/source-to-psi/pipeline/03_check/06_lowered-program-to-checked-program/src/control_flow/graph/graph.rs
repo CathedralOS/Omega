@@ -215,44 +215,33 @@ impl Graph {
                     .map_err(|_| refuse("cleanup roster exceeds u32 capacity"))?;
             }
         }
-        let ordered = ordered_blocks(
-            std::iter::once(lowered.entry).chain(
-                (1..=count).map(|raw| BlockId::new(raw as u64).expect("dense block identity")),
-            ),
-            &succ_offsets,
-            &succ_targets,
-        );
-        let (roots, has_disconnected_roots) = roots::virtual_entries(
+        let roots = roots::virtual_entries(
             lowered.entry,
             &incoming_offsets,
             &predecessor_blocks,
             &succ_offsets,
             &succ_targets,
-            &ordered,
         );
-        // The legacy traversal may start inside a disconnected downstream
-        // component before visiting its source. Keep that consumer order, but
-        // dominance needs the actual reverse postorder of the virtual entries.
-        let disconnected_order = has_disconnected_roots.then(|| {
-            ordered_blocks(
+        let entry_slot = index(lowered.entry.get());
+        // Single canonical reverse postorder seeded from `entry` and any
+        // disconnected virtual entry roots, shared by dominance, SCC cycle
+        // detection, and `reverse_postorder()` consumers.
+        let ordered = ordered_blocks(
+            std::iter::once(lowered.entry).chain(
                 roots
                     .iter()
                     .enumerate()
-                    .filter(|(_, root)| **root)
+                    .filter(|&(slot, &is_root)| is_root && slot != entry_slot)
                     .map(|(slot, _)| BlockId::new(slot as u64 + 1).expect("dense block identity")),
-                &succ_offsets,
-                &succ_targets,
-            )
-        });
-        let dominance_order = disconnected_order.as_deref().unwrap_or(&ordered);
+            ),
+            &succ_offsets,
+            &succ_targets,
+        );
         let incoming_sources: Vec<usize> = predecessor_blocks
             .iter()
             .map(|block| index(block.get()))
             .collect();
-        let ordered_positions: Vec<_> = dominance_order
-            .iter()
-            .map(|block| index(block.get()))
-            .collect();
+        let ordered_positions: Vec<_> = ordered.iter().map(|block| index(block.get())).collect();
         let dominance = dominance_forest_csr(
             &incoming_offsets,
             &incoming_sources,

@@ -35,13 +35,13 @@ public machine test_structural_catalog_boundaries()
     satisfies StructuralCatalogTests::run
     crashes? Trap
 {
-    // One wrapped packed record with Truth followed by an address scalar.
-    let bytes: @[u8] = "\xff\x02\0\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x11\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x06\x02\x03\x40\0\xaa";
+    // One packed record with Truth followed by an unrestricted address scalar.
+    let bytes: @[u8] = "\xff\x02\0\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x06\x02\x03\x40\0\0\xaa";
     mutable rows: [|catalog|::StructuralRow; 2];
     mutable scratch: CatalogScratch;
     let read: |catalog|::CatalogResult = decode_catalog(bytes, 1, @mutable rows[..], @mutable scratch);
     |support|::require_true(read.status == |codec|::CODEC_OK && read.type_count == 2 && read.next == 71);
-    |support|::require_true(rows[0].start == 5 && rows[0].payload_end == 34 && rows[0].clause_count == 1 && rows[0].end == 43);
+    |support|::require_true(rows[0].start == 5 && rows[0].payload_end == 33 && rows[0].clause_count == 1 && rows[0].end == 42);
     |support|::require_true(rows[1].start == rows[0].end && rows[1].header.type_id == 2 && rows[1].end == read.next);
     |support|::require_true(rows[1].payload_end == read.next && rows[1].clause_count == 0);
     let small: |catalog|::CatalogResult = decode_catalog(bytes, 1, @mutable rows[0..1], @mutable scratch);
@@ -132,70 +132,71 @@ public machine test_structural_member_id_order()
 {
     // Mixed declaration with two direct fields and two cases. Field
     // numbering is local to each list and can start over in each case.
-    mutable bytes: [u8; 176];
+    mutable bytes: [u8; 186];
     single_header(@mutable bytes[..], 5);
     bytes[28] = 2;
-    boolean_field(@mutable bytes[32..52], 2);
-    boolean_field(@mutable bytes[52..72], 5);
-    bytes[72] = 2;
-    bytes[80] = 3;
-    bytes[88] = 3;
-    bytes[92] = 2;
-    boolean_field(@mutable bytes[96..116], 2);
-    boolean_field(@mutable bytes[116..136], 5);
-    bytes[140] = 9;
-    bytes[148] = 1;
-    bytes[152] = 1;
-    boolean_field(@mutable bytes[156..176], 2);
+    boolean_field(@mutable bytes[32..54], 2);
+    boolean_field(@mutable bytes[54..76], 5);
+    bytes[76] = 2;
+    bytes[84] = 3;
+    bytes[92] = 3;
+    bytes[96] = 2;
+    boolean_field(@mutable bytes[100..122], 2);
+    boolean_field(@mutable bytes[122..144], 5);
+    bytes[148] = 9;
+    bytes[156] = 1;
+    bytes[160] = 1;
+    boolean_field(@mutable bytes[164..186], 2);
     check_status(@bytes[..], |codec|::CODEC_OK);
     // Names are unordered and local to the list. A case and one of
     // its fields can share a name without hiding a repeated case.
-    bytes[60] = 1;
-    bytes[104] = 3;
+    bytes[62] = 1;
+    bytes[108] = 3;
     check_status(@bytes[..], |codec|::CODEC_OK);
-    bytes[148] = 3;
+    bytes[156] = 3;
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[156] = 1;
+    bytes[130] = 3;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[130] = 5;
+    bytes[62] = 2;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[62] = 5;
+    bytes[54] = 2;
+    check_status(@bytes[..], |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    bytes[54] = 5;
     bytes[148] = 1;
-    bytes[124] = 3;
-    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[124] = 5;
-    bytes[60] = 2;
-    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[60] = 5;
-    bytes[52] = 2;
     check_status(@bytes[..], |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
-    bytes[52] = 5;
-    bytes[140] = 1;
+    bytes[148] = 3;
     check_status(@bytes[..], |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
-    bytes[140] = 3;
+    bytes[148] = 9;
+    bytes[122] = 1;
     check_status(@bytes[..], |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
-    bytes[140] = 9;
-    bytes[116] = 1;
-    check_status(@bytes[..], |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
-    bytes[116] = 0;
+    bytes[122] = 0;
     check_status(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY);
 
-    mutable packed: [u8; 92];
+    mutable packed: [u8; 102];
     single_header(@mutable packed[..], 1);
     packed[28] = 3;
-    boolean_field(@mutable packed[32..52], 1);
-    boolean_field(@mutable packed[52..72], 3);
-    boolean_field(@mutable packed[72..92], 5);
+    boolean_field(@mutable packed[32..54], 1);
+    boolean_field(@mutable packed[54..76], 3);
+    boolean_field(@mutable packed[76..98], 5);
     check_status(@packed[..], |codec|::CODEC_OK);
-    packed[80] = 1;
+    packed[84] = 1;
     check_status(@packed[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 
     machine boolean_field(
         field: @mutable [u8],
         id: u8
     )
-        requires field.length == 20
+        requires field.length == 22
     {
         field[0] = id;
         field[8] = id;
         field[16] = 1;
         field[18] = 1;
-        field[19] = 1;
+        field[19] = |places|::SCALAR_BOOLEAN_BITS;
+        field[20] = 8;
     }
 }
 
@@ -204,7 +205,7 @@ public machine test_structural_field_targets()
     crashes? Trap
 {
     // Type 1 has a field of type 3. The declarations have sparse IDs.
-    mutable bytes: [u8; 83];
+    mutable bytes: [u8; 87];
     single_header(@mutable bytes[..], 1);
     bytes[0] = 2;
     bytes[28] = 1; // one field
@@ -213,11 +214,12 @@ public machine test_structural_field_targets()
     bytes[48] = 1;
     bytes[50] = 2; // structural
     bytes[51] = 3;
-    bytes[60] = 3; // second type
-    bytes[68] = 4;
-    bytes[77] = 1;
-    bytes[80] = 1;
-    bytes[82] = 19; // opaque
+    // Empty requires count occupies bytes[59..63].
+    bytes[64] = 3; // second type
+    bytes[72] = 4;
+    bytes[81] = 1;
+    bytes[84] = 1;
+    bytes[86] = 19; // opaque
     mutable rows: [|catalog|::StructuralRow; 2];
     mutable scratch: CatalogScratch;
     let small: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(
@@ -231,7 +233,7 @@ public machine test_structural_field_targets()
     |support|::require_true(small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small.type_count == 0 && small.next == 0);
     scratch.type_ids[0] = 99; // stale slot from an earlier module
     let forward: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
-    |support|::require_true(forward.status == |codec|::CODEC_OK && forward.type_count == 2 && forward.next == 83);
+    |support|::require_true(forward.status == |codec|::CODEC_OK && forward.type_count == 2 && forward.next == 87);
     bytes[51] = 2; // in range by count, but absent
     let missing: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
     |support|::require_true(missing.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && missing.type_count == 0 && missing.next == 0);
@@ -243,7 +245,7 @@ public machine test_returned_case_uses_only_its_own_payload()
 {
     // Two non-contiguous case IDs. Each has a payload field numbered 1,
     // with distinct identities. Text lives outside the structural list.
-    mutable bytes: [u8; 121];
+    mutable bytes: [u8; 129];
     single_header(@mutable bytes[..], 3);
     bytes[28] = 2;
     bytes[36] = 3;
@@ -253,28 +255,31 @@ public machine test_returned_case_uses_only_its_own_payload()
     bytes[60] = 3;
     bytes[68] = 1;
     bytes[70] = 1;
-    bytes[71] = 1;
-    bytes[76] = 12;
-    bytes[84] = 5;
-    bytes[88] = 1;
-    bytes[92] = 1;
-    bytes[100] = 2;
-    bytes[108] = 1;
+    bytes[71] = |places|::SCALAR_BOOLEAN_BITS;
+    bytes[72] = 8;
+    bytes[78] = 12;
+    bytes[86] = 5;
+    bytes[90] = 1;
+    bytes[94] = 1;
+    bytes[102] = 2;
     bytes[110] = 1;
-    bytes[111] = 1;
-    |support|::require_true(|storage|::write_bytes(@mutable bytes[..], 112, "nameentry").ok);
+    bytes[112] = 1;
+    bytes[113] = |places|::SCALAR_BOOLEAN_BITS;
+    bytes[114] = 8;
+    // Empty requires count occupies bytes[116..120].
+    |support|::require_true(|storage|::write_bytes(@mutable bytes[..], 120, "nameentry").ok);
     mutable rows: [|catalog|::StructuralRow; 1];
     mutable scratch: CatalogScratch;
     let read: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
-    |support|::require_true(read.status == |codec|::CODEC_OK && read.next == 112);
+    |support|::require_true(read.status == |codec|::CODEC_OK && read.next == 120);
     mutable names: [|prefix|::IdentitySlot; 6];
-    names[3] = |prefix|::IdentitySlot { start: 112, end: 116 };
-    names[2] = |prefix|::IdentitySlot { start: 116, end: 121 };
+    names[3] = |prefix|::IdentitySlot { start: 120, end: 124 };
+    names[2] = |prefix|::IdentitySlot { start: 124, end: 129 };
     let first: |catalog|::CaseLookup = |catalog|::find_case(@bytes[..], @rows[..], 1, 3);
     let second: |catalog|::CaseLookup = |catalog|::find_case(@bytes[..], @rows[..], 1, 12);
     match second {
         |catalog|::CaseLookup::Found { identity, field_count, fields_start, fields_end } ->
-            |support|::require_true(identity == 5 && field_count == 1 && fields_start == 92 && fields_end == 112),
+            |support|::require_true(identity == 5 && field_count == 1 && fields_start == 94 && fields_end == 116),
         _ -> {
             crash Trap;
         }
@@ -290,8 +295,8 @@ public machine test_returned_case_uses_only_its_own_payload()
     };
     |support|::require_true(|catalog|::find_case(@bytes[..], @rows[..], 1, 4) in |catalog|::CaseLookup::Absent);
     |support|::require_true(|catalog|::find_case(@bytes[..], @rows[..], 2, 3) in |catalog|::CaseLookup::MissingType);
-    |support|::require_true(|catalog|::find_case(@bytes[..111], @rows[..], 1, 12) in |catalog|::CaseLookup::Invalid);
-    |support|::require_true(|catalog|::find_case_field(@bytes[..111], @names[..], second, "entry") in |catalog|::NamedField::Invalid);
+    |support|::require_true(|catalog|::find_case(@bytes[..115], @rows[..], 1, 12) in |catalog|::CaseLookup::Invalid);
+    |support|::require_true(|catalog|::find_case_field(@bytes[..115], @names[..], second, "entry") in |catalog|::NamedField::Invalid);
     |support|::require_true(|catalog|::find_case_field(@bytes[..], @names[..2], second, "entry") in |catalog|::NamedField::Invalid);
     bytes[28] = 1;
     |support|::require_true(|catalog|::find_case(@bytes[..], @rows[..], 1, 3) in |catalog|::CaseLookup::Invalid);
@@ -303,78 +308,83 @@ public machine test_nested_case_fields_and_requirements()
 {
     // Target sum, one direct bool, one case containing a structural
     // field, and one trailing requirement. Check each boundary in turn.
-    mutable bytes: [u8; 116];
+    mutable bytes: [u8; 118];
     bytes[0] = 1; // type count
     bytes[5] = 1; // type ID
     bytes[13] = 2; // identity
     bytes[22] = 1; // no-code affine cleanup
     bytes[24] = 1; // target sum with erased lifetimes
     bytes[25] = 1; // multiplicity
-    bytes[27] = 23; // target sum with requirements
+    bytes[27] = 22; // target sum (carries requires list unconditionally)
     bytes[32] = 1; // direct field count
     bytes[36] = 9; // field ID
     bytes[44] = 2; // identity
     bytes[48] = 3; // declaration
     bytes[52] = 1; // relevance
     bytes[54] = 1; // scalar
-    bytes[55] = 1; // bool
-    bytes[56] = 1; // case count
-    bytes[64] = 5; // case ID
-    bytes[72] = 4; // identity
-    bytes[76] = 1; // case field count
-    bytes[80] = 8; // field ID
-    bytes[88] = 2; // identity
-    bytes[92] = 3; // declaration
-    bytes[96] = 1; // relevance
-    bytes[98] = 2; // structural field
-    bytes[99] = 1; // referenced type
-    bytes[107] = 1; // requirement count
-    bytes[111] = 1; // term count
-    bytes[115] = 1; // Truth
+    bytes[55] = |places|::SCALAR_BOOLEAN_BITS;
+    bytes[56] = 8;
+    bytes[58] = 1; // case count
+    bytes[66] = 5; // case ID
+    bytes[74] = 4; // identity
+    bytes[78] = 1; // case field count
+    bytes[82] = 8; // field ID
+    bytes[90] = 2; // identity
+    bytes[94] = 3; // declaration
+    bytes[98] = 1; // relevance
+    bytes[100] = 2; // structural field
+    bytes[101] = 1; // referenced type
+    bytes[109] = 1; // requirement count
+    bytes[113] = 1; // term count
+    bytes[117] = 1; // Truth
     mutable rows: [|catalog|::StructuralRow; 1];
     mutable scratch: CatalogScratch;
     scratch.names[2].start = 36; // stale field-list stamp from a previous decode
-    scratch.names[4].end = 60; // stale case-list stamp
+    scratch.names[4].end = 62; // stale case-list stamp
     let read: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
-    |support|::require_true(read.status == |codec|::CODEC_OK && read.next == 116 && read.type_count == 1);
-    |support|::require_true(rows[0].case_count == 1 && rows[0].field_count == 2 && rows[0].payload_end == 107 && rows[0].clause_count == 1);
+    |support|::require_true(read.status == |codec|::CODEC_OK && read.next == 118 && read.type_count == 1);
+    |support|::require_true(rows[0].case_count == 1 && rows[0].field_count == 2 && rows[0].payload_end == 109 && rows[0].clause_count == 1);
     let lists: |catalog|::DeclarationFields = |catalog|::declaration_fields(@bytes[..], rows[0]);
     |support|::require_true(lists.fields_start == 36 && lists.field_count == 1);
-    |support|::require_true(lists.cases_start == 60 && lists.case_count == 1);
-    |support|::require_true(|catalog|::declaration_fields(@bytes[..106], rows[0]).cases_start == 0);
+    |support|::require_true(lists.cases_start == 62 && lists.case_count == 1);
+    |support|::require_true(|catalog|::declaration_fields(@bytes[..108], rows[0]).cases_start == 0);
     bytes[32] = 3; // common fields cannot outnumber all fields
     |support|::require_true(|catalog|::declaration_fields(@bytes[..], rows[0]).fields_start == 0);
     bytes[32] = 1;
     match |catalog|::find_case(@bytes[..], @rows[..], 1, 5) {
         |catalog|::CaseLookup::Found { identity, field_count, fields_start, fields_end } ->
-            |support|::require_true(identity == 4 && field_count == 1 && fields_start == 80 && fields_end == 107),
+            |support|::require_true(identity == 4 && field_count == 1 && fields_start == 82 && fields_end == 109),
         _ -> {
             crash Trap;
         }
     };
-    bytes[93] = 1; // nested source declaration index 259
+    bytes[95] = 1; // nested source declaration index 259
     let nested: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
     |support|::require_true(nested.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && nested.next == 0 && nested.type_count == 0);
-    bytes[93] = 0;
-    bytes[99] = 2; // missing structural type in the case payload
+    bytes[95] = 0;
+    bytes[101] = 2; // missing structural type in the case payload
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[99] = 1;
+    bytes[101] = 1;
     bytes[44] = 0; // direct field name
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[44] = 2;
-    bytes[72] = 0; // case name
+    bytes[74] = 0; // case name
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[72] = 4;
-    bytes[88] = 0; // case payload field name
+    bytes[74] = 4;
+    bytes[90] = 0; // case payload field name
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[88] = 2;
-    bytes[107] = 0;
-    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[99] = 0;
-    check_status(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY);
-    bytes[98] = 255;
+    bytes[90] = 2;
+    bytes[109] = 0; // empty requires list is canonical on tag 22
+    check_status(@bytes[..113], |codec|::CODEC_OK);
+    bytes[109] = 1;
+    bytes[27] = 23; // retired target-sum wrapper tag fails closed
     check_status(@bytes[..], |codec|::CODEC_ERR_INVALID_TAG);
-    bytes[64] = 0;
+    bytes[27] = 22;
+    bytes[101] = 0;
+    check_status(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY);
+    bytes[100] = 255;
+    check_status(@bytes[..], |codec|::CODEC_ERR_INVALID_TAG);
+    bytes[66] = 0;
     check_status(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY);
     bytes[22] = 2;
     check_status(@bytes[..], |codec|::CODEC_ERR_INVALID_BOOLEAN);
@@ -384,34 +394,40 @@ public machine test_erased_fields_require_opaque_types()
     satisfies StructuralCatalogTests::run
     crashes? Trap
 {
-    mutable bytes: [u8; 61];
+    mutable bytes: [u8; 65];
     single_header(@mutable bytes[..], 1);
     bytes[28] = 1; // one field
     bytes[32] = 1;
     bytes[40] = 3;
     bytes[48] = 1; // relevant
-    bytes[50] = 5; // bounded owned bytes
+    bytes[50] = 5; // bounded owned bytes + predicate bits = 0
     bytes[51] = 2;
     bytes[52] = 16;
-    check_status(@bytes[..60], |codec|::CODEC_OK);
+    check_status(@bytes[..], |codec|::CODEC_OK);
     bytes[48] = 2; // erased
-    check_status(@bytes[..60], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[50] = 7; // same carrier with a predicate
-    bytes[60] = 1;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[60] = 1; // same carrier with a predicate bit
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[48] = 1;
     check_status(@bytes[..], |codec|::CODEC_OK);
+    bytes[60] = 0;
     bytes[48] = 2;
     bytes[50] = 1; // a scalar is also a runtime carrier
+    bytes[51] = |places|::SCALAR_BOOLEAN_BITS;
+    bytes[52] = 8;
+    bytes[53] = 0;
+    check_status(@bytes[..58], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[50] = 3; // erased identity with a Boolean carrier (tag 3 + id + bool(true) + scalar)
     bytes[51] = 1;
-    check_status(@bytes[..52], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[50] = 11; // erased identity with a Boolean carrier
     bytes[52] = 0;
     bytes[55] = 1;
-    check_status(@bytes[..56], |codec|::CODEC_OK);
+    bytes[56] = |places|::SCALAR_BOOLEAN_BITS;
+    bytes[57] = 8;
+    bytes[58] = 0;
+    check_status(@bytes[..63], |codec|::CODEC_OK);
 
     // A case payload cannot use the record attachment exception.
-    mutable sum: [u8; 75];
+    mutable sum: [u8; 80];
     single_header(@mutable sum[..], 3);
     sum[28] = 1;
     sum[36] = 1;
@@ -422,6 +438,7 @@ public machine test_erased_fields_require_opaque_types()
     sum[68] = 2;
     sum[70] = 3;
     sum[71] = 5;
+    sum[75] = 0; // no scalar witness
     check_status(@sum[..], |codec|::CODEC_OK);
     sum[68] = 1;
     check_status(@sum[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
@@ -431,21 +448,23 @@ public machine test_erased_field_type_identity()
     satisfies StructuralCatalogTests::run
     crashes? Trap
 {
-    mutable bytes: [u8; 56];
+    mutable bytes: [u8; 63];
     single_header(@mutable bytes[..], 1); // packed record
     bytes[28] = 1; // field count
     bytes[32] = 1; // field ID
     bytes[40] = 3; // field name
     bytes[48] = 2; // erased
-    bytes[50] = 3; // opaque type
+    bytes[50] = 3; // opaque type (tag 3 + id + bool(false))
     bytes[51] = 5; // last live identity
-    check_status(@bytes[0..55], |codec|::CODEC_OK);
+    bytes[55] = 0;
+    check_status(@bytes[0..60], |codec|::CODEC_OK);
     bytes[51] = 6;
-    check_status(@bytes[0..55], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    check_status(@bytes[0..60], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[51] = 0;
-    check_status(@bytes[0..55], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[50] = 11; // opaque type with a Boolean carrier
-    bytes[55] = 1;
+    check_status(@bytes[0..60], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[55] = 1; // opaque type with a Boolean carrier
+    bytes[56] = |places|::SCALAR_BOOLEAN_BITS;
+    bytes[57] = 8;
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[51] = 6;
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
@@ -457,7 +476,7 @@ public machine test_target_record_layout_index_precedes_its_fields()
     satisfies StructuralCatalogTests::run
     crashes? Trap
 {
-    mutable bytes: [u8; 56];
+    mutable bytes: [u8; 62];
     single_header(@mutable bytes[..], 13);
     bytes[28] = 7; // layout application
     bytes[32] = 1; // field count
@@ -466,7 +485,8 @@ public machine test_target_record_layout_index_precedes_its_fields()
     bytes[48] = 3; // declaration
     bytes[52] = 1; // relevance
     bytes[54] = 1; // scalar
-    bytes[55] = 1; // bool
+    bytes[55] = |places|::SCALAR_BOOLEAN_BITS;
+    bytes[56] = 8;
     mutable rows: [|catalog|::StructuralRow; 1];
     mutable scratch: CatalogScratch;
     let read: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
@@ -480,32 +500,32 @@ public machine test_sum_requires_a_case_even_when_the_payload_is_empty()
     satisfies StructuralCatalogTests::run
     crashes? Trap
 {
-    mutable bytes: [u8; 52];
+    mutable bytes: [u8; 56];
     single_header(@mutable bytes[..], 3); // sum
     check_status(@bytes[0..31], |codec|::CODEC_ERR_UNEXPECTED_END);
-    check_status(@bytes[0..32], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    check_status(@bytes[0..36], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[28] = 1;
     bytes[36] = 1; // case ID
     bytes[44] = 3; // case name, no fields
     check_status(@bytes[..], |codec|::CODEC_OK);
 
     // A trailing Truth requirement cannot stand in for a case.
-    bytes[27] = 18;
     bytes[28] = 0;
     bytes[32] = 1; // clause count
     bytes[36] = 1; // term count
     bytes[40] = 1; // Truth
     check_status(@bytes[0..41], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[27] = 18; // retired wrapper tag fails closed
+    check_status(@bytes[0..41], |codec|::CODEC_ERR_INVALID_TAG);
 
     // Target sums put a layout index and direct fields before cases.
     bytes[27] = 22;
     bytes[32] = 0;
     bytes[36] = 0;
-    check_status(@bytes[0..40], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[27] = 23;
-    bytes[44] = 1;
-    bytes[48] = 1;
-    check_status(@bytes[0..49], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[40] = 0;
+    check_status(@bytes[0..44], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[27] = 23; // retired target-sum wrapper tag fails closed
+    check_status(@bytes[0..44], |codec|::CODEC_ERR_INVALID_TAG);
 }
 
 public machine test_structural_shape_payload_boundaries()
@@ -547,7 +567,8 @@ public machine test_structural_shape_payload_boundaries()
     bytes[27] = 5;
     check_status(@bytes[0..36], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[27] = 13;
-    check_status(@bytes[0..36], |codec|::CODEC_OK);
+    bytes[36] = 0;
+    check_status(@bytes[0..40], |codec|::CODEC_OK);
     bytes[27] = 16;
     check_status(@bytes[..], |codec|::CODEC_ERR_INVALID_TAG);
 }
@@ -597,10 +618,11 @@ public machine test_finite_family_requires_live_callable_fields()
     bytes[76] = 2;
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[76] = 1;
-    bytes[79] = 1; // Boolean instead of callable.
-    check_status(@bytes[..80], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[27] = 1; // The same fields are legal in a packed record.
-    check_status(@bytes[..80], |codec|::CODEC_OK);
+    bytes[79] = |places|::SCALAR_BOOLEAN_BITS; // Boolean instead of callable.
+    bytes[80] = 8;
+    check_status(@bytes[..82], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[27] = 1; // The same fields are legal in a packed record (followed by 0u32 requires).
+    check_status(@bytes[..86], |codec|::CODEC_OK);
 }
 
 public machine test_shared_byte_parameter_layout_and_access()
@@ -654,7 +676,7 @@ public machine test_structural_custody_flags()
     satisfies StructuralCatalogTests::run
     crashes? Trap
 {
-    mutable bytes: [u8; 32];
+    mutable bytes: [u8; 36];
     single_header(@mutable bytes[..], 1); // packed record
     bytes[21] = 1; // intrinsic claim
     bytes[22] = 0;
@@ -673,12 +695,12 @@ public machine test_structural_custody_flags()
 
     bytes[27] = 21; // opaque borrower with one lifetime
     bytes[28] = 1;
-    check_status(@bytes[..], |codec|::CODEC_OK);
+    check_status(@bytes[..32], |codec|::CODEC_OK);
     bytes[25] = 1; // unrestricted
-    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    check_status(@bytes[..32], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[25] = 2;
     bytes[22] = 1; // no-code cleanup
-    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    check_status(@bytes[..32], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 }
 
 public machine test_atomic_resident_contract()
@@ -688,10 +710,11 @@ public machine test_atomic_resident_contract()
     mutable bytes: [u8; 33];
     single_header(@mutable bytes[..], 16);
     bytes[28] = 8; // atomic scalar
-    bytes[29] = 1; // boolean
-    check_status(@bytes[..30], |codec|::CODEC_OK);
+    bytes[29] = |places|::SCALAR_BOOLEAN_BITS;
+    bytes[30] = 8;
+    check_status(@bytes[..32], |codec|::CODEC_OK);
     bytes[28] = 1; // a plain scalar does not define an atomic cell
-    check_status(@bytes[..30], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    check_status(@bytes[..32], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[28] = 8;
     bytes[29] = 3;
     bytes[30] = 1;
@@ -715,7 +738,7 @@ public machine test_atomic_fields_in_records_and_cases()
     satisfies StructuralCatalogTests::run
     crashes? Trap
 {
-    mutable packed: [u8; 55];
+    mutable packed: [u8; 59];
     single_header(@mutable packed[..], 1);
     packed[28] = 1; // one field
     packed[32] = 1; // ID
@@ -733,7 +756,7 @@ public machine test_atomic_fields_in_records_and_cases()
     packed[50] = 1; // the same width is legal for a plain scalar
     check_status(@packed[..], |codec|::CODEC_OK);
 
-    mutable sum: [u8; 108];
+    mutable sum: [u8; 112];
     single_header(@mutable sum[..], 3);
     sum[28] = 1; // one case
     sum[36] = 1;
@@ -777,26 +800,29 @@ public machine test_restricted_primitive_payload()
     satisfies StructuralCatalogTests::run
     crashes? Trap
 {
-    mutable bytes: [u8; 70];
-    single_header(@mutable bytes[..], 12);
+    mutable bytes: [u8; 71];
+    single_header(@mutable bytes[..], 6);
     bytes[28] = 2; // unsigned byte carrier
     bytes[29] = 2;
     bytes[30] = 8;
-    bytes[32] = 6; // restricted to [1, 7]
-    bytes[33] = 2;
-    bytes[34] = 8;
-    bytes[36] = 2;
-    bytes[37] = 1;
-    bytes[53] = 2;
-    bytes[54] = 7;
+    bytes[32] = 1; // has_restriction = true
+    bytes[33] = 6; // restricted to [1, 7]
+    bytes[34] = 2;
+    bytes[35] = 8;
+    bytes[37] = 2;
+    bytes[38] = 1;
+    bytes[54] = 2;
+    bytes[55] = 7;
     check_status(@bytes[..], |codec|::CODEC_OK);
-    check_status(@bytes[..69], |codec|::CODEC_ERR_UNEXPECTED_END);
-    bytes[54] = 0;
+    check_status(@bytes[..70], |codec|::CODEC_ERR_UNEXPECTED_END);
+    bytes[55] = 0;
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_PROPOSITION);
-    bytes[32] = 0;
+    bytes[33] = 0;
     check_status(@bytes[..], |codec|::CODEC_ERR_INVALID_TAG);
     bytes[30] = 0;
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_PROPOSITION);
+    bytes[27] = 12; // retired primitive-restricted tag fails closed
+    check_status(@bytes[..], |codec|::CODEC_ERR_INVALID_TAG);
 }
 
 machine check_status(
@@ -829,7 +855,7 @@ public machine test_authored_record_storage_limits()
     satisfies StructuralCatalogTests::run
     crashes? Trap
 {
-    mutable bytes: [u8; 85];
+    mutable bytes: [u8; 91];
     single_header(@mutable bytes[..], 10);
     bytes[28] = 16; // record size
     bytes[36] = 8; // alignment
@@ -838,30 +864,31 @@ public machine test_authored_record_storage_limits()
     bytes[56] = 3;
     bytes[64] = 1;
     bytes[66] = 1;
-    bytes[67] = 1; // Boolean
-    bytes[68] = 1; // scalar at offset zero
-    check_status(@bytes[..77], |codec|::CODEC_OK);
+    bytes[67] = |places|::SCALAR_BOOLEAN_BITS;
+    bytes[68] = 8;
+    bytes[70] = 1; // scalar at offset zero, has_stored_scalar=false (byte 79), requires=0 (80..84)
+    check_status(@bytes[..84], |codec|::CODEC_OK);
     bytes[36] = 0;
-    check_status(@bytes[..77], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    check_status(@bytes[..84], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[36] = 3;
-    check_status(@bytes[..77], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    check_status(@bytes[..84], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[36] = 1;
-    bytes[69] = 17;
-    check_status(@bytes[..77], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[69] = 0;
-    bytes[68] = 3; // repeated with zero stride
+    bytes[71] = 17;
+    check_status(@bytes[..84], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[71] = 0;
+    bytes[70] = 3; // repeated with zero stride (70..87) + requires=0 (87..91)
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[68] = 0;
-    check_status(@bytes[..69], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[70] = 0; // none (70) + requires=0 (71..75)
+    check_status(@bytes[..75], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[27] = 15; // accessors have no physical field mappings
-    check_status(@bytes[..69], |codec|::CODEC_OK);
+    check_status(@bytes[..75], |codec|::CODEC_OK);
 }
 
 public machine test_authored_scalar_extents()
     satisfies StructuralCatalogTests::run
     crashes? Trap
 {
-    mutable bytes: [u8; 88];
+    mutable bytes: [u8; 92];
     single_header(@mutable bytes[..], 10);
     bytes[28] = 16;
     bytes[36] = 8;
@@ -873,36 +900,41 @@ public machine test_authored_scalar_extents()
     bytes[67] = 2;
     bytes[68] = 2;
     bytes[69] = 64; // logical u64
-    bytes[71] = 1; // implicit scalar
+    bytes[71] = 1; // implicit scalar (71..81) + requires=0 (81..85)
     bytes[72] = 8;
-    check_status(@bytes[..80], |codec|::CODEC_OK);
+    bytes[80] = 0;
+    check_status(@bytes[..85], |codec|::CODEC_OK);
     bytes[72] = 9;
-    check_status(@bytes[..80], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[71] = 4; // direct
-    check_status(@bytes[..80], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    check_status(@bytes[..85], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[71] = 4; // direct (71..80) + requires=0 (80..84)
+    check_status(@bytes[..84], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[68] = 3; // address has no target-independent width
-    check_status(@bytes[..80], |codec|::CODEC_OK);
-    bytes[68] = 2;
-    bytes[71] = 2; // explicit u64
-    bytes[80] = 2;
-    bytes[81] = 2;
-    bytes[82] = 64;
-    check_status(@bytes[..84], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[72] = 8;
     check_status(@bytes[..84], |codec|::CODEC_OK);
-    bytes[81] = 1; // i64 has the same footprint but a different sign
-    check_status(@bytes[..84], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[68] = 2;
+    bytes[71] = 1; // explicit u64 (tag 1 + offset + true + u64 = 71..85, requires = 85..89)
+    bytes[80] = 1;
     bytes[81] = 2;
+    bytes[82] = 2;
+    bytes[83] = 64;
+    check_status(@bytes[..89], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[72] = 8;
+    check_status(@bytes[..89], |codec|::CODEC_OK);
+    bytes[82] = 1; // i64 has the same footprint but a different sign
+    check_status(@bytes[..89], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[82] = 2;
     bytes[68] = 3; // an address cannot use a u64 storage declaration
-    check_status(@bytes[..84], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    check_status(@bytes[..89], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[68] = 2;
     bytes[69] = 8;
+    bytes[83] = 8;
+    check_status(@bytes[..89], |codec|::CODEC_OK);
+    bytes[81] = |places|::SCALAR_BOOLEAN_BITS; // Boolean storage is not a whole integer (81..84 + requires 84..88)
     bytes[82] = 8;
-    check_status(@bytes[..84], |codec|::CODEC_OK);
-    bytes[80] = 1; // Boolean storage is not a whole integer
-    check_status(@bytes[..81], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[83] = 0;
+    bytes[84] = 0;
+    check_status(@bytes[..88], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[69] = 64;
-    bytes[71] = 3; // even a nonzero stride needs an array field
+    bytes[71] = 3; // even a nonzero stride needs an array field (71..88 + requires 88..92)
     bytes[80] = 8;
     bytes[81] = 0;
     bytes[82] = 0;
@@ -910,21 +942,22 @@ public machine test_authored_scalar_extents()
 
     // The last legal offset must fit even when adding one would wrap.
     bytes[71] = 4;
+    bytes[80] = 0;
     mutable writer: |wire|::WireWriter;
     writer.offset = 28;
     |support|::put_u64(@mutable writer, @mutable bytes[..], 18446744073709551615u64);
     writer.offset = 72;
     |support|::put_u64(@mutable writer, @mutable bytes[..], 18446744073709551607u64);
-    check_status(@bytes[..80], |codec|::CODEC_OK);
+    check_status(@bytes[..84], |codec|::CODEC_OK);
     bytes[72] = 248; // u64::MAX - 7
-    check_status(@bytes[..80], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    check_status(@bytes[..84], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 }
 
 public machine test_authored_fragmented_boolean()
     satisfies StructuralCatalogTests::run
     crashes? Trap
 {
-    mutable bytes: [u8; 153];
+    mutable bytes: [u8; 159];
     single_header(@mutable bytes[..], 10);
     bytes[28] = 2;
     bytes[36] = 1;
@@ -933,38 +966,39 @@ public machine test_authored_fragmented_boolean()
     bytes[56] = 3;
     bytes[64] = 1;
     bytes[66] = 1;
-    bytes[67] = |places|::SCALAR_BOOLEAN; // Compact bool8
-    bytes[68] = 6; // fragmented
-    bytes[69] = 1;
-    bytes[73] = 1; // last byte of the record
-    bytes[81] = 8;
-    bytes[89] = 0;
-    bytes[105] = 8;
-    check_status(@bytes[..113], |codec|::CODEC_OK);
-    bytes[89] = 1; // the full byte would spill past the container
-    check_status(@bytes[..113], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[89] = 0;
-    bytes[105] = 1; // one truth bit does not cover a bool8 carrier
-    check_status(@bytes[..113], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[105] = 8;
-    bytes[97] = 1;
-    check_status(@bytes[..113], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[97] = 0;
-    bytes[81] = 16; // container crosses the end of the record
-    check_status(@bytes[..113], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[81] = 7;
-    check_status(@bytes[..113], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[81] = 8;
+    bytes[67] = |places|::SCALAR_BOOLEAN_BITS;
+    bytes[68] = 8;
+    bytes[70] = 6; // fragmented
+    bytes[71] = 1;
+    bytes[75] = 1; // last byte of the record
+    bytes[83] = 8;
+    bytes[91] = 0;
+    bytes[107] = 8;
+    check_status(@bytes[..119], |codec|::CODEC_OK);
+    bytes[91] = 1; // the full byte would spill past the container
+    check_status(@bytes[..119], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[91] = 0;
+    bytes[107] = 1; // one truth bit does not cover a bool8 carrier
+    check_status(@bytes[..119], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[107] = 8;
+    bytes[99] = 1;
+    check_status(@bytes[..119], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[99] = 0;
+    bytes[83] = 16; // container crosses the end of the record
+    check_status(@bytes[..119], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[83] = 7;
+    check_status(@bytes[..119], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[83] = 8;
     mutable writer: |wire|::WireWriter;
-    writer.offset = 73;
+    writer.offset = 75;
     |support|::put_u64(@mutable writer, @mutable bytes[..], 18446744073709551615u64);
-    check_status(@bytes[..113], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    writer.offset = 73;
+    check_status(@bytes[..119], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    writer.offset = 75;
     |support|::put_u64(@mutable writer, @mutable bytes[..], 1);
-    check_status(@bytes[..113], |codec|::CODEC_OK);
-    bytes[69] = 2;
-    bytes[121] = 8;
-    bytes[145] = 8;
+    check_status(@bytes[..119], |codec|::CODEC_OK);
+    bytes[71] = 2;
+    bytes[123] = 8;
+    bytes[147] = 8;
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 }
 
@@ -972,7 +1006,7 @@ public machine test_authored_fragmented_scalar_tiling()
     satisfies StructuralCatalogTests::run
     crashes? Trap
 {
-    mutable bytes: [u8; 156];
+    mutable bytes: [u8; 160];
     single_header(@mutable bytes[..], 10);
     bytes[28] = 2;
     bytes[36] = 1;
@@ -1024,16 +1058,17 @@ public machine test_authored_fragmented_scalar_tiling()
     bytes[100] = 0;
     bytes[108] = 0;
     bytes[109] = 16;
-    check_status(@bytes[..116], |codec|::CODEC_OK);
+    bytes[116] = 0; // empty requires count occupies 116..120
+    check_status(@bytes[..120], |codec|::CODEC_OK);
     bytes[92] = 1;
-    check_status(@bytes[..116], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    check_status(@bytes[..120], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 }
 
 public machine test_authored_storage_follows_relevance_in_field_order()
     satisfies StructuralCatalogTests::run
     crashes? Trap
 {
-    mutable bytes: [u8; 109];
+    mutable bytes: [u8; 118];
     single_header(@mutable bytes[..], 10);
     bytes[28] = 1;
     bytes[36] = 1;
@@ -1042,49 +1077,51 @@ public machine test_authored_storage_follows_relevance_in_field_order()
     bytes[56] = 4;
     bytes[64] = 1;
     bytes[66] = 1;
-    bytes[67] = 1;
-    bytes[68] = 15;
-    bytes[76] = 3;
-    bytes[84] = 2; // erased
-    bytes[86] = 3;
-    bytes[87] = 5;
-    bytes[91] = 1; // scalar, then no storage
-    check_status(@bytes[..101], |codec|::CODEC_OK);
-    bytes[100] = 1; // store the erased field as well
-    check_status(@bytes[..101], |codec|::CODEC_ERR_UNEXPECTED_END);
+    bytes[67] = |places|::SCALAR_BOOLEAN_BITS;
+    bytes[68] = 8;
+    bytes[70] = 15;
+    bytes[78] = 3;
+    bytes[86] = 2; // erased
+    bytes[88] = 3;
+    bytes[89] = 5;
+    bytes[93] = 0; // no scalar witness
+    bytes[94] = 1; // scalar (94..104), then no storage (104), then requires=0 (105..109)
+    check_status(@bytes[..109], |codec|::CODEC_OK);
+    bytes[104] = 1; // store the erased field as well (104..114 + requires 114..118)
+    check_status(@bytes[..109], |codec|::CODEC_ERR_UNEXPECTED_END);
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[100] = 0;
-    bytes[91] = 0; // same mappings in the wrong order
-    bytes[92] = 1;
-    check_status(@bytes[..101], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[104] = 0;
+    bytes[94] = 0; // same mappings in the wrong order
+    bytes[95] = 1;
+    check_status(@bytes[..109], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 }
 
 public machine test_authored_record_storage_precedes_requirements()
     satisfies StructuralCatalogTests::run
     crashes? Trap
 {
-    mutable bytes: [u8; 158];
-    single_header(@mutable bytes[..], 17); // record with requires
-    bytes[24] = 1; // wrapped records can carry erased lifetimes
-    bytes[28] = 10;
-    bytes[29] = 16; // size
-    bytes[37] = 8; // alignment
-    bytes[45] = 2; // fields
-    bytes[49] = 9;
-    bytes[57] = 2;
-    bytes[61] = 3;
-    bytes[65] = 1;
-    bytes[67] = 1; // scalar
-    bytes[68] = 2;
-    bytes[69] = 1; // logical i64
-    bytes[70] = 64;
-    bytes[72] = 10;
-    bytes[80] = 4;
-    bytes[84] = 5;
-    bytes[88] = 1;
-    bytes[90] = 2; // structural
-    bytes[91] = 2;
-    bytes[99] = 2; // stored scalar at offset zero
+    mutable bytes: [u8; 159];
+    single_header(@mutable bytes[..], 10); // authored record (carries requires unconditionally)
+    bytes[24] = 1; // authored records can carry erased lifetimes
+    bytes[28] = 16; // size
+    bytes[36] = 8; // alignment
+    bytes[44] = 2; // fields
+    bytes[48] = 9;
+    bytes[56] = 2;
+    bytes[60] = 3;
+    bytes[64] = 1;
+    bytes[66] = 1; // scalar
+    bytes[67] = 2;
+    bytes[68] = 1; // logical i64
+    bytes[69] = 64;
+    bytes[71] = 10;
+    bytes[79] = 4;
+    bytes[83] = 5;
+    bytes[87] = 1;
+    bytes[89] = 2; // structural
+    bytes[90] = 2;
+    bytes[98] = 1; // stored scalar at offset zero (tag 1 + offset + true + i64)
+    bytes[107] = 1;
     bytes[108] = 2;
     bytes[109] = 1; // stored i64
     bytes[110] = 64;
@@ -1101,22 +1138,22 @@ public machine test_authored_record_storage_precedes_requirements()
     bytes[139] = 5; // identity
     bytes[148] = 1;
     bytes[151] = 1;
-    bytes[153] = 6; // primitive u64
+    bytes[153] = 6; // primitive u64 + has_restriction=false (byte 158)
     bytes[154] = 2;
     bytes[155] = 2;
     bytes[156] = 64;
     mutable rows: [|catalog|::StructuralRow; 2];
     mutable scratch: CatalogScratch;
     let read: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
-    |support|::require_true(read.status == |codec|::CODEC_OK && read.next == 158 && read.type_count == 2);
+    |support|::require_true(read.status == |codec|::CODEC_OK && read.next == 159 && read.type_count == 2);
     |support|::require_true(rows[0].byte_size == 16 && rows[0].byte_alignment == 8 && rows[0].field_count == 2);
-    |support|::require_true(rows[0].storage_start == 99 && rows[0].payload_end == 121 && rows[0].clause_count == 1);
+    |support|::require_true(rows[0].storage_start == 98 && rows[0].payload_end == 121 && rows[0].clause_count == 1);
     let authored: |catalog|::DeclarationFields = |catalog|::declaration_fields(@bytes[..], rows[0]);
-    |support|::require_true(authored.fields_start == 49 && authored.field_count == 2 && authored.case_count == 0);
+    |support|::require_true(authored.fields_start == 48 && authored.field_count == 2 && authored.case_count == 0);
 
     // Follow the record with a sum whose case list starts at byte 264.
     // The preceding i64 mapping used that value in the same name slot.
-    mutable followed: [u8; 284];
+    mutable followed: [u8; 288];
     mutable writer: |wire|::WireWriter;
     writer.offset = 106;
     |support|::put_raw_bytes(@mutable writer, @mutable followed[..], @bytes[..153]);
@@ -1132,15 +1169,15 @@ public machine test_authored_record_storage_precedes_requirements()
     bytes[110] = 8; // narrower than the declared i64
     check_catalog_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, 2);
     bytes[110] = 64;
-    bytes[57] = 6; // field name beyond the identity table
+    bytes[56] = 6; // field name beyond the identity table
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    bytes[57] = 2;
-    bytes[28] = 14;
+    bytes[56] = 2;
+    bytes[27] = 14;
     check_catalog_status(@bytes[..], |codec|::CODEC_OK, 2);
-    bytes[28] = 15;
+    bytes[27] = 15;
     check_catalog_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, 2);
-    bytes[28] = 10;
-    check_status(@bytes[..44], |codec|::CODEC_ERR_UNEXPECTED_END);
+    bytes[27] = 10;
+    check_status(@bytes[..43], |codec|::CODEC_ERR_UNEXPECTED_END);
     check_status(@bytes[..111], |codec|::CODEC_ERR_UNEXPECTED_END);
     check_status(@bytes[..120], |codec|::CODEC_ERR_UNEXPECTED_END);
     bytes[112] = 6;
@@ -1154,16 +1191,16 @@ public machine test_authored_record_storage_precedes_requirements()
     bytes[113] = 0;
     check_status(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY);
 
-    // Reuse the row for a packed record with no storage entries.
+    // Reuse the row for a packed record with no storage entries (fields=0, requires=0).
     bytes[0] = 1;
     bytes[27] = 1;
     bytes[28] = 0;
     bytes[29] = 0;
-    let packed: |catalog|::CatalogResult = decode_catalog(@bytes[..32], 0, @mutable rows[..], @mutable scratch);
-    |support|::require_true(packed.status == |codec|::CODEC_OK && packed.next == 32);
+    let packed: |catalog|::CatalogResult = decode_catalog(@bytes[..36], 0, @mutable rows[..], @mutable scratch);
+    |support|::require_true(packed.status == |codec|::CODEC_OK && packed.next == 36);
     |support|::require_true(rows[0].storage_start == 0 && rows[0].byte_size == 0 && rows[0].byte_alignment == 0);
     bytes[17] = 6; // type source declaration beyond the identity table
-    check_status(@bytes[..32], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    check_status(@bytes[..36], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 }
 
 // A selected program includes a primitive declaration and has
@@ -1173,7 +1210,7 @@ public machine test_selected_record_layout_and_projected_carrier()
     satisfies StructuralCatalogTests::run
     crashes? Trap
 {
-    mutable bytes: [u8; 164];
+    mutable bytes: [u8; 169];
     single_header(@mutable bytes[..], 1);
     bytes[0] = 2;
     bytes[5] = 2;
@@ -1190,66 +1227,68 @@ public machine test_selected_record_layout_and_projected_carrier()
     bytes[59] = 2;
     bytes[60] = 2;
     bytes[61] = 64;
+    // Empty requires count for packed record occupies bytes[63..67].
 
-    // Plain unrestricted u64 carrier, no nominal declaration.
-    bytes[64] = 8;
-    bytes[72] = 5;
-    bytes[81] = 1;
-    bytes[82] = 1;
-    bytes[84] = 1;
-    bytes[86] = 6;
-    bytes[87] = 2;
-    bytes[88] = 2;
-    bytes[89] = 64;
+    // Plain unrestricted u64 carrier, no nominal declaration (67..96).
+    bytes[68] = 8;
+    bytes[76] = 5;
+    bytes[85] = 1;
+    bytes[86] = 1;
+    bytes[88] = 1;
+    bytes[90] = 6;
+    bytes[91] = 2;
+    bytes[92] = 2;
+    bytes[93] = 64;
+    // bytes[95] = 0 (has_restriction = false).
     mutable rows: [|catalog|::StructuralRow; 2];
     mutable scratch: CatalogScratch;
     let read: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
-    |support|::require_true(read.status == |codec|::CODEC_OK && read.type_count == 2 && read.next == 91);
+    |support|::require_true(read.status == |codec|::CODEC_OK && read.type_count == 2 && read.next == 96);
 
     // One natural layout with field 3 and no nominal identities.
-    bytes[91] = 1;
-    bytes[95] = 2;
-    bytes[115] = 1;
-    bytes[119] = 3;
+    bytes[96] = 1;
+    bytes[100] = 2;
+    bytes[120] = 1;
+    bytes[124] = 3;
     mutable layouts: [|layout|::NativeLayoutRecordRow; 1];
-    let native: |layout|::NativeLayoutCatalogResult = |layout|::decode_native_layouts(@bytes[..], 91, @mutable layouts[..]);
-    |support|::require_true(native.status == |codec|::CODEC_OK && native.record_count == 1 && native.next == 135);
+    let native: |layout|::NativeLayoutCatalogResult = |layout|::decode_native_layouts(@bytes[..], 96, @mutable layouts[..]);
+    |support|::require_true(native.status == |codec|::CODEC_OK && native.record_count == 1 && native.next == 140);
     |support|::require_true(|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], true));
     |support|::require_true(!|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], false));
-    bytes[119] = 4;
+    bytes[124] = 4;
     |support|::require_true(!|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], true));
-    bytes[119] = 3;
-    bytes[127] = 1;
+    bytes[124] = 3;
+    bytes[132] = 1;
     |support|::require_true(!|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], true));
-    bytes[127] = 0;
+    bytes[132] = 0;
 
     // A selected catalog can also carry complete nominal identities.
     // The owner, its declaration and every field must then agree.
     layouts[0].data_identity = 2;
-    bytes[127] = 1; // Declaration at byte 44, distinct from field identity 4.
+    bytes[132] = 1; // Declaration at byte 44, distinct from field identity 4.
     |support|::require_true(!|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], true));
     rows[0].header.declaration_identity = 2;
     |support|::require_true(|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], true));
     layouts[0].data_identity = 3;
     |support|::require_true(!|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], true));
     layouts[0].data_identity = 2;
-    bytes[127] = 0;
+    bytes[132] = 0;
     |support|::require_true(!|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], true));
-    bytes[127] = 4;
+    bytes[132] = 4;
     |support|::require_true(!|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], true));
     rows[0].header.declaration_identity = 3;
-    bytes[127] = 0;
+    bytes[132] = 0;
 
     // One operation-result place of type 2.
-    bytes[135] = 1;
-    bytes[139] = 1;
-    bytes[147] = 6;
-    bytes[148] = 1;
-    bytes[156] = 2;
+    bytes[140] = 1;
+    bytes[144] = 1;
+    bytes[152] = 6;
+    bytes[153] = 1;
+    bytes[161] = 2;
     mutable locals: |homes|::Locals;
     mutable empty_prefix: |homes|::FieldPath;
     mutable parameters: [|inputs|::Input; 0];
-    mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 135 };
+    mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 140 };
     |support|::require_true(|homes|::declarations(@bytes[..], @mutable cursor_position, @rows[..], @mutable locals, @mutable parameters[..]) && cursor_position.offset == bytes.length);
     |support|::require_true(|homes|::field_position(@locals, 1, @empty_prefix, 4, true) == locals.scalars.length);
     locals.slots[0].live = true;
@@ -1258,8 +1297,8 @@ public machine test_selected_record_layout_and_projected_carrier()
     |support|::require_true(|homes|::field_position(@locals, 1, @empty_prefix, 3, true) == locals.scalars.length);
     |support|::require_true(|homes|::field_position(@locals, 1, @empty_prefix, 4, false) == locals.scalars.length);
     // Same-width addresses cannot be used as unsigned integer carriers.
-    cursor_position.offset = 135;
-    bytes[88] = 3;
+    cursor_position.offset = 140;
+    bytes[92] = 3;
     |support|::require_true(!|homes|::declarations(@bytes[..], @mutable cursor_position, @rows[..], @mutable locals, @mutable parameters[..]));
 }
 
@@ -1280,7 +1319,7 @@ public machine test_integer_projection_without_inline_carrier()
     )
         crashes? Trap
     {
-        mutable bytes: [u8; 84];
+        mutable bytes: [u8; 88];
         single_header(@mutable bytes[..], 1);
         bytes[5] = 2;
         bytes[17] = 3;
@@ -1294,19 +1333,20 @@ public machine test_integer_projection_without_inline_carrier()
         bytes[51] = 2;
         bytes[52] = sign;
         bytes[53] = width;
+        // Empty requires count occupies bytes[55..59].
         mutable rows: [|catalog|::StructuralRow; 1];
         mutable scratch: CatalogScratch;
         let read: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
-        |support|::require_true(read.status == |codec|::CODEC_OK && read.next == 55);
-        bytes[55] = 1;
+        |support|::require_true(read.status == |codec|::CODEC_OK && read.next == 59);
         bytes[59] = 1;
-        bytes[67] = 6;
-        bytes[68] = 1;
-        bytes[76] = 2;
+        bytes[63] = 1;
+        bytes[71] = 6;
+        bytes[72] = 1;
+        bytes[80] = 2;
         mutable locals: |homes|::Locals;
         mutable empty_prefix: |homes|::FieldPath;
         mutable parameters: [|inputs|::Input; 0];
-        mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 55 };
+        mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 59 };
         |support|::require_true(|homes|::declarations(@bytes[..], @mutable cursor_position, @rows[..], @mutable locals, @mutable parameters[..])
             && cursor_position.offset == bytes.length);
         |support|::require_true(locals.scalars[0].sub_tag == sign && locals.scalars[0].width_bits == (width as u16));
@@ -1325,7 +1365,7 @@ public machine test_boolean_field_projection_without_inline_carrier()
     satisfies StructuralCatalogTests::run
     crashes? Trap
 {
-    mutable bytes: [u8; 81];
+    mutable bytes: [u8; 87];
     single_header(@mutable bytes[..], 1);
     bytes[5] = 2;
     bytes[17] = 3;
@@ -1336,21 +1376,24 @@ public machine test_boolean_field_projection_without_inline_carrier()
     bytes[44] = 1;
     bytes[48] = 1;
     bytes[50] = 1;
-    bytes[51] = 1;
+    bytes[51] = |places|::SCALAR_BOOLEAN_BITS;
+    bytes[52] = 8;
+    // Empty requires count occupies bytes[54..58].
     mutable rows: [|catalog|::StructuralRow; 1];
     mutable scratch: CatalogScratch;
     let read: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
-    |support|::require_true(read.status == |codec|::CODEC_OK && read.next == 52);
-    bytes[52] = 1;
-    bytes[56] = 1;
-    bytes[64] = 6;
-    bytes[65] = 1;
-    bytes[73] = 2;
+    |support|::require_true(read.status == |codec|::CODEC_OK && read.next == 58);
+    bytes[58] = 1;
+    bytes[62] = 1;
+    bytes[70] = 6;
+    bytes[71] = 1;
+    bytes[79] = 2;
     mutable locals: |homes|::Locals;
     mutable empty_prefix: |homes|::FieldPath;
     mutable parameters: [|inputs|::Input; 0];
-    mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 52 };
+    mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 58 };
     |support|::require_true(|homes|::declarations(@bytes[..], @mutable cursor_position, @rows[..], @mutable locals, @mutable parameters[..]) && cursor_position.offset == bytes.length);
+    |support|::require_true(locals.scalars[0].tag == |places|::SCALAR_BOOLEAN_BITS && locals.scalars[0].width_bits == 8);
     locals.slots[0].live = true;
     |support|::require_true(|homes|::field_position(@locals, 1, @empty_prefix, 4, true) == 0);
     |support|::require_true(|homes|::field_position(@locals, 1, @empty_prefix, 3, true) == locals.scalars.length);

@@ -41,8 +41,7 @@ public machine test_element_view_read_whole_descriptor()
     satisfies ElementViewReadTests::run
     crashes? Trap
 {
-    // Legacy encodings from Rust block_wire/element_view_tests.rs.
-    mutable bytes: [u8; 46];
+    mutable bytes: [u8; 51];
     mutable operation: |views|::ElementViewRead;
     operation.source.place = 1;
     operation.source.access = |tags|::ACCESS_SHARED_BORROW;
@@ -51,11 +50,12 @@ public machine test_element_view_read_whole_descriptor()
     operation.obligation = 4;
     mutable writer: |wire|::WireWriter;
     assert_true(|views|::encode_element_view_read(@mutable writer, @mutable bytes[..], @operation) == |codec|::CODEC_OK);
-    assert_true(writer.offset == 33 && bytes[0] == 81 && bytes[1] == 1 && bytes[9] == 2 && bytes[17] == 3 && bytes[25] == 4);
+    assert_true(writer.offset == 42 && bytes[0] == 160 && bytes[1] == 1 && bytes[9] == 2 && bytes[10] == 0 && bytes[14] == 2 && bytes[22] == 3
+        && bytes[30] == 4 && bytes[38] == 0);
     mutable decoded: |views|::ElementViewRead;
     mutable reader: |wire|::WireReader;
     assert_true(|views|::decode_element_view_read(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK);
-    assert_true(reader.offset == 33 && decoded.source.place == 1 && decoded.source.path.len == 0 && decoded.source.access == |tags|::ACCESS_SHARED_BORROW);
+    assert_true(reader.offset == 42 && decoded.source.place == 1 && decoded.source.path.len == 0 && decoded.source.access == |tags|::ACCESS_SHARED_BORROW);
     assert_true(decoded.path.len == 0 && decoded.index == 2 && decoded.length == 3 && decoded.obligation == 4);
 
     operation.path.len = 1;
@@ -63,14 +63,14 @@ public machine test_element_view_read_whole_descriptor()
     operation.path.segments[0].u64_a = 1;
     writer.offset = 0;
     assert_true(|views|::encode_element_view_read(@mutable writer, @mutable bytes[..], @operation) == |codec|::CODEC_OK);
-    assert_true(writer.offset == 46 && bytes[0] == 92 && bytes[33] == 1 && bytes[37] == 2 && bytes[38] == 1);
+    assert_true(writer.offset == 51 && bytes[0] == 160 && bytes[38] == 1 && bytes[42] == 2 && bytes[43] == 1);
     reader.offset = 0;
     assert_true(|views|::decode_element_view_read(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK);
-    assert_true(reader.offset == 46 && decoded.source.path.len == 0 && decoded.path.len == 1 && decoded.path.segments[0].u64_a == 1);
+    assert_true(reader.offset == 51 && decoded.source.path.len == 0 && decoded.path.len == 1 && decoded.path.segments[0].u64_a == 1);
     writer.offset = 0;
     operation.source.access = |tags|::ACCESS_MUTABLE_BORROW;
     assert_true(|views|::encode_element_view_read(@mutable writer, @mutable bytes[..], @operation) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-    assert_true(writer.offset == 0 && bytes[0] == 92);
+    assert_true(writer.offset == 0 && bytes[0] == 160);
 }
 
 public machine test_element_view_read_projected_descriptor()
@@ -79,34 +79,34 @@ public machine test_element_view_read_projected_descriptor()
 {
     // Rust export of t.items[i].y. The descriptor selects field 6 and
     // the element selects field 2, on opposite sides of the three IDs.
-    let expected: [u8; 64] = "\x5c\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\x01\0\0\0\x01\x06\0\0\0\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0";
+    let expected: [u8; 52] = "\xa0\x01\0\0\0\0\0\0\0\x02\x01\0\0\0\x01\x06\0\0\0\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0";
     mutable reader: |wire|::WireReader;
     mutable decoded: |views|::ElementViewRead;
     assert_true(|views|::decode_element_view_read(@mutable reader, @expected[..], @mutable decoded) == |codec|::CODEC_OK);
-    assert_true(reader.offset == 64 && decoded.source.place == 1 && decoded.source.access == |tags|::ACCESS_SHARED_BORROW);
+    assert_true(reader.offset == 52 && decoded.source.place == 1 && decoded.source.access == |tags|::ACCESS_SHARED_BORROW);
     assert_true(decoded.source.path.len == 1 && decoded.source.path.segments[0].tag == |places|::SEG_FIELD && decoded.source.path.segments[0].field_index == 6);
     assert_true(decoded.index == 1 && decoded.length == 3 && decoded.obligation == 1);
     assert_true(decoded.path.len == 1 && decoded.path.segments[0].tag == |places|::SEG_FIELD && decoded.path.segments[0].field_index == 2);
-    mutable bytes: [u8; 64];
+    mutable bytes: [u8; 52];
     mutable writer: |wire|::WireWriter;
     assert_true(|views|::encode_element_view_read(@mutable writer, @mutable bytes[..], @decoded) == |codec|::CODEC_OK);
-    assert_true(writer.offset == 64 && same_bytes(@bytes[..], @expected[..], 64));
+    assert_true(writer.offset == 52 && same_bytes(@bytes[..], @expected[..], 52));
 
     // A projected descriptor can also read an entire element.
     decoded.path.len = 0;
     writer.offset = 0;
     assert_true(|views|::encode_element_view_read(@mutable writer, @mutable bytes[..], @decoded) == |codec|::CODEC_OK);
-    assert_true(writer.offset == 55 && bytes[0] == 81 && same_bytes(@bytes[1..55], @expected[1..55], 54));
+    assert_true(writer.offset == 47 && bytes[0] == 160 && same_bytes(@bytes[..43], @expected[..43], 43) && bytes[43] == 0);
     reader.offset = 0;
     assert_true(|views|::decode_element_view_read(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK);
-    assert_true(reader.offset == 55 && decoded.path.len == 0 && decoded.source.path.len == 1 && decoded.source.path.segments[0].field_index == 6);
+    assert_true(reader.offset == 47 && decoded.path.len == 0 && decoded.source.path.len == 1 && decoded.source.path.segments[0].field_index == 6);
 }
 
 public machine test_element_view_read_rejections()
     satisfies ElementViewReadTests::run
     crashes? Trap
 {
-    mutable bytes: [u8; 71];
+    mutable bytes: [u8; 59];
     mutable operation: |views|::ElementViewRead;
     operation.source.place = 6;
     operation.source.access = |tags|::ACCESS_SHARED_BORROW;
@@ -123,31 +123,28 @@ public machine test_element_view_read_rejections()
     operation.path.segments[0].field_index = 2;
     mutable writer: |wire|::WireWriter;
     writer.offset = 1;
-    assert_true(|views|::encode_element_view_read(@mutable writer, @mutable bytes[..], @operation) == |codec|::CODEC_OK && writer.offset == 70);
+    assert_true(|views|::encode_element_view_read(@mutable writer, @mutable bytes[..], @operation) == |codec|::CODEC_OK && writer.offset == 58);
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 1 };
     mutable decoded: |views|::ElementViewRead;
-    assert_true(|views|::decode_element_view_read(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK && reader.offset == 70);
+    assert_true(|views|::decode_element_view_read(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK && reader.offset == 58);
     assert_true(decoded.source.path.len == 2 && decoded.source.path.segments[1].field_index == 9 && decoded.obligation == 23);
-    assert_true(reject_prefixes(@bytes[..], 69));
+    assert_true(reject_prefixes(@bytes[..], 57));
 
-    bytes[10] = 2;
-    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL));
-    bytes[10] = 1;
-    bytes[22] = |tags|::ACCESS_MUTABLE_BORROW;
-    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL));
-    bytes[22] = |tags|::ACCESS_SHARED_BORROW;
-    bytes[23] = 0;
-    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL));
-    bytes[23] = 2;
-    bytes[53] = 0;
+    bytes[2] = 0;
     assert_true(reject(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY));
-    bytes[53] = 23;
-    bytes[61] = 0;
+    bytes[2] = 6;
+    bytes[10] = |tags|::ACCESS_MUTABLE_BORROW;
     assert_true(reject(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL));
-    bytes[61] = 1;
-    bytes[65] = 5;
+    bytes[10] = |tags|::ACCESS_SHARED_BORROW;
+    bytes[41] = 0;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY));
+    bytes[41] = 23;
+    bytes[53] = 5;
     assert_true(reject(@bytes[..], |codec|::CODEC_ERR_INVALID_TAG));
-    bytes[1] = 82;
+    bytes[53] = |places|::SEG_FIELD;
+    bytes[1] = 81;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_INVALID_TAG));
+    bytes[1] = 92;
     assert_true(reject(@bytes[..], |codec|::CODEC_ERR_INVALID_TAG));
 
     machine reject(

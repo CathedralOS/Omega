@@ -2,7 +2,7 @@
 //
 // A deployment `NativeTarget` fixes an ISA and object format rather than a
 // specific CPU microarchitecture. `MicroarchProfile` exposes the closed catalog
-// of microarchitectural scheduling models (`SimdProfile` / `MicroarchModel`) so
+// of microarchitectural scheduling models (`SimdProfile`) so
 // native selectors, loop optimizers, pre-allocation schedulers, and post-
 // allocation schedulers can all tune against one validated profile chosen once
 // at the compilation entry boundary.

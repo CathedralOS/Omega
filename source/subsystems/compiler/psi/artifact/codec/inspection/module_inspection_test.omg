@@ -1138,7 +1138,7 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
         calling_scratch: @mutable [u32],
         known_scratch: @mutable [u64]
     ) -> bool8 {
-        |codec_entrypoint|::validate_attached_publication_with_scratch(
+        |module_inspection|::validate_attached_publication_with_scratch(
             @buffers.metadata,
             counts,
             @buffers.tables,
@@ -1689,52 +1689,53 @@ public machine test_invocation_positions_follow_the_complete_signature(
 
     // Ordered parameters are (bool, record, callable). The third
     // parameter occupies the second slot of the scalar list.
-    mutable encoded_signature: [u8; 108];
+    mutable encoded_signature: [u8; 110];
     encoded_signature[0] = 2;
     encoded_signature[4] = 1;
-    encoded_signature[12] = 1;
-    encoded_signature[21] = 2;
-    encoded_signature[29] = 4;
-    encoded_signature[30] = 1;
-    encoded_signature[46] = 3;
-    encoded_signature[51] = |callable_contract|::PARAMETER_KIND_STRUCTURAL;
+    encoded_signature[12] = 5;
+    encoded_signature[13] = 8;
+    encoded_signature[23] = 2;
+    encoded_signature[31] = 4;
+    encoded_signature[32] = 1;
+    encoded_signature[48] = 3;
+    encoded_signature[53] = |callable_contract|::PARAMETER_KIND_STRUCTURAL;
     bufs.slices.machines[0].contract.parameters_start = 0;
     bufs.slices.machines[0].contract.scalar_parameter_count = 2;
     bufs.slices.machines[0].contract.structural_parameter_count = 1;
-    bufs.slices.machines[0].contract.parameter_order_start = 46;
+    bufs.slices.machines[0].contract.parameter_order_start = 48;
     bufs.slices.machines[0].contract.parameter_order_count = 3;
 
     // Published reach [3] and synchronous entries [7].
-    encoded_signature[53] = 1;
-    encoded_signature[57] = 3;
-    encoded_signature[65] = 1;
-    encoded_signature[69] = 7;
-    bufs.slices.machines[0].contract.published_service_ceiling_start = 53;
+    encoded_signature[55] = 1;
+    encoded_signature[59] = 3;
+    encoded_signature[67] = 1;
+    encoded_signature[71] = 7;
+    bufs.slices.machines[0].contract.published_service_ceiling_start = 55;
     bufs.slices.machines[0].contract.published_service_ceiling_count = 1;
     bufs.slices.machines[0].contract.published_synchronous_entry_count = 1;
-    encoded_signature[77] = 1;
-    encoded_signature[81] = 3;
-    encoded_signature[89] = 2;
-    encoded_signature[93] = |callable_contract|::CALLABLE_INVOCATION_PARAMETER;
-    encoded_signature[94] = 2;
-    encoded_signature[98] = |callable_contract|::CALLABLE_INVOCATION_SERVICE;
-    encoded_signature[99] = 7;
-    bufs.slices.machine_envelopes[0].envelope.service_reach_start = 77;
+    encoded_signature[79] = 1;
+    encoded_signature[83] = 3;
+    encoded_signature[91] = 2;
+    encoded_signature[95] = |callable_contract|::CALLABLE_INVOCATION_PARAMETER;
+    encoded_signature[96] = 2;
+    encoded_signature[100] = |callable_contract|::CALLABLE_INVOCATION_SERVICE;
+    encoded_signature[101] = 7;
+    bufs.slices.machine_envelopes[0].envelope.service_reach_start = 79;
     bufs.slices.machine_envelopes[0].envelope.service_reach_count = 1;
-    bufs.slices.machine_envelopes[0].envelope.invocations_start = 93;
+    bufs.slices.machine_envelopes[0].envelope.invocations_start = 95;
     bufs.slices.machine_envelopes[0].envelope.invocation_count = 2;
     |fixture|::require_ok(validate_declarations(bufs, @encoded_signature[..], 2u64, @counts));
-    encoded_signature[94] = 0; // bool
+    encoded_signature[96] = 0; // bool
     |fixture|::require_ok(!validate_declarations(bufs, @encoded_signature[..], 2u64, @counts));
-    encoded_signature[94] = 3; // past the end
+    encoded_signature[96] = 3; // past the end
     |fixture|::require_ok(!validate_declarations(bufs, @encoded_signature[..], 2u64, @counts));
-    encoded_signature[94] = 2;
-    encoded_signature[99] = 3; // live service, wrong synchronous entry
+    encoded_signature[96] = 2;
+    encoded_signature[101] = 3; // live service, wrong synchronous entry
     |fixture|::require_ok(!validate_declarations(bufs, @encoded_signature[..], 2u64, @counts));
-    encoded_signature[99] = 7;
-    encoded_signature[81] = 7; // live service, different reach
+    encoded_signature[101] = 7;
+    encoded_signature[83] = 7; // live service, different reach
     |fixture|::require_ok(!validate_declarations(bufs, @encoded_signature[..], 2u64, @counts));
-    encoded_signature[81] = 3;
+    encoded_signature[83] = 3;
     counts.service_count = 1;
     |fixture|::require_ok(!validate_declarations(bufs, @encoded_signature[..], 2u64, @counts));
 }

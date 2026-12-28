@@ -28,7 +28,12 @@ fn a_fixed_word_keeps_each_width_that_fits_one_register() {
     }
     let address = IntegerType::address(64).unwrap();
     assert_eq!(fixed_integer_word(ScalarType::Integer(address)), None);
-    assert_eq!(fixed_integer_word(ScalarType::Boolean), None);
+    assert_eq!(
+        fixed_integer_word(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE
+        )),
+        None
+    );
 }
 
 #[test]

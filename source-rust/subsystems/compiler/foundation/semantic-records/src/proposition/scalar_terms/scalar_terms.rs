@@ -55,11 +55,7 @@ pub enum ScalarType {
 }
 
 impl ScalarType {
-    /// Truth terms and legacy byte slots retain the original wire spelling.
-    #[allow(non_upper_case_globals)]
-    pub const Boolean: Self = Self::BooleanBits(BooleanWidth::BYTE);
-
-    pub const BOOLEAN_STORAGE_BITS: u16 = 8;
+    pub const BOOLEAN_STORAGE_BITS: u16 = BooleanWidth::BYTE.bits();
 
     pub fn boolean_storage_type(width: u64) -> Option<Self> {
         BooleanWidth::new(width).map(Self::BooleanBits)
@@ -299,6 +295,7 @@ pub enum ScalarTerm {
         version: crate::ContentPlaceVersion,
         root: PlaceId,
         path: Vec<CanonicalStructuralPathSegment>,
+        width: BooleanWidth,
     },
     IntegerField {
         version: crate::ContentPlaceVersion,
@@ -767,15 +764,24 @@ impl ScalarTerm {
         }
     }
 
-    pub fn boolean_field(root: PlaceId, field: StructuralFieldId) -> Self {
-        Self::boolean_field_path(root, vec![CanonicalStructuralPathSegment::Field(field)])
+    pub fn boolean_field(root: PlaceId, field: StructuralFieldId, width: BooleanWidth) -> Self {
+        Self::boolean_field_path(
+            root,
+            vec![CanonicalStructuralPathSegment::Field(field)],
+            width,
+        )
     }
 
-    pub fn boolean_field_path(root: PlaceId, path: Vec<CanonicalStructuralPathSegment>) -> Self {
+    pub fn boolean_field_path(
+        root: PlaceId,
+        path: Vec<CanonicalStructuralPathSegment>,
+        width: BooleanWidth,
+    ) -> Self {
         Self::BooleanField {
             version: crate::ContentPlaceVersion::Current,
             root,
             path,
+            width,
         }
     }
 

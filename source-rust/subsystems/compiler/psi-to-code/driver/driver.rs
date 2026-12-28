@@ -580,7 +580,7 @@ fn produce_inner(
                     observation,
                 } => {
                     // Release every holder of the unpacked `TerminalModule` before
-                    // compacting `archive` to Format 330 wire so Native 04..09 never
+                    // compacting `archive` to Format 332 wire so Native 04..09 never
                     // coexist with the ~437 MiB unpacked Psi module in RAM.
                     let _ = admission;
                     drop(verified_component_exclusions);

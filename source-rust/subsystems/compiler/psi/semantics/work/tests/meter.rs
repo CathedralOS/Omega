@@ -288,7 +288,7 @@ fn primitive_local_actions_charge_one_unit_atomically_at_their_own_sites() {
         result: terminal_psi::OperationResult::Scalar(ValueDeclaration {
             qualifications: Default::default(),
             id: value_id(47),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         }),
         kind: OperationKind::PrimitiveScalarRead {
             source: place_id(23),

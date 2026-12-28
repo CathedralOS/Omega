@@ -766,7 +766,7 @@ mod tests {
         };
         let v0 = VirtualRegister {
             id: VirtualRegisterId(0),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             class: RegisterClassId(0),
             origin: VirtualRegisterOrigin::InstructionResult {
                 instruction: SelectedInstructionId(0),

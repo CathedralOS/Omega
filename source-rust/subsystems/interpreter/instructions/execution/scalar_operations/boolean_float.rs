@@ -46,7 +46,10 @@ impl TerminalExecution<'_> {
         self.require_boolean_result(operation)?;
         self.store_scalar(
             operation,
-            TerminalScalarValue::Boolean(ieee_float_compare(comparison, left, right)),
+            TerminalScalarValue::BooleanBits(
+                ieee_float_compare(comparison, left, right),
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ),
         )
     }
 
@@ -109,7 +112,10 @@ impl TerminalExecution<'_> {
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => BooleanConstant { value });
         self.require_boolean_result(operation)?;
-        self.store_scalar(operation, TerminalScalarValue::Boolean(value))
+        self.store_scalar(
+            operation,
+            TerminalScalarValue::BooleanBits(value, semantic_vocabulary::BooleanWidth::BYTE),
+        )
     }
 
     pub(crate) fn execute_boolean_not(
@@ -125,7 +131,10 @@ impl TerminalExecution<'_> {
         else {
             return Err(malformed());
         };
-        self.store_scalar(operation, TerminalScalarValue::Boolean(!value))
+        self.store_scalar(
+            operation,
+            TerminalScalarValue::BooleanBits(!value, semantic_vocabulary::BooleanWidth::BYTE),
+        )
     }
 
     pub(crate) fn execute_boolean_equal(
@@ -148,6 +157,12 @@ impl TerminalExecution<'_> {
         else {
             return Err(malformed());
         };
-        self.store_scalar(operation, TerminalScalarValue::Boolean(left == right))
+        self.store_scalar(
+            operation,
+            TerminalScalarValue::BooleanBits(
+                left == right,
+                semantic_vocabulary::BooleanWidth::BYTE,
+            ),
+        )
     }
 }

@@ -473,7 +473,7 @@ pub fn case_id(value: u64) -> StructuralCaseId {
 pub fn boolean_result() -> AbstractResult {
     AbstractResult {
         value: val(1),
-        scalar_type: ScalarType::Boolean,
+        scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
     }
 }
 

@@ -1,4 +1,4 @@
-// A retained Product owns its checked declarations and open Format 330 pages.
+// A retained Product owns its checked declarations and open Format 332 pages.
 // Copy just those live ranges for target binding. No instruction or block
 // row is available at this point, and no identities have been sealed.
 use publication/canonical_publish.omg as canon;

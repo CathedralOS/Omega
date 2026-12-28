@@ -524,10 +524,11 @@ impl<S: RestatedSources> terminal_semantics::substitution::clauses::ClauseBindin
                 path,
                 scalar_type,
             },
-            semantic_vocabulary::ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
+            semantic_vocabulary::ScalarType::BooleanBits(width) => ScalarTerm::BooleanField {
                 version,
                 root,
                 path,
+                width,
             },
             semantic_vocabulary::ScalarType::IeeeFloat(format) => ScalarTerm::IeeeFloatField {
                 version,
@@ -691,7 +692,12 @@ mod tests {
     /// order inside implications.
     #[test]
     fn substitution_restores_equality_order_inside_an_implication() {
-        let value = |id| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Boolean);
+        let value = |id| {
+            ScalarTerm::value(
+                ValueId::new(id).unwrap(),
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            )
+        };
         let implication = |left, right| Proposition::Implication {
             premise: Box::new(Proposition::Equal(value(left), value(right))),
             conclusion: Box::new(Proposition::Equal(value(left), value(right))),

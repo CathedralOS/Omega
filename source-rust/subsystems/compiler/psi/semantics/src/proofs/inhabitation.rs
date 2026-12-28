@@ -179,7 +179,7 @@ pub fn known_scalar_value_with(
     let literal = known_scalar_literal_with(term, |id| compact_literal(scalar_value(id)?))?;
     match literal {
         ScalarTerm::Boolean(value) => Some((
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             IntegerValue::Unsigned(u128::from(value)),
         )),
         _ => Some((literal.scalar_type(), literal.integer_value()?.1)),
@@ -199,7 +199,9 @@ pub fn known_scalar_literal_with(
     .ok()?;
     closed.validate().ok()?;
     match closed.scalar_type() {
-        ScalarType::Boolean => Some(ScalarTerm::Boolean(closed.boolean_value()?)),
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => {
+            Some(ScalarTerm::Boolean(closed.boolean_value()?))
+        }
         ScalarType::Integer(integer) if integer.bits().is_some() => {
             if matches!(closed, semantic_vocabulary::scalar_integer_literal!()) {
                 return Some(closed);
@@ -216,9 +218,10 @@ pub fn known_scalar_literal_with(
 
 fn compact_literal((ty, value): (ScalarType, IntegerValue)) -> Option<ScalarTerm> {
     match (ty, value) {
-        (ScalarType::Boolean, IntegerValue::Unsigned(value @ 0..=1)) => {
-            Some(ScalarTerm::Boolean(value != 0))
-        }
+        (
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            IntegerValue::Unsigned(value @ 0..=1),
+        ) => Some(ScalarTerm::Boolean(value != 0)),
         (ScalarType::Integer(integer), value) => ScalarTerm::integer(integer, value).ok(),
         _ => None,
     }
@@ -1628,7 +1631,7 @@ mod tests {
 
     fn known_boolean(value: bool) -> (ScalarType, semantic_vocabulary::IntegerValue) {
         (
-            ScalarType::Boolean,
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
             semantic_vocabulary::IntegerValue::Unsigned(u128::from(u8::from(value))),
         )
     }
@@ -1636,7 +1639,7 @@ mod tests {
     fn boolean_value(raw: u64) -> ScalarTerm {
         ScalarTerm::Value {
             id: ValueId::new(raw).unwrap(),
-            scalar_type: ScalarType::Boolean,
+            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         }
     }
 

@@ -50,7 +50,6 @@ pub mod transaction;
 
 pub use dependencies::declarations;
 pub use lockfile as lock;
-pub use transaction as package_manager;
 pub use transaction::{
     PackageCommand, PackageCommandAdmission, PackageCommandError, PackageCommandKind,
     PackageCommandOptions, PackageCommandOutcome, PackageCommandPreparation, PackageCommandReview,

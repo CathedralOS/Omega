@@ -300,12 +300,11 @@ public machine validate_checked_requirement_axes_and_role(
     has_conformance_bounds: bool8,
     is_default_method: bool8,
     has_normal_qualifications: bool8,
-    has_root_introductions: bool8,
-    has_result_reference_regions: bool8
+    has_root_introductions: bool8
 ) -> bool8 {
     let crash_axes_consistent: bool8 = declares_no_crash_route != has_authored_crash_routes && declares_no_crash_route == !boundary_has_crash_routes;
     crash_axes_consistent && is_callable_role && is_provider_execution && !has_conformance_bounds && !is_default_method && !has_normal_qualifications
-        && !has_root_introductions && !has_result_reference_regions
+        && !has_root_introductions
 }
 
 machine entries_sorted_non_decreasing(

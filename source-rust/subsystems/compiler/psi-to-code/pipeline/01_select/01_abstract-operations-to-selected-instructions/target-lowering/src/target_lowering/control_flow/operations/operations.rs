@@ -854,7 +854,7 @@ pub(crate) fn lower_operation<'a>(
             });
             Ok(())
         }
-        abstract_operations::call_or_call_structural_pattern!(..) => super::calls::lower_call(
+        AbstractOperation::CallStructural { .. } => super::calls::lower_call(
             operation,
             site,
             target,

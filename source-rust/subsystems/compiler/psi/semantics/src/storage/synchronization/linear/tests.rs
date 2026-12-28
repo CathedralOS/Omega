@@ -305,7 +305,6 @@ fn fallible_wait_wake_boundary_reports_recoverable_crash_before_unchecked_wait_w
             },
             structural_parameters: Vec::new(),
             result: BoundaryMachineResult::Unit,
-            result_reference_regions: Vec::new(),
             result_lifetimes: None,
             requires: Vec::new(),
             normal_qualifications: Vec::new(),

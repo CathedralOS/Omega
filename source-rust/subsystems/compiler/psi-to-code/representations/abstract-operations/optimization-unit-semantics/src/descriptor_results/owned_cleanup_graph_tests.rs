@@ -127,7 +127,9 @@ fn types() -> Vec<StructuralTypeDeclaration> {
     vec![
         declaration(
             1,
-            StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Boolean),
+            StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::BooleanBits(
+                semantic_vocabulary::BooleanWidth::BYTE,
+            )),
         ),
         declaration(
             2,
@@ -161,7 +163,9 @@ fn native_cleanup_calls_keep_edge_action_owners_and_normal_return_calls() {
                 1,
                 vec![
                     O::BooleanConstant {
-                        result_type: semantic_vocabulary::ScalarType::Boolean,
+                        result_type: semantic_vocabulary::ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
                         psi_operation: op(10),
                         result: ValueId::new(1).unwrap(),
                         value: true,
@@ -409,7 +413,6 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
             qualifications: Vec::new(),
             projected_qualifications: Vec::new(),
         }),
-        result_reference_regions: Vec::new(),
         result_lifetimes: None,
         requires: Vec::new(),
         normal_qualifications: Vec::new(),

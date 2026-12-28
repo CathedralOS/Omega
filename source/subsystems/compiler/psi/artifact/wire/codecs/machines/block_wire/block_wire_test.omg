@@ -27,16 +27,36 @@ public machine test_operation_prefix_and_opcode_catalog()
 {
     mutable buffer: [u8; 64];
 
-    // Assigned vs unassigned opcodes (tags 71 and 72 explicitly rejected).
+    // Assigned vs unassigned/retired opcodes (Format 332).
     assert_true(|block_wire|::is_assigned_operation_tag(1u8));
+    assert_true(|block_wire|::is_assigned_operation_tag(33u8));
     assert_true(|block_wire|::is_assigned_operation_tag(125u8));
-    assert_true(|block_wire|::is_assigned_operation_tag(157u8));
     assert_true(!|block_wire|::is_assigned_operation_tag(0u8));
+    assert_true(!|block_wire|::is_assigned_operation_tag(34u8));
+    assert_true(!|block_wire|::is_assigned_operation_tag(38u8));
+    assert_true(!|block_wire|::is_assigned_operation_tag(39u8));
+    assert_true(!|block_wire|::is_assigned_operation_tag(41u8));
+    assert_true(!|block_wire|::is_assigned_operation_tag(50u8));
     assert_true(!|block_wire|::is_assigned_operation_tag(71u8));
     assert_true(!|block_wire|::is_assigned_operation_tag(72u8));
-    assert_true(|block_wire|::is_assigned_operation_tag(|block_wire|::OP_BORROW_AT_BOUNDED_SLICE));
+    assert_true(!|block_wire|::is_assigned_operation_tag(75u8));
+    assert_true(!|block_wire|::is_assigned_operation_tag(89u8));
+    assert_true(!|block_wire|::is_assigned_operation_tag(90u8));
+    assert_true(!|block_wire|::is_assigned_operation_tag(102u8));
+    assert_true(!|block_wire|::is_assigned_operation_tag(106u8));
+    assert_true(!|block_wire|::is_assigned_operation_tag(108u8));
+    assert_true(!|block_wire|::is_assigned_operation_tag(111u8));
+    assert_true(!|block_wire|::is_assigned_operation_tag(116u8));
+    assert_true(!|block_wire|::is_assigned_operation_tag(118u8));
+    assert_true(!|block_wire|::is_assigned_operation_tag(126u8));
+    assert_true(!|block_wire|::is_assigned_operation_tag(131u8));
+    assert_true(!|block_wire|::is_assigned_operation_tag(157u8));
+    assert_true(!|block_wire|::is_assigned_operation_tag(|block_wire|::OP_BORROW_AT_BOUNDED_SLICE));
     assert_true(|block_wire|::is_assigned_operation_tag(|block_wire|::OP_CPU_SUPPORTS));
-    assert_true(!|block_wire|::is_assigned_operation_tag(160u8));
+    assert_true(|block_wire|::is_assigned_operation_tag(|block_wire|::OP_ELEMENT_VIEW_READ));
+    assert_true(!|block_wire|::is_assigned_operation_tag(81u8));
+    assert_true(!|block_wire|::is_assigned_operation_tag(92u8));
+    assert_true(!|block_wire|::is_assigned_operation_tag(161u8));
 
     // OperationRow prefix with static reach binding and required contract round-trips.
     let pref: |block_wire|::OperationPrefix = |block_wire|::OperationPrefix {
@@ -244,7 +264,7 @@ public machine test_block_structural_param_and_operation_result_encoders()
         structural_type: 10u64,
         multiplicity: |tags|::MULTIPLICITY_AFFINE
     };
-    // 1 tag + 37 base + 16 (1 est) + (8 claim + 4 len + 1 seg + 4 field_idx = 17) = 71 bytes.
+    // 1 tag + 37 base + 12 (1 est: 8 domain + 4 route) + (8 claim + 4 len + 1 seg + 4 field_idx = 17) = 67 bytes.
     let wr: |block_wire|::WireCursor = |block_wire|::encode_structural_operation_result(
         @mutable buffer[..],
         wp.offset,
@@ -255,7 +275,7 @@ public machine test_block_structural_param_and_operation_result_encoders()
         @ests[..],
         @claims[..]
     );
-    assert_true(wr.code == |block_wire|::OK && wr.offset == 126u64 && buffer[55u64] == |block_wire|::TAG_OP_RESULT_STRUCTURAL);
+    assert_true(wr.code == |block_wire|::OK && wr.offset == 122u64 && buffer[55u64] == |block_wire|::TAG_OP_RESULT_STRUCTURAL);
 
     // 3. Negative twins: invalid multiplicity/access, zero ID, forbidden AllElements in claim path, truncated buffer.
     let bad_access: |block_wire|::BlockStructuralParamHeader = |block_wire|::BlockStructuralParamHeader {

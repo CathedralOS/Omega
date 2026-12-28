@@ -9,7 +9,6 @@
 use engine.omg;
 use engine/indexing.omg;
 use engine/paths_and_views.omg as paths;
-use engine/scalar_and_atomic_ops.omg as scalar_and_atomic_operations;
 use {wire}/numerics/intrinsics.omg as numeric_intrinsics;
 use {interpreter_numeric_imports}/numeric_imports.omg;
 use {interpreter_scalar_array_init_loans}/ieee_binary16.omg;
@@ -3856,8 +3855,6 @@ machine eval_flt_bin_lane(
 
 // ============================================================================
 // Tag 153: PackedFloatUnary (all 30 selectors 0..=29)
-// Legacy selectors (12, 13, 21, 22, 23, 24) keep delegating to scalar_ops so
-// the synthetic zero-stype test in `engine_test.omg` remains valid.
 // ============================================================================
 
 machine flt_un_specs(
@@ -3876,6 +3873,8 @@ machine flt_un_specs(
         9u8 -> un_specs(f64_spec(2u64), f64_spec(2u64), false),
         10u8 -> un_specs(f64_spec(2u64), f64_spec(2u64), false),
         11u8 -> un_specs(f32_spec(4u64), f32_spec(1u64), false),
+        12u8 -> un_specs(f32_spec(4u64), f32_spec(1u64), false),
+        13u8 -> un_specs(f32_spec(4u64), f32_spec(1u64), false),
         14u8 -> un_specs(f64_spec(2u64), f64_spec(1u64), false),
         15u8 -> un_specs(f64_spec(2u64), f64_spec(1u64), false),
         16u8 -> un_specs(f64_spec(2u64), f64_spec(1u64), false),
@@ -3883,6 +3882,10 @@ machine flt_un_specs(
         18u8 -> un_specs(f32_spec(4u64), u8_spec(16u64), false),
         19u8 -> un_specs(u8_spec(16u64), f64_spec(2u64), false),
         20u8 -> un_specs(f64_spec(2u64), u8_spec(16u64), false),
+        21u8 -> un_specs(u16_spec(4u64), f32_spec(4u64), false),
+        22u8 -> un_specs(f32_spec(4u64), u16_spec(4u64), false),
+        23u8 -> un_specs(u16_spec(8u64), f32_spec(8u64), false),
+        24u8 -> un_specs(f32_spec(8u64), u16_spec(8u64), false),
         25u8 -> un_specs(f32_spec(8u64), i32_spec(8u64), false),
         26u8 -> un_specs(i32_spec(8u64), f32_spec(8u64), false),
         27u8 -> un_specs(f32_spec(8u64), f32_spec(4u64), false),
@@ -3906,40 +3909,9 @@ machine exec_packed_float_unary(
     site: @|operations|::Operation
 ) -> |engine|::OpOutcome {
     let selector_read: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-    let outcome: |engine|::OpOutcome = match selector_read.status == |codec|::CODEC_OK {
-        false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 211u8 }),
-        true -> {
-            let selector: u8 = selector_read.value;
-            let is_legacy: bool8 = selector == 12u8 || selector == 13u8 || selector == 21u8 || selector == 22u8 || selector == 23u8 || selector == 24u8;
-            match is_legacy {
-                true ->
-                    |scalar_and_atomic_operations|::exec_packed_float_unary_legacy(
-                        reader,
-                        semantic,
-                        structural_types,
-                        interpreter,
-                        selector,
-                        site.place != 0u64,
-                        site.place,
-                        site.structural_type
-                    ),
-                false -> exec_packed_float_unary_strict(reader, semantic, structural_types, interpreter, site, selector)
-            }
-        }
-    };
-    outcome
-}
-
-machine exec_packed_float_unary_strict(
-    reader: @mutable |wire|::WireReader,
-    semantic: @[u8],
-    structural_types: @[|structural|::StructuralRow],
-    interpreter: @mutable |storage|::InterpreterState,
-    site: @|operations|::Operation,
-    selector: u8
-) -> |engine|::OpOutcome {
+    let selector: u8 = selector_read.value;
     let specs: PackedUnarySpecs = flt_un_specs(selector);
-    let outcome: |engine|::OpOutcome = match specs.ok {
+    let outcome: |engine|::OpOutcome = match selector_read.status == |codec|::CODEC_OK && specs.ok {
         false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 231u8 }),
         true -> {
             let control_res: ImmRead = match selector == 7u8 {
@@ -3948,14 +3920,14 @@ machine exec_packed_float_unary_strict(
             };
             match control_res.ok {
                 false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 231u8 }),
-                true -> run_flt_un_strict(reader, semantic, structural_types, interpreter, site, selector, specs, control_res.value)
+                true -> exec_flt_un_body(reader, semantic, structural_types, interpreter, site, selector, specs, control_res.value)
             }
         }
     };
     outcome
 }
 
-machine run_flt_un_strict(
+machine exec_flt_un_body(
     run_reader: @mutable |wire|::WireReader,
     run_semantic: @[u8],
     run_structural_types: @[|structural|::StructuralRow],
@@ -4066,6 +4038,18 @@ machine fill_flt_un(
             output[0u64] = eval_float_binary_bits(true, |numeric_imports|::OP_ADD, s01, s23);
             true
         },
+        12u8 -> {
+            let first: u32 = |ieee_binary16|::ieee_min_num_f32_bits((source[0] & MASK_U32) as u32, (source[1] & MASK_U32) as u32);
+            let second: u32 = |ieee_binary16|::ieee_min_num_f32_bits((source[2] & MASK_U32) as u32, (source[3] & MASK_U32) as u32);
+            output[0] = |ieee_binary16|::ieee_min_num_f32_bits(first, second) as u64;
+            true
+        },
+        13u8 -> {
+            let first: u32 = |ieee_binary16|::ieee_max_num_f32_bits((source[0] & MASK_U32) as u32, (source[1] & MASK_U32) as u32);
+            let second: u32 = |ieee_binary16|::ieee_max_num_f32_bits((source[2] & MASK_U32) as u32, (source[3] & MASK_U32) as u32);
+            output[0] = |ieee_binary16|::ieee_max_num_f32_bits(first, second) as u64;
+            true
+        },
         14u8 -> {
             output[0u64] = eval_float_binary_bits(false, |numeric_imports|::OP_ADD, source[0u64], source[1u64]);
             true
@@ -4092,6 +4076,22 @@ machine fill_flt_un(
         },
         20u8 -> {
             fill_store_le_flt(source, output, 8u64, 0u64);
+            true
+        },
+        21u8 -> {
+            fill_flt_un_map(sel, source, output, 0u64, 4u64);
+            true
+        },
+        22u8 -> {
+            fill_flt_un_map(sel, source, output, 0u64, 4u64);
+            true
+        },
+        23u8 -> {
+            fill_flt_un_map(sel, source, output, 0u64, 8u64);
+            true
+        },
+        24u8 -> {
+            fill_flt_un_map(sel, source, output, 0u64, 8u64);
             true
         },
         25u8 -> {
@@ -4246,6 +4246,10 @@ machine fill_flt_un_map(
                 8u8 -> (lane_bits & (ABS_MASK_F32 as u64)) & MASK_U32,
                 9u8 -> lane_bits & ABS_MASK_F64,
                 10u8 -> lane_bits ^ SIGN_BIT_F64,
+                21u8 -> |ieee_binary16|::half_to_single_bits((lane_bits & MASK_U16) as u16) as u64,
+                22u8 -> |ieee_binary16|::single_to_half_bits((lane_bits & MASK_U32) as u32) as u64,
+                23u8 -> |ieee_binary16|::half_to_single_bits((lane_bits & MASK_U16) as u16) as u64,
+                24u8 -> |ieee_binary16|::single_to_half_bits((lane_bits & MASK_U32) as u32) as u64,
                 25u8 -> eval_f32_to_i32_sat_bits(lane_bits),
                 26u8 -> eval_i32_to_f32_bits(lane_bits),
                 29u8 -> (lane_bits ^ (SIGN_BIT_F32 as u64)) & MASK_U32,

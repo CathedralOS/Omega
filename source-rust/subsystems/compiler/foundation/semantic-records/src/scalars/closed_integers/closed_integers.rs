@@ -15,7 +15,7 @@
 // semantics. The 128-bit host backing limit for compact `IntegerValue`s does
 // not cap the wider fixed-width family carried here.
 
-// Provenance: record-storage compatibility, hash-parity, rigid-parameter, and
+// Provenance: hash-parity, rigid-parameter, and
 // width-boundary tests live in `tests.rs`.
 
 use crate::{
@@ -204,9 +204,6 @@ impl TryFrom<ScalarType> for ClosedScalarType {
 }
 
 impl ClosedScalarType {
-    #[allow(non_upper_case_globals)]
-    pub const Boolean: Self = Self::BooleanBits(crate::BooleanWidth::BYTE);
-
     pub const fn as_integer(self) -> Option<ClosedIntegerType> {
         match self {
             Self::Integer(integer) => Some(integer),

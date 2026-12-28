@@ -282,7 +282,10 @@ mod clause_tests {
     fn implication_substitution_keeps_both_scoped_operands_and_refuses_unbound_names() {
         let predicate = |raw| {
             Proposition::Equal(
-                ScalarTerm::value(ValueId::new(raw).unwrap(), ScalarType::Boolean),
+                ScalarTerm::value(
+                    ValueId::new(raw).unwrap(),
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                ),
                 ScalarTerm::Boolean(true),
             )
         };

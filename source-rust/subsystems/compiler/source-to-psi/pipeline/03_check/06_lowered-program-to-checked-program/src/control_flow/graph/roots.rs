@@ -8,8 +8,7 @@ pub(super) fn virtual_entries(
     pred_blocks: &[BlockId],
     succ_offsets: &[usize],
     succ_targets: &[BlockId],
-    ordered: &[BlockId],
-) -> (Vec<bool>, bool) {
+) -> Vec<bool> {
     let count = pred_offsets.len().saturating_sub(1);
     let mut reachable = InlineBitset::new();
     let mut pending = vec![entry];
@@ -24,33 +23,52 @@ pub(super) fn virtual_entries(
                 .copied(),
         );
     }
+    let mut roots = vec![false; count];
+    roots[index(entry.get())] = true;
     // Ordinary lowered bodies have one entry-reachable component.
     if reachable.all_set(count) {
-        let mut roots = vec![false; count];
-        roots[index(entry.get())] = true;
-        return (roots, false);
+        return roots;
     }
-    // Kosaraju's reverse walk in decreasing forward finish order identifies
-    // SCCs without recursion. Only the entry-unreachable subgraph participates.
-    let mut components = vec![usize::MAX; count];
-    let mut component_count = 0;
-    for &root in ordered {
-        let slot = index(root.get());
-        if reachable.contains(slot) || components[slot] != usize::MAX {
+    // Kosaraju's two-pass SCC decomposition over only the entry-unreachable
+    // subgraph finds every disconnected source SCC without recursion.
+    let mut visited = InlineBitset::new();
+    let mut unreachable_postorder = Vec::new();
+    let mut dfs_stack: Vec<(usize, usize)> = Vec::new();
+    for start in 0..count {
+        if reachable.contains(start) || !visited.insert(start) {
             continue;
         }
-        pending.push(root);
-        while let Some(block) = pending.pop() {
-            let slot = index(block.get());
+        dfs_stack.push((start, succ_offsets[start]));
+        while let Some((slot, cursor)) = dfs_stack.last_mut() {
+            let current = *slot;
+            if *cursor < succ_offsets[current + 1] {
+                let target = index(succ_targets[*cursor].get());
+                *cursor += 1;
+                if !reachable.contains(target) && visited.insert(target) {
+                    dfs_stack.push((target, succ_offsets[target]));
+                }
+            } else {
+                unreachable_postorder.push(current);
+                dfs_stack.pop();
+            }
+        }
+    }
+    let mut components = vec![usize::MAX; count];
+    let mut component_count = 0;
+    let mut reverse_pending = Vec::new();
+    for root_slot in unreachable_postorder.into_iter().rev() {
+        if components[root_slot] != usize::MAX {
+            continue;
+        }
+        reverse_pending.push(root_slot);
+        while let Some(slot) = reverse_pending.pop() {
             if reachable.contains(slot) || components[slot] != usize::MAX {
                 continue;
             }
             components[slot] = component_count;
-            pending.extend(
-                pred_blocks[pred_offsets[slot]..pred_offsets[slot + 1]]
-                    .iter()
-                    .copied(),
-            );
+            for pred in &pred_blocks[pred_offsets[slot]..pred_offsets[slot + 1]] {
+                reverse_pending.push(index(pred.get()));
+            }
         }
         component_count += 1;
     }
@@ -66,17 +84,13 @@ pub(super) fn virtual_entries(
             }
         }
     }
-    let mut roots = vec![false; count];
-    roots[index(entry.get())] = true;
-    let mut has_disconnected_roots = false;
     for block in 0..count {
         // Root every member of a disconnected source cycle: no arbitrary
         // cycle member or unrelated reachable block may supply its premises.
         // Blocks downstream of that component still keep their dominators.
         if !reachable.contains(block) && source_components.contains(components[block]) {
             roots[block] = true;
-            has_disconnected_roots = true;
         }
     }
-    (roots, has_disconnected_roots)
+    roots
 }

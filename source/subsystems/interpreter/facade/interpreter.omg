@@ -225,7 +225,7 @@ public machine terminal_program_admit_contained(
     }
 }
 
-// Mirrors `TerminalExecution::start_artifact`.
+// Mirrors `CertifiedPsi::start_artifact`.
 public machine terminal_execution_start_artifact(
     artifact: @CanonicalTerminalArtifactView,
     scalar_argument_count: u64,

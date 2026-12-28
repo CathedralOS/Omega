@@ -27,7 +27,6 @@ machine clean_obligations(
         has_numeric_intrinsic: false,
         has_attachment: false,
         result_lifetimes_empty_some: true,
-        result_reference_regions_empty: true,
         scalar_ensures_empty: true,
         normal_qualifications_empty: true,
         scalar_domain_requirements_empty: true,
@@ -188,7 +187,6 @@ public machine fixed_image_obligations_and_operations_test()
         has_numeric_intrinsic: false,
         has_attachment: false,
         result_lifetimes_empty_some: true,
-        result_reference_regions_empty: true,
         scalar_ensures_empty: true,
         normal_qualifications_empty: true,
         scalar_domain_requirements_empty: true,
@@ -493,13 +491,12 @@ public machine test_load_provider_and_boundary_contract_columns()
     assert_true(|fixed_image|::validate_load_provider_admission(bad_request, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_MISSING_ERA_PIN);
     assert_true(|fixed_image|::validate_load_provider_admission(request_ok, 13u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_REQUIREMENT_MISMATCH);
 
-    // 2. AUD3-07: six structural boundary-contract verification columns
+    // 2. AUD3-07: five structural boundary-contract verification columns
     let nonempty_flags: |fixed_image|::ObligationFlags = |fixed_image|::ObligationFlags {
         unconditional_termination: false,
         has_numeric_intrinsic: false,
         has_attachment: false,
         result_lifetimes_empty_some: true,
-        result_reference_regions_empty: false,
         scalar_ensures_empty: true,
         normal_qualifications_empty: false,
         scalar_domain_requirements_empty: false,
@@ -519,7 +516,6 @@ public machine test_load_provider_and_boundary_contract_columns()
         scalar_domain_requirements_verified: true,
         reference_outputs_verified: true,
         content_guarantees_verified: true,
-        result_reference_regions_verified: true,
         program_local_root_introductions_authorized: true
     };
     assert_true(|fixed_image|::verify_boundary_contract_obligations(ok_bc) == |fixed_image|::BOUNDARY_CONTRACT_OK);
@@ -535,9 +531,6 @@ public machine test_load_provider_and_boundary_contract_columns()
     bad_bc = ok_bc;
     bad_bc.content_guarantees_verified = false;
     assert_true(|fixed_image|::verify_boundary_contract_obligations(bad_bc) == |fixed_image|::BOUNDARY_CONTRACT_ERR_CONTENT_GUARANTEES);
-    bad_bc = ok_bc;
-    bad_bc.result_reference_regions_verified = false;
-    assert_true(|fixed_image|::verify_boundary_contract_obligations(bad_bc) == |fixed_image|::BOUNDARY_CONTRACT_ERR_RESULT_REGIONS);
     bad_bc = ok_bc;
     bad_bc.program_local_root_introductions_authorized = false;
     assert_true(|fixed_image|::verify_boundary_contract_obligations(bad_bc) == |fixed_image|::BOUNDARY_CONTRACT_ERR_ROOT_INTRODUCTIONS);

@@ -313,7 +313,7 @@ mod instance_containment_tests {
             Some(&host),
         )
         .unwrap();
-        let start = crate::TerminalExecution::start_artifact(&authorized, &[], Default::default());
+        let start = crate::CertifiedPsi::start_artifact(&authorized, &[], Default::default());
         assert!(matches!(
             start,
             Err(TerminalArtifactInterpretError::Execution(error)) if error == unreviewed
@@ -398,7 +398,7 @@ mod instance_containment_tests {
             psi_authorization::authorize_terminal_artifact(received, Some(&host)).unwrap();
 
         let mut runner: crate::CertifiedPsi<'static> =
-            crate::TerminalExecution::start_artifact(&authorized, &[], Default::default()).unwrap();
+            crate::CertifiedPsi::start_artifact(&authorized, &[], Default::default()).unwrap();
         drop(authorized);
         assert!(matches!(
             runner.resume(

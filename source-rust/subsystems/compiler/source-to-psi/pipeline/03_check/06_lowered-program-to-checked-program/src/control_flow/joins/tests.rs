@@ -3,6 +3,7 @@
 use super::scope::{joined_predicate, rename};
 use super::*;
 use semantic_vocabulary::{ScalarTerm, ScalarType};
+use terminal_check_tables::{PreparedCompilation, RootPurpose, TerminalCompilation};
 
 #[test]
 fn inferred_join_append_distinguishes_an_explicit_truth_from_no_row() {
@@ -199,9 +200,9 @@ fn structural_only_join_snapshots_keep_every_distinct_arrival() {
         request.sources = Some(std::sync::Arc::new(sources));
         let elaboration = crate::lower_request_via_side_tables(request)
             .expect("fixture must lower to checker input");
-        let verdicts = crate::judge_compilation(
-            crate::SideTableTestCompilation::from_elaboration(elaboration).into_program(),
-        );
+        let verdicts = crate::judge_compilation(TerminalCompilation::Prepared(
+            PreparedCompilation::new(RootPurpose::Execution, elaboration),
+        ));
         assert!(!verdicts.is_empty(), "the real source must be checked");
         verdicts.into_iter().map(Result::unwrap).collect()
     }
@@ -291,9 +292,10 @@ fn structural_join_snapshots_preserve_branch_local_call_postconditions() {
         request.sources = Some(std::sync::Arc::new(sources));
         let elaboration = crate::lower_request_via_side_tables(request)
             .expect("fixture must lower to checker input");
-        crate::judge_compilation(
-            crate::SideTableTestCompilation::from_elaboration(elaboration).into_program(),
-        )
+        crate::judge_compilation(TerminalCompilation::Prepared(PreparedCompilation::new(
+            RootPurpose::Execution,
+            elaboration,
+        )))
         .into_iter()
         .map(Result::unwrap)
         .collect()
@@ -465,7 +467,10 @@ fn arrival_retry_only_weakens_inferred_choices() {
 
     let fact = |n| {
         Proposition::Equal(
-            ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Boolean),
+            ScalarTerm::value(
+                ValueId::new(n).unwrap(),
+                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ),
             ScalarTerm::Boolean(true),
         )
     };
@@ -1219,7 +1224,10 @@ fn fit_inferred_predicate_trims_oversized_conjunction_arms_instead_of_dropping_d
 
     let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let unsigned_type = ScalarType::Integer(integer);
-    let flag = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Boolean);
+    let flag = ScalarTerm::value(
+        ValueId::new(1).unwrap(),
+        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+    );
     let output = ScalarTerm::value(ValueId::new(2).unwrap(), unsigned_type);
     let lit = |number: u128| ScalarTerm::integer(integer, IntegerValue::Unsigned(number)).unwrap();
 
@@ -1261,6 +1269,175 @@ fn fit_inferred_predicate_trims_oversized_conjunction_arms_instead_of_dropping_d
     assert_eq!(
         fitted,
         connective(vec![true_arm, expected_false_arm], false)
+    );
+}
+
+#[test]
+fn chained_guarded_matches_preserve_upper_bound_across_final_join() {
+    let build_source = |final_cond: &str, bound_expr: &str| {
+        format!(
+            r#"
+machine entry(f1: bool8, f2: bool8, f3: bool8, f4: bool8, limit: u64, cur: u64) -> u32
+    requires {bound_expr}
+    requires cur < limit
+{{
+    let c1: u64 = cur + 1u64;
+    let colon: u64 = match c1 < limit && f1 {{
+        true -> c1,
+        false -> match c1 + 1u64 < limit && f2 {{ true -> c1 + 1u64, false -> limit }}
+    }};
+    let t1: u64 = match colon < limit {{ true -> colon + 1u64, false -> limit }};
+    let typ: u64 = match t1 < limit && f3 {{
+        true -> t1,
+        false -> match t1 + 1u64 < limit && f4 {{ true -> t1 + 1u64, false -> limit }}
+    }};
+    let a1: u64 = match typ < limit {{ true -> typ + 1u64, false -> limit }};
+    let after: u64 = match {final_cond} {{
+        true -> a1,
+        false -> limit
+    }};
+    let first: u32 = a1 as u32;
+    let second: u32 = after as u32;
+    first +% second
+}}
+"#
+        )
+    };
+    for cond in ["a1 < limit", "typ < limit"] {
+        let positive = judged_with_core(&build_source(cond, "limit <= 1073741823u64"));
+        assert!(
+            positive
+                .iter()
+                .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+            "positive chained guarded join ({cond}) must prove `after as u32`: {positive:?}"
+        );
+        let negative = judged_with_core(&build_source(cond, "limit <= 5000000000u64"));
+        assert!(
+            negative
+                .iter()
+                .any(|verdict| !matches!(verdict, crate::RouteVerdict::Accepted(_))),
+            "negative twin ({cond}) exceeding u32::MAX must reject: {negative:?}"
+        );
+    }
+}
+
+#[test]
+fn linear_slack_proves_unfolded_span_sum_and_index_bounds() {
+    let build_source = |block_bound: &str| {
+        format!(
+            r#"
+data Span [copy] {{
+    start: u64;
+    count: u64;
+}}
+
+machine find_slot(blocks: @[u64], span: Span, block_id: u64) -> u64
+{{
+    let result_value: u64 = match span.start <= blocks.length {{
+        true -> match span.count <= blocks.length - span.start {{
+            true -> match block_id >= 1u64 && {block_bound} {{
+                true -> {{
+                    let offset: u64 = block_id - 1u64;
+                    let slot: u64 = span.start + offset;
+                    blocks[slot]
+                }},
+                false -> 0u64
+            }},
+            false -> 0u64
+        }},
+        false -> 0u64
+    }};
+    result_value
+}}
+"#
+        )
+    };
+    let positive = judged_with_core(&build_source("block_id <= span.count"));
+    assert!(
+        positive
+            .iter()
+            .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "positive unfolded span index must prove both addition safety and bounds: {positive:?}"
+    );
+    let negative = judged_with_core(&build_source("block_id <= span.count +% 1u64"));
+    assert!(
+        negative
+            .iter()
+            .any(|verdict| !matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "negative twin allowing off-by-one block_id must reject: {negative:?}"
+    );
+}
+
+#[test]
+fn macho_plan_style_nonlinear_size_preserves_align_up_bounds() {
+    let source = r#"
+machine align_up(value: u64, alignment: u64) -> u64
+    requires alignment >= 1u64 && alignment <= 65536u64 && value <= 18446744073709551615u64 - alignment
+    ensures result >= value && result <= value + alignment
+{
+    let mask: u64 = alignment - 1u64;
+    let remaining: u64 = match (alignment & mask) == 0u64 {
+        true -> value & mask,
+        false -> value % alignment
+    };
+    transition remaining == 0u64 {
+        true -> value,
+        false -> value + (alignment - remaining)
+    }
+}
+
+public data Inp [copy] {
+    text_len: u64;
+    data_len: u64;
+    bss_size: u64;
+    rebase_size: u64;
+    dylib_commands_size: u64;
+    is_dylib: bool8;
+    identity_command_size: u64;
+}
+
+public machine entry(inp: Inp) -> u64
+    requires inp.text_len <= 4294967295u64
+        && inp.data_len <= 4294967295u64
+        && inp.bss_size <= 4294967295u64
+        && inp.rebase_size <= 4294967295u64
+        && inp.dylib_commands_size <= 16777216u64
+        && inp.identity_command_size <= 1048608u64
+{
+    let has_data_bytes: u64 = match inp.data_len > 0u64 { true -> 1u64, false -> 0u64 };
+    let has_bss_bytes: u64 = match inp.bss_size > 0u64 { true -> 1u64, false -> 0u64 };
+    let data_section_count: u64 = has_data_bytes + has_bss_bytes;
+    let has_data_segment: bool8 = data_section_count > 0u64;
+    let root_size: u64 = match inp.is_dylib {
+        true -> inp.identity_command_size + 16u64,
+        false -> 128u64
+    };
+    let data_cmd_count: u64 = match has_data_segment { true -> 1u64, false -> 0u64 };
+    let sizeofcmds: u64 = root_size + 152u64 + data_cmd_count * (72u64 + data_section_count * 80u64) + 56u64 + inp.dylib_commands_size + 192u64;
+    let text_offset: u64 = align_up(32u64 + sizeofcmds, 64u64);
+    let data_offset: u64 = align_up(text_offset + inp.text_len, 4096u64);
+    let unsigned_file_end: u64 = match has_data_segment {
+        true -> data_offset + inp.data_len,
+        false -> text_offset + inp.text_len
+    };
+    let rebase_offset: u64 = align_up(unsigned_file_end, 4096u64);
+    let bind_offset: u64 = align_up(rebase_offset + inp.rebase_size, 8u64);
+    bind_offset
+}
+"#;
+    let positive = judged_with_core(source);
+    assert!(
+        positive
+            .iter()
+            .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "positive macho-plan nonlinear size must prove align_up chain: {positive:?}"
+    );
+    let negative = judged_with_core(&source.replace("&& inp.rebase_size <= 4294967295u64", ""));
+    assert!(
+        negative
+            .iter()
+            .any(|verdict| !matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "negative twin without rebase_size upper bound must reject: {negative:?}"
     );
 }
 
