@@ -92,7 +92,7 @@ fn record_row_count(
 }
 
 #[inline(always)]
-fn add_counts(
+pub(crate) fn add_counts(
     left: SelectedFormEncodingCounts,
     right: SelectedFormEncodingCounts,
 ) -> Result<SelectedFormEncodingCounts, Error> {
@@ -646,7 +646,7 @@ impl ReturnTile {
     }
 }
 
-struct WorkerBatchState {
+pub(crate) struct WorkerBatchState {
     rows: Vec<SelectedFormEncodingRow>,
     encoded: SelectedFormEncodedRowStore,
     counts: SelectedFormEncodingCounts,
@@ -682,7 +682,7 @@ struct WorkerBatchState {
 }
 
 impl WorkerBatchState {
-    fn new(capacity: usize) -> Self {
+    pub(crate) fn new(capacity: usize) -> Self {
         Self {
             rows: Vec::with_capacity(capacity),
             encoded: SelectedFormEncodedRowStore::with_row_capacity(capacity),
@@ -2528,6 +2528,58 @@ impl WorkerBatchState {
             }
         }
         Ok(())
+    }
+
+    /// Encode one single function using recycled SIMD tiles and a warm footprint
+    /// table, leaving this function's rows in `self.rows` and bytes/addresses in
+    /// `self.encoded` (resetting per-function byte/address arenas first so peak
+    /// memory stays O(1 function) per worker while footprints stay warm).
+    pub(crate) fn encode_single_function(
+        &mut self,
+        target: NativeTarget,
+        use_x86_64_simd_batch: bool,
+        function: &SelectedFunction,
+        machine_function: &PostAllocationMachineFunction,
+        geometry: Option<&machine_code::FunctionTargetFrameLayout>,
+        physical: &ValidatedPhysicalRegisterModel,
+    ) -> Result<SelectedFormEncodingCounts, Error> {
+        self.rows.clear();
+        self.counts = SelectedFormEncodingCounts::default();
+        self.encoded
+            .replace_bytes_and_addresses(Vec::new(), Vec::new());
+        self.encode_function(
+            target,
+            use_x86_64_simd_batch,
+            function,
+            machine_function,
+            geometry,
+            physical,
+        )?;
+        self.flush_all()?;
+        Ok(self.counts)
+    }
+
+    pub(crate) fn rows(&self) -> &[SelectedFormEncodingRow] {
+        &self.rows
+    }
+
+    pub(crate) fn encoded(&self) -> &SelectedFormEncodedRowStore {
+        &self.encoded
+    }
+
+    /// Snapshot the current function's rows and compact store for audit builds
+    /// (`retain_stage_inputs == true`).
+    pub(crate) fn snapshot_function_encoding(
+        &self,
+    ) -> (Vec<SelectedFormEncodingRow>, SelectedFormEncodedRowStore) {
+        let mut store = SelectedFormEncodedRowStore::with_row_capacity(self.rows.len());
+        let mut rows = self.rows.clone();
+        let bytes = self.encoded.bytes_slice().to_vec();
+        let addresses = self.encoded.addresses_slice().to_vec();
+        let handle_map = store.merge_footprints_only(&self.encoded);
+        store.replace_bytes_and_addresses(bytes, addresses);
+        SelectedFormEncodedRowStore::remap_rows(&mut rows, 0, 0, &handle_map);
+        (rows, store)
     }
 }
 

@@ -383,7 +383,7 @@ pub(crate) fn run_structural_rewrites(
     Ok(changed.then_some(current))
 }
 
-fn require_applicable(
+pub(crate) fn require_applicable(
     rewrites: &[StructuralRewrite],
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<(), StructuralRewriteError> {

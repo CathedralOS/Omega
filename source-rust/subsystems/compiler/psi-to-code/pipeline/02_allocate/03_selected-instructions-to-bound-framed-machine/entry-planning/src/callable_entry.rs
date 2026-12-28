@@ -101,9 +101,82 @@ pub fn plan_fixed_worker_entry(
     plan_entry_transport(body, worker, installations, inbound.plan(), &ordinals, None)
 }
 
+pub(crate) fn plan_streamed_fixed_worker_entry(
+    body: &frame_planning::PhysicalFrameProgram,
+    cpu_summaries: &[frame_planning::body_cpu::StreamedFunctionCpuSummary],
+    worker: semantic_vocabulary::MachineId,
+    installations: installation_admission::EntryInstallationResources<'_>,
+) -> Result<PlannedCallableEntryTransport, Error> {
+    let abi = body
+        .instructions
+        .contracts
+        .function_abi(worker)
+        .ok_or(Error::Mismatch("fixed worker has no physical ABI"))?;
+    let inbound = abi
+        .ordinary_entry
+        .as_deref()
+        .ok_or(Error::Mismatch("fixed worker has no ordinary entry ABI"))?;
+    let ordinals = (0..inbound.plan().call.parameters.len())
+        .map(|index| {
+            u32::try_from(index)
+                .map_err(|_| Error::Mismatch("fixed worker parameter ordinal overflows"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let measurement = if worker == body.instructions.entry {
+        None
+    } else {
+        Some(frame_planning::body_cpu::merge_streamed_entry_cpu(
+            cpu_summaries,
+            &body.instructions.contracts,
+            body.instructions.physical().model(),
+            worker,
+        ))
+    };
+    let cpu = crate::body_cpu::plan_from_measurement(
+        body,
+        measurement
+            .as_ref()
+            .unwrap_or_else(|| body.entry_cpu.as_ref()),
+        worker,
+        inbound.plan().state.preemption,
+    )
+    .map_err(|reason| Error::Cpu(Arc::from(reason)))?;
+    plan_entry_transport_with_cpu(
+        body,
+        worker,
+        cpu,
+        installations,
+        inbound.plan(),
+        &ordinals,
+        None,
+    )
+}
+
 fn plan_entry_transport(
     body: &frame_planning::PhysicalFrameProgram,
     machine: semantic_vocabulary::MachineId,
+    installations: installation_admission::EntryInstallationResources<'_>,
+    inbound: &BoundaryEntryPlan,
+    inbound_ordinals: &[u32],
+    installed_plan: Option<(MachineFunctionIdentity, InstalledInterruptEntryPlan)>,
+) -> Result<PlannedCallableEntryTransport, Error> {
+    let cpu = crate::body_cpu::plan(body, machine, inbound.state.preemption)
+        .map_err(|reason| Error::Cpu(Arc::from(reason)))?;
+    plan_entry_transport_with_cpu(
+        body,
+        machine,
+        cpu,
+        installations,
+        inbound,
+        inbound_ordinals,
+        installed_plan,
+    )
+}
+
+fn plan_entry_transport_with_cpu(
+    body: &frame_planning::PhysicalFrameProgram,
+    machine: semantic_vocabulary::MachineId,
+    cpu: crate::body_cpu::PlannedBodyCpuState,
     installations: installation_admission::EntryInstallationResources<'_>,
     inbound: &BoundaryEntryPlan,
     inbound_ordinals: &[u32],
@@ -114,8 +187,6 @@ fn plan_entry_transport(
         .contracts
         .function_abi(machine)
         .ok_or(Error::Mismatch("callable body entry plan missing"))?;
-    let cpu = crate::body_cpu::plan(body, machine, inbound.state.preemption)
-        .map_err(|reason| Error::Cpu(Arc::from(reason)))?;
     let CallableEntryPlan {
         request,
         is_identity_transport,

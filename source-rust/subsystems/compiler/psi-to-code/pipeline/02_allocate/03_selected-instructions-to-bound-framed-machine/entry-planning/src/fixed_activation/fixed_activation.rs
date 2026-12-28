@@ -28,7 +28,7 @@ use crate::{
 };
 use calling_conventions::{CallingPolicy, EntryControl, ValueShape};
 use machine_code::physical_stack::{StackEntry, derive_physical_stack_demand};
-pub use wrapper::plan_call;
+pub use wrapper::{plan_call, plan_streamed_call};
 
 use physical_recipes::fixed_activation::{
     FixedControlLayout, FixedTransfer, FixedTransferPlan, SplitSwitchSite,
@@ -55,10 +55,14 @@ impl FixedActivationLayout {
         self.alignment
     }
 
-    fn measure(
+    fn measure_with_source(
         frame: &frame_planning::PhysicalFrameProgram,
         entry: PlannedCallableEntryTransport,
         storage: TerminalActivationStorage,
+        streamed: Option<(
+            &[frame_planning::streaming::StreamedStackFunctionRecord],
+            &frame_planning::streaming::StreamedFixedActivationFacts,
+        )>,
     ) -> Result<(Self, FixedTransfer), &'static str> {
         let entry = entry.into_parts();
         let call = &entry.context.inbound.call;
@@ -153,11 +157,20 @@ impl FixedActivationLayout {
         let bridge_bytes = entry.bridge.as_ref().map_or(0, |bridge| {
             u64::from(bridge.frame_bytes()) + u64::from(bridge.call_stack_bias())
         });
-        let program = frame_planning::EntryStackProgramPlanning {
-            frame,
-            entry: entry.context.entry,
-        }
-        .plan()?;
+        let program = match streamed {
+            Some((stack_records, _)) => frame_planning::streaming::finalize_physical_stack_program(
+                stack_records,
+                &frame.instructions.contracts,
+                frame.instructions.psi,
+                frame.instructions.target,
+                entry.context.entry,
+            )?,
+            None => frame_planning::EntryStackProgramPlanning {
+                frame,
+                entry: entry.context.entry,
+            }
+            .plan()?,
+        };
         // A callback with independent stack demands needs its own measured
         // physical body. Until that body is supplied, composition refuses it.
         let body = derive_physical_stack_demand(
@@ -169,37 +182,47 @@ impl FixedActivationLayout {
         // A callee-saved register can be reused inside an ordinary machine.
         // Park reads this private owner at the call, so verify the actual worker
         // code after register allocation, including every callable descendant.
-        let owner_register = match target.architecture {
-            target::Architecture::X86_64 => {
-                target_x86_64::validated_x86_64_physical_register_model()
-                    .model()
-                    .view_named("r12")
-            }
-            target::Architecture::Aarch64 => {
-                target_aarch64::validated_aarch64_physical_register_model()
-                    .model()
-                    .view_named("x19")
-            }
-            target::Architecture::Alpha
-            | target::Architecture::Riscv64
-            | target::Architecture::Wasm32
-            | target::Architecture::Wasm64 => None,
-        }
-        .ok_or("fixed activation has no execution owner register")?;
-        for machine in frame
-            .instructions
-            .machine
-            .functions()
-            .iter()
-            .filter(|machine| body.contributing_machines().contains(&machine.machine))
-        {
-            if machine.instructions().any(|row| {
-                row.unit_defs
-                    .iter()
-                    .chain(&row.unit_clobbers)
-                    .any(|unit| owner_register.units.contains(unit))
-            }) {
+        if let Some((_, facts)) = streamed {
+            if facts
+                .owner_register_clobbered_machines
+                .iter()
+                .any(|machine| body.contributing_machines().contains(machine))
+            {
                 return Err("fixed worker modifies its live execution owner register");
+            }
+        } else {
+            let owner_register = match target.architecture {
+                target::Architecture::X86_64 => {
+                    target_x86_64::validated_x86_64_physical_register_model()
+                        .model()
+                        .view_named("r12")
+                }
+                target::Architecture::Aarch64 => {
+                    target_aarch64::validated_aarch64_physical_register_model()
+                        .model()
+                        .view_named("x19")
+                }
+                target::Architecture::Alpha
+                | target::Architecture::Riscv64
+                | target::Architecture::Wasm32
+                | target::Architecture::Wasm64 => None,
+            }
+            .ok_or("fixed activation has no execution owner register")?;
+            for machine in frame
+                .instructions
+                .machine
+                .functions()
+                .iter()
+                .filter(|machine| body.contributing_machines().contains(&machine.machine))
+            {
+                if machine.instructions().any(|row| {
+                    row.unit_defs
+                        .iter()
+                        .chain(&row.unit_clobbers)
+                        .any(|unit| owner_register.units.contains(unit))
+                }) {
+                    return Err("fixed worker modifies its live execution owner register");
+                }
             }
         }
         let linkage_overhead = match target.architecture {
@@ -236,7 +259,12 @@ impl FixedActivationLayout {
                 (true, full_stack, stack_alignment, 0u32, 16u32, Vec::new())
             }
             TerminalActivationStorage::Split => {
-                let may_suspend = compute_may_suspend(frame, &program);
+                let may_suspend = match streamed {
+                    Some((_, facts)) => {
+                        compute_may_suspend_from_roots(&facts.park_machines, &program)
+                    }
+                    None => compute_may_suspend(frame, &program),
+                };
                 let root_may_suspend = may_suspend.contains(entry.context.entry);
                 if !root_may_suspend {
                     let exec_bytes = full_stack
@@ -516,17 +544,29 @@ fn compute_may_suspend(
     program: &machine_code::physical_stack::PhysicalStackProgram,
 ) -> arena::IdSet<semantic_vocabulary::MachineId> {
     use target_vocabulary::FixedActivationAction as Action;
-    let mut may_suspend = arena::IdSet::<semantic_vocabulary::MachineId>::default();
-    let mut suspending_worklist = Vec::<semantic_vocabulary::MachineId>::new();
+    let mut roots = Vec::new();
     for function in &frame.instructions.functions {
         if function.normalized_foreign_calls.iter().any(|call| {
             call.call.binding.fixed_activation().is_some_and(|fixed| {
                 matches!(fixed.action, Action::Park { .. } | Action::ParkLease { .. })
             })
-        }) && !may_suspend.contains(function.machine)
-        {
-            may_suspend.insert(function.machine);
-            suspending_worklist.push(function.machine);
+        }) {
+            roots.push(function.machine);
+        }
+    }
+    compute_may_suspend_from_roots(&roots, program)
+}
+
+fn compute_may_suspend_from_roots(
+    park_machines: &[semantic_vocabulary::MachineId],
+    program: &machine_code::physical_stack::PhysicalStackProgram,
+) -> arena::IdSet<semantic_vocabulary::MachineId> {
+    let mut may_suspend = arena::IdSet::<semantic_vocabulary::MachineId>::default();
+    let mut suspending_worklist = Vec::<semantic_vocabulary::MachineId>::new();
+    for &machine in park_machines {
+        if !may_suspend.contains(machine) {
+            may_suspend.insert(machine);
+            suspending_worklist.push(machine);
         }
     }
     if suspending_worklist.is_empty() {
@@ -562,6 +602,30 @@ fn compute_may_suspend(
     may_suspend
 }
 
+/// Bind a Fixed or Split activation transfer from streamed compact facts.
+pub fn plan_streamed_transfer_for_storage(
+    frame: &frame_planning::PhysicalFrameProgram,
+    entry: PlannedCallableEntryTransport,
+    storage: TerminalActivationStorage,
+    stack_records: &[frame_planning::streaming::StreamedStackFunctionRecord],
+    facts: &frame_planning::streaming::StreamedFixedActivationFacts,
+) -> Result<
+    (
+        FixedActivationLayout,
+        FixedTransferPlan<crate::PhysicalRecipeOrigin>,
+    ),
+    &'static str,
+> {
+    let (layout, transfer) = FixedActivationLayout::measure_with_source(
+        frame,
+        entry,
+        storage,
+        Some((stack_records, facts)),
+    )?;
+    let plan = FixedTransferPlan::from_planner(crate::PhysicalRecipeOrigin(()), transfer);
+    Ok((layout, plan))
+}
+
 /// Bind the stack switch to the same machine whose frames and ABI were measured.
 #[cfg(feature = "test-support")]
 pub fn plan_transfer(
@@ -589,7 +653,8 @@ pub fn plan_transfer_for_storage(
     ),
     &'static str,
 > {
-    let (layout, transfer) = FixedActivationLayout::measure(frame, entry, storage)?;
+    let (layout, transfer) =
+        FixedActivationLayout::measure_with_source(frame, entry, storage, None)?;
     let plan = FixedTransferPlan::from_planner(crate::PhysicalRecipeOrigin(()), transfer);
     Ok((layout, plan))
 }

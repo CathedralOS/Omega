@@ -98,8 +98,8 @@ macro_rules! borrowed_accessors {
     };
 }
 
-mod optimization;
-mod plan;
+pub(crate) mod optimization;
+pub(crate) mod plan;
 
 use selected_instruction_analyses::{derive_machine_effects, prepared_machine_effect_catalog};
 use std::sync::Arc;
@@ -194,6 +194,18 @@ pub struct RetainedPostAllocationMachine {
 }
 
 impl RetainedPostAllocationMachine {
+    pub(crate) fn from_streamed_parts(
+        identity: [u8; 32],
+        machine: ValidatedPostAllocationMachinePlan,
+        optimization: PostAllocationMachineOptimizationRun,
+    ) -> Self {
+        Self {
+            identity,
+            machine,
+            optimization,
+        }
+    }
+
     pub const fn current_identity(&self) -> [u8; 32] {
         self.identity
     }

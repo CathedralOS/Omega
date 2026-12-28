@@ -93,6 +93,8 @@ mod physical_facts;
 mod post_allocation;
 #[path = "src/frame_planning/stack_demand/mod.rs"]
 mod stack_demand;
+#[path = "src/streaming.rs"]
+pub mod streaming;
 
 pub use allocation::{
     AllocationResult, PostAllocationInvariantError, RetainedAllocation,

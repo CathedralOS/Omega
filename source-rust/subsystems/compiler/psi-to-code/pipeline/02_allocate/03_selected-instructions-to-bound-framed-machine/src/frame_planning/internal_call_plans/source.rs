@@ -32,22 +32,31 @@ pub(super) fn frame<'a>(
     source: &'a PlanningSource<'_>,
     machine: MachineId,
 ) -> Result<Option<&'a machine_code::FunctionTargetFrameLayout>, Error> {
-    find_unique_by_machine(
-        &source.frames.functions,
-        source.frames_strictly_sorted,
-        machine,
-        |row| row.machine,
-    )
-    .map(Some)
-    .ok_or(Error::Mismatch(
-        "shared frame has no unique function geometry",
-    ))
+    match source.frames {
+        super::FrameLookup::Single(frame) => {
+            if frame.machine == machine {
+                Ok(Some(frame))
+            } else {
+                Err(Error::Mismatch(
+                    "shared frame has no unique function geometry",
+                ))
+            }
+        }
+        super::FrameLookup::Slice {
+            functions,
+            strictly_sorted,
+        } => find_unique_by_machine(functions, strictly_sorted, machine, |row| row.machine)
+            .map(Some)
+            .ok_or(Error::Mismatch(
+                "shared frame has no unique function geometry",
+            )),
+    }
 }
 pub(super) fn function_facts<'a>(
     source: &'a PlanningSource<'_>,
     machine: MachineId,
 ) -> Result<&'a target_vocabulary::publication::EmissionFunctionFacts, Error> {
-    let original = source.program.contracts.original_machine(machine);
+    let original = source.contracts.original_machine(machine);
     find_unique_by_machine(
         &source.semantic.functions,
         source.semantic_strictly_sorted,
@@ -63,7 +72,6 @@ pub(super) fn function_abi<'a>(
     machine: MachineId,
 ) -> Result<&'a target_vocabulary::function_abi::LegalizedFunctionAbi, Error> {
     source
-        .program
         .contracts
         .function_abi(machine)
         .ok_or(Error::Mismatch(
@@ -79,7 +87,7 @@ pub(super) fn call_target_matches(
         (
             operation_operands::calls::AbstractCallTarget::Machine(expected),
             target_vocabulary::NativeCallTarget::Machine(actual),
-        ) => expected == source.program.contracts.original_machine(actual),
+        ) => expected == source.contracts.original_machine(actual),
         _ => false,
     }
 }

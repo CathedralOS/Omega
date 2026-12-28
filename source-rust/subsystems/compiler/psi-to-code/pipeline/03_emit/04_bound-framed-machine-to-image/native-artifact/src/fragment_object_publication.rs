@@ -192,6 +192,15 @@ pub fn emit_fragment_object(
     Ok(FragmentObjectProjection { object })
 }
 
+pub fn emit_streamed_fragment_object(
+    issued: published_object::PublishedFunctionObject,
+    projections: Vec<image_emission::StreamedFunctionProjection>,
+) -> Result<FragmentObjectProjection, Vec<Diagnostic>> {
+    let object = image_emission::prepare_streamed_object_for_image(issued, projections)
+        .map_err(|error| native_artifact_error("fragment object publication", error))?;
+    Ok(FragmentObjectProjection { object })
+}
+
 fn validate_emitted_receiver_binding(
     object: &image_emission::ObjectArtifact,
     admitted: Option<&ProgramEntryFacts>,

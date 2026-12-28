@@ -56,16 +56,6 @@ pub(crate) struct PlannedPrivateBody {
         std::sync::OnceLock<Result<entry_planning::MeasuredInstalledHandler, Vec<Diagnostic>>>, // Computed lazily on first guard/arrival query and reused during binding.
 }
 
-pub(super) type EncodedPrivateBody = PrivateBody<
-    super::callable_objects::EncodedCallable,
-    encoded_body::entries::EncodedPrivateEntry,
->;
-
-pub(super) struct PrivateBody<Callable, Entry> {
-    callable: Callable,
-    entry: Entry,
-}
-
 pub(super) struct BoundPrivateBody {
     callable: super::callable_objects::BoundCallable,
     entry: bound_framed_machine::entries::BoundPrivateEntry<entry_planning::PhysicalRecipeOrigin>,
@@ -79,11 +69,11 @@ impl PlannedPrivateBody {
         let measured = self
             .measurement
             .get_or_init(|| {
-                entry_planning::plan(entry_planning::InstalledHandlerMeasurement {
-                    identity: self.identity,
-                    body: &self.callable.body.stage,
-                    entry: &self.entry,
-                })
+                entry_planning::streaming::measure_streamed_installed_handler(
+                    self.identity,
+                    &self.callable.body.stage,
+                    &self.entry,
+                )
                 .map_err(|error| realization_error("installed handler stack", error))
             })
             .as_ref()
@@ -108,31 +98,24 @@ impl PlannedPrivateBody {
         })
     }
 }
-impl BoundPrivateBody {
-    pub(super) fn encode(self) -> Result<EncodedPrivateBody, Vec<Diagnostic>> {
-        let callable = self.callable.encode()?;
-        let entry = placement::encoding::encode(self.entry).map_err(|error| {
-            realization_error(
-                "callback entry ABI",
-                format!("native entry transport: {error}"),
-            )
-        })?;
-        Ok(PrivateBody { callable, entry })
-    }
-}
-
 pub(super) struct PrivateBodyObject {
     pub object: PrivateFunctionObject,
     pub stage_originals:
         Option<std::sync::Arc<published_object_verification::RetainedPhysicalInputs>>,
 }
 
-impl EncodedPrivateBody {
+impl BoundPrivateBody {
     pub(super) fn publish_object(
         self,
         pcc_index: &native_pcc_verifier::PsiVerificationIndex,
     ) -> Result<PrivateBodyObject, Vec<Diagnostic>> {
-        let entry = placement::publish(self.entry)
+        let encoded_entry = placement::encoding::encode(self.entry).map_err(|error| {
+            realization_error(
+                "callback entry ABI",
+                format!("native entry transport: {error}"),
+            )
+        })?;
+        let entry = placement::publish(encoded_entry)
             .map_err(|error| realization_error("callback entry layout", error))?;
         let emitted = self.callable.publish_object(pcc_index)?;
         let object = image_emission::bind_private_function_entry(
@@ -254,7 +237,7 @@ impl<'contract> PreparedCallbackBodies<'contract> {
 /// Measure only placements that a surviving guard actually references, after
 /// physical planning has closed the callback roster.
 pub(super) fn retained_handler_measurements(
-    root: &crate::driver::register::compile_body::PreparedPhysicalBody,
+    root: &crate::driver::register::compile_body::StreamedPhysicalBody,
     private: &[PlannedPrivateBody],
 ) -> Result<entry_planning::RetainedHandlerMeasurements, Vec<Diagnostic>> {
     let mut demanded: Vec<_> = std::iter::once(root)

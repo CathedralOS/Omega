@@ -3,6 +3,362 @@
 
 use super::*;
 
+pub(crate) struct VZeroUpperFunctionSummary {
+    pub(crate) machine: semantic_vocabulary::MachineId,
+    pub(crate) directly_dirty: bool,
+    pub(crate) direct_callees: Vec<usize>,
+    pub(crate) tail_callees: Vec<usize>,
+    pub(crate) has_indirect_call: bool,
+    pub(crate) external_win64: bool,
+    pub(crate) touches_non_gpr: bool,
+    pub(crate) saves_xmm_for_call: bool,
+    pub(crate) has_vzeroupper_barrier_inst: bool,
+}
+
+pub(crate) fn summarize_vzeroupper_function(
+    function: &SelectedFunction,
+    ordered_machines: &[semantic_vocabulary::MachineId],
+    external_win64: bool,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+) -> Option<VZeroUpperFunctionSummary> {
+    if environment.physical().model().architecture != target::Architecture::X86_64 {
+        return None;
+    }
+    let _vzeroupper_key = keys.vzeroupper?;
+    let _vzeroupper_row = environment.constraint(_vzeroupper_key)?;
+    let vec256_class = keys
+        .packed_copy_256_reg
+        .and_then(|key| environment.constraint(key))
+        .and_then(|row| row.operands.first())
+        .map(|operand| operand.class)?;
+    let gpr_class = environment
+        .constraint(keys.copy_i64)
+        .and_then(|row| row.operands.first())
+        .map(|operand| operand.class);
+
+    let directly_dirty = function
+        .virtual_registers
+        .iter()
+        .any(|register| register.class == vec256_class)
+        || function
+            .instructions()
+            .any(|instruction| wide_vector_operation(instruction.kind));
+    let mut direct_callees = Vec::new();
+    let mut tail_callees = Vec::new();
+    let mut has_indirect_call = false;
+    let mut has_vzeroupper_barrier_inst = false;
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            if needs_vzeroupper_before_inst(&inst.kind) {
+                has_vzeroupper_barrier_inst = true;
+            }
+            if let Some(machine_id) = direct_call_target(&inst.kind)
+                && let Ok(callee_idx) = ordered_machines.binary_search(&machine_id)
+            {
+                direct_callees.push(callee_idx);
+            } else if is_indirect_callable_call(&inst.kind) {
+                has_indirect_call = true;
+            }
+        }
+        let term = terminator_instruction(&block.terminator);
+        if needs_vzeroupper_before_inst(&term.kind) {
+            has_vzeroupper_barrier_inst = true;
+        }
+        if let Some(machine_id) = direct_call_target(&term.kind)
+            && let Ok(callee_idx) = ordered_machines.binary_search(&machine_id)
+        {
+            direct_callees.push(callee_idx);
+            if matches!(term.kind, SelectedInstructionKind::TailCall { .. }) {
+                tail_callees.push(callee_idx);
+            }
+        } else if is_indirect_callable_call(&term.kind) {
+            has_indirect_call = true;
+        }
+    }
+    let touches_non_gpr = function
+        .virtual_registers
+        .iter()
+        .any(|vr| gpr_class.is_none_or(|gpr| vr.class != gpr));
+    let saves_xmm_for_call = external_win64
+        && function.calls.iter().any(|site| {
+            site.call.call_plan.policy == calling_conventions::CallingPolicy::SystemVAMD64
+        });
+    Some(VZeroUpperFunctionSummary {
+        machine: function.machine,
+        directly_dirty,
+        direct_callees,
+        tail_callees,
+        has_indirect_call,
+        external_win64,
+        touches_non_gpr,
+        saves_xmm_for_call,
+        has_vzeroupper_barrier_inst,
+    })
+}
+
+pub(crate) struct VZeroUpperPlan {
+    ordered_machines: Vec<semantic_vocabulary::MachineId>,
+    may_dirty_ymm: Vec<bool>,
+    may_enter_dirty: Vec<bool>,
+    emit_before_return: Vec<bool>,
+    callee_requires_clean_entry: Vec<bool>,
+}
+
+impl VZeroUpperPlan {
+    pub(crate) fn solve(
+        summaries: &[VZeroUpperFunctionSummary],
+        entry_avx_proven: &[bool],
+        contracts: Option<&selected_instructions::SelectedProgramContracts>,
+        ordered_machines: Vec<semantic_vocabulary::MachineId>,
+    ) -> Option<Self> {
+        let function_count = summaries.len();
+        if function_count == 0 {
+            return None;
+        }
+        let mut may_dirty_ymm: Vec<bool> = summaries
+            .iter()
+            .map(|summary| summary.directly_dirty)
+            .collect();
+        if !may_dirty_ymm.contains(&true) {
+            return None;
+        }
+
+        let total_direct: usize = summaries
+            .iter()
+            .map(|summary| summary.direct_callees.len())
+            .sum();
+        let total_tail: usize = summaries
+            .iter()
+            .map(|summary| summary.tail_callees.len())
+            .sum();
+        let mut direct_callee_offsets = Vec::with_capacity(function_count + 1);
+        let mut direct_callee_targets: Vec<usize> = Vec::with_capacity(total_direct);
+        let mut tail_callee_offsets = Vec::with_capacity(function_count + 1);
+        let mut tail_callee_targets: Vec<usize> = Vec::with_capacity(total_tail);
+        for (func_index, summary) in summaries.iter().enumerate() {
+            direct_callee_offsets.push(direct_callee_targets.len());
+            tail_callee_offsets.push(tail_callee_targets.len());
+            direct_callee_targets.extend_from_slice(&summary.direct_callees);
+            tail_callee_targets.extend_from_slice(&summary.tail_callees);
+            if summary.has_indirect_call {
+                may_dirty_ymm[func_index] = true;
+            }
+        }
+        direct_callee_offsets.push(direct_callee_targets.len());
+        tail_callee_offsets.push(tail_callee_targets.len());
+
+        if !direct_callee_targets.is_empty() {
+            propagate_dirty_ymm_backward_bfs(
+                function_count,
+                &direct_callee_offsets,
+                &direct_callee_targets,
+                &mut may_dirty_ymm,
+            );
+        }
+
+        let mut returns_to_foreign = vec![false; function_count];
+        if let Some(contracts) = contracts
+            && let Some(execution) = contracts.execution()
+        {
+            let mut has_internal_caller = vec![false; function_count];
+            for &callee_idx in &direct_callee_targets {
+                has_internal_caller[callee_idx] = true;
+            }
+            let roots = &execution.callable_invocations().roots;
+            for (func_index, summary) in summaries.iter().enumerate() {
+                let is_root = roots.binary_search(&summary.machine).is_ok()
+                    || summary.machine == execution.roots().entry
+                    || !has_internal_caller[func_index];
+                let is_asm_entry = contracts.function_abi(summary.machine).is_some_and(|abi| {
+                    abi.assembly_hardware_entry.is_some() || abi.assembly_return.is_some()
+                });
+                if is_root || is_asm_entry || summary.external_win64 {
+                    returns_to_foreign[func_index] = true;
+                }
+            }
+            if !tail_callee_targets.is_empty() {
+                propagate_foreign_returns_forward_bfs(
+                    function_count,
+                    &tail_callee_offsets,
+                    &tail_callee_targets,
+                    &mut returns_to_foreign,
+                );
+            }
+        } else {
+            returns_to_foreign.fill(true);
+        }
+
+        let mut all_callers_avx_proven = vec![true; function_count];
+        for caller_idx in 0..function_count {
+            if !entry_avx_proven[caller_idx] {
+                let start = direct_callee_offsets[caller_idx];
+                let end = direct_callee_offsets[caller_idx + 1];
+                for &callee_idx in &direct_callee_targets[start..end] {
+                    all_callers_avx_proven[callee_idx] = false;
+                }
+            }
+        }
+        let emit_before_return: Vec<bool> = (0..function_count)
+            .map(|func_index| {
+                returns_to_foreign[func_index]
+                    || !entry_avx_proven[func_index]
+                    || !all_callers_avx_proven[func_index]
+            })
+            .collect();
+
+        let mut callee_requires_clean_entry: Vec<bool> = (0..function_count)
+            .map(|func_index| {
+                let summary = &summaries[func_index];
+                if !may_dirty_ymm[func_index]
+                    && (emit_before_return[func_index] || summary.has_vzeroupper_barrier_inst)
+                {
+                    return true;
+                }
+                if entry_avx_proven[func_index] {
+                    return false;
+                }
+                summary.touches_non_gpr
+                    || summary.saves_xmm_for_call
+                    || summary.has_vzeroupper_barrier_inst
+            })
+            .collect();
+        if !direct_callee_targets.is_empty() {
+            let mut changed = true;
+            while changed {
+                changed = false;
+                for caller_idx in 0..function_count {
+                    if entry_avx_proven[caller_idx] || callee_requires_clean_entry[caller_idx] {
+                        continue;
+                    }
+                    let start = direct_callee_offsets[caller_idx];
+                    let end = direct_callee_offsets[caller_idx + 1];
+                    if direct_callee_targets[start..end]
+                        .iter()
+                        .any(|&callee_idx| callee_requires_clean_entry[callee_idx])
+                    {
+                        callee_requires_clean_entry[caller_idx] = true;
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        let mut may_enter_dirty = vec![false; function_count];
+        if !direct_callee_targets.is_empty() {
+            let mut changed = true;
+            while changed {
+                changed = false;
+                for caller_idx in 0..function_count {
+                    if !may_dirty_ymm[caller_idx] && !may_enter_dirty[caller_idx] {
+                        continue;
+                    }
+                    let start = direct_callee_offsets[caller_idx];
+                    let end = direct_callee_offsets[caller_idx + 1];
+                    for &callee_idx in &direct_callee_targets[start..end] {
+                        if entry_avx_proven[callee_idx]
+                            && !callee_requires_clean_entry[callee_idx]
+                            && !may_enter_dirty[callee_idx]
+                        {
+                            may_enter_dirty[callee_idx] = true;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        Some(Self {
+            ordered_machines,
+            may_dirty_ymm,
+            may_enter_dirty,
+            emit_before_return,
+            callee_requires_clean_entry,
+        })
+    }
+
+    pub(crate) fn apply_to_function(
+        &self,
+        func_index: usize,
+        function: &mut SelectedFunction,
+        environment: &ValidatedTargetRegisterEnvironment,
+        keys: &SelectedConstraintKeys,
+    ) -> bool {
+        if !self.may_dirty_ymm[func_index] && !self.may_enter_dirty[func_index] {
+            return false;
+        }
+        let Some(vzeroupper_key) = keys.vzeroupper else {
+            return false;
+        };
+        let Some(vzeroupper_row) = environment.constraint(vzeroupper_key) else {
+            return false;
+        };
+        let Some(vec256_class) = keys
+            .packed_copy_256_reg
+            .and_then(|key| environment.constraint(key))
+            .and_then(|row| row.operands.first())
+            .map(|operand| operand.class)
+        else {
+            return false;
+        };
+        let entry_state = if self.may_enter_dirty[func_index] {
+            UpperYmmState::Dirty
+        } else {
+            UpperYmmState::Clean
+        };
+        let direct_callee_dirty = |machine: semantic_vocabulary::MachineId| -> bool {
+            self.ordered_machines
+                .binary_search(&machine)
+                .ok()
+                .is_some_and(|callee_idx| {
+                    self.may_dirty_ymm[callee_idx] && !self.emit_before_return[callee_idx]
+                })
+        };
+        let call_needs_vzeroupper = |kind: &SelectedInstructionKind| -> bool {
+            if needs_vzeroupper_before_inst(kind) {
+                return true;
+            }
+            if let Some(machine) = direct_call_target(kind)
+                && let Ok(callee_idx) = self.ordered_machines.binary_search(&machine)
+            {
+                return self.callee_requires_clean_entry[callee_idx];
+            }
+            false
+        };
+        let target = VZeroUpperTarget {
+            vec256_class,
+            vzeroupper_key,
+            vzeroupper_row,
+            jump_key: keys.jump,
+        };
+        let inserted = insert_late_vzeroupper(
+            function,
+            entry_state,
+            target,
+            self.emit_before_return[func_index],
+            &direct_callee_dirty,
+            &call_needs_vzeroupper,
+        );
+        if inserted {
+            renumber_function(function);
+        }
+        debug_assert_eq!(
+            verify_path_sensitive_vzeroupper(
+                function,
+                entry_state,
+                vec256_class,
+                self.emit_before_return[func_index],
+                &direct_callee_dirty,
+                &call_needs_vzeroupper,
+            ),
+            Ok(()),
+            "path-sensitive VZeroUpper invariant violated in function {:?}",
+            function.machine
+        );
+        inserted
+    }
+}
+
 pub(super) fn insert_module_late_vzeroupper(
     functions: &mut [SelectedFunction],
     facts: &[PromotionFacts],

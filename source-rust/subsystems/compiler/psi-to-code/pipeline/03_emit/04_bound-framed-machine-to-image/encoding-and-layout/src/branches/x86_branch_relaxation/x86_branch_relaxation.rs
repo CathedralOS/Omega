@@ -557,6 +557,118 @@ fn relax_branches(
     Ok(usage)
 }
 
+#[derive(Debug, Default, Clone)]
+pub(crate) struct RelaxationFunctionStats {
+    pub cond_branch_count: u64,
+    pub per_iter_commits: Vec<u64>,
+}
+
+/// Relax one function to fixed point in isolation, returning exact per-iteration
+/// commit counts so `finalize_relaxation_budget` reproduces whole-program
+/// `relax_branches_fast` work usage and budget enforcement identically.
+pub(crate) fn relax_one_function(
+    function: &mut ResolvedSelectedFunctionLayout,
+    controls: &EncodedControlIndex,
+    budget: OptimizationWorkBudget,
+    block_offsets: &mut Vec<(SelectedBlockId, u64)>,
+) -> Result<RelaxationFunctionStats, OptimizedX86BranchRelaxationError> {
+    let mut stats = RelaxationFunctionStats::default();
+    let mut previous_bytes = function.byte_count;
+    let mut iteration = 0u64;
+    loop {
+        iteration =
+            iteration
+                .checked_add(1)
+                .ok_or(OptimizedX86BranchRelaxationError::BudgetExceeded(
+                    X86BranchRelaxationWorkAxis::Iterations,
+                ))?;
+        if iteration > budget.iterations() {
+            return Err(OptimizedX86BranchRelaxationError::BudgetExceeded(
+                X86BranchRelaxationWorkAxis::Iterations,
+            ));
+        }
+        let (rule_evals, swept) = scan_function_branches(0, function, controls, block_offsets)?;
+        if iteration == 1 {
+            stats.cond_branch_count = rule_evals;
+        }
+        if swept.is_empty() {
+            break;
+        }
+        let count = u64::try_from(swept.len())
+            .map_err(|_| OptimizedX86BranchRelaxationError::OffsetOverflow)?;
+        for branch in &swept {
+            let row =
+                &mut function.blocks[branch.block_index].instructions[branch.instruction_index];
+            commit_short_form(row, branch.displacement, controls)?;
+        }
+        reflow_production_function(function, controls, block_offsets)?;
+        let expected_saving = count
+            .checked_mul(SHORT_FORM_SAVED_BYTES)
+            .ok_or(OptimizedX86BranchRelaxationError::OffsetOverflow)?;
+        if previous_bytes.checked_sub(function.byte_count) != Some(expected_saving) {
+            return Err(OptimizedX86BranchRelaxationError::NonDecreasingByteMeasure);
+        }
+        previous_bytes = function.byte_count;
+        stats.per_iter_commits.push(count);
+    }
+    Ok(stats)
+}
+
+/// Aggregate per-function relaxation stats into exact whole-program
+/// `OptimizationWorkUsage`, enforcing every work axis against `budget`.
+pub(crate) fn finalize_relaxation_budget(
+    stats: &[RelaxationFunctionStats],
+    budget: OptimizationWorkBudget,
+) -> Result<OptimizationWorkUsage, OptimizedX86BranchRelaxationError> {
+    let mut usage = OptimizationWorkUsage::default();
+    let max_commit_iters = stats
+        .iter()
+        .map(|entry| entry.per_iter_commits.len())
+        .max()
+        .unwrap_or(0);
+    for iter_index in 0..=max_commit_iters {
+        charge_axis!(usage, budget, iterations, Iterations);
+        let mut total_swept = 0u64;
+        for entry in stats {
+            charge_count(
+                &mut usage.rule_evaluations,
+                entry.cond_branch_count,
+                budget.rule_evaluations(),
+                X86BranchRelaxationWorkAxis::RuleEvaluations,
+            )?;
+            if let Some(&count) = entry.per_iter_commits.get(iter_index)
+                && count > 0
+            {
+                charge_count(
+                    &mut usage.candidates,
+                    count,
+                    budget.candidates(),
+                    X86BranchRelaxationWorkAxis::Candidates,
+                )?;
+                charge_count(
+                    &mut usage.validation_steps,
+                    count,
+                    budget.validation_steps(),
+                    X86BranchRelaxationWorkAxis::ValidationSteps,
+                )?;
+                total_swept = total_swept
+                    .checked_add(count)
+                    .ok_or(OptimizedX86BranchRelaxationError::OffsetOverflow)?;
+            }
+        }
+        if total_swept == 0 {
+            break;
+        }
+        charge_count(
+            &mut usage.commits,
+            total_swept,
+            budget.commits(),
+            X86BranchRelaxationWorkAxis::Commits,
+        )?;
+    }
+    Ok(usage)
+}
+
 fn relax_branches_fast(
     functions: &mut [ResolvedSelectedFunctionLayout],
     controls: &[EncodedControlIndex],

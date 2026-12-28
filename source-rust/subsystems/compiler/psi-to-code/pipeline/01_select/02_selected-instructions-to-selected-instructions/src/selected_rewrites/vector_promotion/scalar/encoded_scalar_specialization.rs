@@ -145,6 +145,10 @@ use interprocedural::{
     resolve_qword,
 };
 pub(super) use specialize::specialize_encoded_scalar_codecs;
+pub(crate) use specialize::{
+    EncodedScalarAnalyzeScratch, EncodedScalarObservation, EncodedScalarPlan,
+    observe_encoded_scalar_function, solve_encoded_scalar_plan,
+};
 
 #[derive(Default)]
 struct AnalyzeScratch {

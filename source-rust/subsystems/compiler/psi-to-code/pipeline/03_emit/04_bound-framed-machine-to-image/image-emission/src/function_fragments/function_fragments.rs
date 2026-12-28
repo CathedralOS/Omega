@@ -44,7 +44,10 @@ pub(crate) mod validation;
 
 pub use error::FunctionFragmentObjectArtifactError;
 pub(crate) use production::ProjectedObject;
-pub use production::prepare_object_for_image;
+pub use production::{
+    StreamedFunctionProjection, prepare_object_for_image, prepare_streamed_object_for_image,
+    project_streamed_function,
+};
 pub(crate) use validation::validate_available as validate_available_object;
 
 use FunctionFragmentObjectArtifactError as Error;

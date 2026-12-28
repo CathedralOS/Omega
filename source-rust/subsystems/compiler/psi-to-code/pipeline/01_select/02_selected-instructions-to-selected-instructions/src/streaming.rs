@@ -1,0 +1,1275 @@
+// Streaming per-function Stage 05 (`SelectedInstructions -> OptimizedInstructions`)
+// session. Replaces whole-program `SelectedBody` / `SelectedInstructionPlan`
+// optimization with:
+//   1. `PreparedSelectedOptimization::prepare`: validates structural rewrites,
+//      target form support, and pair-rule recovery compatibility once per body.
+//   2. Pass-0 summary observation (`Pass0Stage05Observer` / `finalize_pass0`):
+//      captures compact `EncodedScalarObservation`, x86 feature-dispatch summaries,
+//      and (when x86 AVX / probes are active) `VZeroUpperFunctionSummary` +
+//      `use_vex_xmm_saves` (`frame_avx_entries`) without retaining any
+//      `SelectedFunction`.
+//   3. `optimize_function`: runs baseline addressing normalization, structural
+//      rewrites (packed vector promotion, merged or standalone aegraph search,
+//      loop optimization, pressure scheduling), `VZeroUpper` insertion,
+//      `select_x86_forms`, per-function invariant verification, and optional
+//      single-function pair-rule fixed points in place on one `SelectedFunction`
+//      at a time.
+
+use std::sync::Arc;
+
+use crate::selected_rewrites::structural_rewrites::{
+    StructuralRewrite, require_applicable, selected_structural_rewrites,
+};
+use crate::selected_rewrites::vector_promotion::{
+    BaselineAddressingScratch, EncodedScalarAnalyzeScratch, EncodedScalarObservation,
+    EncodedScalarPlan, PackedPromotionConfig, PackedPromotionWorkerScratch,
+    VZeroUpperFunctionSummary, VZeroUpperPlan, normalize_baseline_addressing_one,
+    observe_encoded_scalar_function, promote_and_simplify_one_function,
+    select_x86_forms_for_function, solve_encoded_scalar_plan, summarize_vzeroupper_function,
+};
+use crate::selected_rewrites::{
+    CompactLiveRangeStageError, MachineContexts, SelectedOptimizationInput,
+    run_pre_allocation_optimizations, run_selected_lowering_optimizations,
+    stage_optimized_live_ranges_compact,
+};
+use crate::{
+    SelectedInstructionOptimizationError, availability_for_phase, compatible_allocation_recovery,
+    executed_slice_phases, has_executed_selections, slice_selected,
+};
+use optimization_core::{
+    Optimization, OptimizationExecutionPhase, OptimizationSelections, OptimizationWorkBudget,
+};
+use register_environment::ValidatedTargetRegisterEnvironment;
+use register_model::RegisterClassId;
+use selected_instruction_analyses::feature_availability::analyze_feature_availability;
+use selected_instruction_analyses::{
+    AllocatorAvailabilityRequirement, PreparedAllocationLegality, SelectedOptimizationRecord,
+    SelectedProgramView, stage_optimized_allocation_legality_for_recovery,
+};
+use selected_instructions::{
+    SelectedConstraintKeys, SelectedFunction, SelectedInstruction, SelectedInstructionKind,
+    SelectedInstructionPlan, SelectedProgram, SelectedProgramContracts, SelectedValueRanges,
+    StagedOptimizedCustodyCore, terminator_instruction,
+};
+use semantic_vocabulary::MachineId;
+use target::{Architecture, CpuFeature, TargetCpuFeaturePolicies, X86FeatureSet, X86TargetFeature};
+
+/// Compact per-function x86 dispatch summary matching `feature_availability::X86DispatchSummary`.
+pub struct X86FunctionDispatchSummary {
+    machine: MachineId,
+    probes: X86FeatureSet,
+    entry_proof: bool,
+    outgoing: Vec<(MachineId, X86FeatureSet, bool)>,
+}
+
+/// Summary captured during Pass 0 for one function, immediately before dropping
+/// its `SelectedFunction`.
+pub struct Stage05Pass0Summary {
+    encoded_scalar: Option<EncodedScalarObservation>,
+    x86_pre_dispatch: Option<X86FunctionDispatchSummary>,
+    x86_post_avx_dispatch: Option<X86FunctionDispatchSummary>,
+    vzeroupper: Option<VZeroUpperFunctionSummary>,
+    needs_late_x86: bool,
+}
+
+/// Per-worker scratch for Pass 0 observation.
+pub struct Stage05Pass0Worker<'a> {
+    encoded_scratch: EncodedScalarAnalyzeScratch,
+    machines: MachineContexts<'a>,
+    promote_scratch: PackedPromotionWorkerScratch,
+    emit_rows: Option<crate::aegraph::EmitRows<'a>>,
+}
+
+/// Per-worker scratch for Pass 1 streaming Stage 05 optimization.
+pub struct SelectedOptWorkerScratch<'a> {
+    baseline: BaselineAddressingScratch,
+    machines: MachineContexts<'a>,
+    promote: PackedPromotionWorkerScratch,
+    aegraph: crate::aegraph::AeGraphBodyScratch,
+    emit_rows: Option<crate::aegraph::EmitRows<'a>>,
+}
+
+/// Optional audit snapshots captured per function when `retain_stage_inputs` is requested.
+pub struct RetainedFunctionStage05Snapshots {
+    pub initial: SelectedFunction,
+    pub initial_value_ranges: Option<Arc<SelectedValueRanges>>,
+    pub after_addressing: SelectedFunction,
+    pub after_addressing_value_ranges: Option<Arc<SelectedValueRanges>>,
+    pub after_structural: SelectedFunction,
+    pub after_structural_value_ranges: Option<Arc<SelectedValueRanges>>,
+}
+
+/// Output of streaming Stage 05 for one function.
+pub struct OptimizedFunctionOutput {
+    pub function: SelectedFunction,
+    pub final_value_ranges: Option<Arc<SelectedValueRanges>>,
+    pub instruction_count: u64,
+    pub has_structural_changes: bool,
+    pub pair_rule_phase: Option<OptimizationExecutionPhase>,
+    pub pair_rule_transformations: Vec<register_homes::PostAllocationSelectedTransformation>,
+    pub snapshots: Option<RetainedFunctionStage05Snapshots>,
+}
+
+struct SolvedX86Features {
+    /// Entry features for `PackedVectorPromotion` (`Avx512vl | Avx512f | Avx512bw | Avx512dq | Avx2`).
+    promotion_entries: Vec<X86FeatureSet>,
+    /// Entry features for late x86 passes (`Avx512f | Avx512bw | Avx2 | Bmi2`).
+    late_x86_entries: Vec<X86FeatureSet>,
+    /// Entry features for `select_x86_forms` (`Avx | Bmi1 | Sse4_2`).
+    x86_forms_entries: Vec<X86FeatureSet>,
+    /// Entry features for `GraphSearch` (`Avx512vl`).
+    graph_search_entries: Vec<X86FeatureSet>,
+    /// Entry features for `LoopOptimization` (`Avx2 | Avx512f | Avx512vl | Avx512bw | Avx512dq`).
+    loop_opt_entries: Vec<X86FeatureSet>,
+    /// Exact `frame_avx_entries` (`use_vex_xmm_saves` / `entry_avx_proven`) per function.
+    use_vex_xmm_saves: Vec<bool>,
+    run_late_x86: bool,
+}
+
+pub struct PreparedSelectedOptimization {
+    target: target::NativeTarget,
+    psi: terminal_psi::TerminalPsiIdentity,
+    entry: MachineId,
+    work_schedule: semantic_vocabulary::WorkScheduleIdentity,
+    optimization_unit: optimization_core::OptimizationUnitIdentity,
+    custody: StagedOptimizedCustodyCore,
+    register_environment: ValidatedTargetRegisterEnvironment,
+    selections: OptimizationSelections,
+    budget_per_pass: OptimizationWorkBudget,
+    base_contracts: Arc<SelectedProgramContracts>,
+    ordered_machines: Vec<MachineId>,
+    rewrites: Vec<StructuralRewrite>,
+    has_packed_vector: bool,
+    merged_search_policy: Option<crate::aegraph::dp_extract::SearchPolicy>,
+    packed_config: Option<PackedPromotionConfig>,
+    keys: SelectedConstraintKeys,
+    gpr64_class: Option<RegisterClassId>,
+    vec256_class: Option<RegisterClassId>,
+    run_baseline_addressing: bool,
+    normalize_scalar: bool,
+    allow_address_offset_fold: bool,
+    executed_phase: Option<(OptimizationExecutionPhase, AllocatorAvailabilityRequirement)>,
+    x86_policies: Option<TargetCpuFeaturePolicies>,
+    has_any_x86_probe: bool,
+    needs_pass0_x86_promotion: bool,
+    encoded_scalar_plan: Option<EncodedScalarPlan>,
+    x86_features: Option<SolvedX86Features>,
+    vzeroupper_plan: Option<VZeroUpperPlan>,
+}
+
+impl PreparedSelectedOptimization {
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare(
+        target: target::NativeTarget,
+        psi: terminal_psi::TerminalPsiIdentity,
+        entry: MachineId,
+        work_schedule: semantic_vocabulary::WorkScheduleIdentity,
+        optimization_unit: optimization_core::OptimizationUnitIdentity,
+        custody: StagedOptimizedCustodyCore,
+        register_environment: ValidatedTargetRegisterEnvironment,
+        selections: OptimizationSelections,
+        budget_per_pass: OptimizationWorkBudget,
+        base_contracts: Arc<SelectedProgramContracts>,
+        ordered_machines: Vec<MachineId>,
+        has_any_x86_probe: bool,
+    ) -> Result<Self, SelectedInstructionOptimizationError> {
+        if custody.register_environment != register_environment.identity() {
+            return Err(SelectedInstructionOptimizationError::StructuralRewrite(
+                crate::StructuralRewriteError::custody_because(
+                    "the register environment is not the one selection used",
+                ),
+            ));
+        }
+        let rewrites = selected_structural_rewrites(&selections);
+        require_applicable(&rewrites, &register_environment)
+            .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
+        if !rewrites.is_empty() && target != register_environment.target() {
+            return Err(SelectedInstructionOptimizationError::StructuralRewrite(
+                crate::StructuralRewriteError::custody_because(
+                    "the register environment names another target",
+                ),
+            ));
+        }
+
+        let has_packed_vector = rewrites.contains(&StructuralRewrite::PackedVectorPromotion)
+            && base_contracts.allows_opportunistic_vector_registers();
+        let merged_search_policy = has_packed_vector
+            .then(|| {
+                rewrites.iter().find_map(|rewrite| match *rewrite {
+                    StructuralRewrite::GraphSearch(policy) => Some(policy),
+                    StructuralRewrite::ScalarCleanup
+                    | StructuralRewrite::PackedVectorPromotion
+                    | StructuralRewrite::ReductionReassociation
+                    | StructuralRewrite::LoopOptimization
+                    | StructuralRewrite::PressureAwareScheduling => None,
+                })
+            })
+            .flatten();
+        let packed_config = if has_packed_vector {
+            Some(
+                PackedPromotionConfig::new(&register_environment)
+                    .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?,
+            )
+        } else {
+            None
+        };
+
+        let keys = register_environment.selected_keys();
+        let gpr64_class = register_environment
+            .constraint(keys.materialize_i64)
+            .and_then(|row| row.operands.first())
+            .map(|operand| operand.class);
+        let vec256_class = if target.architecture == Architecture::X86_64 {
+            register_environment
+                .physical()
+                .model()
+                .view_named("ymm0")
+                .map(|view| view.class)
+        } else {
+            None
+        };
+
+        let run_baseline_addressing = selections.contains(Optimization::SelectedScalarCleanup)
+            && matches!(
+                register_environment.physical().model().architecture,
+                Architecture::X86_64 | Architecture::Aarch64
+            )
+            && !selections.contains(Optimization::SelectedPackedVectorPromotion)
+            && gpr64_class.is_some();
+        let normalize_scalar = selections.as_slice().iter().all(|rule| {
+            matches!(
+                rule,
+                Optimization::SelectedScalarCleanup
+                    | Optimization::SelectedReductionReassociation
+                    | Optimization::SelectedPressureAwareScheduling
+                    | Optimization::AdvancedSpillRecovery
+                    | Optimization::RematerializationAlternatives
+                    | Optimization::SimultaneousObstructionCoverage
+                    | Optimization::SelectedBoundedExactExtraction
+                    | Optimization::SelectedPlacementRevisiting
+                    | Optimization::SelectedExtendedSearchBudget
+                    | Optimization::SelectedRegionLookback
+            )
+        });
+        let allow_address_offset_fold =
+            !selections.contains(Optimization::SelectedAddressOffsetFold);
+
+        let executed_phase = if has_executed_selections(&selections) {
+            if !compatible_allocation_recovery(&selections) {
+                return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
+            }
+            let mut executed =
+                executed_slice_phases().filter(|phase| slice_selected(&selections, *phase));
+            let phase = executed
+                .next()
+                .expect("executed selections exist past identity check");
+            if executed.next().is_some() {
+                return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
+            }
+            let availability = availability_for_phase(phase)?;
+            Some((phase, availability))
+        } else {
+            None
+        };
+
+        let deployment = base_contracts.x86_deployment_features().with_implied();
+        let x86_policies = if target.architecture == Architecture::X86_64 {
+            let profile = base_contracts
+                .profile()
+                .unwrap_or(target::TargetProfile::LinuxX64);
+            target::target_cpu_feature_policies(profile, deployment, &[])
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        let needs_pass0_x86_promotion = target.architecture == Architecture::X86_64
+            && has_packed_vector
+            && (has_any_x86_probe || deployment.contains(X86TargetFeature::Avx));
+
+        Ok(Self {
+            target,
+            psi,
+            entry,
+            work_schedule,
+            optimization_unit,
+            custody,
+            register_environment,
+            selections,
+            budget_per_pass,
+            base_contracts,
+            ordered_machines,
+            rewrites,
+            has_packed_vector,
+            merged_search_policy,
+            packed_config,
+            keys,
+            gpr64_class,
+            vec256_class,
+            run_baseline_addressing,
+            normalize_scalar,
+            allow_address_offset_fold,
+            executed_phase,
+            x86_policies,
+            has_any_x86_probe,
+            needs_pass0_x86_promotion,
+            encoded_scalar_plan: None,
+            x86_features: None,
+            vzeroupper_plan: None,
+        })
+    }
+
+    /// True if Stage 05 needs Pass 0 to observe selected functions before Pass 1 starts.
+    pub fn needs_pass0(&self) -> bool {
+        self.has_packed_vector
+            || (self.target.architecture == Architecture::X86_64 && self.has_any_x86_probe)
+    }
+
+    /// True if Pass 0 observer needs materialized provenance/structural contracts
+    /// (only when x86 AVX/probes require running Stage 05 promotion in Pass 0 for `VZeroUpper`).
+    pub fn pass0_needs_materialized_contracts(&self) -> bool {
+        self.needs_pass0_x86_promotion
+    }
+
+    pub fn has_structural_rewrites(&self) -> bool {
+        !self.rewrites.is_empty()
+    }
+
+    pub fn executed_phase(&self) -> Option<OptimizationExecutionPhase> {
+        self.executed_phase.map(|(phase, _)| phase)
+    }
+
+    pub fn new_pass0_worker(&self) -> Stage05Pass0Worker<'_> {
+        let arch = self.register_environment.target().architecture;
+        let emit_rows = matches!(arch, Architecture::Aarch64 | Architecture::X86_64)
+            .then(|| {
+                crate::aegraph::EmitRows::resolve(&self.register_environment, &self.keys, arch)
+            })
+            .flatten();
+        Stage05Pass0Worker {
+            encoded_scratch: EncodedScalarAnalyzeScratch::default(),
+            machines: MachineContexts::new(&self.base_contracts, &self.register_environment),
+            promote_scratch: PackedPromotionWorkerScratch::default(),
+            emit_rows,
+        }
+    }
+
+    pub fn new_worker_scratch(&self) -> SelectedOptWorkerScratch<'_> {
+        let arch = self.register_environment.target().architecture;
+        let emit_rows = matches!(arch, Architecture::Aarch64 | Architecture::X86_64)
+            .then(|| {
+                crate::aegraph::EmitRows::resolve(&self.register_environment, &self.keys, arch)
+            })
+            .flatten();
+        SelectedOptWorkerScratch {
+            baseline: BaselineAddressingScratch::default(),
+            machines: MachineContexts::new(&self.base_contracts, &self.register_environment),
+            promote: PackedPromotionWorkerScratch::default(),
+            aegraph: crate::aegraph::AeGraphBodyScratch::default(),
+            emit_rows,
+        }
+    }
+
+    /// Observes one Pass-0 selected function, extracting tiny summaries and
+    /// immediately discarding any temporary rewritten copy.
+    pub fn observe_pass0_function(
+        &self,
+        worker: &mut Stage05Pass0Worker<'_>,
+        _sorted_index: usize,
+        function: &SelectedFunction,
+        selected_value_ranges: Option<&Arc<SelectedValueRanges>>,
+    ) -> Result<Stage05Pass0Summary, SelectedInstructionOptimizationError> {
+        let encoded_scalar = self.has_packed_vector.then(|| {
+            observe_encoded_scalar_function(
+                function,
+                &self.ordered_machines,
+                &mut worker.encoded_scratch,
+            )
+        });
+
+        let x86_pre_dispatch =
+            if self.target.architecture == Architecture::X86_64 && self.has_any_x86_probe {
+                Some(summarize_x86_dispatch(function, self.x86_policies, None))
+            } else {
+                None
+            };
+
+        let mut x86_post_avx_dispatch = None;
+        let mut vzeroupper = None;
+        let mut needs_late_x86 = false;
+        if self.needs_pass0_x86_promotion
+            && let Some(config) = &self.packed_config
+        {
+            let mut scratch_fn = function.clone();
+            let deployment = self.base_contracts.x86_deployment_features().with_implied();
+            let outcome = promote_and_simplify_one_function(
+                &mut scratch_fn,
+                X86FeatureSet::EMPTY,
+                X86FeatureSet::EMPTY,
+                deployment.contains(X86TargetFeature::Avx512f)
+                    || deployment.contains(X86TargetFeature::Avx2)
+                    || deployment.contains(X86TargetFeature::Bmi2),
+                &self.base_contracts,
+                selected_value_ranges.map(Arc::as_ref),
+                config,
+                &self.register_environment,
+                self.merged_search_policy,
+                worker.emit_rows.as_ref(),
+                &mut worker.machines,
+                &mut worker.promote_scratch,
+            )
+            .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
+            needs_late_x86 = outcome.late_x86_rewrites;
+            x86_post_avx_dispatch = Some(summarize_x86_dispatch(
+                &scratch_fn,
+                self.x86_policies,
+                self.vec256_class,
+            ));
+            vzeroupper = summarize_vzeroupper_function(
+                &scratch_fn,
+                &self.ordered_machines,
+                outcome.external_win64,
+                &self.register_environment,
+                &self.keys,
+            );
+            // `scratch_fn` drops here — zero whole-program retention!
+        }
+
+        Ok(Stage05Pass0Summary {
+            encoded_scalar,
+            x86_pre_dispatch,
+            x86_post_avx_dispatch,
+            vzeroupper,
+            needs_late_x86,
+        })
+    }
+
+    /// Solves global Pass-0 summaries (`EncodedScalarPlan`, x86 entry feature
+    /// proofs, `use_vex_xmm_saves`, and `VZeroUpperPlan`) once before Pass 1.
+    pub fn finalize_pass0(&mut self, summaries: Vec<Stage05Pass0Summary>) {
+        let function_count = self.ordered_machines.len();
+        let mut encoded_obs = Vec::with_capacity(if self.has_packed_vector {
+            summaries.len()
+        } else {
+            0
+        });
+        let mut pre_dispatch = Vec::new();
+        let mut post_avx_dispatch = Vec::new();
+        let mut vzu_summaries = Vec::new();
+        let mut any_late_x86 = false;
+        for summary in summaries {
+            if let Some(obs) = summary.encoded_scalar {
+                encoded_obs.push(obs);
+            }
+            if let Some(dispatch) = summary.x86_pre_dispatch {
+                pre_dispatch.push(dispatch);
+            }
+            if let Some(dispatch) = summary.x86_post_avx_dispatch {
+                post_avx_dispatch.push(dispatch);
+            }
+            if let Some(vzu) = summary.vzeroupper {
+                vzu_summaries.push(vzu);
+            }
+            any_late_x86 |= summary.needs_late_x86;
+        }
+
+        if self.has_packed_vector
+            && !encoded_obs.is_empty()
+            && let Some(config) = &self.packed_config
+        {
+            self.encoded_scalar_plan = solve_encoded_scalar_plan(
+                encoded_obs,
+                &self.ordered_machines,
+                Some(&self.base_contracts),
+                &self.register_environment,
+                &config.keys,
+                config.gpr64_class,
+            );
+        }
+
+        if self.target.architecture == Architecture::X86_64 {
+            let deployment = self.base_contracts.x86_deployment_features().with_implied();
+            let run_late_x86 = any_late_x86
+                || deployment.contains(X86TargetFeature::Avx512f)
+                || deployment.contains(X86TargetFeature::Avx2)
+                || deployment.contains(X86TargetFeature::Bmi2);
+
+            let solve_requested = |summaries: &[X86FunctionDispatchSummary],
+                                   requested: &[X86TargetFeature]|
+             -> Vec<X86FeatureSet> {
+                if summaries.is_empty() {
+                    return vec![X86FeatureSet::EMPTY; function_count];
+                }
+                solve_x86_entry_features(summaries, &self.base_contracts, requested)
+            };
+
+            let promotion_entries = solve_requested(
+                &pre_dispatch,
+                &[
+                    X86TargetFeature::Avx512vl,
+                    X86TargetFeature::Avx512f,
+                    X86TargetFeature::Avx512bw,
+                    X86TargetFeature::Avx512dq,
+                    X86TargetFeature::Avx2,
+                ],
+            );
+            let late_x86_entries = if run_late_x86 {
+                let source = if !post_avx_dispatch.is_empty() {
+                    &post_avx_dispatch
+                } else {
+                    &pre_dispatch
+                };
+                solve_requested(
+                    source,
+                    &[
+                        X86TargetFeature::Avx512f,
+                        X86TargetFeature::Avx512bw,
+                        X86TargetFeature::Avx2,
+                        X86TargetFeature::Bmi2,
+                    ],
+                )
+            } else {
+                vec![X86FeatureSet::EMPTY; function_count]
+            };
+            let x86_forms_entries = solve_requested(
+                if !post_avx_dispatch.is_empty() {
+                    &post_avx_dispatch
+                } else {
+                    &pre_dispatch
+                },
+                &[
+                    X86TargetFeature::Avx,
+                    X86TargetFeature::Bmi1,
+                    X86TargetFeature::Sse4_2,
+                ],
+            );
+            let graph_search_entries =
+                solve_requested(&pre_dispatch, &[X86TargetFeature::Avx512vl]);
+            let loop_opt_entries = solve_requested(
+                if !post_avx_dispatch.is_empty() {
+                    &post_avx_dispatch
+                } else {
+                    &pre_dispatch
+                },
+                &[
+                    X86TargetFeature::Avx2,
+                    X86TargetFeature::Avx512f,
+                    X86TargetFeature::Avx512vl,
+                    X86TargetFeature::Avx512bw,
+                    X86TargetFeature::Avx512dq,
+                ],
+            );
+
+            let use_vex_xmm_saves = if deployment.contains(X86TargetFeature::Avx) {
+                vec![true; function_count]
+            } else if !post_avx_dispatch.is_empty() {
+                let graph = DispatchGraph::new(&post_avx_dispatch, Some(&self.base_contracts));
+                graph.prove(X86TargetFeature::Avx)
+            } else if !pre_dispatch.is_empty() {
+                let graph = DispatchGraph::new(&pre_dispatch, Some(&self.base_contracts));
+                graph.prove(X86TargetFeature::Avx)
+            } else {
+                vec![false; function_count]
+            };
+
+            if !vzu_summaries.is_empty() {
+                self.vzeroupper_plan = VZeroUpperPlan::solve(
+                    &vzu_summaries,
+                    &use_vex_xmm_saves,
+                    Some(&self.base_contracts),
+                    self.ordered_machines.clone(),
+                );
+            }
+
+            self.x86_features = Some(SolvedX86Features {
+                promotion_entries,
+                late_x86_entries,
+                x86_forms_entries,
+                graph_search_entries,
+                loop_opt_entries,
+                use_vex_xmm_saves,
+                run_late_x86,
+            });
+        }
+    }
+
+    /// Returns whether `function[sorted_index]` is AVX-proven for Stage 06 frame
+    /// layout (`use_vex_xmm_saves`) and Stage 08 VEX-128 promotion.
+    pub fn use_vex_xmm_saves(&self, sorted_index: usize) -> bool {
+        if let Some(features) = &self.x86_features {
+            features
+                .use_vex_xmm_saves
+                .get(sorted_index)
+                .copied()
+                .unwrap_or(false)
+        } else {
+            self.target.architecture == Architecture::X86_64
+                && self
+                    .base_contracts
+                    .x86_deployment_features()
+                    .with_implied()
+                    .contains(X86TargetFeature::Avx)
+        }
+    }
+
+    /// Runs Stage 05 on one streamed `SelectedFunction` in place.
+    pub fn optimize_function(
+        &self,
+        sorted_index: usize,
+        mut function: SelectedFunction,
+        mut selected_value_ranges: Option<Arc<SelectedValueRanges>>,
+        capture_snapshots: bool,
+        scratch: &mut SelectedOptWorkerScratch<'_>,
+    ) -> Result<OptimizedFunctionOutput, SelectedInstructionOptimizationError> {
+        let initial_snapshot =
+            capture_snapshots.then(|| (function.clone(), selected_value_ranges.clone()));
+
+        if self.run_baseline_addressing
+            && let Some(gpr64_class) = self.gpr64_class
+        {
+            let mutated = normalize_baseline_addressing_one(
+                &mut function,
+                &self.base_contracts,
+                selected_value_ranges.as_deref(),
+                &self.register_environment,
+                &self.keys,
+                gpr64_class,
+                self.normalize_scalar,
+                self.allow_address_offset_fold,
+                &mut scratch.baseline,
+            );
+            if mutated {
+                selected_value_ranges = None;
+            }
+        }
+        let after_addressing_snapshot =
+            capture_snapshots.then(|| (function.clone(), selected_value_ranges.clone()));
+
+        let mut structural_changed = !self.rewrites.is_empty();
+        let requires_assembly_sequence = self
+            .base_contracts
+            .function_abi(function.machine)
+            .is_some_and(|abi| {
+                abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
+            });
+
+        for &rewrite in &self.rewrites {
+            if rewrite == StructuralRewrite::ScalarCleanup {
+                continue;
+            }
+            if self.merged_search_policy.is_some()
+                && matches!(rewrite, StructuralRewrite::GraphSearch(_))
+            {
+                continue;
+            }
+            match rewrite {
+                StructuralRewrite::ScalarCleanup => {}
+                StructuralRewrite::PackedVectorPromotion => {
+                    if !self.has_packed_vector {
+                        continue;
+                    }
+                    let Some(config) = &self.packed_config else {
+                        continue;
+                    };
+                    let mut mutated = false;
+                    if let Some(plan) = &self.encoded_scalar_plan {
+                        mutated |= plan.specialize_function(
+                            sorted_index,
+                            &mut function,
+                            &self.register_environment,
+                            &config.keys,
+                            config.gpr64_class,
+                        );
+                    }
+                    let (promo_entry, late_entry, run_late_x86) = self
+                        .x86_features
+                        .as_ref()
+                        .map_or((X86FeatureSet::EMPTY, X86FeatureSet::EMPTY, false), |f| {
+                            (
+                                f.promotion_entries[sorted_index],
+                                f.late_x86_entries[sorted_index],
+                                f.run_late_x86,
+                            )
+                        });
+                    let outcome = promote_and_simplify_one_function(
+                        &mut function,
+                        promo_entry,
+                        late_entry,
+                        run_late_x86,
+                        &self.base_contracts,
+                        selected_value_ranges.as_deref(),
+                        config,
+                        &self.register_environment,
+                        self.merged_search_policy,
+                        scratch.emit_rows.as_ref(),
+                        &mut scratch.machines,
+                        &mut scratch.promote,
+                    )
+                    .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
+                    mutated |= outcome.may_have_mutated;
+                    if let Some(vzu) = &self.vzeroupper_plan {
+                        mutated |= vzu.apply_to_function(
+                            sorted_index,
+                            &mut function,
+                            &self.register_environment,
+                            &self.keys,
+                        );
+                    }
+                    if mutated {
+                        selected_value_ranges = None;
+                    }
+                }
+                StructuralRewrite::GraphSearch(policy) => {
+                    if requires_assembly_sequence {
+                        continue;
+                    }
+                    let Some(gpr64_class) = self.gpr64_class else {
+                        return Err(SelectedInstructionOptimizationError::StructuralRewrite(
+                            crate::StructuralRewriteError::MissingConstraint(
+                                self.keys.materialize_i64,
+                            ),
+                        ));
+                    };
+                    let entry = self
+                        .x86_features
+                        .as_ref()
+                        .map_or(X86FeatureSet::EMPTY, |f| {
+                            f.graph_search_entries[sorted_index]
+                        });
+                    let mut model = crate::aegraph::dp_extract::TargetCostModel::for_target(
+                        self.register_environment.target(),
+                    );
+                    model.search = policy.resolved();
+                    if let Some(machine) = scratch.machines.for_function(&function, entry) {
+                        let ranges = crate::aegraph::EntryRanges::for_streamed_machine(
+                            &self.base_contracts,
+                            function.machine,
+                            selected_value_ranges.as_deref(),
+                        );
+                        if scratch.aegraph.optimize_function(
+                            &mut function,
+                            crate::aegraph::AeGraphTarget {
+                                environment: &self.register_environment,
+                                keys: &self.keys,
+                                gpr64_class,
+                                proved_value_ranges: ranges,
+                                model: &model,
+                                machine,
+                                known_has_candidate: false,
+                                emit_rows: scratch.emit_rows.as_ref(),
+                            },
+                        ) {
+                            selected_instructions::compaction::prune_dead_metadata(&mut function);
+                            selected_instructions::compaction::renumber_function(&mut function);
+                            selected_value_ranges = None;
+                        }
+                    }
+                }
+                StructuralRewrite::ReductionReassociation
+                | StructuralRewrite::PressureAwareScheduling => {
+                    let changed = crate::pressure_order::apply_with_capacity(
+                        std::slice::from_mut(&mut function),
+                        crate::pressure_order::Mode {
+                            schedule: rewrite == StructuralRewrite::PressureAwareScheduling,
+                            reassociate: rewrite == StructuralRewrite::ReductionReassociation,
+                        },
+                        self.budget_per_pass,
+                        |func| {
+                            if requires_assembly_sequence {
+                                return None;
+                            }
+                            crate::pressure_order::Capacity::new(
+                                func,
+                                &self.base_contracts,
+                                &self.register_environment,
+                            )
+                        },
+                    );
+                    if !changed.is_empty() {
+                        selected_value_ranges = None;
+                    }
+                }
+                StructuralRewrite::LoopOptimization => {
+                    if !self.base_contracts.allows_opportunistic_vector_registers() {
+                        continue;
+                    }
+                    let entry = self
+                        .x86_features
+                        .as_ref()
+                        .map_or(X86FeatureSet::EMPTY, |f| f.loop_opt_entries[sorted_index]);
+                    if crate::selected_rewrites::loop_optimization::optimize_function_with_entry(
+                        &mut function,
+                        entry,
+                        &self.register_environment,
+                        &self.base_contracts,
+                        &mut scratch.machines,
+                    ) {
+                        selected_value_ranges = None;
+                    }
+                }
+            }
+        }
+
+        // Choose feature-specific x86 forms on the final selected CFG.
+        let x86_forms_entry = self
+            .x86_features
+            .as_ref()
+            .map_or(X86FeatureSet::EMPTY, |f| f.x86_forms_entries[sorted_index]);
+        let specialized_x86 = select_x86_forms_for_function(
+            &mut function,
+            x86_forms_entry,
+            &self.register_environment,
+            &mut scratch.machines,
+        )
+        .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
+        if specialized_x86 {
+            structural_changed = true;
+            selected_value_ranges = None;
+        }
+
+        selected_instructions::verify_selected_function_invariants(&function)
+            .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
+        let after_structural_snapshot =
+            capture_snapshots.then(|| (function.clone(), selected_value_ranges.clone()));
+
+        let mut pair_rule_phase = None;
+        let mut pair_rule_transformations = Vec::new();
+        if let Some((phase, availability)) = self.executed_phase {
+            let single_plan = Arc::new(SelectedInstructionPlan {
+                contracts: Arc::clone(&self.base_contracts),
+                psi: self.psi,
+                work_schedule: self.work_schedule,
+                target: self.target,
+                entry: self.entry,
+                functions: vec![function].into(),
+            });
+            let mut record = SelectedOptimizationRecord::default();
+            if structural_changed {
+                record.selected_lowering_output = Some(
+                    selected_instructions::SelectedInstructionPlanHandle::of(&single_plan),
+                );
+            }
+            let input = SelectedOptimizationInput {
+                program: SelectedProgram {
+                    plan: single_plan,
+                    optimization_unit: self.optimization_unit,
+                    work_schedule: self.work_schedule,
+                },
+                custody: self.custody,
+                register_environment: self.register_environment.clone(),
+                selections: self.selections.clone(),
+                budget_per_pass: self.budget_per_pass,
+                record,
+            };
+            let ranges = stage_optimized_live_ranges_compact::<
+                optimization_core::function_ranges::SingleRange,
+            >(input)
+            .map_err(|error| match error {
+                CompactLiveRangeStageError::Liveness(error) => {
+                    SelectedInstructionOptimizationError::Liveness(error)
+                }
+                CompactLiveRangeStageError::LiveRanges(error) => {
+                    SelectedInstructionOptimizationError::LiveRanges(error)
+                }
+            })?;
+            let rewritten_plan = match stage_optimized_allocation_legality_for_recovery::<
+                optimization_core::function_ranges::SingleRange,
+            >(ranges, availability)
+            .map_err(SelectedInstructionOptimizationError::Legality)?
+            {
+                PreparedAllocationLegality::Ready(legality) => match phase {
+                    OptimizationExecutionPhase::SelectedLowering => {
+                        let run = run_selected_lowering_optimizations(legality)
+                            .map_err(SelectedInstructionOptimizationError::Rewrite)?;
+                        pair_rule_transformations = run.record().transformations;
+                        run.current().selected.shared_selected_plan()
+                    }
+                    OptimizationExecutionPhase::PreAllocation => {
+                        let run = run_pre_allocation_optimizations(legality)
+                            .map_err(SelectedInstructionOptimizationError::PreAllocation)?;
+                        pair_rule_transformations = run.record().transformations;
+                        run.rewritten().selected.shared_selected_plan()
+                    }
+                    OptimizationExecutionPhase::Psi
+                    | OptimizationExecutionPhase::TargetOperations
+                    | OptimizationExecutionPhase::AllocationRecovery
+                    | OptimizationExecutionPhase::PostAllocationMachine
+                    | OptimizationExecutionPhase::FunctionRelativeLayout => {
+                        return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
+                    }
+                },
+                PreparedAllocationLegality::NoCandidateViews { ranges, .. } => {
+                    ranges.selected().shared_selected_plan()
+                }
+            };
+            function = Arc::unwrap_or_clone(rewritten_plan)
+                .functions
+                .take_functions()
+                .into_iter()
+                .next()
+                .expect("single-function rewrite preserves one function");
+            selected_instructions::verify_selected_function_invariants(&function)
+                .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
+            pair_rule_phase = Some(phase);
+        }
+
+        let instruction_count: u64 = function
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len() as u64 + 1)
+            .sum();
+        let snapshots = match (
+            initial_snapshot,
+            after_addressing_snapshot,
+            after_structural_snapshot,
+        ) {
+            (
+                Some((initial, initial_value_ranges)),
+                Some((after_addressing, after_addressing_value_ranges)),
+                Some((after_structural, after_structural_value_ranges)),
+            ) => Some(RetainedFunctionStage05Snapshots {
+                initial,
+                initial_value_ranges,
+                after_addressing,
+                after_addressing_value_ranges,
+                after_structural,
+                after_structural_value_ranges,
+            }),
+            _ => None,
+        };
+        Ok(OptimizedFunctionOutput {
+            function,
+            final_value_ranges: selected_value_ranges,
+            instruction_count,
+            has_structural_changes: structural_changed,
+            pair_rule_phase,
+            pair_rule_transformations,
+            snapshots,
+        })
+    }
+
+    /// Assemble a full `RetainedSelection` snapshot for audit replay builds
+    /// (`retain_stage_inputs == true`) from per-function Stage 05 snapshots and
+    /// the finalized optimized `SelectedInstructionPlan`.
+    pub fn assemble_retained_selection(
+        &self,
+        snapshots: Vec<RetainedFunctionStage05Snapshots>,
+        optimized: Arc<SelectedInstructionPlan>,
+    ) -> Arc<crate::RetainedSelection> {
+        let count = snapshots.len();
+        let mut initial_fns = Vec::with_capacity(count);
+        let mut initial_ranges = Vec::new();
+        let mut addressing_fns = Vec::with_capacity(count);
+        let mut addressing_ranges = Vec::new();
+        let mut structural_fns = Vec::with_capacity(count);
+        let mut structural_ranges = Vec::new();
+        for snap in snapshots {
+            let machine = snap.initial.machine;
+            if let Some(ranges) = snap.initial_value_ranges {
+                initial_ranges.push((machine, ranges));
+            }
+            if let Some(ranges) = snap.after_addressing_value_ranges {
+                addressing_ranges.push((machine, ranges));
+            }
+            if let Some(ranges) = snap.after_structural_value_ranges {
+                structural_ranges.push((machine, ranges));
+            }
+            initial_fns.push(snap.initial);
+            addressing_fns.push(snap.after_addressing);
+            structural_fns.push(snap.after_structural);
+        }
+        let make_plan =
+            |functions: Vec<SelectedFunction>,
+             mut ranges: Vec<(MachineId, Arc<SelectedValueRanges>)>| {
+                if !ranges.is_sorted_by_key(|(machine, _)| *machine) {
+                    ranges.sort_unstable_by_key(|(machine, _)| *machine);
+                }
+                let contracts = if ranges.is_empty() {
+                    Arc::clone(&self.base_contracts)
+                } else {
+                    Arc::new(
+                        (*self.base_contracts)
+                            .clone()
+                            .with_selected_value_ranges(ranges),
+                    )
+                };
+                Arc::new(SelectedInstructionPlan {
+                    psi: self.psi,
+                    work_schedule: self.work_schedule,
+                    target: self.target,
+                    entry: self.entry,
+                    contracts,
+                    functions: functions.into(),
+                })
+            };
+        let selected = make_plan(initial_fns, initial_ranges);
+        let after_simd = Arc::clone(&selected);
+        let after_addressing = make_plan(addressing_fns, addressing_ranges);
+        let after_structural = make_plan(structural_fns, structural_ranges);
+        Arc::new(crate::RetainedSelection {
+            selected,
+            after_simd,
+            after_addressing,
+            after_structural,
+            optimized,
+        })
+    }
+}
+
+fn direct_call_machine(kind: &SelectedInstructionKind) -> Option<MachineId> {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    match *kind {
+        SelectedInstructionKind::CallUnit { target }
+        | SelectedInstructionKind::CallScalar { target }
+        | SelectedInstructionKind::CallAggregate { target }
+        | SelectedInstructionKind::InvokeNoNormal { target }
+        | SelectedInstructionKind::TailCall { target } => target.machine(),
+        _ => None,
+    }
+}
+
+fn build_vec256_vreg_mask(function: &SelectedFunction, vec256_class: RegisterClassId) -> Vec<bool> {
+    let max_vreg = function
+        .virtual_registers
+        .iter()
+        .map(|register| register.id.0 as usize)
+        .max()
+        .map_or(0, |max| max + 1);
+    let mut mask = vec![false; max_vreg];
+    for register in &function.virtual_registers {
+        if register.class == vec256_class {
+            mask[register.id.0 as usize] = true;
+        }
+    }
+    mask
+}
+
+fn instruction_uses_vec256(instruction: &SelectedInstruction, vec256_vregs: &[bool]) -> bool {
+    instruction.operands.iter().any(|operand| {
+        vec256_vregs
+            .get(operand.virtual_register.0 as usize)
+            .copied()
+            .unwrap_or(false)
+    })
+}
+
+fn entry_block_unconditionally_executes_vec256(
+    function: &SelectedFunction,
+    vec256_vregs: &[bool],
+) -> bool {
+    let Some(entry) = function.block(function.entry_block) else {
+        return false;
+    };
+    for instruction in &entry.instructions {
+        if instruction.kind.call_target().is_some()
+            || matches!(
+                instruction.kind,
+                SelectedInstructionKind::NormalizedForeignCall { .. }
+                    | SelectedInstructionKind::TrappingInteger { .. }
+            )
+        {
+            return false;
+        }
+        if instruction_uses_vec256(instruction, vec256_vregs) {
+            return true;
+        }
+    }
+    false
+}
+
+fn summarize_x86_dispatch(
+    function: &SelectedFunction,
+    policies: Option<TargetCpuFeaturePolicies>,
+    vec256_class: Option<RegisterClassId>,
+) -> X86FunctionDispatchSummary {
+    let has_vec256_vreg = vec256_class.is_some_and(|class| {
+        function
+            .virtual_registers
+            .iter()
+            .any(|register| register.class == class)
+    });
+    let vec256_vregs = has_vec256_vreg
+        .then(|| vec256_class.map(|class| build_vec256_vreg_mask(function, class)))
+        .flatten();
+    let entry_proof = vec256_vregs
+        .as_deref()
+        .is_some_and(|mask| entry_block_unconditionally_executes_vec256(function, mask));
+
+    let mut probes = X86FeatureSet::EMPTY;
+    for block in &function.blocks {
+        for instruction in &block.instructions {
+            if let SelectedInstructionKind::RegisterAccess {
+                operation:
+                    selected_instructions::RegisterOperation::CpuFeatureProbe(CpuFeature::X86_64(
+                        feature,
+                    )),
+            } = instruction.kind
+            {
+                probes = probes.with(feature);
+            }
+        }
+    }
+    let availability = (!probes.is_empty())
+        .then_some(policies)
+        .flatten()
+        .map(|resolved| analyze_feature_availability(function, resolved));
+
+    let mut outgoing = Vec::new();
+    for block in &function.blocks {
+        let guarded = availability.as_ref().map_or(X86FeatureSet::EMPTY, |facts| {
+            facts.x86_features_at_block(block.id)
+        });
+        let mut saw_vec256_in_block = false;
+        for instruction in &block.instructions {
+            if let Some(target_machine) = direct_call_machine(&instruction.kind) {
+                outgoing.push((target_machine, guarded, saw_vec256_in_block));
+            }
+            if let Some(mask) = vec256_vregs.as_deref()
+                && instruction_uses_vec256(instruction, mask)
+            {
+                saw_vec256_in_block = true;
+            }
+        }
+        let terminator_inst = terminator_instruction(&block.terminator);
+        if let Some(target_machine) = direct_call_machine(&terminator_inst.kind) {
+            outgoing.push((target_machine, guarded, saw_vec256_in_block));
+        }
+    }
+    X86FunctionDispatchSummary {
+        machine: function.machine,
+        probes,
+        entry_proof,
+        outgoing,
+    }
+}
+
+struct DispatchGraph {
+    offsets: Vec<usize>,
+    calls: Vec<(usize, X86FeatureSet)>,
+    entry_vector: Vec<bool>,
+    externally_entered: Vec<bool>,
+}
+
+impl DispatchGraph {
+    fn new(
+        summaries: &[X86FunctionDispatchSummary],
+        contracts: Option<&SelectedProgramContracts>,
+    ) -> Self {
+        let function_count = summaries.len();
+        let mut offsets = Vec::with_capacity(function_count + 1);
+        let mut calls = Vec::new();
+        let mut entry_vector = Vec::with_capacity(function_count);
+        let mut has_internal_caller = vec![false; function_count];
+        for summary in summaries {
+            offsets.push(calls.len());
+            entry_vector.push(summary.entry_proof);
+            for &(machine, guards, vector) in &summary.outgoing {
+                if let Ok(callee) = summaries.binary_search_by_key(&machine, |row| row.machine) {
+                    has_internal_caller[callee] = true;
+                    calls.push((
+                        callee,
+                        if vector {
+                            guards.with(X86TargetFeature::Avx)
+                        } else {
+                            guards
+                        },
+                    ));
+                }
+            }
+        }
+        offsets.push(calls.len());
+
+        let mut externally_entered = vec![true; function_count];
+        if let Some(program_contracts) = contracts
+            && let Some(execution) = program_contracts.execution()
+        {
+            let roots = &execution.callable_invocations().roots;
+            for (function_index, function) in summaries.iter().enumerate() {
+                let is_external = program_contracts
+                    .requires_entry_integer_normalization(function.machine)
+                    || roots.binary_search(&function.machine).is_ok()
+                    || function.machine == execution.roots().entry
+                    || !has_internal_caller[function_index]
+                    || program_contracts
+                        .function_abi(function.machine)
+                        .is_some_and(|abi| {
+                            abi.assembly_hardware_entry.is_some() || abi.assembly_return.is_some()
+                        });
+                externally_entered[function_index] = is_external;
+            }
+        }
+
+        Self {
+            offsets,
+            calls,
+            entry_vector,
+            externally_entered,
+        }
+    }
+
+    fn prove(&self, feature: X86TargetFeature) -> Vec<bool> {
+        let local = |index: usize| feature == X86TargetFeature::Avx && self.entry_vector[index];
+        let mut worklist = Vec::new();
+        let mut proven: Vec<_> = self
+            .externally_entered
+            .iter()
+            .enumerate()
+            .map(|(index, external)| {
+                let established = !external || local(index);
+                if !established {
+                    worklist.push(index);
+                }
+                established
+            })
+            .collect();
+        while let Some(caller) = worklist.pop() {
+            for &(callee, guards) in &self.calls[self.offsets[caller]..self.offsets[caller + 1]] {
+                if proven[callee] && !local(callee) && !guards.contains(feature) {
+                    proven[callee] = false;
+                    worklist.push(callee);
+                }
+            }
+        }
+        proven
+    }
+}
+
+fn solve_x86_entry_features(
+    summaries: &[X86FunctionDispatchSummary],
+    contracts: &SelectedProgramContracts,
+    requested: &[X86TargetFeature],
+) -> Vec<X86FeatureSet> {
+    let function_count = summaries.len();
+    let mut entries = vec![X86FeatureSet::EMPTY; function_count];
+    if function_count == 0 || requested.is_empty() {
+        return entries;
+    }
+    let deployment_features = contracts.x86_deployment_features().with_implied();
+    let needed: Vec<X86TargetFeature> = requested
+        .iter()
+        .copied()
+        .filter(|&feature| !deployment_features.contains(feature))
+        .collect();
+    if needed.is_empty() {
+        return entries;
+    }
+    let probes = summaries
+        .iter()
+        .fold(X86FeatureSet::EMPTY, |set, summary| {
+            set.union(summary.probes)
+        })
+        .with_implied();
+    let graph = DispatchGraph::new(summaries, Some(contracts));
+    for feature in needed
+        .into_iter()
+        .filter(|&feature| probes.contains(feature))
+    {
+        let feature_set = X86FeatureSet::from_feature(feature).with_implied();
+        for (entry, proven) in entries.iter_mut().zip(graph.prove(feature)) {
+            if proven {
+                *entry = entry.union(feature_set);
+            }
+        }
+    }
+    entries
+}

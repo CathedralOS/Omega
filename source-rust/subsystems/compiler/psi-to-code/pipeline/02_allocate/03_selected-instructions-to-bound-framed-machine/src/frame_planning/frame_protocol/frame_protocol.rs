@@ -31,6 +31,122 @@ use register_environment::ValidatedTargetRegisterEnvironment;
 use target::Architecture;
 pub type PlannedTargetFrameProtocols =
     recipes::PlannedTargetFrameProtocols<crate::FrameRecipeOrigin>;
+pub(crate) fn plan_function_frame_protocol(
+    function: &machine_code::FunctionTargetFrameLayout,
+    environment: &ValidatedTargetRegisterEnvironment,
+    bare_leaf: &mut Option<(u64, PlannedFrameFunction)>,
+) -> Result<PlannedFrameFunction, TargetFrameProtocolEncodingError> {
+    let codec = frame_protocol_codec(environment.target())
+        .ok_or(TargetFrameProtocolEncodingError::UnsupportedTarget)?;
+    let continuation = frame_unwind_policy(environment.target())
+        .ok_or(TargetFrameProtocolEncodingError::UnsupportedTarget)?
+        .continuation;
+    plan_function_with_codec(function, environment, codec, continuation, bare_leaf)
+}
+
+fn plan_function_with_codec(
+    function: &machine_code::FunctionTargetFrameLayout,
+    environment: &ValidatedTargetRegisterEnvironment,
+    codec: FrameProtocolCodec,
+    continuation: frame_admission::frame_layout::FrameContinuationCustody,
+    bare_leaf: &mut Option<(u64, PlannedFrameFunction)>,
+) -> Result<PlannedFrameFunction, TargetFrameProtocolEncodingError> {
+    let committed_bytes =
+        committed_extent(function).ok_or(TargetFrameProtocolEncodingError::NonCanonicalEncoding)?;
+    if !continuation.admits(function.return_address) {
+        return Err(TargetFrameProtocolEncodingError::UnsupportedReturnAddressCustody);
+    }
+    let frameless = !function.contains_call
+        && function.frame_size_bytes == 0
+        && committed_bytes == 0
+        && function.local_storage_slots.is_empty()
+        && function.callee_save_slots.is_empty()
+        && function.unwind.restores.is_empty()
+        && function.stack_probe.touches == 0;
+    let interval = function.stack_probe.interval_bytes;
+    if frameless
+        && let Some((cached_interval, plan)) = bare_leaf.as_ref()
+        && *cached_interval == interval
+    {
+        return Ok(PlannedFrameFunction {
+            machine: function.machine,
+            ..plan.clone()
+        });
+    }
+    let recipe = match codec {
+        FrameProtocolCodec::X86_64 => {
+            // `unwind.restores` is ordered for epilogue restoration; prologue
+            // saves visit the same slots in reverse order.
+            let slots = function
+                .unwind
+                .restores
+                .iter()
+                .rev()
+                .map(|restore| target_x86_64::X86_64FrameSlot {
+                    view: restore.view,
+                    offset_bytes: restore.frame_offset_bytes,
+                    size_bytes: restore.size_bytes,
+                })
+                .collect::<Vec<_>>();
+            FrameRecipe::X86(
+                target_x86_64::plan_system_v_amd64_frame_protocol(
+                    environment.physical(),
+                    committed_bytes,
+                    target_x86_64::X86_64StackProbe {
+                        interval_bytes: function.stack_probe.interval_bytes,
+                        touches: function.stack_probe.touches,
+                    },
+                    &slots,
+                )
+                .map_err(TargetFrameProtocolEncodingError::X86)?
+                .with_vex_xmm_saves(function.use_vex_xmm_saves),
+            )
+        }
+        FrameProtocolCodec::Aarch64 => {
+            // `unwind.restores` is ordered for epilogue restoration; prologue
+            // saves visit the same slots in reverse order.
+            let slots = function
+                .unwind
+                .restores
+                .iter()
+                .rev()
+                .map(|restore| target_aarch64::Aarch64FrameSlot {
+                    view: restore.view,
+                    offset_bytes: restore.frame_offset_bytes,
+                    size_bytes: restore.size_bytes,
+                })
+                .collect::<Vec<_>>();
+            FrameRecipe::Aarch64(
+                target_aarch64::plan_aapcs64_frame_protocol(
+                    environment.physical(),
+                    committed_bytes,
+                    target_aarch64::Aarch64StackProbe {
+                        interval_bytes: function.stack_probe.interval_bytes,
+                        touches: function.stack_probe.touches,
+                    },
+                    &slots,
+                )
+                .map_err(TargetFrameProtocolEncodingError::Aarch64)?,
+            )
+        }
+    };
+    let scratch = match &recipe {
+        FrameRecipe::X86(_) => None,
+        FrameRecipe::Aarch64(recipe) => recipe.address_scratch(),
+    };
+    let effects = plan_frame_protocol_effects(function, environment, scratch)
+        .map_err(|_| TargetFrameProtocolEncodingError::NonCanonicalEncoding)?;
+    let plan = PlannedFrameFunction {
+        machine: function.machine,
+        effects,
+        recipe,
+    };
+    if frameless {
+        bare_leaf.get_or_insert_with(|| (interval, plan.clone()));
+    }
+    Ok(plan)
+}
+
 pub(crate) fn plan_target_frame_protocols(
     frame: &ValidatedTargetFrameLayout,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -53,108 +169,16 @@ pub(crate) fn plan_target_frame_protocols(
     // All bare leaves in this target share one empty save/restore recipe.
     // Keep the canonical target plan and its effects for correspondence.
     use worker_budget::prelude::*;
-    let plan_one = |bare_leaf: &mut Option<(u64, PlannedFrameFunction)>,
-                    function: &machine_code::FunctionTargetFrameLayout| {
-        let committed_bytes = committed_extent(function)
-            .ok_or(TargetFrameProtocolEncodingError::NonCanonicalEncoding)?;
-        if !continuation.admits(function.return_address) {
-            return Err(TargetFrameProtocolEncodingError::UnsupportedReturnAddressCustody);
-        }
-        let frameless = !function.contains_call
-            && function.frame_size_bytes == 0
-            && committed_bytes == 0
-            && function.local_storage_slots.is_empty()
-            && function.callee_save_slots.is_empty()
-            && function.unwind.restores.is_empty()
-            && function.stack_probe.touches == 0;
-        let interval = function.stack_probe.interval_bytes;
-        if frameless
-            && let Some((cached_interval, plan)) = bare_leaf.as_ref()
-            && *cached_interval == interval
-        {
-            return Ok(PlannedFrameFunction {
-                machine: function.machine,
-                ..plan.clone()
-            });
-        }
-        let recipe = match codec {
-            FrameProtocolCodec::X86_64 => {
-                // `unwind.restores` is ordered for epilogue restoration; prologue
-                // saves visit the same slots in reverse order.
-                let slots = function
-                    .unwind
-                    .restores
-                    .iter()
-                    .rev()
-                    .map(|restore| target_x86_64::X86_64FrameSlot {
-                        view: restore.view,
-                        offset_bytes: restore.frame_offset_bytes,
-                        size_bytes: restore.size_bytes,
-                    })
-                    .collect::<Vec<_>>();
-                FrameRecipe::X86(
-                    target_x86_64::plan_system_v_amd64_frame_protocol(
-                        environment.physical(),
-                        committed_bytes,
-                        target_x86_64::X86_64StackProbe {
-                            interval_bytes: function.stack_probe.interval_bytes,
-                            touches: function.stack_probe.touches,
-                        },
-                        &slots,
-                    )
-                    .map_err(TargetFrameProtocolEncodingError::X86)?
-                    .with_vex_xmm_saves(function.use_vex_xmm_saves),
-                )
-            }
-            FrameProtocolCodec::Aarch64 => {
-                // `unwind.restores` is ordered for epilogue restoration; prologue
-                // saves visit the same slots in reverse order.
-                let slots = function
-                    .unwind
-                    .restores
-                    .iter()
-                    .rev()
-                    .map(|restore| target_aarch64::Aarch64FrameSlot {
-                        view: restore.view,
-                        offset_bytes: restore.frame_offset_bytes,
-                        size_bytes: restore.size_bytes,
-                    })
-                    .collect::<Vec<_>>();
-                FrameRecipe::Aarch64(
-                    target_aarch64::plan_aapcs64_frame_protocol(
-                        environment.physical(),
-                        committed_bytes,
-                        target_aarch64::Aarch64StackProbe {
-                            interval_bytes: function.stack_probe.interval_bytes,
-                            touches: function.stack_probe.touches,
-                        },
-                        &slots,
-                    )
-                    .map_err(TargetFrameProtocolEncodingError::Aarch64)?,
-                )
-            }
-        };
-        let scratch = match &recipe {
-            FrameRecipe::X86(_) => None,
-            FrameRecipe::Aarch64(recipe) => recipe.address_scratch(),
-        };
-        let effects = plan_frame_protocol_effects(function, environment, scratch)
-            .map_err(|_| TargetFrameProtocolEncodingError::NonCanonicalEncoding)?;
-        let plan = PlannedFrameFunction {
-            machine: function.machine,
-            effects,
-            recipe,
-        };
-        if frameless {
-            bare_leaf.get_or_insert_with(|| (interval, plan.clone()));
-        }
-        Ok(plan)
-    };
     let functions = frame
         .plan()
         .functions
         .par_iter()
-        .map_init(|| None, plan_one)
+        .map_init(
+            || None,
+            |bare_leaf, function| {
+                plan_function_with_codec(function, environment, codec, continuation, bare_leaf)
+            },
+        )
         .collect::<Result<Vec<_>, _>>()?;
     Ok(PlannedTargetFrameProtocols::from_planner(
         crate::FrameRecipeOrigin(()),

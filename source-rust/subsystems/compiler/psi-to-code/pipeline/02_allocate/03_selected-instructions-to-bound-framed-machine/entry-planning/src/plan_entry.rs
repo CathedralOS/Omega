@@ -104,6 +104,7 @@ mod physical_entry;
 mod physical_stack_switch;
 #[cfg(feature = "test-support")]
 mod retained_call;
+pub mod streaming;
 #[path = "hosted/windows_internet.rs"]
 mod windows_internet;
 

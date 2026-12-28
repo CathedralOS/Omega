@@ -15,6 +15,23 @@ use selected_instructions::{
 use std::sync::Arc;
 use target::{Architecture, X86TargetFeature};
 
+pub(crate) fn select_x86_forms_for_function(
+    function: &mut SelectedFunction,
+    entry: target::X86FeatureSet,
+    environment: &ValidatedTargetRegisterEnvironment,
+    machines: &mut super::MachineContexts<'_>,
+) -> Result<bool, StructuralRewriteError> {
+    if environment.target().architecture != Architecture::X86_64
+        || !has_x86_form_candidate(function)
+    {
+        return Ok(false);
+    }
+    let Some(machine) = machines.for_function(function, entry) else {
+        return Ok(false);
+    };
+    apply_x86_forms_to_function(function, machine, environment)
+}
+
 pub(crate) fn select_x86_forms(
     plan: &mut Arc<SelectedInstructionPlan>,
     environment: &ValidatedTargetRegisterEnvironment,

@@ -93,6 +93,7 @@ use std::sync::Arc;
 
 #[path = "encoding/encode.rs"]
 pub mod encoding;
+pub mod streaming;
 
 #[path = "objects/body_object/body_object.rs"]
 mod body_object;
@@ -232,6 +233,7 @@ pub struct PublishedBodyResolution {
     #[cfg(feature = "recovery-trace")]
     pub occupied_bytes: u64,
     pub published: PublishedFunctionObject, // Final relocation-free object, sections, and optional replay container.
+    pub encoding_for_audit: Option<Arc<machine_code::EncodedMachineProgram>>, // Captured only when `contracts.audit_requested()` is true.
     pub baseline_for_audit: Option<machine_code::ResolvedMachineProgram>, // Captured only when `contracts.audit_requested()` is true.
     pub pcc_witness: Arc<[u8]>, // Flat POD `PSINWIT\0` lowering witness sealed over `published.sections().text_bytes`.
 }
@@ -245,8 +247,9 @@ pub fn publish_function_body(
 ) -> Result<PublishedBodyResolution, FunctionTextLayoutError> {
     use FunctionTextLayoutError::*;
     let (encoding, contracts, fixed_activations) = issued.into_parts();
-    let program = baseline(encoding).map_err(|error| Layout(LayoutError::Baseline(error)))?;
     let audit = contracts.audit_requested();
+    let encoding_for_audit = audit.then(|| Arc::new(encoding.clone()));
+    let program = baseline(encoding).map_err(|error| Layout(LayoutError::Baseline(error)))?;
     let baseline_for_audit = if audit {
         encoding_admission::layout::validate_baseline_resolved_layout(&program)
             .map_err(|error| Layout(LayoutError::Baseline(error)))?;
@@ -346,6 +349,7 @@ pub fn publish_function_body(
             .map(|function| function.byte_count)
             .sum(),
         published,
+        encoding_for_audit,
         baseline_for_audit,
         pcc_witness,
     })

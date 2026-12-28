@@ -25,6 +25,7 @@ physical-recipes = { path = "../../../../representations/selected-instructions/p
 encoded-body = { path = "../../../../representations/machine-code/encoded" }
 native-object = { path = "../../../../representations/object-file" }
 published-object = { path = "../../../../representations/object-file/published" }
+physical-program = { path = "../../../../representations/post-allocation-machine/body-facts" }
 runtime-abi = { path = "../../../../targets/runtime-abi" }
 calling-conventions = { path = "../../../../targets/calling-conventions" }
 function-identity = { path = "../../../../representations/function-identity" }

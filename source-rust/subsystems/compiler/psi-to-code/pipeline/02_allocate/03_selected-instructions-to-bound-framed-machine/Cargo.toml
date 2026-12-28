@@ -30,6 +30,8 @@ terminal-semantics = { path = "../../../../psi/semantics" }
 selected-instruction-analyses = { path = "../../../representations/selected-instructions/analyses" }
 runtime-abi = { path = "../../../targets/runtime-abi" }
 installation-admission = { path = "../../../verification/installation-admission" }
+provider-cohorts = { path = "../../../verification/provider-admission/cohorts" }
+function-identity = { path = "../../../representations/function-identity" }
 structural-storage-queries = { path = "../../../representations/structural-storage/queries" }
 target-vocabulary = { path = "../../../representations/target-operations/target-vocabulary" }
 physical-recipes = { path = "../../../representations/selected-instructions/physical-recipes" }

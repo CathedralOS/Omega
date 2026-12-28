@@ -11,7 +11,7 @@ use crate::register_mask::RegisterMask;
 
 type PressureSite = (usize, RegisterHomeError, Vec<RegisterHomeError>);
 
-fn probe_placement(
+pub(crate) fn probe_placement(
     scratch: &mut PlacementScratch,
     inputs: PlacementInputs<'_>,
 ) -> (

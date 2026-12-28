@@ -14,6 +14,20 @@ pub struct RetainedAllocation {
 }
 
 impl RetainedAllocation {
+    pub(crate) fn from_streamed_audit(
+        body: std::sync::Arc<physical_program::NativeBodyFacts>,
+        current: super::current::CurrentAllocation,
+        requirements: crate::allocation::ValidatedAllocatedCalleeSavedRequirements,
+        recovery: Arc<[Optimization]>,
+    ) -> Self {
+        Self {
+            body,
+            current: Arc::new(current),
+            requirements,
+            recovery,
+        }
+    }
+
     pub(crate) fn parallel_drop(self) {
         let Self { current, .. } = self;
         if let Ok(current) = Arc::try_unwrap(current) {

@@ -265,12 +265,42 @@ impl HomeLookupScratch {
 }
 
 #[derive(Clone, Copy)]
-struct ViewInfo {
+pub(crate) struct ViewInfo {
     present: bool,
     class: RegisterClassId,
     write_semantics: Option<RegisterWriteSemantics>,
     read_units: RegisterUnitList,
     write_units: RegisterUnitList,
+}
+
+pub(crate) fn build_view_info(physical: &ValidatedPhysicalRegisterModel) -> Vec<ViewInfo> {
+    let max_view_id = physical
+        .model()
+        .views
+        .iter()
+        .map(|view| usize::from(view.id.0))
+        .max()
+        .unwrap_or(0);
+    let mut view_info = vec![
+        ViewInfo {
+            present: false,
+            class: RegisterClassId(0),
+            write_semantics: None,
+            read_units: RegisterUnitList::new(),
+            write_units: RegisterUnitList::new(),
+        };
+        max_view_id + 1
+    ];
+    for view in &physical.model().views {
+        view_info[usize::from(view.id.0)] = ViewInfo {
+            present: true,
+            class: view.class,
+            write_semantics: Some(view.write_semantics),
+            read_units: RegisterUnitList::from_slice(&view.units),
+            write_units: RegisterUnitList::from_slice(&view.write_units),
+        };
+    }
+    view_info
 }
 
 /// Sorted unions of unit lists. A program repeats the same few pairs, so each
@@ -309,9 +339,53 @@ impl UnitListUnions {
 
 /// Tables one lowering reuses across functions.
 #[derive(Default)]
-struct LoweringScratch {
+pub(crate) struct LoweringScratch {
     home_lookup: HomeLookupScratch,
     unions: UnitListUnions,
+}
+
+/// Lower one allocated function into its single-function `MachineRows` and run
+/// declared post-allocation form rules immediately while effects are hot.
+pub(crate) fn lower_single_function_rows(
+    function_index: usize,
+    function: &SelectedFunction,
+    homes: &FunctionRegisterHomes,
+    effects: &MachineEffectDerivation<'_>,
+    physical: &ValidatedPhysicalRegisterModel,
+    view_info: &[ViewInfo],
+    rules: &DeclaredFormRules,
+    scratch: &mut LoweringScratch,
+    candidates: &mut Vec<FormCandidate>,
+) -> Result<(MachineRows, FunctionRuleRun), OptimizedPostAllocationMachinePipelineError> {
+    let instruction_count: usize = function
+        .blocks
+        .iter()
+        .map(|block| block.instructions.len() + 1)
+        .sum();
+    let mut rows = MachineRowsBuilder::with_capacity(1, function.blocks.len(), instruction_count);
+    let lowering = LoweringContext {
+        effects,
+        views: InstructionLoweringViews {
+            physical,
+            view_info,
+        },
+        rules,
+    };
+    lowering
+        .lower_function_with_effect_index(
+            function_index,
+            0,
+            function,
+            homes,
+            &mut rows,
+            candidates,
+            scratch,
+        )
+        .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
+    let run = rules
+        .run_with_candidates(function_index, function, &mut rows, candidates)
+        .map_err(OptimizedPostAllocationMachinePipelineError::Optimization)?;
+    Ok((rows.finish(), run))
 }
 
 fn lower_functions(
@@ -321,32 +395,7 @@ fn lower_functions(
     physical: &ValidatedPhysicalRegisterModel,
     rules: &DeclaredFormRules,
 ) -> Result<(MachineRows, Vec<FunctionRuleRun>), OptimizedPostAllocationMachinePipelineError> {
-    let max_view_id = physical
-        .model()
-        .views
-        .iter()
-        .map(|view| usize::from(view.id.0))
-        .max()
-        .unwrap_or(0);
-    let mut view_info = vec![
-        ViewInfo {
-            present: false,
-            class: RegisterClassId(0),
-            write_semantics: None,
-            read_units: RegisterUnitList::new(),
-            write_units: RegisterUnitList::new(),
-        };
-        max_view_id + 1
-    ];
-    for view in &physical.model().views {
-        view_info[usize::from(view.id.0)] = ViewInfo {
-            present: true,
-            class: view.class,
-            write_semantics: Some(view.write_semantics),
-            read_units: RegisterUnitList::from_slice(&view.units),
-            write_units: RegisterUnitList::from_slice(&view.write_units),
-        };
-    }
+    let view_info = build_view_info(physical);
     use worker_budget::prelude::*;
     let ranges = optimization_core::function_ranges::instruction_ranges(
         selected.functions.iter().map(|function| {
@@ -444,6 +493,27 @@ impl LoweringContext<'_> {
         candidates: &mut Vec<FormCandidate>,
         scratch: &mut LoweringScratch,
     ) -> Result<(), PostAllocationMachineError> {
+        self.lower_function_with_effect_index(
+            function_index,
+            function_index,
+            function,
+            homes,
+            rows,
+            candidates,
+            scratch,
+        )
+    }
+
+    fn lower_function_with_effect_index(
+        &self,
+        function_index: usize,
+        effect_index: usize,
+        function: &SelectedFunction,
+        homes: &FunctionRegisterHomes,
+        rows: &mut MachineRowsBuilder,
+        candidates: &mut Vec<FormCandidate>,
+        scratch: &mut LoweringScratch,
+    ) -> Result<(), PostAllocationMachineError> {
         let LoweringScratch {
             home_lookup,
             unions,
@@ -454,7 +524,7 @@ impl LoweringContext<'_> {
         };
         let prepared_effects = self
             .effects
-            .prepare_function(function_index)
+            .prepare_function(effect_index)
             .map_err(effect_error)?;
         home_lookup.prepare(&homes.assignments);
         rows.begin_function(

@@ -49,7 +49,7 @@ pub(crate) use test_support::{CallerAndCallee, caller_and_callee};
 mod copy_and_extension_rewrites;
 mod literal_fold_rewrites;
 mod machine_contexts;
-use machine_contexts::MachineContexts;
+pub(crate) use machine_contexts::MachineContexts;
 #[path = "loop_optimization/loop_optimization.rs"]
 pub(crate) mod loop_optimization;
 #[path = "structural_rewrites/structural_rewrites.rs"]

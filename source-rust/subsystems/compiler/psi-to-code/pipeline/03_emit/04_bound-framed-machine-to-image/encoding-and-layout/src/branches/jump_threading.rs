@@ -9,7 +9,7 @@ use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
 use selected_instructions::SelectedBlockId;
 
 #[derive(Clone, Copy)]
-enum Destination {
+pub(crate) enum Destination {
     Forward(usize),            // Unvisited relay block pointing to the next block index.
     Visiting(usize), // Active DFS node; keeps its `next` link so the unwind pass overwrites the chain in place.
     Cycle,           // Relay chain loops back onto itself; incoming branches stay unchanged.
@@ -139,7 +139,7 @@ fn lookup_sorted_block(
         .ok()
 }
 
-fn thread_one_function(
+pub(crate) fn thread_one_function(
     function: &mut ResolvedSelectedFunctionLayout,
     forms: &EncodedControlIndex,
     budget: OptimizationWorkBudget,

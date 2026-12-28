@@ -24,36 +24,36 @@ pub fn capture(
         psi: program.psi,
         target: program.target,
         physical_identity: program.identity,
-        functions: program
-            .functions
+        functions: program.functions.iter().map(capture_function).collect(),
+    }
+}
+
+pub(crate) fn capture_function(
+    function: &selected_instructions::SelectedFunction,
+) -> PhysicalFunctionCallOrigins {
+    // Only functions with call records need the roster.
+    let roster = if function.calls.is_empty() {
+        SelectedInstructionRoster::default()
+    } else {
+        SelectedInstructionRoster::new(function.blocks.iter())
+    };
+    PhysicalFunctionCallOrigins {
+        machine: function.machine,
+        structural_types: function
+            .structural
+            .as_ref()
+            .map(|contract| contract.structural_types.clone()),
+        calls: function
+            .calls
             .iter()
-            .map(|function| {
-                // Only functions with call records need the roster.
-                let roster = if function.calls.is_empty() {
-                    SelectedInstructionRoster::default()
-                } else {
-                    SelectedInstructionRoster::new(function.blocks.iter())
-                };
-                PhysicalFunctionCallOrigins {
-                    machine: function.machine,
-                    structural_types: function
-                        .structural
-                        .as_ref()
-                        .map(|contract| contract.structural_types.clone()),
-                    calls: function
-                        .calls
-                        .iter()
-                        .map(|record| PhysicalInternalCallOrigin {
-                            owner: record.owner,
-                            instruction: record.instruction,
-                            call: record.call.clone(),
-                            inline_path: record.inline_path.clone(),
-                            effect: record.effect,
-                            ownership: record.ownership.clone(),
-                            occurrence: instruction_origin(&roster, record.instruction),
-                        })
-                        .collect(),
-                }
+            .map(|record| PhysicalInternalCallOrigin {
+                owner: record.owner,
+                instruction: record.instruction,
+                call: record.call.clone(),
+                inline_path: record.inline_path.clone(),
+                effect: record.effect,
+                ownership: record.ownership.clone(),
+                occurrence: instruction_origin(&roster, record.instruction),
             })
             .collect(),
     }

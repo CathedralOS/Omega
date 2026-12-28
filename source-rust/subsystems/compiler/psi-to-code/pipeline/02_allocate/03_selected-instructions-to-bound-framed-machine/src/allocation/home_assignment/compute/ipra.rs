@@ -56,6 +56,75 @@ pub(crate) struct CallGraphOrderEntry {
     /// steering a tail-only leaf into `x8..x15` would instead widen the transitive
     /// clobber set seen by callers of the tail-calling wrapper.
     pub(crate) preserve_arg_regs: bool,
+    /// True iff at least one other internal function reaches this function via a
+    /// direct non-tail internal call (`SelectedCallTarget::Machine`). Used by
+    /// streaming Stage 06 to evaluate `preserve_arg_regs` against the post-Stage-05
+    /// register count and call presence.
+    pub(crate) has_direct_internal_nontail_caller: bool,
+}
+
+/// Bottom-up wave partition of acyclic internal call graph for parallel streaming IPRA.
+/// Functions in wave `k` only call IPRA-eligible functions in waves `0..k`, so all
+/// functions within a wave can be allocated in parallel against frozen clobbers from
+/// earlier waves.
+#[derive(Debug, Clone)]
+pub(crate) struct CallGraphWaves {
+    pub(crate) waves: Vec<Vec<CallGraphOrderEntry>>,
+}
+
+impl CallGraphWaves {
+    pub(crate) fn compute(
+        summaries: &[selected_instructions::SelectedCallSummary],
+        contracts: &selected_instructions::SelectedProgramContracts,
+    ) -> Self {
+        let count = summaries.len();
+        if count == 0 {
+            return Self { waves: Vec::new() };
+        }
+        let summary_refs: Vec<&selected_instructions::SelectedCallSummary> =
+            summaries.iter().collect();
+        let order = CallGraphOrder::order(&summary_refs, contracts);
+        let mut positions: Vec<(MachineId, usize)> = summaries
+            .iter()
+            .enumerate()
+            .map(|(index, summary)| (summary.machine, index))
+            .collect();
+        if !positions.is_sorted_by_key(|row| row.0) {
+            positions.sort_unstable_by_key(|row| row.0);
+        }
+        // `order.entries` is in reverse topological order (callees before callers, with
+        // cycle SCC members ineligible so callers never depend on cycle members' clobbers).
+        let mut wave_of = vec![0usize; count];
+        let mut eligible_of = vec![false; count];
+        for &entry in &order.entries {
+            eligible_of[entry.index] = entry.ipra_eligible;
+        }
+        let mut max_wave = 0usize;
+        for &entry in &order.entries {
+            let mut level = 0usize;
+            for &(callee_machine, _non_tail) in &summaries[entry.index].direct {
+                if callee_machine == summaries[entry.index].machine {
+                    continue;
+                }
+                if let Ok(position) = positions.binary_search_by_key(&callee_machine, |row| row.0) {
+                    let callee_index = positions[position].1;
+                    if eligible_of[callee_index] {
+                        level = level.max(wave_of[callee_index] + 1);
+                    }
+                }
+            }
+            wave_of[entry.index] = level;
+            max_wave = max_wave.max(level);
+        }
+        let mut waves = vec![Vec::new(); max_wave + 1];
+        for entry in order.entries {
+            waves[wave_of[entry.index]].push(entry);
+        }
+        for wave in &mut waves {
+            wave.sort_unstable_by_key(|entry| entry.index);
+        }
+        Self { waves }
+    }
 }
 
 impl CallGraphOrder {
@@ -172,6 +241,8 @@ impl CallGraphOrder {
                                     && has_direct_internal_nontail_caller[node]
                                     && !summary.has_call
                                     && summary.register_count <= 16,
+                                has_direct_internal_nontail_caller:
+                                    has_direct_internal_nontail_caller[node],
                             });
                         } else {
                             cycle_scc.clear();
@@ -189,6 +260,7 @@ impl CallGraphOrder {
                                     index: member,
                                     ipra_eligible: false,
                                     preserve_arg_regs: false,
+                                    has_direct_internal_nontail_caller: false,
                                 });
                             }
                         }
@@ -397,10 +469,17 @@ impl IpraContext {
         plan: &SelectedInstructionPlan,
         machine: MachineId,
     ) -> (RegisterMask, &[bool]) {
+        self.argument_views_for_private(plan.uses_private_windows_x64(machine))
+    }
+
+    pub(crate) fn argument_views_for_private(
+        &self,
+        private_windows_x64: bool,
+    ) -> (RegisterMask, &[bool]) {
         let arguments = self
             .private_windows_arguments
             .as_ref()
-            .filter(|_| plan.uses_private_windows_x64(machine))
+            .filter(|_| private_windows_x64)
             .unwrap_or(&self.native_arguments);
         (arguments.mask, &arguments.views)
     }
@@ -570,16 +649,21 @@ impl IpraClobberTable {
         }
     }
 
-    /// Computes and records the exact physical register units clobbered by an
-    /// already-allocated acyclic internal function `func` with finalized `homes`.
-    pub(crate) fn record_function(
-        &mut self,
+    pub(crate) fn insert_computed(&mut self, machine: MachineId, units: Vec<RegisterUnitId>) {
+        self.insert(machine, units);
+    }
+
+    /// Computes the exact physical register units clobbered by an already-allocated
+    /// acyclic internal function against the frozen callee table `self`.
+    /// Returns `None` if clobbers cannot be proved safely (fail closed).
+    pub(crate) fn compute_function_clobbers(
+        &self,
         function: &SelectedFunction,
         homes: &FunctionRegisterHomes,
         physical: &ValidatedPhysicalRegisterModel,
         context: &IpraContext,
         private_windows_x64: bool,
-    ) {
+    ) -> Option<Vec<RegisterUnitId>> {
         let model = physical.model();
         let max_reg_id = function
             .virtual_registers
@@ -618,8 +702,7 @@ impl IpraClobberTable {
                     // Fail closed if a written operand has neither a valid assigned home
                     // nor a valid fixed view; callers must fall back to full ABI clobbers.
                     if assigned_view.is_none() && fixed_view.is_none() {
-                        self.remove(function.machine);
-                        return;
+                        return None;
                     }
                     if let Some(view) = assigned_view {
                         clobbered.extend_slice(&view.units);
@@ -655,14 +738,8 @@ impl IpraClobberTable {
 
         // 5. Subtract ABI callee-saved units: any callee-saved unit written by
         //    `func` is saved in its prologue and restored in its epilogue.
-        //    (On AArch64, `d8..d15` low 64-bit units are in `callee_saved`, while
-        //    the high 64-bit units of `q8..q15` are NOT, so writing `q8` remains
-        //    clobbered for 128-bit callers while `d8` stays preserved.)
         if private_windows_x64 {
-            let Some(units) = register_environment::private_x64_saved_units(physical) else {
-                self.remove(function.machine);
-                return;
-            };
+            let units = register_environment::private_x64_saved_units(physical)?;
             let mut preserved = UnitBitSet::default();
             preserved.extend_slice(units);
             clobbered.subtract(&preserved);
@@ -670,7 +747,29 @@ impl IpraClobberTable {
             clobbered.subtract(&context.callee_saved);
         }
 
-        self.insert(function.machine, clobbered.to_sorted_vec());
+        Some(clobbered.to_sorted_vec())
+    }
+
+    /// Computes and records the exact physical register units clobbered by an
+    /// already-allocated acyclic internal function `function` with finalized `homes`.
+    pub(crate) fn record_function(
+        &mut self,
+        function: &SelectedFunction,
+        homes: &FunctionRegisterHomes,
+        physical: &ValidatedPhysicalRegisterModel,
+        context: &IpraContext,
+        private_windows_x64: bool,
+    ) {
+        match self.compute_function_clobbers(
+            function,
+            homes,
+            physical,
+            context,
+            private_windows_x64,
+        ) {
+            Some(units) => self.insert(function.machine, units),
+            None => self.remove(function.machine),
+        }
     }
 }
 

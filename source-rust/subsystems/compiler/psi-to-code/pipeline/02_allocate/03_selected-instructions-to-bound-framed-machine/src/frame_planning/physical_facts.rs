@@ -74,24 +74,32 @@ pub fn temporary_stack_bounds(
         .machine
         .functions()
         .iter()
-        .map(|function| {
-            let byte_count = function
-                .instructions()
-                .filter_map(|instruction| match instruction.alternative.encoded.stack {
-                    selected_instructions::MachineEncodedStackEffect::TemporaryBytesV1 {
-                        byte_count,
-                        ..
-                    } => Some(u32::from(byte_count)),
-                    selected_instructions::MachineEncodedStackEffect::UnchangedV1 | selected_instructions::MachineEncodedStackEffect::PopBytesV1 { .. } | selected_instructions::MachineEncodedStackEffect::CallReturnAddressLifecycleV1 { .. } => None,
-                })
-                .max()
-                .unwrap_or(0);
-            machine_code::function_metadata::FunctionTemporaryStack {
-                machine: function.machine,
-                byte_count,
-            }
-        })
+        .map(temporary_stack_for_function)
         .collect()
+}
+
+pub(crate) fn temporary_stack_for_function(
+    function: post_allocation_machine::PostAllocationMachineFunction<'_>,
+) -> machine_code::function_metadata::FunctionTemporaryStack {
+    let byte_count = function
+        .instructions()
+        .filter_map(|instruction| match instruction.alternative.encoded.stack {
+            selected_instructions::MachineEncodedStackEffect::TemporaryBytesV1 {
+                byte_count,
+                ..
+            } => Some(u32::from(byte_count)),
+            selected_instructions::MachineEncodedStackEffect::UnchangedV1
+            | selected_instructions::MachineEncodedStackEffect::PopBytesV1 { .. }
+            | selected_instructions::MachineEncodedStackEffect::CallReturnAddressLifecycleV1 {
+                ..
+            } => None,
+        })
+        .max()
+        .unwrap_or(0);
+    machine_code::function_metadata::FunctionTemporaryStack {
+        machine: function.machine,
+        byte_count,
+    }
 }
 
 pub fn port_writes(
@@ -114,7 +122,7 @@ pub fn port_writes_for_function<'a>(
     Ok(rows)
 }
 
-fn extend_port_writes_for_function<'a>(
+pub(crate) fn extend_port_writes_for_function<'a>(
     machine: semantic_vocabulary::MachineId,
     instructions: impl IntoIterator<Item = &'a selected_instructions::SelectedInstruction>,
     rows: &mut Vec<machine_code::function_metadata::PhysicalPortWrite>,

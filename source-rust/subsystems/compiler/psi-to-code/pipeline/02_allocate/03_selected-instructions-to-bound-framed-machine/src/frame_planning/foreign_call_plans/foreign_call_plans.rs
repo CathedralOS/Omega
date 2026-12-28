@@ -342,233 +342,227 @@ use results::foreign_scalar_result_custody;
 
 mod floating_control;
 
-pub fn capture(
-    selected: &post_allocation_machine::PostAllocationMachineProgram,
-    layout: &machine_code::TargetFrameLayoutPlan,
-) -> Result<PhysicalForeignCallPlans, ForeignCallPlanError> {
-    let target = selected.target;
-    let keys = selected.environment.selected_keys();
+pub(crate) fn capture_function(
+    target: target::NativeTarget,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    contracts: &selected_instructions::SelectedProgramContracts,
+    function: &selected_instructions::SelectedFunction,
+    frame: Option<&machine_code::FunctionTargetFrameLayout>,
+    custody: &mut Vec<PhysicalForeignCallPlan>,
+) -> Result<(), ForeignCallPlanError> {
+    if function.normalized_foreign_calls.is_empty() {
+        return Ok(());
+    }
+    let keys = environment.selected_keys();
     let rows = selected_instructions::calls::normalized_foreign::return_transport::SpillRows {
         word: keys
             .load64_frame
-            .and_then(|key| selected.environment.constraint(key)),
+            .and_then(|key| environment.constraint(key)),
         float_load: keys
             .load_float64_frame
-            .and_then(|key| selected.environment.constraint(key)),
+            .and_then(|key| environment.constraint(key)),
         float_store: keys
             .store_float64_frame
-            .and_then(|key| selected.environment.constraint(key)),
+            .and_then(|key| environment.constraint(key)),
     };
     let architecture = target.architecture;
-    let mut custody = Vec::new();
-    for function in selected.functions.iter() {
-        if function.normalized_foreign_calls.is_empty() {
-            continue;
-        }
-        let home_offsets = durable_home_offsets(function);
-        let roster =
-            crate::instruction_roster::SelectedInstructionRoster::new(function.blocks.iter());
-        let publication = selected.contracts.publication().function(function.machine);
-        let mut frames = layout
-            .functions
-            .iter()
-            .filter(|frame| frame.machine == function.machine);
-        let frame = match (frames.next(), frames.next()) {
-            (Some(frame), None) => Some(frame),
-            _ => None,
+    let home_offsets = durable_home_offsets(function);
+    let roster = crate::instruction_roster::SelectedInstructionRoster::new(function.blocks.iter());
+    let publication = contracts.publication().function(function.machine);
+    for (ordinal, record) in function.normalized_foreign_calls.iter().enumerate() {
+        let owner = CallSiteOwner::from(record.invocation_site);
+        let invalid = |reason| ObjectError::InvalidForeignCallProjection {
+            caller: function.machine,
+            owner,
+            reason,
         };
-        for (ordinal, record) in function.normalized_foreign_calls.iter().enumerate() {
-            let owner = CallSiteOwner::from(record.invocation_site);
-            let invalid = |reason| ObjectError::InvalidForeignCallProjection {
-                caller: function.machine,
-                owner,
-                reason,
-            };
-            if record.call.binding.native_target() != Some(target)
-                || !record.call.binding.has_valid_entry_mechanism()
-            {
-                return Err(invalid(
-                    "binding target or native entry mechanism does not match",
-                ));
+        if record.call.binding.native_target() != Some(target)
+            || !record.call.binding.has_valid_entry_mechanism()
+        {
+            return Err(invalid(
+                "binding target or native entry mechanism does not match",
+            ));
+        }
+        let (block, instruction) = roster
+            .unique_body_instruction(record.instruction)
+            .ok_or_else(|| invalid("selected call instruction is missing or repeated"))?;
+        let mut spans = Vec::new();
+        descriptor_input::project(&roster, block, record, &mut spans)
+            .ok_or_else(|| invalid("descriptor input guard does not match the selected call"))?;
+        if !foreign_invocation_provenance_matches(&instruction.provenance, record.invocation_site) {
+            return Err(invalid(
+                "selected call instruction lost its invocation provenance",
+            ));
+        }
+        if !matches!(
+            instruction.kind,
+            selected_instructions::SelectedInstructionKind::NormalizedForeignCall {
+                boundary, ordinal: actual,
+            } if boundary == record.call.boundary && usize::try_from(actual) == Ok(ordinal)
+        ) {
+            return Err(invalid(
+                "selected call boundary or roster ordinal does not match",
+            ));
+        }
+        if record.invocation_site.operation().is_none()
+            && (record.transport.controls.is_some()
+                || !record.transport.result_capture.is_empty()
+                || roster
+                    .position_in(block, record.instruction)
+                    .and_then(|position| position.checked_add(1))
+                    != Some(block.instructions.len()))
+        {
+            return Err(invalid(
+                "external completion must end the block without return transport",
+            ));
+        }
+        let scalar_arguments = foreign_scalar_argument_custody(
+            &roster,
+            function,
+            block,
+            record,
+            instruction,
+            &home_offsets,
+            rows,
+            function.machine,
+            owner,
+            |operand, register| operand.fixed_view == environment.fixed_register_view(register),
+        )?;
+        let scalar_result = foreign_scalar_result_custody(
+            &roster,
+            function,
+            block,
+            record,
+            &home_offsets,
+            function.machine,
+            owner,
+            &mut spans,
+        )?;
+        let site = match record.invocation_site {
+            semantic_vocabulary::InvocationSite::Operation(operation) => {
+                target_vocabulary::publication::PsiProvenance::Operation(operation)
             }
-            let (block, instruction) = roster
-                .unique_body_instruction(record.instruction)
-                .ok_or_else(|| invalid("selected call instruction is missing or repeated"))?;
-            let mut spans = Vec::new();
-            descriptor_input::project(&roster, block, record, &mut spans).ok_or_else(|| {
-                invalid("descriptor input guard does not match the selected call")
-            })?;
-            if !foreign_invocation_provenance_matches(
-                &instruction.provenance,
-                record.invocation_site,
-            ) {
-                return Err(invalid(
-                    "selected call instruction lost its invocation provenance",
-                ));
+            semantic_vocabulary::InvocationSite::ExternalCompletion(edge) => {
+                target_vocabulary::publication::PsiProvenance::Edge(edge)
             }
-            if !matches!(
-                instruction.kind,
-                selected_instructions::SelectedInstructionKind::NormalizedForeignCall {
-                    boundary, ordinal: actual,
-                } if boundary == record.call.boundary && usize::try_from(actual) == Ok(ordinal)
-            ) {
-                return Err(invalid(
-                    "selected call boundary or roster ordinal does not match",
-                ));
-            }
-            if record.invocation_site.operation().is_none()
-                && (record.transport.controls.is_some()
-                    || !record.transport.result_capture.is_empty()
-                    || roster
-                        .position_in(block, record.instruction)
-                        .and_then(|position| position.checked_add(1))
-                        != Some(block.instructions.len()))
-            {
-                return Err(invalid(
-                    "external completion must end the block without return transport",
-                ));
-            }
-            let scalar_arguments = foreign_scalar_argument_custody(
-                &roster,
-                function,
-                block,
-                record,
-                instruction,
-                &home_offsets,
-                rows,
-                function.machine,
-                owner,
-                |operand, register| {
-                    operand.fixed_view == selected.environment.fixed_register_view(register)
-                },
-            )?;
-            let scalar_result = foreign_scalar_result_custody(
-                &roster,
-                function,
-                block,
-                record,
-                &home_offsets,
-                function.machine,
-                owner,
-                &mut spans,
-            )?;
-            let site = match record.invocation_site {
-                semantic_vocabulary::InvocationSite::Operation(operation) => {
-                    target_vocabulary::publication::PsiProvenance::Operation(operation)
-                }
-                semantic_vocabulary::InvocationSite::ExternalCompletion(edge) => {
-                    target_vocabulary::publication::PsiProvenance::Edge(edge)
-                }
-                semantic_vocabulary::InvocationSite::InvokeNoNormal(_)
-                | semantic_vocabulary::InvocationSite::Cleanup { .. } => {
-                    return Err(ObjectError::ForeignCallOwnerNotInProvenance {
-                        caller: function.machine,
-                        owner,
-                    });
-                }
-            };
-            let operation_ordinal = publication
-                .and_then(|publication| publication.ordinal(site))
-                .ok_or(ObjectError::ForeignCallOwnerNotInProvenance {
+            semantic_vocabulary::InvocationSite::InvokeNoNormal(_)
+            | semantic_vocabulary::InvocationSite::Cleanup { .. } => {
+                return Err(ObjectError::ForeignCallOwnerNotInProvenance {
                     caller: function.machine,
                     owner,
-                })? as usize;
-            let Some(frame) = frame else {
-                return Err(invalid("caller frame is missing or repeated"));
-            };
-            if let Some(home) = record.call.result.structural_home() {
-                let slot = selected_instructions::LocalStorageSlotId::Structural {
-                    operation: record
-                        .invocation_site
-                        .operation()
-                        .ok_or_else(|| invalid("structural result has no source operation"))?,
-                    place: home.place(),
-                };
-                let mut homes = frame
-                    .local_storage_slots
-                    .iter()
-                    .filter(|home| home.id == slot);
-                let Some(placed) = homes.next() else {
-                    return Err(invalid(
-                        "structural result storage is missing from the frame",
-                    ));
-                };
-                let shape = home.layout.shape();
-                if homes.next().is_some()
-                    || placed.size_bytes != shape.byte_size
-                    || placed.alignment_bytes != shape.alignment
-                    || placed.frame_offset_bytes < frame.outgoing_abi_area.byte_size
-                    || !placed
-                        .frame_offset_bytes
-                        .is_multiple_of(u64::from(shape.alignment))
-                    || placed
-                        .frame_offset_bytes
-                        .checked_add(u64::from(shape.byte_size))
-                        .is_none_or(|end| end > frame.frame_size_bytes)
-                {
-                    return Err(invalid(
-                        "structural result storage has the wrong frame extent or alignment",
-                    ));
-                }
+                });
             }
-            // On x86-64, a native `call` pushes an 8-byte return address onto
-            // the committed stack; system calls do not.
-            let committed = frame
-                .frame_size_bytes
-                .checked_sub(frame.red_zone_resident_bytes)
-                .and_then(|extent| {
-                    extent.checked_add(
-                        if record.call.binding.system_call().is_none()
-                            && architecture == target::Architecture::X86_64
-                        {
-                            8
-                        } else {
-                            0
-                        },
-                    )
-                })
-                .ok_or(ObjectError::TextSizeOverflow)?;
-            let caller_live_bytes =
-                u32::try_from(committed).map_err(|_| ObjectError::TextSizeOverflow)?;
-            let controls = if record.call.binding.requires_floating_control_preservation()
-                && record.invocation_site.operation().is_some()
-            {
-                Some(
-                    floating_control::derive(function, block, frame, record, &roster, &mut spans)
-                        .map_err(invalid)?,
-                )
-            } else {
-                if !record.call.callbacks.is_empty() {
-                    return Err(invalid(
-                        "callback addresses require an operation-owned native stack call",
-                    ));
-                }
-                None
+        };
+        let operation_ordinal = publication
+            .and_then(|publication| publication.ordinal(site))
+            .ok_or(ObjectError::ForeignCallOwnerNotInProvenance {
+                caller: function.machine,
+                owner,
+            })? as usize;
+        let Some(frame) = frame else {
+            return Err(invalid("caller frame is missing or repeated"));
+        };
+        if let Some(home) = record.call.result.structural_home() {
+            let slot = selected_instructions::LocalStorageSlotId::Structural {
+                operation: record
+                    .invocation_site
+                    .operation()
+                    .ok_or_else(|| invalid("structural result has no source operation"))?,
+                place: home.place(),
             };
-            custody.push(PhysicalForeignCallPlan {
-                machine: function.machine,
-                block: block.id,
-                ordinal,
-                record: record.clone(),
-                operand_views: instruction
-                    .operands
-                    .iter()
-                    .map(|operand| operand.fixed_view)
-                    .collect(),
-                operand_accesses: instruction
-                    .operands
-                    .iter()
-                    .map(|operand| operand.access)
-                    .collect(),
-                operation_ordinal,
-                caller_live_bytes,
-                arguments: scalar_arguments,
-                result: scalar_result,
-                floating_control: controls,
-                spans,
-            });
+            let mut homes = frame
+                .local_storage_slots
+                .iter()
+                .filter(|home| home.id == slot);
+            let Some(placed) = homes.next() else {
+                return Err(invalid(
+                    "structural result storage is missing from the frame",
+                ));
+            };
+            let shape = home.layout.shape();
+            if homes.next().is_some()
+                || placed.size_bytes != shape.byte_size
+                || placed.alignment_bytes != shape.alignment
+                || placed.frame_offset_bytes < frame.outgoing_abi_area.byte_size
+                || !placed
+                    .frame_offset_bytes
+                    .is_multiple_of(u64::from(shape.alignment))
+                || placed
+                    .frame_offset_bytes
+                    .checked_add(u64::from(shape.byte_size))
+                    .is_none_or(|end| end > frame.frame_size_bytes)
+            {
+                return Err(invalid(
+                    "structural result storage has the wrong frame extent or alignment",
+                ));
+            }
         }
+        // On x86-64, a native `call` pushes an 8-byte return address onto
+        // the committed stack; system calls do not.
+        let committed = frame
+            .frame_size_bytes
+            .checked_sub(frame.red_zone_resident_bytes)
+            .and_then(|extent| {
+                extent.checked_add(
+                    if record.call.binding.system_call().is_none()
+                        && architecture == target::Architecture::X86_64
+                    {
+                        8
+                    } else {
+                        0
+                    },
+                )
+            })
+            .ok_or(ObjectError::TextSizeOverflow)?;
+        let caller_live_bytes =
+            u32::try_from(committed).map_err(|_| ObjectError::TextSizeOverflow)?;
+        let controls = if record.call.binding.requires_floating_control_preservation()
+            && record.invocation_site.operation().is_some()
+        {
+            Some(
+                floating_control::derive(function, block, frame, record, &roster, &mut spans)
+                    .map_err(invalid)?,
+            )
+        } else {
+            if !record.call.callbacks.is_empty() {
+                return Err(invalid(
+                    "callback addresses require an operation-owned native stack call",
+                ));
+            }
+            None
+        };
+        custody.push(PhysicalForeignCallPlan {
+            machine: function.machine,
+            block: block.id,
+            ordinal,
+            record: record.clone(),
+            operand_views: instruction
+                .operands
+                .iter()
+                .map(|operand| operand.fixed_view)
+                .collect(),
+            operand_accesses: instruction
+                .operands
+                .iter()
+                .map(|operand| operand.access)
+                .collect(),
+            operation_ordinal,
+            caller_live_bytes,
+            arguments: scalar_arguments,
+            result: scalar_result,
+            floating_control: controls,
+            spans,
+        });
     }
+    Ok(())
+}
+
+pub(crate) fn finalize_foreign_calls(
+    psi: terminal_psi::TerminalPsiIdentity,
+    target: target::NativeTarget,
+    physical_identity: [u8; 32],
+    custody: Vec<PhysicalForeignCallPlan>,
+) -> Result<PhysicalForeignCallPlans, ForeignCallPlanError> {
     for (index, row) in custody.iter().enumerate() {
         if custody[..index].iter().any(|prior| {
             prior.machine == row.machine
@@ -581,11 +575,40 @@ pub fn capture(
         }
     }
     Ok(PhysicalForeignCallPlans {
-        psi: selected.psi,
+        psi,
         target,
-        physical_identity: selected.identity,
+        physical_identity,
         calls: custody,
     })
+}
+
+pub fn capture(
+    selected: &post_allocation_machine::PostAllocationMachineProgram,
+    layout: &machine_code::TargetFrameLayoutPlan,
+) -> Result<PhysicalForeignCallPlans, ForeignCallPlanError> {
+    let mut custody = Vec::new();
+    for function in selected.functions.iter() {
+        if function.normalized_foreign_calls.is_empty() {
+            continue;
+        }
+        let mut frames = layout
+            .functions
+            .iter()
+            .filter(|frame| frame.machine == function.machine);
+        let frame = match (frames.next(), frames.next()) {
+            (Some(frame), None) => Some(frame),
+            _ => None,
+        };
+        capture_function(
+            selected.target,
+            &selected.environment,
+            &selected.contracts,
+            function,
+            frame,
+            &mut custody,
+        )?;
+    }
+    finalize_foreign_calls(selected.psi, selected.target, selected.identity, custody)
 }
 
 #[cfg(test)]

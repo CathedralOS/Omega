@@ -42,9 +42,9 @@ use selected_instructions::{MachineAlternativeKey, SelectedBlockId, SelectedInst
 use semantic_vocabulary::{MachineId, OperationId};
 use target::Architecture;
 
-pub(super) const X86_64_FUNCTION_ALIGNMENT: u64 = 16;
+pub(crate) const X86_64_FUNCTION_ALIGNMENT: u64 = 16;
 
-pub(super) fn padded_function_byte_count(
+pub(crate) fn padded_function_byte_count(
     architecture: Architecture,
     byte_count: u64,
 ) -> Result<u64, RelocationFreeTextSectionPlacementError> {
@@ -93,13 +93,15 @@ pub(crate) fn append_x86_64_nop_padding(out: &mut Vec<u8>, count: usize) {
 /// Direct slots for consecutive IDs, with open addressing for collisions.
 /// Size by function count even when synthetic IDs span the full domain.
 /// Every function is inserted at most once, leaving at least half the slots empty.
-struct MachineOffsetTable {
+pub(crate) struct MachineOffsetTable {
     dense: Vec<u32>,               // Ordinal in sparse, or u32::MAX for an empty slot.
     sparse: Vec<(MachineId, u64)>, // One full-width key and offset per function.
 }
 
 impl MachineOffsetTable {
-    fn new(function_count: usize) -> Result<Self, RelocationFreeTextSectionPlacementError> {
+    pub(crate) fn new(
+        function_count: usize,
+    ) -> Result<Self, RelocationFreeTextSectionPlacementError> {
         let overflow = || RelocationFreeTextSectionPlacementError::OffsetOverflow;
         u32::try_from(function_count).map_err(|_| overflow())?;
         let capacity = function_count
@@ -129,7 +131,7 @@ impl MachineOffsetTable {
         index
     }
 
-    fn insert(&mut self, machine: MachineId, offset: u64) -> bool {
+    pub(crate) fn insert(&mut self, machine: MachineId, offset: u64) -> bool {
         let index = self.slot(machine);
         if self.dense[index] != u32::MAX {
             return false;
@@ -140,14 +142,14 @@ impl MachineOffsetTable {
     }
 
     #[inline]
-    fn get(&self, machine: MachineId) -> Option<u64> {
+    pub(crate) fn get(&self, machine: MachineId) -> Option<u64> {
         self.sparse
             .get(self.dense[self.slot(machine)] as usize)
             .map(|&(_, offset)| offset)
     }
 
     #[inline]
-    fn contains(&self, machine: MachineId) -> bool {
+    pub(crate) fn contains(&self, machine: MachineId) -> bool {
         self.get(machine).is_some()
     }
 }
@@ -235,7 +237,7 @@ fn image_address_operation(
     }
 }
 
-fn validate_invocation_site(
+pub(crate) fn validate_invocation_site(
     site: semantic_vocabulary::InvocationSite,
     operations: &[OperationId],
     edges: &[semantic_vocabulary::EdgeId],
@@ -254,7 +256,7 @@ fn validate_invocation_site(
     Ok(())
 }
 
-fn usize_to_u64(value: usize) -> Result<u64, RelocationFreeTextSectionPlacementError> {
+pub(crate) fn usize_to_u64(value: usize) -> Result<u64, RelocationFreeTextSectionPlacementError> {
     u64::try_from(value).map_err(|_| RelocationFreeTextSectionPlacementError::OffsetOverflow)
 }
 
@@ -273,7 +275,7 @@ fn check_internal_calls_resolved(
     Ok(())
 }
 
-fn validate_alignment(
+pub(crate) fn validate_alignment(
     architecture: Architecture,
     offset: u64,
     byte_count: u64,
@@ -289,7 +291,7 @@ fn validate_alignment(
 /// If `function` consists of a single unconditional direct tail-jump instruction
 /// (`b target` on AArch64, `jmp target` on x86-64) with zero prologue, epilogue,
 /// or other bytes, returns `Some(target)`.
-fn pure_tail_call_trampoline_target(
+pub(crate) fn pure_tail_call_trampoline_target(
     architecture: Architecture,
     function: &FunctionFragment,
 ) -> Option<MachineId> {
@@ -419,7 +421,7 @@ fn direct_tail_call_trampolines(
     resolved
 }
 
-fn resolve_trampoline_target(
+pub(crate) fn resolve_trampoline_target(
     trampolines: &[(MachineId, MachineId)],
     callee: MachineId,
 ) -> MachineId {
@@ -432,7 +434,7 @@ mod place;
 mod tail_fallthrough;
 mod validate;
 
-pub(crate) use place::place_fixed_frame;
+pub(crate) use place::{place_fixed_frame, place_image_address, resolve, resolve_foreign};
 pub(crate) use tail_fallthrough::{allows_adjacent_tails, elide_adjacent_tail};
 use validate::{check_placed_section, placed_call_state};
 

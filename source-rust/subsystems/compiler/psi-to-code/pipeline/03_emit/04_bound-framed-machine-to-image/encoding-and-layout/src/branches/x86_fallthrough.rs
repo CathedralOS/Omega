@@ -8,7 +8,7 @@ use machine_code::{EncodedControlIndex, ResolvedBranchEvidence, ResolvedSelected
 use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
 use selected_instructions::SelectedBlockId;
 
-fn elide_one_function(
+pub(crate) fn elide_one_function(
     function: &mut ResolvedSelectedFunctionLayout,
     controls: &EncodedControlIndex,
     budget: OptimizationWorkBudget,

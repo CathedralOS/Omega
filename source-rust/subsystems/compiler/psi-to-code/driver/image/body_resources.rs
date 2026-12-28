@@ -4,14 +4,14 @@
 // the independent object readback route).
 
 use super::callback_thunks::PlannedPrivateBody;
-use crate::driver::register::compile_body::PreparedPhysicalBody;
+use crate::driver::register::compile_body::StreamedPhysicalBody;
 use diagnostics::Diagnostic;
 use entry_planning::{CallbackStackEntry, CallbackStackError, derive_callback_stack};
 use machine_code::physical_stack::StackDemand;
 use provider_admission::realization_error;
 
 pub(super) fn plan(
-    body: &PreparedPhysicalBody,
+    body: &StreamedPhysicalBody,
     private: &[PlannedPrivateBody],
     cohort_member: Option<semantic_vocabulary::MachineId>,
 ) -> Result<StackDemand, Vec<Diagnostic>> {

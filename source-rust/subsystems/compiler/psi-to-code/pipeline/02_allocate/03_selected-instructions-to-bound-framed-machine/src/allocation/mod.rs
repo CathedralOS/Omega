@@ -58,11 +58,11 @@ use selected_instruction_analyses as analyses;
 pub(crate) use selected_instruction_analyses::*;
 
 #[macro_use]
-mod assignment;
+pub(crate) mod assignment;
 #[path = "recovery/fixed_view_copy_recovery/fixed_view_copy_recovery.rs"]
 mod fixed_view_copy_recovery;
 #[path = "home_assignment/home_assignment.rs"]
-mod home_assignment;
+pub(crate) mod home_assignment;
 mod scalar;
 pub use scalar::{ScalarHome, assign_scalar_homes, assign_scalar_homes_for_class};
 pub mod invariants;
@@ -73,7 +73,7 @@ pub use invariants::{
     verify_post_allocation_invariants, verify_spill_reload_not_clobbered,
 };
 #[path = "output/output.rs"]
-mod output;
+pub(crate) mod output;
 #[path = "preservation/preservation.rs"]
 mod preservation;
 mod publication_validation;

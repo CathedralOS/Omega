@@ -38,6 +38,8 @@ mod optimization_output;
 mod pressure_order;
 #[path = "src/selected_rewrites/mod.rs"]
 mod selected_rewrites;
+#[path = "src/streaming.rs"]
+pub mod streaming;
 
 pub use optimization_output::SelectedInstructionOptimizationError;
 pub use selected_rewrites::StructuralRewriteError;

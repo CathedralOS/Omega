@@ -82,14 +82,14 @@ const INLINE_VIEW_LIMIT: usize = RegisterMask::CAPACITY;
 /// O(1) interference-edge overlap checks without repeated `footprints_overlap`
 /// slice scans. Falls back to `PhysicalRegisterModel::view` when a target
 /// exposes more than 256 views or unit IDs >= 256.
-struct ViewUnitFootprints {
+pub(crate) struct ViewUnitFootprints {
     active: bool, // Non-dense or oversized models use PhysicalRegisterModel::view.
     view_count: usize,
     masks: [RegisterMask; INLINE_VIEW_LIMIT],
 }
 
 impl ViewUnitFootprints {
-    fn from_model(model: &register_model::PhysicalRegisterModel) -> Self {
+    pub(crate) fn from_model(model: &register_model::PhysicalRegisterModel) -> Self {
         let mut table = Self {
             active: false,
             view_count: model.views.len(),
@@ -143,6 +143,80 @@ impl ViewUnitFootprints {
             first_model.footprints_overlap(second_model)
         }
     }
+}
+
+pub(crate) struct StreamedInvariantScratch {
+    selected: SelectedInvariantScratch,
+    assigned: StampMap<RegisterViewId>,
+}
+
+impl Default for StreamedInvariantScratch {
+    fn default() -> Self {
+        Self {
+            selected: SelectedInvariantScratch::new(),
+            assigned: StampMap::new(),
+        }
+    }
+}
+
+pub(crate) fn verify_selected_value_ranges_contracts(
+    contracts: &selected_instructions::SelectedProgramContracts,
+) -> Result<(), PostAllocationInvariantError> {
+    let range_entries = contracts.all_selected_value_ranges();
+    if let Some(pair) = range_entries
+        .windows(2)
+        .find(|window| window[0].0 >= window[1].0)
+    {
+        return Err(PostAllocationInvariantError::Selected(
+            SelectedFunctionInvariantError::InvalidSelectedValueRanges {
+                machine: pair[1].0,
+                reason: "selected value range entries are unordered or duplicated by machine",
+            },
+        ));
+    }
+    for (machine, value_ranges) in range_entries {
+        value_ranges.verify_invariants().map_err(|reason| {
+            PostAllocationInvariantError::Selected(
+                SelectedFunctionInvariantError::InvalidSelectedValueRanges {
+                    machine: *machine,
+                    reason,
+                },
+            )
+        })?;
+    }
+    Ok(())
+}
+
+pub(crate) fn verify_streamed_function_invariants(
+    contracts: &selected_instructions::SelectedProgramContracts,
+    function: &SelectedFunction,
+    ranges: &FunctionLiveRanges,
+    homes: &FunctionRegisterHomes,
+    environment: &ValidatedTargetRegisterEnvironment,
+    footprints: &ViewUnitFootprints,
+    scratch: &mut StreamedInvariantScratch,
+) -> Result<(), PostAllocationInvariantError> {
+    verify_selected_function_invariants_with_scratch(function, &mut scratch.selected)
+        .map_err(PostAllocationInvariantError::Selected)?;
+    if let Some(value_ranges) = contracts.selected_value_ranges(function.machine) {
+        verify_selected_function_value_ranges(function, value_ranges)
+            .map_err(PostAllocationInvariantError::Selected)?;
+    }
+    if function.machine != ranges.machine || function.machine != homes.machine {
+        return Err(PostAllocationInvariantError::FunctionMachineMismatch {
+            selected: function.machine,
+            ranges: ranges.machine,
+            homes: homes.machine,
+        });
+    }
+    verify_function_register_homes_with_scratch(
+        function,
+        ranges,
+        homes,
+        environment,
+        footprints,
+        &mut scratch.assigned,
+    )
 }
 
 /// Verifies all post-allocation invariants across a compiled program in O(N) time:
