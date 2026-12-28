@@ -28,7 +28,7 @@ pub const WITNESS_COMMITMENT_DOMAIN: &[u8] = b"omega.native-pcc-witness.commitme
 pub const WITNESS_TEXT_DIGEST_DOMAIN: &[u8] = b"omega.native-pcc-witness.text.v1\0";
 
 pub const HEADER_BYTES: usize = 100;
-pub const FUNCTION_HEADER_BYTES: usize = 64;
+pub const FUNCTION_HEADER_BYTES: usize = 68;
 pub const OP_SPAN_BYTES: usize = 16;
 pub const HOME_ENTRY_BYTES: usize = 16;
 pub const OBLIGATION_ENTRY_BYTES: usize = 20;
@@ -219,11 +219,11 @@ pub struct FunctionWitnessHeader {
     pub machine_id: u64,
     pub section_offset: u32,
     pub code_byte_count: u32,
-    pub prologue_len: u16,
+    pub prologue_len: u32,
     pub epilogue_count: u16,
     pub committed_frame_bytes: u32,
     pub red_zone_bytes: u16,
-    pub stack_probe_touches: u16,
+    pub stack_probe_touches: u32,
     pub callee_saved_gpr_mask: u32,
     pub callee_saved_vec_mask: u32,
     pub function_flags: u16,
@@ -240,11 +240,11 @@ pub struct FunctionWitnessDescriptor {
     pub machine_id: u64,
     pub section_offset: u32,
     pub code_byte_count: u32,
-    pub prologue_len: u16,
+    pub prologue_len: u32,
     pub epilogue_count: u16,
     pub committed_frame_bytes: u32,
     pub red_zone_bytes: u16,
-    pub stack_probe_touches: u16,
+    pub stack_probe_touches: u32,
     pub callee_saved_gpr_mask: u32,
     pub callee_saved_vec_mask: u32,
     pub function_flags: u16,
@@ -352,21 +352,21 @@ fn encode_function_row(function: &FunctionWitnessHeader) -> EncodedFunctionRow {
     row[0..8].copy_from_slice(&function.machine_id.to_le_bytes());
     row[8..12].copy_from_slice(&function.section_offset.to_le_bytes());
     row[12..16].copy_from_slice(&function.code_byte_count.to_le_bytes());
-    row[16..18].copy_from_slice(&function.prologue_len.to_le_bytes());
-    row[18..20].copy_from_slice(&function.epilogue_count.to_le_bytes());
+    row[16..20].copy_from_slice(&function.prologue_len.to_le_bytes());
     row[20..24].copy_from_slice(&function.committed_frame_bytes.to_le_bytes());
-    row[24..26].copy_from_slice(&function.red_zone_bytes.to_le_bytes());
-    row[26..28].copy_from_slice(&function.stack_probe_touches.to_le_bytes());
+    row[24..28].copy_from_slice(&function.stack_probe_touches.to_le_bytes());
     row[28..32].copy_from_slice(&function.callee_saved_gpr_mask.to_le_bytes());
     row[32..36].copy_from_slice(&function.callee_saved_vec_mask.to_le_bytes());
-    row[36..38].copy_from_slice(&function.function_flags.to_le_bytes());
-    row[38..40].copy_from_slice(&0u16.to_le_bytes());
-    row[40..44].copy_from_slice(&function.op_span_start.to_le_bytes());
-    row[44..48].copy_from_slice(&function.op_span_count.to_le_bytes());
-    row[48..52].copy_from_slice(&function.home_start.to_le_bytes());
-    row[52..56].copy_from_slice(&function.home_count.to_le_bytes());
-    row[56..60].copy_from_slice(&function.obligation_start.to_le_bytes());
-    row[60..64].copy_from_slice(&function.obligation_count.to_le_bytes());
+    row[36..38].copy_from_slice(&function.epilogue_count.to_le_bytes());
+    row[38..40].copy_from_slice(&function.red_zone_bytes.to_le_bytes());
+    row[40..42].copy_from_slice(&function.function_flags.to_le_bytes());
+    row[42..44].copy_from_slice(&0u16.to_le_bytes());
+    row[44..48].copy_from_slice(&function.op_span_start.to_le_bytes());
+    row[48..52].copy_from_slice(&function.op_span_count.to_le_bytes());
+    row[52..56].copy_from_slice(&function.home_start.to_le_bytes());
+    row[56..60].copy_from_slice(&function.home_count.to_le_bytes());
+    row[60..64].copy_from_slice(&function.obligation_start.to_le_bytes());
+    row[64..68].copy_from_slice(&function.obligation_count.to_le_bytes());
     EncodedFunctionRow(row)
 }
 
@@ -805,13 +805,13 @@ fn read_function_header(
     let machine_id = cursor.u64().map_err(|_| WitnessCodecError::Truncated)?;
     let section_offset = cursor.u32().map_err(|_| WitnessCodecError::Truncated)?;
     let code_byte_count = cursor.u32().map_err(|_| WitnessCodecError::Truncated)?;
-    let prologue_len = cursor.u16().map_err(|_| WitnessCodecError::Truncated)?;
-    let epilogue_count = cursor.u16().map_err(|_| WitnessCodecError::Truncated)?;
+    let prologue_len = cursor.u32().map_err(|_| WitnessCodecError::Truncated)?;
     let committed_frame_bytes = cursor.u32().map_err(|_| WitnessCodecError::Truncated)?;
-    let red_zone_bytes = cursor.u16().map_err(|_| WitnessCodecError::Truncated)?;
-    let stack_probe_touches = cursor.u16().map_err(|_| WitnessCodecError::Truncated)?;
+    let stack_probe_touches = cursor.u32().map_err(|_| WitnessCodecError::Truncated)?;
     let callee_saved_gpr_mask = cursor.u32().map_err(|_| WitnessCodecError::Truncated)?;
     let callee_saved_vec_mask = cursor.u32().map_err(|_| WitnessCodecError::Truncated)?;
+    let epilogue_count = cursor.u16().map_err(|_| WitnessCodecError::Truncated)?;
+    let red_zone_bytes = cursor.u16().map_err(|_| WitnessCodecError::Truncated)?;
     let function_flags = cursor.u16().map_err(|_| WitnessCodecError::Truncated)?;
     if function_flags & !FUNCTION_FLAG_KNOWN_MASK != 0 {
         return Err(WitnessCodecError::UnknownFlagBits);
@@ -1058,5 +1058,57 @@ mod tests {
         let parsed = WitnessView::parse(&encoded).unwrap();
         let header = parsed.function(0).unwrap();
         assert_eq!(parsed.function_op_span(&header, 0).unwrap(), span);
+    }
+
+    #[test]
+    fn function_header_round_trips_large_prologue_and_probe_counts_and_rejects_reserved() {
+        let text = vec![0x90u8; 200_000];
+        let mut builder = WitnessBuilder::new(
+            WitnessArchitecture::Aarch64,
+            WitnessAbi::DarwinAapcs64,
+            330,
+            [0x33; 32],
+        )
+        .unwrap();
+        let prologue_span = OpSpan {
+            psi_op_id: 0,
+            code_offset: 0,
+            code_len: 196_628,
+            flags: OP_SPAN_FLAG_PROLOGUE,
+        };
+        builder
+            .push_function(
+                FunctionWitnessDescriptor {
+                    machine_id: 27431,
+                    section_offset: 0,
+                    code_byte_count: 200_000,
+                    prologue_len: 196_628,
+                    epilogue_count: 1,
+                    committed_frame_bytes: 402_653_184,
+                    red_zone_bytes: 0,
+                    stack_probe_touches: 98_304,
+                    callee_saved_gpr_mask: 0,
+                    callee_saved_vec_mask: 0,
+                    function_flags: 0,
+                },
+                &[prologue_span],
+                &[],
+                &[],
+            )
+            .unwrap();
+        let encoded = builder.finish(&text).unwrap();
+        let parsed = WitnessView::parse(&encoded).unwrap();
+        let header = parsed.function(0).unwrap();
+        assert_eq!(header.prologue_len, 196_628);
+        assert_eq!(header.stack_probe_touches, 98_304);
+        assert_eq!(header.committed_frame_bytes, 402_653_184);
+
+        let mut tampered = encoded.clone();
+        tampered[HEADER_BYTES + 42] = 1;
+        recompute_witness_outer_hashes(&mut tampered, &text).unwrap();
+        assert_eq!(
+            WitnessView::parse(&tampered).unwrap_err(),
+            WitnessCodecError::NonZeroReservedField
+        );
     }
 }

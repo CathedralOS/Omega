@@ -1606,3 +1606,460 @@ fn regression_large_spans_exceeding_64kib_verify_and_reject_tamper_on_arm64_and_
         );
     }
 }
+
+#[test]
+fn regression_inlined_callee_obligation_verifies_and_rejects_misattribution() {
+    let artifact = build_two_machine_artifact(true);
+    let identity = artifact.view().identity();
+    // Machine 1 owns obligation 1; Machine 2 owns obligation 20.
+    let text: Vec<u8> = vec![
+        0x48, 0x01, 0xf7, // 0..3: add rdi, rsi
+        0x48, 0x89, 0xf8, // 3..6: mov rax, rdi
+        0xc3, // 6..7: ret
+    ];
+
+    let build_witness = |obligations: &[ObligationEntry]| {
+        let mut builder = WitnessBuilder::new(
+            WitnessArchitecture::X86_64,
+            WitnessAbi::SystemVAmd64,
+            identity.vocabulary_marker.get(),
+            *identity.program_fingerprint.as_bytes(),
+        )
+        .unwrap();
+        builder
+            .push_function(
+                FunctionWitnessDescriptor {
+                    machine_id: 1,
+                    section_offset: 0,
+                    code_byte_count: text.len() as u32,
+                    prologue_len: 0,
+                    epilogue_count: 0,
+                    committed_frame_bytes: 0,
+                    red_zone_bytes: 0,
+                    stack_probe_touches: 0,
+                    callee_saved_gpr_mask: 0,
+                    callee_saved_vec_mask: 0,
+                    function_flags: 0,
+                },
+                &[
+                    OpSpan {
+                        psi_op_id: 1,
+                        code_offset: 0,
+                        code_len: 6,
+                        flags: OP_SPAN_FLAG_BODY_OP,
+                    },
+                    OpSpan {
+                        psi_op_id: 0,
+                        code_offset: 6,
+                        code_len: 1,
+                        flags: OP_SPAN_FLAG_RETURN,
+                    },
+                ],
+                &[],
+                obligations,
+            )
+            .unwrap();
+        builder.finish(&text).unwrap()
+    };
+
+    // Valid: caller's own obligation 1 (`owner_machine_id = 0`) plus inlined callee's
+    // obligation 20 (`owner_machine_id = 2`, `OBLIGATION_FLAG_INLINED`).
+    let good_witness = build_witness(&[
+        ObligationEntry {
+            obligation_id: 1,
+            kind: ObligationKind::CheckedPsiStaticDischarge,
+            flags: 0,
+            owner_machine_id: 0,
+            cert_or_trap_offset: u32::MAX,
+            psi_op_id: 1,
+        },
+        ObligationEntry {
+            obligation_id: 20,
+            kind: ObligationKind::CheckedPsiStaticDischarge,
+            flags: native_pcc_witness::OBLIGATION_FLAG_INLINED,
+            owner_machine_id: 2,
+            cert_or_trap_offset: u32::MAX,
+            psi_op_id: 0,
+        },
+    ]);
+    let report = verify_native_body(&artifact, &text, &good_witness)
+        .expect("caller + inlined callee obligations must verify cleanly");
+    assert_eq!(report.verified_obligations, 2);
+
+    // Tamper 1 (reproducing the Stage 2 misattribution bug): attributing caller's
+    // obligation 1 to inlined callee machine 2 must fail closed.
+    let misattributed = build_witness(&[ObligationEntry {
+        obligation_id: 1,
+        kind: ObligationKind::CheckedPsiStaticDischarge,
+        flags: native_pcc_witness::OBLIGATION_FLAG_INLINED,
+        owner_machine_id: 2,
+        cert_or_trap_offset: u32::MAX,
+        psi_op_id: 0,
+    }]);
+    assert!(matches!(
+        verify_native_body(&artifact, &text, &misattributed).unwrap_err(),
+        NativePccError::ObligationUnknownInPsi {
+            machine_id: 1,
+            owner_machine_id: 2,
+            obligation_id: 1,
+        }
+    ));
+
+    // Tamper 2: referencing inlined callee obligation 20 without OBLIGATION_FLAG_INLINED
+    // must fail closed even when obligation 20 exists in machine 2.
+    let missing_flag = build_witness(&[
+        ObligationEntry {
+            obligation_id: 1,
+            kind: ObligationKind::CheckedPsiStaticDischarge,
+            flags: 0,
+            owner_machine_id: 0,
+            cert_or_trap_offset: u32::MAX,
+            psi_op_id: 1,
+        },
+        ObligationEntry {
+            obligation_id: 20,
+            kind: ObligationKind::CheckedPsiStaticDischarge,
+            flags: 0,
+            owner_machine_id: 2,
+            cert_or_trap_offset: u32::MAX,
+            psi_op_id: 0,
+        },
+    ]);
+    assert!(matches!(
+        verify_native_body(&artifact, &text, &missing_flag).unwrap_err(),
+        NativePccError::ObligationUnknownInPsi {
+            machine_id: 1,
+            owner_machine_id: 2,
+            obligation_id: 20,
+        }
+    ));
+
+    // Tamper 3: inlined callee obligation ID absent from callee's `.psi` must fail closed.
+    let forged_inlined = build_witness(&[
+        ObligationEntry {
+            obligation_id: 1,
+            kind: ObligationKind::CheckedPsiStaticDischarge,
+            flags: 0,
+            owner_machine_id: 0,
+            cert_or_trap_offset: u32::MAX,
+            psi_op_id: 1,
+        },
+        ObligationEntry {
+            obligation_id: 99,
+            kind: ObligationKind::CheckedPsiStaticDischarge,
+            flags: native_pcc_witness::OBLIGATION_FLAG_INLINED,
+            owner_machine_id: 2,
+            cert_or_trap_offset: u32::MAX,
+            psi_op_id: 0,
+        },
+    ]);
+    assert!(matches!(
+        verify_native_body(&artifact, &text, &forged_inlined).unwrap_err(),
+        NativePccError::ObligationUnknownInPsi {
+            machine_id: 1,
+            owner_machine_id: 2,
+            obligation_id: 99,
+        }
+    ));
+}
+
+#[test]
+fn regression_aarch64_large_probe_prologue_above_64kib_and_cpu_probe_stub() {
+    let artifact = build_two_machine_artifact(true);
+    let identity = artifact.view().identity();
+
+    // Part A: 128 MiB Darwin ARM64 frame with 8,192 x 16 KiB stack probes:
+    // prologue length = 8,192 * 8 = 65,536 bytes (exact u16 overflow boundary!).
+    {
+        const PROBE_TOUCHES: u32 = 8_192;
+        const FRAME_BYTES: u32 = PROBE_TOUCHES * 16_384; // 134,217,728 (128 MiB)
+        const SUB_SP_16K: u32 = 0xd140_13ff; // sub sp, sp, #4, lsl #12 (16 KiB)
+        const LDR_XZR_SP: u32 = 0xf940_03ff; // ldr xzr, [sp]
+        const ADD_SP_MAX_SHIFT: u32 = 0x917f_ffff; // add sp, sp, #4095, lsl #12 (16,773,120)
+        const ADD_SP_REM_SHIFT: u32 = 0x9140_23ff; // add sp, sp, #8, lsl #12 (32,768)
+        const RET_WORD: u32 = 0xd65f_03c0;
+
+        let mut text = Vec::with_capacity((PROBE_TOUCHES as usize) * 8 + 44);
+        for _ in 0..PROBE_TOUCHES {
+            text.extend_from_slice(&SUB_SP_16K.to_le_bytes());
+            text.extend_from_slice(&LDR_XZR_SP.to_le_bytes());
+        }
+        let prologue_len = text.len() as u32;
+        assert_eq!(prologue_len, 65_536);
+
+        // Epilogue releases exact 134,217,728 = 8 * 16,773,120 + 32,768 bytes.
+        let epi_offset = text.len() as u32;
+        for _ in 0..8 {
+            text.extend_from_slice(&ADD_SP_MAX_SHIFT.to_le_bytes());
+        }
+        text.extend_from_slice(&ADD_SP_REM_SHIFT.to_le_bytes());
+        let epi_len = (text.len() as u32) - epi_offset;
+        let ret_offset = text.len() as u32;
+        text.extend_from_slice(&RET_WORD.to_le_bytes());
+
+        let mut builder = WitnessBuilder::new(
+            WitnessArchitecture::Aarch64,
+            WitnessAbi::DarwinAapcs64,
+            identity.vocabulary_marker.get(),
+            *identity.program_fingerprint.as_bytes(),
+        )
+        .unwrap();
+        builder
+            .push_function(
+                FunctionWitnessDescriptor {
+                    machine_id: 2,
+                    section_offset: 0,
+                    code_byte_count: text.len() as u32,
+                    prologue_len,
+                    epilogue_count: 1,
+                    committed_frame_bytes: FRAME_BYTES,
+                    red_zone_bytes: 0,
+                    stack_probe_touches: PROBE_TOUCHES,
+                    callee_saved_gpr_mask: 0,
+                    callee_saved_vec_mask: 0,
+                    function_flags: 0,
+                },
+                &[
+                    OpSpan {
+                        psi_op_id: 0,
+                        code_offset: 0,
+                        code_len: prologue_len,
+                        flags: OP_SPAN_FLAG_PROLOGUE,
+                    },
+                    OpSpan {
+                        psi_op_id: 0,
+                        code_offset: epi_offset,
+                        code_len: epi_len,
+                        flags: OP_SPAN_FLAG_EPILOGUE,
+                    },
+                    OpSpan {
+                        psi_op_id: 0,
+                        code_offset: ret_offset,
+                        code_len: 4,
+                        flags: OP_SPAN_FLAG_RETURN,
+                    },
+                ],
+                &[],
+                &[],
+            )
+            .unwrap();
+        let witness = builder.finish(&text).unwrap();
+        let report = verify_native_body(&artifact, &text, &witness)
+            .expect("65,536-byte AArch64 stack-probe prologue must verify cleanly");
+        assert_eq!(report.verified_functions, 1);
+
+        // Tamper: drop one stack probe touch inside the >=64 KiB prologue + rehash -> MUST REJECT!
+        let mut bad_text = text.clone();
+        let mut bad_witness = witness.clone();
+        bad_text[65_532..65_536].copy_from_slice(&0xd503_201fu32.to_le_bytes()); // nop
+        recompute_witness_outer_hashes(&mut bad_witness, &bad_text).unwrap();
+        assert!(matches!(
+            verify_native_body(&artifact, &bad_text, &bad_witness).unwrap_err(),
+            NativePccError::StackProbeMissing {
+                machine_id: 2,
+                required_touches: PROBE_TOUCHES,
+                observed_touches: 8_191,
+            }
+        ));
+    }
+
+    // Part B: AArch64 Mach-O hosted CpuFeatureProbe stub (`hw.optional.arm.FEAT_SVE`)
+    // with balanced `-688`/`+688` stack frame, `bl` at +144, `b +end`, and trailing literal pool.
+    {
+        const PROBE_BYTES: usize = 352;
+        const NAME_OFFSET: usize = 320;
+        const FRAME: u32 = 688;
+        let pair = |base: u32, first: u32, second: u32, offset: u32| {
+            base | (offset << 15) | (second << 10) | (31 << 5) | first
+        };
+        let mut words: Vec<u32> = vec![0xd100_03ff | (FRAME << 10)];
+        for first in (0..18).step_by(2) {
+            words.push(pair(0xa900_0000, first, first + 1, first));
+        }
+        words.push(0xd53b_4209); // mrs x9, nzcv
+        words.push(pair(0xa900_0000, 30, 9, 18)); // stp x30, x9, [sp, #144]
+        for first in (0..32).step_by(2) {
+            words.push(pair(0xad00_0000, first, first + 1, 10 + first));
+        }
+        words.push(0x1000_0000 | ((NAME_OFFSET as u32 / 4 - words.len() as u32) << 5));
+        words.extend([
+            0x9100_03e1 | (672 << 10),
+            0x9100_03e2 | (680 << 10),
+            0xd280_0089,
+            0xf900_0049,
+            0xf900_003f,
+            0xd280_0003,
+            0xd280_0004,
+        ]);
+        words.resize(36, 0xd503_201f); // NOPs to PROBE_CALL_OFFSET = 144
+        words.push(0x9400_0000); // bl <imported probe>
+        words.extend([
+            0x7100_001f,
+            0xb940_03e9 | (168 << 10),
+            0x1a9f_0120,
+            0x7100_001f,
+            0x1a9f_07e0,
+        ]);
+        words.push(0xf900_03e0 | (84 << 10));
+        for first in (0..32).step_by(2) {
+            words.push(pair(0xad40_0000, first, first + 1, 10 + first));
+        }
+        words.push(pair(0xa940_0000, 30, 9, 18)); // ldp x30, x9, [sp, #144]
+        words.push(0xd51b_4209); // msr nzcv, x9
+        for first in (0..18).step_by(2) {
+            words.push(pair(0xa940_0000, first, first + 1, first));
+        }
+        words.push(0xf940_03e0 | (84 << 10)); // ldr x0, [sp, #672]
+        words.push(0x9100_03ff | (FRAME << 10)); // add sp, sp, #688
+        words.push(0x1400_0000 | ((PROBE_BYTES as u32) / 4 - words.len() as u32));
+        let branch_end = words.len() * 4;
+
+        let mut text: Vec<u8> = words.into_iter().flat_map(u32::to_le_bytes).collect();
+        text.resize(PROBE_BYTES, 0);
+        let key = b"hw.optional.arm.FEAT_SVE";
+        text[NAME_OFFSET..NAME_OFFSET + key.len()].copy_from_slice(key);
+        // Trailing nop (skipped) + ret so we can also test branching into the data pool.
+        let ret_offset = text.len() as u32;
+        text.extend_from_slice(&0xd65f_03c0u32.to_le_bytes()); // ret
+
+        let mut builder = WitnessBuilder::new(
+            WitnessArchitecture::Aarch64,
+            WitnessAbi::DarwinAapcs64,
+            identity.vocabulary_marker.get(),
+            *identity.program_fingerprint.as_bytes(),
+        )
+        .unwrap();
+        builder
+            .push_function(
+                FunctionWitnessDescriptor {
+                    machine_id: 2,
+                    section_offset: 0,
+                    code_byte_count: text.len() as u32,
+                    prologue_len: 0,
+                    epilogue_count: 0,
+                    committed_frame_bytes: 0,
+                    red_zone_bytes: 0,
+                    stack_probe_touches: 0,
+                    callee_saved_gpr_mask: 0,
+                    callee_saved_vec_mask: 0,
+                    function_flags: 0,
+                },
+                &[
+                    OpSpan {
+                        psi_op_id: 0,
+                        code_offset: 0,
+                        code_len: PROBE_BYTES as u32,
+                        flags: OP_SPAN_FLAG_CONTROL,
+                    },
+                    OpSpan {
+                        psi_op_id: 0,
+                        code_offset: ret_offset,
+                        code_len: 4,
+                        flags: OP_SPAN_FLAG_RETURN,
+                    },
+                ],
+                &[],
+                &[],
+            )
+            .unwrap();
+        let witness = builder.finish(&text).unwrap();
+        verify_native_body(&artifact, &text, &witness)
+            .expect("hosted AArch64 Mach-O CpuFeatureProbe stub must verify cleanly");
+
+        // Tamper 1: corrupt literal pool string + rehash -> MUST REJECT!
+        let mut bad_pool_text = text.clone();
+        let mut bad_pool_witness = witness.clone();
+        bad_pool_text[NAME_OFFSET] = b'X';
+        recompute_witness_outer_hashes(&mut bad_pool_witness, &bad_pool_text).unwrap();
+        assert!(matches!(
+            verify_native_body(&artifact, &bad_pool_text, &bad_pool_witness).unwrap_err(),
+            NativePccError::Aarch64DecodeFailed { machine_id: 2, .. }
+        ));
+
+        // Tamper 2: inject executable gadget into zero padding after `b +end` + rehash -> MUST REJECT!
+        let mut bad_pad_text = text.clone();
+        let mut bad_pad_witness = witness.clone();
+        bad_pad_text[branch_end..branch_end + 4].copy_from_slice(&0xd503_201fu32.to_le_bytes());
+        recompute_witness_outer_hashes(&mut bad_pad_witness, &bad_pad_text).unwrap();
+        assert!(matches!(
+            verify_native_body(&artifact, &bad_pad_text, &bad_pad_witness).unwrap_err(),
+            NativePccError::Aarch64DecodeFailed { machine_id: 2, .. }
+        ));
+
+        // Tamper 3: remove `add sp, sp, #688` inside stub + rehash -> MUST REJECT!
+        let mut bad_sp_text = text.clone();
+        let mut bad_sp_witness = witness.clone();
+        bad_sp_text[branch_end - 8..branch_end - 4].copy_from_slice(&0xd503_201fu32.to_le_bytes());
+        recompute_witness_outer_hashes(&mut bad_sp_witness, &bad_sp_text).unwrap();
+        assert!(matches!(
+            verify_native_body(&artifact, &bad_sp_text, &bad_sp_witness).unwrap_err(),
+            NativePccError::Aarch64DecodeFailed { machine_id: 2, .. }
+        ));
+
+        // Tamper 4: branch from body into the unreachable literal pool `[branch_end..352)` -> MUST REJECT!
+        let mut bad_branch_text = text.clone();
+        // Insert a `b -36` at `ret_offset` (offset 352 -> target 316, inside [branch_end..352))
+        // followed by `ret` at offset 356.
+        let target_delta_words = ((branch_end as i32) - (ret_offset as i32)) / 4;
+        let b_into_pool = 0x1400_0000u32 | ((target_delta_words as u32) & 0x03ff_ffff);
+        bad_branch_text.splice(
+            ret_offset as usize..ret_offset as usize,
+            b_into_pool.to_le_bytes(),
+        );
+        let mut bad_branch_builder = WitnessBuilder::new(
+            WitnessArchitecture::Aarch64,
+            WitnessAbi::DarwinAapcs64,
+            identity.vocabulary_marker.get(),
+            *identity.program_fingerprint.as_bytes(),
+        )
+        .unwrap();
+        bad_branch_builder
+            .push_function(
+                FunctionWitnessDescriptor {
+                    machine_id: 2,
+                    section_offset: 0,
+                    code_byte_count: bad_branch_text.len() as u32,
+                    prologue_len: 0,
+                    epilogue_count: 0,
+                    committed_frame_bytes: 0,
+                    red_zone_bytes: 0,
+                    stack_probe_touches: 0,
+                    callee_saved_gpr_mask: 0,
+                    callee_saved_vec_mask: 0,
+                    function_flags: 0,
+                },
+                &[
+                    OpSpan {
+                        psi_op_id: 0,
+                        code_offset: 0,
+                        code_len: PROBE_BYTES as u32,
+                        flags: OP_SPAN_FLAG_CONTROL,
+                    },
+                    OpSpan {
+                        psi_op_id: 0,
+                        code_offset: ret_offset,
+                        code_len: 4,
+                        flags: OP_SPAN_FLAG_CONTROL,
+                    },
+                    OpSpan {
+                        psi_op_id: 0,
+                        code_offset: ret_offset + 4,
+                        code_len: 4,
+                        flags: OP_SPAN_FLAG_RETURN,
+                    },
+                ],
+                &[],
+                &[],
+            )
+            .unwrap();
+        let bad_branch_witness = bad_branch_builder.finish(&bad_branch_text).unwrap();
+        assert!(matches!(
+            verify_native_body(&artifact, &bad_branch_text, &bad_branch_witness).unwrap_err(),
+            NativePccError::InvalidBranchTarget {
+                machine_id: 2,
+                offset: 352,
+                ..
+            }
+        ));
+    }
+}
