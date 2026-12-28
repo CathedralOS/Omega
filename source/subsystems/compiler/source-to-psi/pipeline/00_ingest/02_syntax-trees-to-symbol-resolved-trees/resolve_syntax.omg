@@ -2049,15 +2049,15 @@ machine drain_worklist(
                                 };
                                 match application.arguments.count > 0u32 && application.member.arena_index != 0u32 && target != SYMBOL_NONE && (target as u64) <= MAX_SYMBOLS
                                         && |resolved_syntax_side_table|::symbol_kind_get(resolved, (target -1u32) as u64) == KIND_VARIANT {
-                                    true ->
-                                        |enqueue|::enqueue_rows(
-                                            stack,
-                                            application.arguments,
-                                            tables.expressions.static_count,
-                                            |primitives|::WORK_STATIC_TYPE,
-                                            scope_symbol,
-                                            resolved
-                                        ),
+                                    true -> {
+                                        let variant_parent: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, (target -1u32) as u64);
+                                        let arg_work: u8 = match variant_parent > 0u32 && (variant_parent as u64) <= resolved.generic_binders.length
+                                                && !|resolved_syntax_side_table|::generic_binders_get(resolved, (variant_parent - 1u32) as u64).plain_types {
+                                            true -> |primitives|::WORK_STATIC_ARGUMENT,
+                                            false -> |primitives|::WORK_STATIC_TYPE
+                                        };
+                                        |enqueue|::enqueue_rows(stack, application.arguments, tables.expressions.static_count, arg_work, scope_symbol, resolved)
+                                    },
                                     false -> {}
                                 };
                             },

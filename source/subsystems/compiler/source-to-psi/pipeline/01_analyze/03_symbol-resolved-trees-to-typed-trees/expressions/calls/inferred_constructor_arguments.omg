@@ -97,8 +97,13 @@ machine bind(
             let valid_argument: bool8 = match is_plain_type_parameter {
                 true -> argument_kind != |types|::TY_KIND_UNTYPED_INT && argument_kind != |types|::TY_KIND_UNTYPED_FLOAT,
                 false ->
-                    |types|::is_int_type(@typed.pool, parameter_carrier) && (|types|::argument_extent(@typed.pool, argument) in |types|::FixedArrayLength::Literal
-                        || argument_kind == |types|::TY_KIND_INPUT_INDEX)
+                    (|types|::is_int_type(@typed.pool, parameter_carrier) && (|types|::argument_extent(@typed.pool, argument) in |types|::FixedArrayLength::Literal
+                        || argument_kind == |types|::TY_KIND_INPUT_INDEX)) || |type_declarations|::unit_variant_argument_ok(
+                        resolved,
+                        typed,
+                        parameter_carrier,
+                        argument
+                    )
             };
             match valid_argument {
                 false -> {},

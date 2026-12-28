@@ -1803,6 +1803,38 @@ public machine value_carrier_matches(
     outcome
 }
 
+public machine unit_variant_argument_ok(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    carrier: u32,
+    argument: u32
+) -> bool8 {
+    let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, argument);
+    let outcome: bool8 = match {
+        |typed_syntax_side_table|::type_kind(@typed.pool, carrier) != |typed_syntax_side_table|::TY_KIND_DATA -> false,
+        kind == |typed_syntax_side_table|::TY_KIND_DATA -> {
+            let sym: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, argument);
+            sym > 0u32 && (sym as u64) <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS && |typed_syntax_side_table|::variant_owner_get(
+                typed,
+                (sym - 1u32) as u64
+            ) != 0u32 && |typed_syntax_side_table|::variant_arity_get(typed, (sym - 1u32) as u64) == 0u32 && |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                resolved,
+                sym,
+                0u32,
+                |resolved_syntax_side_table|::KIND_FIELD
+            ) == 0u32 && value_carrier_matches(@typed.pool, carrier, get_sym_type(typed, sym))
+        },
+        kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM -> {
+            let binder: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, argument);
+            binder > 0u32 && (binder as u64) <= resolved.parameter_role.length && lookup_symbol_kind(resolved, binder) == |resolved_syntax_side_table|::KIND_GENERIC_PARAM
+                && |resolved_syntax_side_table|::parameter_role_get(resolved, (binder - 1u32) as u64) == |resolved_syntax_side_table|::PARAMETER_VALUE
+                && value_carrier_matches(@typed.pool, carrier, get_sym_type(typed, binder))
+        },
+        _ -> false
+    };
+    outcome
+}
+
 machine value_argument_carrier_ok(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,

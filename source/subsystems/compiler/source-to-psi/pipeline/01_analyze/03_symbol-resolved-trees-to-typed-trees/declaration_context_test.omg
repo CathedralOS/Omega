@@ -2341,6 +2341,14 @@ public machine test_enum_case_const_generic_arg_typing_twins()
                     |declarations|::check_type_bounds(@resolved, region, formals, inst_pay, 0u32, @mutable typed);
                     check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
 
+                    // 5. unit_variant_argument_ok twins: accepts unit variant & const param, fails closed on plain sum type, wrong sum, payload variant, and int carrier.
+                    check(|declarations|::unit_variant_argument_ok(@resolved, @typed, access_ty, rw_arg));
+                    check(|declarations|::unit_variant_argument_ok(@resolved, @typed, access_ty, mode_arg));
+                    check(!|declarations|::unit_variant_argument_ok(@resolved, @typed, access_ty, access_ty));
+                    check(!|declarations|::unit_variant_argument_ok(@resolved, @typed, access_ty, other_arg));
+                    check(!|declarations|::unit_variant_argument_ok(@resolved, @typed, access_ty, payload_arg));
+                    check(!|declarations|::unit_variant_argument_ok(@resolved, @typed, |types|::TYPE_U64, rw_arg));
+
                     |types|::typed_syntax_side_table_release(move typed);
                     |symbols|::resolved_syntax_side_table_release(move resolved);
                 }
