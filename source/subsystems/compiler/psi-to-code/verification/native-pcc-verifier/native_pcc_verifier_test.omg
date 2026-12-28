@@ -5,6 +5,7 @@
 
 use x86_64_decode.omg as x86;
 use aarch64_decode.omg as a64;
+use psi_extract.omg as psi;
 
 public trait NativePccVerifierTests {
     machine run()
@@ -235,4 +236,22 @@ public machine test_aarch64_decoder_core_and_pre_post_index_frame_ops()
     // Truncated 2-byte slice MUST fail closed
     let trunc_raw: [u8; 2] = [0x1fu8, 0x20u8];
     require_ok(|a64|::decode_aarch64_word(@trunc_raw[..]) in |a64|::Aarch64DecodeOutcome::Failed);
+}
+
+public machine test_standalone_inspect_capacities_scale_past_legacy_caps()
+    satisfies NativePccVerifierTests::run
+    crashes? Trap
+{
+    // Small artifact keeps compact floor allocations.
+    let small: |psi|::StandaloneInspectCapacities = |psi|::standalone_inspect_capacities(1024u64);
+    require_ok(small.machines == 2048u64 && small.graph_rows == 2048u64 && small.ops == 32768u64 && small.record_rows == 1024u64);
+
+    // 64 MiB self-hosted artifact scales well past the legacy 512/2048/32768 limits.
+    let large: |psi|::StandaloneInspectCapacities = |psi|::standalone_inspect_capacities(67108864u64);
+    require_ok(large.machines >= 65536u64 && large.graph_rows >= 65536u64 && large.blocks >= 262144u64 && large.ops >= 2097152u64 && large.ids >= 65536u64
+        && large.record_rows >= 4096u64);
+
+    // Boundary twin: extreme `u64::MAX` saturates cleanly below `u32::MAX` without overflow.
+    let max_caps: |psi|::StandaloneInspectCapacities = |psi|::standalone_inspect_capacities(18446744073709551615u64);
+    require_ok(max_caps.machines == 4294967295u64 && max_caps.ops == 4294967295u64 && max_caps.ids == 4294967295u64);
 }

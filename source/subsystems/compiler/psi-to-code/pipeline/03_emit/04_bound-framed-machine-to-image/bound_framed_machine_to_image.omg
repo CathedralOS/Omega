@@ -337,11 +337,11 @@ machine alloc_stage04_buffers_tail_s2(
 ) -> Stage04AllocOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let sig_capacity: u64 = |emit_pipe|::DEFAULT_SIGNATURE_SCRATCH_CAPACITY;
     let count_capacity: u64 = match |dynamic_buffer|::len::<u8>(@text_bytes) > 18446744073709551615u64 - 65536u64 {
         true -> 0u64,
         false -> |dynamic_buffer|::len::<u8>(@text_bytes) + 65536u64
     };
+    let sig_capacity: u64 = |emit_pipe|::signature_scratch_capacity(count_capacity);
     let outcome: Stage04AllocOutcome = match count_capacity == 0u64 {
         true -> {
             |dynamic_buffer|::release(move patch_target_blocks);

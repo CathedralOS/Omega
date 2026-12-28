@@ -236,6 +236,25 @@ machine encode_alpha_tiered(
 
 // Minimum Mach-O ad-hoc signature buffer floor required by `emit_container`.
 public const DEFAULT_SIGNATURE_SCRATCH_CAPACITY: u64 = 1024u64;
+
+// Scales Mach-O ad-hoc CodeDirectory scratch to cover 32-byte SHA-256 page
+// hashes across multi-megabyte binaries (smallest Mach-O page is 4096 bytes)
+// while keeping small builds compact and saturating safely at `u32::MAX`.
+public machine signature_scratch_capacity(
+    container_bytes: u64
+) -> u64
+    ensures result >= DEFAULT_SIGNATURE_SCRATCH_CAPACITY && result <= 4294967295u64
+    reaches none
+{
+    let page_count: u64 = (container_bytes >> 12u64) +| 2u64;
+    let estimated: u64 = page_count *| 32u64 +| 4096u64;
+    transition {
+        estimated < DEFAULT_SIGNATURE_SCRATCH_CAPACITY -> DEFAULT_SIGNATURE_SCRATCH_CAPACITY,
+        estimated > 4294967295u64 -> 4294967295u64,
+        _ -> estimated
+    }
+}
+
 public const EMIT_BATCH_PENDING: u32 = 410u32;
 
 public data EmitScratch {

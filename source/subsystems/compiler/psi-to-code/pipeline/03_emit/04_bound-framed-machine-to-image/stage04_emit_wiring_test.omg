@@ -112,6 +112,22 @@ public machine test_emit_subpackages()
     require_ok(|fragment_and_receipt_publication|::publish_cohort_fragment_object(@cohort_bad) == |fragment_and_receipt_publication|::PUB_ERR_COHORT_ENTRY_FORBIDDEN);
 }
 
+public machine test_signature_scratch_capacity_scales_for_large_macho()
+    satisfies Stage04EmitWiringTests::run
+    crashes? Trap
+{
+    let small_cap: u64 = |emit_pipe|::signature_scratch_capacity(4096u64);
+    require_ok(small_cap >= |emit_pipe|::DEFAULT_SIGNATURE_SCRATCH_CAPACITY);
+
+    // 100 MiB Mach-O image requires > 800 KiB of 32-byte 4 KiB page hashes.
+    let selfhost_cap: u64 = |emit_pipe|::signature_scratch_capacity(104857600u64);
+    require_ok(selfhost_cap >= 820000u64 && selfhost_cap <= 4294967295u64);
+
+    // Boundary twin: extreme `u64::MAX` saturates cleanly at `u32::MAX` without overflow.
+    let saturated_cap: u64 = |emit_pipe|::signature_scratch_capacity(18446744073709551615u64);
+    require_ok(saturated_cap == 4294967295u64);
+}
+
 public data Stage04EmitPipelineBufs {
     bound: |bound_ir|::BoundFramedMachineProgram;
     bf_functions: [|bound_ir|::BoundFunctionEntry; |bound_ir|::MAX_BOUND_FUNCTIONS];
