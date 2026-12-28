@@ -1,0 +1,6 @@
+use {omega}/language/core/authority/process_authority.omg as auth;
+public boundary trait Answer {
+    machine read(
+    ) -> u32
+        reaches |auth|::StandardOutput;
+}

@@ -1,6 +1,7 @@
 // Shared primitive wire helpers and minimal wire encoder for Section 5 (boundary_machines).
 
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {compiler_foundation}/numerics/intrinsics.omg as ni;
+use codecs/sections/calling/access_and_calling/float_equation.omg;
 use codecs/sections/calling/boundary_execution.omg as execution;
 use {psi_callable_encoding}/machine_declarations.omg as declarations;
 use {psi_declaration_encoding}/wire.omg;
@@ -62,89 +63,6 @@ public machine skip_fixed_bytes(
         }
     };
     outcome
-}
-
-public machine bytes_range_all_zero(
-    bytes: @[u8],
-    start: u64,
-    byte_count: u64,
-    byte_index: u64
-) -> bool8
-    requires start <= bytes.length && byte_count <= bytes.length - start && byte_index <= byte_count
-    terminates by byte_count - byte_index
-{
-    let view: @[u8] = @bytes[start..start + byte_count];
-    range_zero_words(view, byte_index)
-
-    machine range_zero_words(
-        view: @[u8],
-        position: u64
-    ) -> bool8
-        requires position <= view.length
-        terminates by view.length - position
-    {
-        let outcome: bool8 = match position < view.length {
-            false -> true,
-            true ->
-                match view.length >= 8u64 && position <= view.length - 8u64 {
-                    true ->
-                        match |byte_obs|::load_u64_le(view, position) != 0u64 {
-                            true -> false,
-                            false -> range_zero_words(view, position + 8u64)
-                        },
-                    false ->
-                        match view[position] != 0u8 {
-                            true -> false,
-                            false -> range_zero_words(view, position + 1u64)
-                        }
-                }
-        };
-        outcome
-    }
-}
-
-public machine bytes_ranges_equal(
-    bytes: @[u8],
-    left_start: u64,
-    right_start: u64,
-    byte_count: u64,
-    byte_index: u64
-) -> bool8
-    requires left_start <= bytes.length && byte_count <= bytes.length - left_start
-    requires right_start <= bytes.length && byte_count <= bytes.length - right_start
-    requires byte_index <= byte_count
-    terminates by byte_count - byte_index
-{
-    let left: @[u8] = @bytes[left_start..left_start + byte_count];
-    let right: @[u8] = @bytes[right_start..right_start + byte_count];
-    ranges_eq_words(left, right, byte_index)
-
-    machine ranges_eq_words(
-        left: @[u8],
-        right: @[u8],
-        position: u64
-    ) -> bool8
-        requires left.length == right.length && position <= left.length
-        terminates by left.length - position
-    {
-        let outcome: bool8 = match position < left.length {
-            false -> true,
-            true ->
-                match left.length >= 8u64 && position <= left.length - 8u64 {
-                    true ->
-                        match |byte_obs|::load_u64_le(left, position) != |byte_obs|::load_u64_le(right, position) {
-                            true -> false,
-                            false -> ranges_eq_words(left, right, position + 8u64)
-                        },
-                    false ->
-                        match left[position] != right[position] {
-                            true -> false,
-                            false -> ranges_eq_words(left, right, position + 1u64)
-                        }
-                }
-        };
-        outcome
-    }
 }
 
 public machine skip_booleans(
@@ -382,8 +300,8 @@ machine skip_structural_path_segments(
 
 // Encode one minimal `BoundaryMachineDeclaration` row matching all 32 fields
 // of `structural_signature_wire.rs` (optional closed provider declaration,
-// `numeric_intrinsic: None`, empty crash routes, empty result regions,
-// `result_lifetimes: None`, empty contract lists after `requires`).
+// optional numeric intrinsic, empty crash routes, empty result regions,
+// explicit empty result lifetimes and a result equation for numeric primitives).
 // Validates wire tags, non-zero identities, and dense structural parameter
 // positions; restores `writer.offset` on any error.
 public machine encode_boundary_machine_minimal(
@@ -439,7 +357,16 @@ public machine encode_boundary_machine_with_scalar_requires(
         false -> encode_boundary_header(writer, buffer, header, declaration, parameter_types)
     };
     let boundary_signature_write_status: u8 = match parameter_types_write_status == |codec|::CODEC_OK {
-        true -> encode_boundary_signature(writer, buffer, parameter_order, scalar_parameters, structural_parameters, header.result),
+        true ->
+            encode_boundary_signature(
+                writer,
+                buffer,
+                parameter_order,
+                scalar_parameters,
+                structural_parameters,
+                header.result,
+                declaration.numeric_intrinsic.some
+            ),
         false -> parameter_types_write_status
     };
     let published_synchronous_entries_write_status: u8 = match boundary_signature_write_status == |codec|::CODEC_OK {
@@ -449,6 +376,7 @@ public machine encode_boundary_machine_with_scalar_requires(
                 buffer,
                 requires,
                 scalar_requires_bytes,
+                declaration.numeric_intrinsic,
                 fixed_service_reach,
                 header,
                 published_service_ceiling,
@@ -515,6 +443,32 @@ machine encode_boundary_declaration(
     outcome
 }
 
+machine encode_numeric_intrinsic(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    declaration: @|cat_root|::BoundarySource
+) -> u8 {
+    let numeric: bool8 = declaration.present && declaration.execution.tag == |execution|::NUMERIC_PRIMITIVE;
+    let outcome: u8 = match {
+        numeric != declaration.numeric_intrinsic.some -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        !numeric -> |wire|::write_bool(writer, buffer, false),
+        _ -> {
+            let encoded: |ni|::EncodedNumericIntrinsic = |ni|::numeric_intrinsic_canonical_encoding(declaration.numeric_intrinsic.value);
+            match {
+                !encoded.ok -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                _ -> {
+                    let marker: u8 = |wire|::write_bool(writer, buffer, true);
+                    match marker == |codec|::CODEC_OK {
+                        true -> |wire|::write_bytes(writer, buffer, @encoded.bytes[..]),
+                        false -> marker
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine encode_boundary_header(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
@@ -533,7 +487,7 @@ machine encode_boundary_header(
                 false -> boundary_id_write_status
             };
             let bool_write_status: u8 = match parameter_types_write_status == |codec|::CODEC_OK {
-                true -> |wire|::write_bool(writer, buffer, false),
+                true -> encode_numeric_intrinsic(writer, buffer, declaration),
                 false -> parameter_types_write_status
             };
             let identity_write_status: u8 = match bool_write_status == |codec|::CODEC_OK {
@@ -583,7 +537,8 @@ machine encode_boundary_signature(
     parameter_order: @[u8],
     scalar_parameters: @[|places|::ScalarTypeWire],
     structural_parameters: @[|cat_root|::BoundaryStructuralParamWire],
-    result: |cat_root|::BoundaryCallResultWire
+    result: |cat_root|::BoundaryCallResultWire,
+    numeric: bool8
 ) -> u8 {
     let parameter_order_write_status: u8 = write_parameter_kinds(writer, buffer, parameter_order);
     let scalar_parameters_write_status: u8 = match parameter_order_write_status == |codec|::CODEC_OK {
@@ -606,9 +561,13 @@ machine encode_boundary_signature(
         true -> |wire|::write_u32(writer, buffer, 0u32),
         false -> call_result_wire_write_status
     };
-    transition u32_write_status_2 == |codec|::CODEC_OK {
-        true -> |wire|::write_bool(writer, buffer, false),
+    let lifetime: u8 = match u32_write_status_2 == |codec|::CODEC_OK {
+        true -> |wire|::write_bool(writer, buffer, numeric),
         false -> u32_write_status_2
+    };
+    transition numeric && lifetime == |codec|::CODEC_OK {
+        true -> |wire|::write_len(writer, buffer, 0),
+        false -> lifetime
     }
 }
 
@@ -617,29 +576,31 @@ machine encode_boundary_contracts_and_reach(
     buffer: @mutable [u8],
     requires: @[|cat_root|::BoundaryDomainReqWire],
     scalar_requires_bytes: @[u8],
+    numeric: |ni|::OptNumericIntrinsic,
     fixed_service_reach: @[u64],
     header: @|cat_root|::BoundaryMachineMinimalWire,
     published_service_ceiling: @[u64],
     published_synchronous_entries: @[u64]
 ) -> u8 {
     let requires_write_status: u8 = write_domain_req_list(writer, buffer, requires);
-    let zero_u32_count_write_status: u8 = match requires_write_status == |codec|::CODEC_OK {
-        true ->
-            match scalar_requires_bytes.length == 0 {
-                true -> write_zero_u32_count(writer, buffer, 9u64),
-                false -> {
-                    let s1a: u8 = write_zero_u32_count(writer, buffer, 4u64);
-                    let s1b: u8 = match s1a == |codec|::CODEC_OK {
-                        true -> |wire|::write_bytes(writer, buffer, scalar_requires_bytes),
-                        false -> s1a
-                    };
-                    match s1b == |codec|::CODEC_OK {
-                        true -> write_zero_u32_count(writer, buffer, 4u64),
-                        false -> s1b
-                    }
-                }
-            },
+    // Normal qualifications, the two membership lists, and scalar domains.
+    let prefix: u8 = match requires_write_status == |codec|::CODEC_OK {
+        true -> write_zero_u32_count(writer, buffer, 4),
         false -> requires_write_status
+    };
+    let pre: u8 = match {
+        prefix != |codec|::CODEC_OK -> prefix,
+        scalar_requires_bytes.length == 0 -> |wire|::write_len(writer, buffer, 0),
+        _ -> |wire|::write_bytes(writer, buffer, scalar_requires_bytes)
+    };
+    let post: u8 = match {
+        pre != |codec|::CODEC_OK -> pre,
+        numeric.some -> |float_equation|::write(writer, buffer, numeric.value),
+        _ -> |wire|::write_len(writer, buffer, 0)
+    };
+    let zero_u32_count_write_status: u8 = match post == |codec|::CODEC_OK {
+        true -> write_zero_u32_count(writer, buffer, 3),
+        false -> post
     };
     let fixed_service_reach_write_status: u8 = match zero_u32_count_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_ids(writer, buffer, fixed_service_reach),
@@ -657,10 +618,11 @@ machine encode_boundary_contracts_and_reach(
         true -> |wire|::write_ids(writer, buffer, published_service_ceiling),
         false -> owning_service_write_status
     };
-    transition published_service_ceiling_write_status == |codec|::CODEC_OK {
+    let outcome: u8 = match published_service_ceiling_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_ids(writer, buffer, published_synchronous_entries),
         false -> published_service_ceiling_write_status
-    }
+    };
+    outcome
 }
 
 machine write_zero_u32_count(

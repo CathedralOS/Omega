@@ -151,9 +151,7 @@ machine intern_scalar_type(
         false -> {
             mutable text: [u8; 48];
             mutable writer: |identity|::Writer = |identity|::start();
-            |identity|::append(@mutable text[..], @mutable writer, "named(name(compiler-type\\(atom\\(");
-            |canon|::scalar_spelling(@mutable text[..], @mutable writer, scalar_type);
-            |identity|::append(@mutable text[..], @mutable writer, "\\)\\)))");
+            |canon|::compiler_scalar_coordinate(@mutable text[..], @mutable writer, scalar_type);
             match writer.ok && writer.length <= 48 {
                 true -> intern_identity(scratch, @text[0..writer.length]),
                 false -> 0

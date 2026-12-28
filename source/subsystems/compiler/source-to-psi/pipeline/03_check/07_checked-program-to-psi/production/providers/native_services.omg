@@ -8,6 +8,7 @@ use {lowered_program_names}/lowered_types.omg as types;
 use {psi_application_identity}/encoding.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/providers/provider_surface.omg as surface;
+use {psi_artifact_codec}/publication/providers/boundary_signatures.omg;
 use {psi_service_surface}/closed_service.omg as service;
 use {psi_service_surface}/commitment.omg as contract;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
@@ -40,7 +41,7 @@ machine attach(
                 },
                 |dyn|::CreateOutcome::Ok { buffer as ranges } -> {
                     mutable roster: Roster = Roster { methods: move rows, spans: move ranges, .. };
-                    let ok: bool8 = publish(resolved, typed, applications, bindings, input, text, @mutable roster, 0);
+                    let ok: bool8 = publish(resolved, typed, applications, bindings, input, text, @mutable roster, 0) && |boundary_signatures|::publish(input);
                     let { methods, spans, .. } = move roster;
                     |dyn|::release::<|contract|::TextSpan>(move spans);
                     |dyn|::release::<|service|::Method>(move methods);

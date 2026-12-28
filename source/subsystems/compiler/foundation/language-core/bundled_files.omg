@@ -21,6 +21,12 @@ public const BF_CORE_FILESYSTEM_AUTHORITY: u8 = 13u8;
 public const BF_CORE_ALPHA_PRIMITIVES: u8 = 14u8;
 public const BF_CORE_FLOAT_FORMAT: u8 = 15u8;
 public const BF_CORE_FLOAT_MEANING: u8 = 16u8;
+// Owned revision of core/float/float_operations.omg. Implicit operators
+// have this owner even when the application has no explicit file import.
+// Same toolchain_owned_identity_digest as language-core/build.rs.
+public const FLOAT_OPERATIONS_REVISION: [u8; 32] = [
+    29, 160, 168, 255, 253, 186, 0, 156, 199, 175, 25, 111, 56, 70, 218, 232, 228, 186, 7, 115, 72, 120, 246, 99, 86, 206, 105, 23, 73, 233, 132, 132
+];
 public const BF_CORE_FLOAT_OPERATIONS: u8 = 17u8;
 public const BF_CORE_FOUNDATION: u8 = 18u8;
 public const BF_CORE_INDEXING: u8 = 19u8;

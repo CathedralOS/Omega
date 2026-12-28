@@ -1,5 +1,6 @@
 // Section 5: boundary_machines decoders and proposition/term skimmers.
 
+use {compiler_foundation}/numerics/intrinsics.omg as ni;
 use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use codecs/sections/calling/boundary_execution.omg as execution;
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
@@ -465,64 +466,11 @@ public machine skip_numeric_intrinsic(
     bytes: @[u8]
 ) -> u8 {
     let start: u64 = reader.offset;
-    let outcome: u8 = match start <= bytes.length && 24u64 <= bytes.length - start {
-        false -> |codec|::CODEC_ERR_UNEXPECTED_END,
-        true -> {
-            reader.offset = start + 24u64;
-            match validate_numeric_intrinsic_bytes(@bytes[start..start + 24u64]) {
-                true -> |codec|::CODEC_OK,
-                false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
-            }
-        }
-    };
-    outcome
-}
-
-machine validate_numeric_intrinsic_bytes(
-    intrinsic: @[u8]
-) -> bool8
-    requires intrinsic.length == 24u64
-{
-    let kind: u8 = intrinsic[0u64];
-    let first: u8 = intrinsic[1u64];
-    let second: u8 = intrinsic[2u64];
-    let reserved: u8 = intrinsic[3u64];
-    let outcome: bool8 = match {
-        reserved != 0u8 -> false,
-        kind == 0u8 -> first <= 28u8 && second <= 1u8 && |ac_wire|::bytes_range_all_zero(intrinsic, 4u64, 20u64, 0u64),
-        kind == 1u8 -> first <= 9u8 && second <= 1u8 && |ac_wire|::bytes_range_all_zero(intrinsic, 4u64, 20u64, 0u64),
-        kind == 2u8 ->
-            first <= 5u8 && second == 0u8 && intrinsic[4u64] == 0u8 && is_valid_numeric_type_bytes(@intrinsic[4u64..14u64]) && |ac_wire|::bytes_range_all_zero(
-                intrinsic,
-                14u64,
-                10u64,
-                0u64
-            ),
-        kind == 3u8 -> first <= 1u8 && second == 0u8 && |ac_wire|::bytes_range_all_zero(intrinsic, 4u64, 20u64, 0u64),
-        kind == 4u8 -> {
-            let domain_ok: bool8 = first == 0u8 || first == 2u8 || first == 3u8;
-            let source_ok: bool8 = is_valid_numeric_type_bytes(@intrinsic[4u64..14u64]);
-            let target_ok: bool8 = is_valid_numeric_type_bytes(@intrinsic[14u64..24u64]);
-            let source_is_float: bool8 = intrinsic[4u64] != 0u8;
-            let target_is_float: bool8 = intrinsic[14u64] != 0u8;
-            let same_type: bool8 = |ac_wire|::bytes_ranges_equal(intrinsic, 4u64, 14u64, 10u64, 0u64);
-            second == 0u8 && domain_ok && source_ok && target_ok && !same_type && (source_is_float || target_is_float) && (!target_is_float || first == 0u8)
-        },
-        _ -> false
-    };
-    outcome
-}
-
-machine is_valid_numeric_type_bytes(
-    type_bytes: @[u8]
-) -> bool8
-    requires type_bytes.length == 10u64
-{
-    let type_tag: u8 = type_bytes[0u64];
-    let outcome: bool8 = match {
-        type_tag == 0u8 -> type_bytes[1u64] <= 1u8 && !|ac_wire|::bytes_range_all_zero(type_bytes, 2u64, 8u64, 0u64),
-        type_tag == 1u8 || type_tag == 2u8 -> |ac_wire|::bytes_range_all_zero(type_bytes, 1u64, 9u64, 0u64),
-        _ -> false
+    let status: u8 = |ac_wire|::skip_fixed_bytes(reader, bytes, |ni|::INTRINSIC_ENCODED_SIZE);
+    let outcome: u8 = match {
+        status != |codec|::CODEC_OK -> status,
+        |cat_root|::numeric_intrinsic_at(bytes, start).some -> |codec|::CODEC_OK,
+        _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
     };
     outcome
 }

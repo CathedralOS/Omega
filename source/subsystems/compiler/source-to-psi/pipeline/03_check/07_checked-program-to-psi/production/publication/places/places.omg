@@ -113,12 +113,12 @@ machine emit_projection(
                     invalid,
                 aggregate || (write && !bytes && path.segments[0].tag == |declaration|::SEG_FIXED_INDEX) ->
                     |place_updates|::emit_replacement(typed, program, slot, place, @path, state, workspace, arenas),
-                !write && !membership && !bytes && |place_updates|::path_has_fixed_index(@path, 0u64) -> {
+                !write && !membership && !bytes && |canonical_publish|::has_index_selector(@path.segments[..], path.count) -> {
                     let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: scalar };
                     match {
                         path.count > 16 || !|projection|::append_path(@path, @mutable workspace.input, path.count, false) ->
                             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
-                        !|canonical_publish|::push_indexed_field_read(@mutable workspace.input, state.next_op_id, place, first, result) ->
+                        !|canonical_publish|::push_indexed_scalar_read(@mutable workspace.input, state.next_op_id, place, first, result) ->
                             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                         _ -> {
                             |arenas_mod|::set_val_remap(arenas, slot, result.id);

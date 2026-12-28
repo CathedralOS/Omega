@@ -1,0 +1,14 @@
+use api.omg;
+use middle.omg;
+use raw.omg;
+use backing.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "services" };
+    Build::select_provider::<|api|::Answer, |middle|::Adapter>(builder, linux_x86_64);
+    Build::select_provider::<|api|::Answer, |middle|::Adapter>(builder, linux_arm64);
+    // The missing arm64 implementation must remain a binding error.
+    Build::select_provider::<|raw|::Device, |backing|::Local>(builder, linux_x86_64);
+}

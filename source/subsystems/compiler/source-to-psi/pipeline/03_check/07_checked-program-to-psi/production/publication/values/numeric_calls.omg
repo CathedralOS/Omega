@@ -1,0 +1,165 @@
+// The lowered operators share instruction tags with integers. A checked
+// IEEE operation calls a sealed overload with its own result equation.
+use {compiler_foundation}/language-core/bundled_files.omg as core_files;
+use {compiler_foundation}/language-core/intrinsics/float_operations.omg as floats;
+use {compiler_foundation}/numerics/intrinsics.omg as ni;
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
+use production/boundary_identity.omg as identity;
+use production/boundary_calls.omg;
+use production/machines/call_arguments.omg as args;
+use production/publication/values/value_bindings.omg as values;
+use production/publication/translation_arenas.omg as translation;
+use publish_canonical_psiart.omg as publisher;
+
+machine operation(
+    opcode: u8
+) -> u8 {
+    transition opcode {
+        |ir|::OP_ADD -> |ni|::PFLOAT_ADD,
+        |ir|::OP_SUB -> |ni|::PFLOAT_SUBTRACT,
+        |ir|::OP_MUL -> |ni|::PFLOAT_MULTIPLY,
+        |ir|::OP_DIV -> |ni|::PFLOAT_DIVIDE,
+        _ -> |ni|::PFLOAT_COUNT
+    }
+}
+
+machine float_arithmetic(
+    instruction: |ir|::LoweredInst
+) -> bool8 {
+    let result: u32 = instruction.type_id as u32;
+    instruction.imm_u64 == 0 && (result == |types|::TYPE_F32 || result == |types|::TYPE_F64) && operation(instruction.op) != |ni|::PFLOAT_COUNT
+}
+
+machine emit(
+    instruction: |ir|::LoweredInst,
+    carrier: |scalar|::ScalarType,
+    op: u64,
+    value: u64,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @|translation|::Stage07TranslationArenas
+) -> bool8 {
+    let types: @[u16] = |translation|::val_types_slice(arenas);
+    let remap: @[u64] = |translation|::val_remap_slice(arenas);
+    let left: u64 = |values|::lookup_remapped_value(remap, instruction.arg_a);
+    let right: u64 = |values|::lookup_remapped_value(remap, instruction.arg_b);
+    let format: u8 = match carrier.width == 32 {
+        true -> |ni|::FLOAT_FORMAT_F32,
+        false -> |ni|::FLOAT_FORMAT_F64
+    };
+    let intrinsic: |ni|::NumericIntrinsic = |ni|::numeric_intrinsic_float_binary(operation(instruction.op), format);
+    let outcome: bool8 = match {
+        !|values|::is_ieee_float_scalar(carrier) || left == 0 || right == 0 -> false,
+        !|scalar|::same_type(carrier, |values|::lookup_remapped_type(types, instruction.arg_a)) -> false,
+        !|scalar|::same_type(carrier, |values|::lookup_remapped_type(types, instruction.arg_b)) -> false,
+        _ -> {
+            let result: |scalar|::ScalarValue = |scalar|::ScalarValue { id: value, scalar_type: carrier };
+            append(@mutable workspace.input, @mutable workspace.boundaries, intrinsic, left, right, op, result)
+        }
+    };
+    outcome
+}
+
+machine append(
+    input: @mutable |codec|::CanonicalPublishInput,
+    catalog: @mutable |boundary_calls|::Catalog,
+    intrinsic: |ni|::NumericIntrinsic,
+    left: u64,
+    right: u64,
+    op: u64,
+    result: |scalar|::ScalarValue
+) -> bool8 {
+    let start: u64 = input.arg_count;
+    let order: u64 = input.boundary_param_order_count;
+    let first: u64 = input.boundary_scalar_param_count;
+    let old: u64 = lookup(input, intrinsic, 0);
+    let rows: |args|::Arguments = |args|::Arguments {
+        formals: |args|::Formals::Requirement { first: order, declare: old == 0 },
+        count: 2,
+        first_struct: input.struct_arg_count,
+        ..
+    };
+    let outcome: bool8 = match {
+        !|args|::scalar_argument(result.scalar_type, left, old == 0, input) -> false,
+        !|args|::scalar_argument(result.scalar_type, right, old == 0, input) -> false,
+        _ -> {
+            let id: u64 = match old == 0 {
+                true -> declare(input, catalog, intrinsic, result.scalar_type, order, first),
+                false -> old
+            };
+            |args|::finish(input, rows, start, op, id, result, 0).ok
+        }
+    };
+    outcome
+}
+
+machine lookup(
+    input: @|codec|::CanonicalPublishInput,
+    intrinsic: |ni|::NumericIntrinsic,
+    index: u64
+) -> u64
+    requires index <= input.boundary_machine_count
+    terminates by input.boundary_machine_count - index
+{
+    let outcome: u64 = match {
+        index == input.boundary_machine_count || index >= input.boundary_machines.length -> 0,
+        _ -> {
+            let row: |ni|::OptNumericIntrinsic = input.boundary_machines[index].source.numeric_intrinsic;
+            match row.some && |ni|::numeric_intrinsic_eq(row.value, intrinsic) {
+                true -> input.boundary_machines[index].id,
+                false -> lookup(input, intrinsic, index + 1)
+            }
+        }
+    };
+    outcome
+}
+
+machine declare(
+    input: @mutable |codec|::CanonicalPublishInput,
+    catalog: @mutable |boundary_calls|::Catalog,
+    intrinsic: |ni|::NumericIntrinsic,
+    carrier: |scalar|::ScalarType,
+    order: u64,
+    first: u64
+) -> u64 {
+    let slot: u64 = input.boundary_machine_count;
+    let path: @[u8] = |floats|::float_operation_name(intrinsic.op_tag as u64);
+    let outcome: u64 = match {
+        path.length == 0 || slot >= catalog.applications.length || slot >= input.boundary_machines.length -> 0,
+        _ -> {
+            input.boundary_machines[slot] = |codec|::PublishedBoundaryMachineSpec {
+                id: slot + 1,
+                role: |calling|::BOUNDARY_ROLE_CALLABLE,
+                kind: |calling|::BOUNDARY_REQUIREMENT_MACHINE,
+                completion: |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+                unconditional_termination: true,
+                first_param_order: order,
+                param_order_count: 2,
+                first_scalar_param: first,
+                scalar_param_count: 2,
+                first_struct_param: input.boundary_struct_param_count,
+                result: |codec|::boundary_call_result_scalar(carrier),
+                source: |codec|::PublishedBoundarySource {
+                    numeric_intrinsic: |ni|::OptNumericIntrinsic { some: true, value: intrinsic },
+                    execution: |execution|::Execution { tag: |execution|::NUMERIC_PRIMITIVE, .. },
+                    ..
+                },
+                ..
+            };
+            let start: u64 = |codec|::push_name_bytes(input, path);
+            match |identity|::encode_toolchain_callable(input, slot, start, path.length, |core_files|::FLOAT_OPERATIONS_REVISION, carrier) {
+                false -> 0,
+                true -> {
+                    catalog.applications[slot] = 0;
+                    input.boundary_machine_count = slot + 1;
+                    slot + 1
+                }
+            }
+        }
+    };
+    outcome
+}

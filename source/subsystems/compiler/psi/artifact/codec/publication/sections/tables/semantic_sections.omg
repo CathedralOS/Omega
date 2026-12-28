@@ -1,4 +1,5 @@
 use compact_module.omg as compact;
+use publication/sections/tables/semantic_extension_tables_access.omg as access_tables;
 use {psi_declaration_encoding}/wire.omg as fields;
 use publication/providers/provider_candidates.omg as candidates;
 use {wire}/codec_bytes.omg;
@@ -40,7 +41,6 @@ machine encode_semantic_module(
         @middle[..],
         @empty[..4],
         @empty[..],
-        @empty[..4],
         @empty[..8],
         @tail[..]
     )
@@ -60,7 +60,6 @@ public machine encode_semantic_module_with_all_extensions(
     middle: @[u8],
     qualification_changes: @[u8],
     access: @[u8],
-    signatures: @[u8],
     exports: @[u8],
     tail: @[u8]
 ) -> |codec_bytes|::WriteResult {
@@ -84,19 +83,7 @@ public machine encode_semantic_module_with_all_extensions(
                     };
                     let declared: |codec_bytes|::WriteResult = match apps.ok {
                         true ->
-                            write_declarations(
-                                input,
-                                scratch,
-                                rows,
-                                @mutable arena[..],
-                                apps.next_pos,
-                                middle,
-                                qualification_changes,
-                                access,
-                                signatures,
-                                exports,
-                                tail
-                            ),
+                            write_declarations(input, scratch, rows, @mutable arena[..], apps.next_pos, middle, qualification_changes, access, exports, tail),
                         false -> failed
                     };
                     let number: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(@mutable arena[..], declared.next_pos, input.machine_count as u32);
@@ -205,7 +192,6 @@ machine write_declarations(
     middle: @[u8],
     qual_changes_bytes: @[u8],
     access_four_bytes: @[u8],
-    calling_sigs_bytes: @[u8],
     exports_opaque_bytes: @[u8],
     tail: @[u8]
 ) -> |codec_bytes|::WriteResult
@@ -242,19 +228,7 @@ machine write_declarations(
             match w8.ok {
                 false -> w8,
                 true ->
-                    write_scope_rest(
-                        input,
-                        scratch,
-                        rows,
-                        semantic_out,
-                        w8.next_pos,
-                        middle,
-                        qual_changes_bytes,
-                        access_four_bytes,
-                        calling_sigs_bytes,
-                        exports_opaque_bytes,
-                        tail
-                    )
+                    write_scope_rest(input, scratch, rows, semantic_out, w8.next_pos, middle, qual_changes_bytes, access_four_bytes, exports_opaque_bytes, tail)
             }
         }
     };
@@ -270,7 +244,6 @@ machine write_scope_rest(
     middle: @[u8],
     qual_changes_bytes: @[u8],
     access_four_bytes: @[u8],
-    calling_sigs_bytes: @[u8],
     exports_opaque_bytes: @[u8],
     tail: @[u8]
 ) -> |codec_bytes|::WriteResult
@@ -333,17 +306,7 @@ machine write_scope_rest(
         _ -> w8a
     };
     let w8c: |codec_bytes|::WriteResult = match w8b.ok {
-        true ->
-            write_scope_declarations(
-                input,
-                scratch,
-                semantic_out,
-                w8b.next_pos,
-                qual_changes_bytes,
-                access_four_bytes,
-                calling_sigs_bytes,
-                exports_opaque_bytes
-            ),
+        true -> write_scope_declarations(input, scratch, semantic_out, w8b.next_pos, qual_changes_bytes, access_four_bytes, exports_opaque_bytes),
         _ -> w8b
     };
     let machine_count_write_result_4: |codec_bytes|::WriteResult = match w8c.ok {
@@ -397,7 +360,6 @@ machine write_scope_declarations(
     offset: u64,
     qual_changes_bytes: @[u8],
     access_four_bytes: @[u8],
-    calling_sigs_bytes: @[u8],
     exports_opaque_bytes: @[u8]
 ) -> |codec_bytes|::WriteResult {
     let structural_referents_write_result: |codec_bytes|::WriteResult = |structural_sections|::write_structural_referents(input, scratch, semantic_out, offset);
@@ -442,14 +404,15 @@ machine write_scope_declarations(
         _ -> write_result_2
     };
     // Calling signature declarations (`calling_signatures`), separate from ABI applications.
-    let bindings: |codec_bytes|::WriteResult = match boundary_machines_write_result.ok {
-        false -> boundary_machines_write_result,
+    let count: u64 = input.interfaces.calling.binding_count;
+    let bindings: |codec_bytes|::WriteResult = match boundary_machines_write_result.ok && count <= input.interfaces.calling.bindings.length && input.name_len <= input.name_pool.length {
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         true -> {
-            let cs: |ext_tables|::ExtensionWriteStatus = |ext_tables|::copy_encoded_sections(
+            let cs: |ext_tables|::ExtensionWriteStatus = |access_tables|::encode_calling_signatures_section(
                 semantic_out,
                 boundary_machines_write_result.next_pos,
-                calling_sigs_bytes,
-                4u64
+                @input.interfaces.calling.bindings[..count],
+                @input.name_pool[..input.name_len]
             );
             |codec_bytes|::WriteResult { ok: cs.code == |ext_tables|::EXT_OK, next_pos: cs.next_pos }
         }

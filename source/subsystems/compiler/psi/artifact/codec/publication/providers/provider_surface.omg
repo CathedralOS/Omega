@@ -231,6 +231,7 @@ machine retain_sources(
                     present: true,
                     service: source.service,
                     execution: source.execution,
+                    numeric_intrinsic: source.numeric_intrinsic,
                     package_key: source.package_key,
                     path: source.path,
                     requirement: requirement,

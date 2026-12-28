@@ -877,7 +877,7 @@ public machine test_page_loads_copy_only_known_syntax_rows()
 
             // A page built by hand has no extent. All of its rows are loaded.
             mutable authored: |resolve_batch|::ResolvedPage;
-            check(|resolve_batch|::reserve_symbols(@mutable symbols, @mutable authored.fact_syms, 5));
+            check(|side|::reserve_symbols(@mutable symbols, @mutable authored.fact_syms, 5));
             |resolve_batch|::set_symbol(@mutable symbols, authored.fact_syms, 4, 8);
             |resolve_batch|::load_binding(@authored, @mutable symbols);
             check(|side|::fact_syms_get(@symbols, 4) == 8);

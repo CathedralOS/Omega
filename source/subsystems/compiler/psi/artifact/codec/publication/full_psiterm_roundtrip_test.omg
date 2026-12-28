@@ -343,13 +343,11 @@ public machine test_full_psiterm_with_all_extensions_round_trip(
     let mid_tail_length: u64 = con_result.next_pos;
     require_ok(mid_tail_length <= middle.length);
 
-    // Access / qualification / calling / exports_opaque / tail extension sections (#28680/#28689).
+    // Access / qualification / exports_opaque / tail extension sections (#28680/#28689).
     mutable qual_changes: [u8; 4];
     require_ok(write_zero_slots(@mutable qual_changes[..], 1u64) == 4u64);
     mutable access_four: [u8; 16];
     require_ok(write_zero_slots(@mutable access_four[..], 4u64) == 16u64);
-    mutable calling_sigs: [u8; 4];
-    require_ok(write_zero_slots(@mutable calling_sigs[..], 1u64) == 4u64);
     mutable exports_opaque: [u8; 8];
     require_ok(write_zero_slots(@mutable exports_opaque[..], 2u64) == 8u64);
 
@@ -390,7 +388,6 @@ public machine test_full_psiterm_with_all_extensions_round_trip(
         @middle[..mid_tail_length],
         @qual_changes[..],
         @access_four[..],
-        @calling_sigs[..],
         @exports_opaque[..],
         @packages[..tail_length]
     );
@@ -432,7 +429,6 @@ public machine test_full_psiterm_with_all_extensions_round_trip(
         @middle[..23u64],
         @qual_changes[..],
         @access_four[..],
-        @calling_sigs[..],
         @exports_opaque[..],
         @packages[..tail_length]
     );

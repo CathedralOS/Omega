@@ -12,6 +12,7 @@
 // Access view and placement wire tags (`declaration-encoding/src/access/views.rs`).
 // Submodules (`access_and_calling/`): `access_plans.omg`, `boundary_machines.omg`, `calling_signatures.omg`, `wire_helpers_and_encoder.omg`.
 
+use {compiler_foundation}/numerics/intrinsics.omg as ni;
 use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
 use codecs/sections/calling/boundary_execution.omg as execution;
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
@@ -282,6 +283,7 @@ public data BoundaryCallResultWire [copy] {
 // CheckedBoundaryCallable with no method arguments.
 // The source is also the callable saved in the proof scope.
 public data BoundarySource {
+    numeric_intrinsic: |ni|::OptNumericIntrinsic;
     service_declaration: [u8; 32];
     present: bool8;
     execution: |execution|::Execution;
@@ -1413,4 +1415,38 @@ public machine write_domain_req_list(
     requires: @[BoundaryDomainReqWire]
 ) -> u8 {
     |ac_wire|::write_domain_req_list(writer, buffer, requires)
+}
+
+// Keep the offset in the catalog. Validation and execution decode the same
+// canonical intrinsic without reserving a numeric record per boundary.
+public machine numeric_intrinsic_at(
+    bytes: @[u8],
+    start: u64
+) -> |ni|::OptNumericIntrinsic {
+    let outcome: |ni|::OptNumericIntrinsic = match {
+        start > bytes.length || |ni|::INTRINSIC_ENCODED_SIZE > bytes.length - start -> |ni|::OptNumericIntrinsic { .. },
+        _ -> {
+            mutable raw: [u8; |ni|::INTRINSIC_ENCODED_SIZE];
+            copy_bytes(@bytes[start..start + |ni|::INTRINSIC_ENCODED_SIZE], @mutable raw[..], 0);
+            |ni|::numeric_intrinsic_from_canonical_encoding(raw)
+        }
+    };
+    outcome
+
+    machine copy_bytes(
+        source: @[u8],
+        out: @mutable [u8],
+        index: u64
+    )
+        requires index <= out.length
+        terminates by out.length - index
+    {
+        match index < out.length && index < source.length {
+            true -> {
+                out[index] = source[index];
+                copy_bytes(source, out, index + 1)
+            },
+            false -> {}
+        };
+    }
 }

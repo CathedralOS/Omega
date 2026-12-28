@@ -816,6 +816,9 @@ public data ResolvedSyntaxSideTable [linear] {
     refusal: ResolveRefusal;
     static_syms: |dynamic_buffer|::DynamicBuffer<u32>;
     type_syms: |dynamic_buffer|::DynamicBuffer<u32>;
+    // Indexed by the active page's domain constraint occurrences. A type
+    // with several constraints has no single declaration in type_syms.
+    constraint_syms: SymbolSpan;
     // Local declarations belong to the active statement page. Their
     // symbols live in the shared module, like the uses in expr_syms.
     local_syms: |dynamic_buffer|::DynamicBuffer<u32>;
@@ -955,6 +958,70 @@ public machine resolved_syntax_side_table_reserve_occurrences(
         @mutable resolved.occurrence_owners,
         needed
     ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<CallRoute>(@mutable resolved.occurrence_routes, needed)
+}
+
+// Symbol slots for every file share the resolution table's growable
+// occurrence_symbols buffer. Offsets survive relocation. The owner and
+// call-route columns are indexed only by expression occurrences.
+public data SymbolSpan [copy] {
+    start: u64;
+    length: u64;
+}
+
+public machine reserve_symbols(
+    table: @mutable ResolvedSyntaxSideTable,
+    span: @mutable SymbolSpan,
+    count: u64
+) -> bool8 {
+    let start: u64 = table.occurrence_symbols.length;
+    let outcome: bool8 = match {
+        count > 18446744073709551615u64 - start || !|dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable table.occurrence_symbols, start + count) -> {
+            record_capacity(table, CapacityTable::OccurrenceSymbols, start, start +| count, 0, 0, 0, 0);
+            false
+        },
+        _ -> {
+            $span = SymbolSpan { start: start, length: count };
+            true
+        }
+    };
+    outcome
+}
+
+// The parser has finished the constraint table before resolution. Reserve
+// its slots once, on the first use. Reloading a page reuses the same span.
+public machine bind_constraint(
+    table: @mutable ResolvedSyntaxSideTable,
+    count: u64,
+    index: u64,
+    symbol: u32
+) {
+    mutable span: SymbolSpan = table.constraint_syms;
+    match {
+        index >= count -> record_refusal(table, REFUSAL_INVALID_HANDLE, 0, 0, symbol, 0),
+        span.length == 0 && !reserve_symbols(table, @mutable span, count) -> {},
+        _ -> {
+            let slots: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.occurrence_symbols);
+            match span.length == count && span.start <= slots.length && span.length <= slots.length - span.start && index < span.length {
+                true -> {
+                    slots[span.start + index] = symbol;
+                    table.constraint_syms = span;
+                },
+                false -> record_refusal(table, REFUSAL_INVALID_HANDLE, 0, 0, symbol, 0)
+            };
+        }
+    };
+}
+
+public machine constraint_symbol(
+    table: @ResolvedSyntaxSideTable,
+    index: u64
+) -> u32 {
+    let slots: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.occurrence_symbols);
+    let span: SymbolSpan = table.constraint_syms;
+    transition span.start <= slots.length && span.length <= slots.length - span.start && index < span.length {
+        true -> slots[span.start + index],
+        false -> SYMBOL_NONE
+    }
 }
 
 public machine resolved_syntax_side_table_occurrence_symbols(
@@ -10418,6 +10485,7 @@ public machine init_side_table(
     // SYMBOL_NONE is zero. Clear only the proved active prefix when known,
     // falling back to a full column clear when extent is unknown.
     resolved.occurrence_count = 0;
+    resolved.constraint_syms = SymbolSpan { .. };
     match fresh_zeroed && resolved.syntax_extent in SyntaxExtent::Unknown && resolved.expression_extent in ExpressionExtent::Unknown {
         true -> {},
         false -> {
@@ -10595,6 +10663,7 @@ machine clear_dirty_ids(
 public machine clear_syntax(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
+    resolved.constraint_syms = SymbolSpan { .. };
     let extent: SyntaxExtent = resolved.syntax_extent;
     let dirty: SyntaxRows = resolved.dirty_syntax;
     resolved.dirty_syntax = SyntaxRows { .. };
