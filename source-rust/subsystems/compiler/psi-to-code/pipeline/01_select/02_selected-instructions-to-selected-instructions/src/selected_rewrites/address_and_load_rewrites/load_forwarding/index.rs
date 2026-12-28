@@ -17,6 +17,7 @@ use semantic_vocabulary::{OperationId, ValueId};
 /// that revision's access table, including duplicate and out-of-order records.
 #[derive(Default)]
 pub(crate) struct ForwardingIndex {
+    pub(super) frames: super::frame::FrameIndex,
     rows_by_instruction: Vec<(SelectedInstructionId, usize)>, // Sorted `(instruction_id, memory_access_index)` pairs.
     predecessor_offsets: Vec<usize>, // CSR row pointers (`block_count + 1` entries) into `predecessor_blocks`.
     predecessor_blocks: Vec<usize>, // Deduplicated predecessor block indices packed by target block.
@@ -253,6 +254,7 @@ impl ForwardingIndex {
                 });
             work.scan(comparisons)?;
         }
+        index.frames = super::frame::FrameIndex::build(function, &index, work)?;
         Ok(index)
     }
 }

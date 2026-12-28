@@ -104,7 +104,7 @@ pub(crate) struct PlaceAliasingFacts {
     /// instruction or call strictly between the copy and its last use in that
     /// block, so it can alias the source projection address directly.
     same_block_unmutated_leaf_copies: Vec<(OperationId, PlaceId)>,
-    /// Flat sorted mention index retained for O(mentions) packed vector queries.
+    /// Flat sorted mention index retained for local register transport queries.
     mention_index: PlaceMentionIndex,
     /// True when `mention_index` was built and retained for downstream queries.
     has_mention_index: bool,
@@ -130,6 +130,8 @@ impl PlaceAliasingFacts {
         let mut has_leaf_copy = false;
         let mut has_packed_op = false;
         let mut has_homogeneous_vector_splat = false;
+        let mut has_small_scalar_array = false;
+        let mut has_direct_scalar_read = false;
 
         let mark = |list: &mut Vec<PlaceId>, place: PlaceId| {
             list.push(place);
@@ -351,6 +353,8 @@ impl PlaceAliasingFacts {
                     } => {
                         pointer_backed.push((result.place, result.structural_type));
                         mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
+                        has_small_scalar_array |=
+                            super::scalar_array::fragment_width(*storage).is_some();
                         if matches!(storage.shape().byte_size, 16 | 32 | 64)
                             && elements.len() >= 2
                             && elements.iter().all(|&element| element == elements[0])
@@ -719,6 +723,7 @@ impl PlaceAliasingFacts {
                                     && size > 0
                                     && offset / 8 == (offset + size - 1) / 8
                             });
+                        has_direct_scalar_read |= fragment_ok;
                         if !fragment_ok {
                             needs_memory_home.push(*source_place);
                         }
@@ -991,8 +996,9 @@ impl PlaceAliasingFacts {
         // 4 & 5. Count incoming CFG edges and identify single-overwrite
         //    structural locals / dead pre-store zero-fills when both local
         //    establishments and structural field stores exist.
+        let may_read_array_fragments = has_small_scalar_array && has_direct_scalar_read;
         let need_pred_counts = (has_local_establish && !stored_places.is_empty())
-            || (has_packed_op && source.blocks.len() > 1);
+            || ((has_packed_op || may_read_array_fragments) && source.blocks.len() > 1);
         let pred_counts = if need_pred_counts {
             let block_count = source.blocks.len();
             let mut counts = vec![0u32; block_count];
@@ -1256,6 +1262,7 @@ impl PlaceAliasingFacts {
                 )
         });
         let retain_mention_index = has_packed_op
+            || may_read_array_fragments
             || has_vector128_entry_param
             || has_vector128_result
             || has_homogeneous_vector_splat

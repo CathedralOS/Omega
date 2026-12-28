@@ -4,17 +4,17 @@
 // candidates and charging every inspected row to `ForwardingWork`). When every
 // incoming path supplies the exact same byte extent from a governing store or
 // identical load with no intervening aliasing write, barrier, or clobber of the
-// carried register, we replace the load with a scalar or packed register copy or
-// zero-extension (`ZeroExtendU8`/`U16`/`U32`), drop its `memory_accesses` row,
-// and seal a
-// `ValidatedStoredLoadForwarding` receipt.
+// carried register, replace the load with a copy or zero-extension, drop its
+// memory row and seal a `ValidatedStoredLoadForwarding` receipt.
 //
-// Scope boundary: only `ReadPlace` (scalar, `PackedLoad256`, `PackedLoad512`) and
-// `ReadByteSequence` (`Load8Indexed`) loads are eligible. Backing writes,
-// unaccounted memory ops, calls, fences, and unmerged conflicting paths fail
-// closed.
+// Width changes have a separate, stricter same-block proof for private frame
+// storage. Only the final definition retains the load ID, destination, and
+// provenance. Temporaries append fresh IDs without changing existing ranges.
 
 mod admission;
+mod frame;
+mod synthesis;
+pub(crate) use synthesis::MAX_PREFIX;
 mod index;
 pub(crate) use index::ForwardingIndex;
 mod work;
@@ -45,10 +45,39 @@ pub(crate) fn forward_selected_stored_load(
     .and_then(|admitted| {
         let mut transformed = source.selected_plan().clone();
         let function = &mut transformed.functions[function_index];
-        function.blocks[admitted.block_index].instructions[admitted.load_index] =
-            admission::forwarded(&admitted);
+        let body = &mut function.blocks[block_index];
+        let load = admitted.replacement.id;
+        let definition = admitted
+            .replacement
+            .operands
+            .last()
+            .ok_or(StoredLoadForwardingError::ConstraintMismatch)?;
+        let (output, operand) = (definition.virtual_register, definition.operand);
+        body.instructions[position] = admitted.replacement;
+        if !admitted.prefix.is_empty() {
+            let added = admitted.prefix.len() as u32;
+            let block = body.id;
+            body.instructions
+                .splice(position..position, admitted.prefix);
+            function.virtual_registers.extend(admitted.scratch);
+            for settlement in &mut function.boundary_settlements {
+                if settlement.block == block && settlement.instruction_index as usize > position {
+                    settlement.instruction_index = settlement
+                        .instruction_index
+                        .checked_add(added)
+                        .ok_or(StoredLoadForwardingError::IdentityOverflow)?;
+                }
+            }
+        }
+        if let selected_instructions::VirtualRegisterOrigin::InstructionScratch {
+            operand: original,
+            ..
+        } = &mut function.virtual_registers[output.0 as usize].origin
+        {
+            *original = operand;
+        }
         function.memory_accesses.remove(admitted.load_access);
-        seal_stored_load_forwarding(source, function_index, admitted.load_id, transformed)
+        seal_stored_load_forwarding(source, function_index, load, transformed)
     });
     (result, work.used())
 }

@@ -423,6 +423,18 @@ impl PlaceAliasingFacts {
         result_place: PlaceId,
         consumer_admits: impl Fn(&LegalizedScalarInstruction, PlaceId) -> bool,
     ) -> bool {
+        self.has_only_local_consumers(source, producer_op, result_place, consumer_admits)
+    }
+
+    /// Follow only proven whole-place deferred stores. Every other mention
+    /// must be an admitted consumer on the same straight-line path.
+    pub(in super::super) fn has_only_local_consumers(
+        &self,
+        source: &NativeFunction<'_>,
+        producer_op: OperationId,
+        result_place: PlaceId,
+        consumer_admits: impl Fn(&LegalizedScalarInstruction, PlaceId) -> bool,
+    ) -> bool {
         if source.structural.is_none() {
             return false;
         }
@@ -526,7 +538,7 @@ impl PlaceAliasingFacts {
         let mut current_pos = (def_block_idx, def_inst_idx);
         for _ in 0..4 {
             let mut next_hop: Option<((usize, usize), PlaceId)> = None;
-            let mut packed_consumers = 0usize;
+            let mut saw_consumer = false;
             for &(_, mention_block, mention_inst) in self.mention_index.mentions_of(current) {
                 if mention_inst == TERMINATOR_MENTION_SITE {
                     return false;
@@ -556,13 +568,13 @@ impl PlaceAliasingFacts {
                             current,
                         ) =>
                     {
-                        if next_hop.is_some() || packed_consumers > 0 {
+                        if next_hop.is_some() || saw_consumer {
                             return false;
                         }
                         next_hop = Some(((b_idx, i_idx), destination.place()));
                     }
                     _ if next_hop.is_none() && consumer_admits(instruction, current) => {
-                        packed_consumers += 1;
+                        saw_consumer = true;
                     }
                     _ => return false,
                 }
@@ -571,7 +583,7 @@ impl PlaceAliasingFacts {
                 current_pos = hop_pos;
                 current = hop_place;
             } else {
-                return packed_consumers > 0;
+                return saw_consumer;
             }
         }
         false

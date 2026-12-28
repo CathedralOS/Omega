@@ -51,6 +51,7 @@ fn function_contribution(
     stamp: &mut u64,
 ) -> Result<usize, OptimizedPreAllocationCustodyError> {
     let mut total = function.memory_accesses.len();
+    let mut ranked_uses = 0usize;
     let mut add = |units| {
         total = total
             .checked_add(units)
@@ -85,6 +86,7 @@ fn function_contribution(
             };
             for operand in ranked {
                 if operand.access == RegisterOperandAccess::Use {
+                    ranked_uses += 1;
                     let rank = match slots.get(operand.virtual_register.0 as usize) {
                         Some(&(owner, rank)) if owner == block_stamp => rank,
                         Some(_) => 0,
@@ -117,6 +119,18 @@ fn function_contribution(
         if is_branch_reader(terminator.kind) {
             add(terminator.implicit_uses.len())?;
         }
+    }
+    // Removing a local read may introduce a prefix of register operations.
+    // Each extra position adds at most one register, one extension and one
+    // rank per existing consumer. No rewrite introduces ranked consumers.
+    // Reserve that potential per access so the original strict bound holds.
+    if !function.local_storage_slots.is_empty() {
+        let prefix = crate::selected_rewrites::rewrites::load_forwarding::MAX_PREFIX;
+        let reserve = (ranked_uses + 2)
+            .checked_mul(prefix)
+            .and_then(|units| units.checked_mul(function.memory_accesses.len()))
+            .ok_or(OptimizedPreAllocationCustodyError::WorkOverflow)?;
+        add(reserve)?;
     }
     Ok(total)
 }
