@@ -115,6 +115,31 @@ public machine retain<'stage, 'library>(
     blocks? retain_with_supply_unbound(source, parsed, logical_path, prefix, inventory, workspace, slabs, origin, |shared|::ExtraSupply::None)
 }
 
+public machine retain_build_with_prelude<'stage, 'library>(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    workspace: @mutable |shared|::Workspace,
+    slabs: @mutable |hosted_pages|::PageStorage,
+    prelude: @mutable |shared|::BuildPreludeBlock,
+    origin: Origin<'stage, 'library>
+) -> |batch|::BatchResult
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    blocks? retain_build_inner(source, parsed, logical_path, prefix, inventory, workspace, slabs, origin, PreludeSupply::Cached { prelude: prelude })
+}
+
+data PreludeSupply<'prelude> {
+    case None;
+    case Cached(prelude: @'prelude mutable |shared|::BuildPreludeBlock);
+}
+
 public machine retain_with_packages<'stage, 'library>(
     source: @[u8],
     parsed: @|syntax|::ParsedText,
@@ -253,6 +278,26 @@ machine retain_build<'stage, 'library>(
     crashes? Trap
     crashes? Abort
 {
+    blocks? retain_build_inner(source, parsed, logical_path, prefix, inventory, workspace, slabs, origin, PreludeSupply::None)
+}
+
+machine retain_build_inner<'stage, 'library, 'prelude>(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    workspace: @mutable |shared|::Workspace,
+    slabs: @mutable |hosted_pages|::PageStorage,
+    origin: Origin<'stage, 'library>,
+    prelude_supply: PreludeSupply<'prelude>
+) -> |batch|::BatchResult
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
     let needed: u64 = |shared|::snapshot_bytes(source.length +| logical_path.length);
     let outcome: |batch|::BatchResult = match !|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable slabs.product_pool, needed) {
         true -> |batch|::BatchResult::PageCapacity,
@@ -261,7 +306,7 @@ machine retain_build<'stage, 'library>(
                 |shared|::Seed::Invalid -> |batch|::BatchResult::InvalidSource,
                 |shared|::Seed::Capacity -> |batch|::BatchResult::PageCapacity,
                 |shared|::Seed::Ready -> {
-                    let result: |batch|::BatchResult = blocks? discover_unbound(origin, prefix, inventory, workspace, slabs, 0);
+                    let result: |batch|::BatchResult = blocks? discover_unbound(origin, prefix, inventory, workspace, slabs, prelude_supply, 0);
                     match result {
                         |batch|::BatchResult::Complete { count } -> {
                             match {
@@ -283,12 +328,13 @@ machine retain_build<'stage, 'library>(
     outcome
 }
 
-machine discover_unbound<'stage, 'library>(
+machine discover_unbound<'stage, 'library, 'prelude>(
     origin: Origin<'stage, 'library>,
     prefix: @[u8],
     inventory: @|capture|::Inventory,
     workspace: @mutable |shared|::Workspace,
     slabs: @mutable |hosted_pages|::PageStorage,
+    prelude_supply: PreludeSupply<'prelude>,
     cursor: u64
 ) -> |batch|::BatchResult
     reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
@@ -305,20 +351,44 @@ machine discover_unbound<'stage, 'library>(
                 !blocks? read(origin, @workspace.packages, @workspace.requests, inventory, prefix, @mutable slabs.product_pool, @mutable workspace.captured, cursor) ->
                     |batch|::BatchResult::InvalidSource,
                 _ -> {
-                    let parsed: |batch|::BatchResult = |shared|::admit_pages(
-                        source_origin(origin),
-                        workspace,
-                        @mutable slabs.additional,
-                        @mutable slabs.scratch,
-                        |hosted_pages|::slice_bytes(@slabs.product_pool),
-                        cursor,
-                        limit,
-                        first,
-                        end
-                    );
-                    match parsed {
-                        |batch|::BatchResult::Complete { .. } -> blocks? discover_unbound(origin, prefix, inventory, workspace, slabs, limit),
-                        _ -> parsed
+                    match prelude_supply {
+                        PreludeSupply::None -> {
+                            let parsed: |batch|::BatchResult = |shared|::admit_pages(
+                                source_origin(origin),
+                                workspace,
+                                @mutable slabs.additional,
+                                @mutable slabs.scratch,
+                                |hosted_pages|::slice_bytes(@slabs.product_pool),
+                                cursor,
+                                limit,
+                                first,
+                                end
+                            );
+                            match parsed {
+                                |batch|::BatchResult::Complete { .. } ->
+                                    blocks? discover_unbound(origin, prefix, inventory, workspace, slabs, PreludeSupply::None, limit),
+                                _ -> parsed
+                            }
+                        },
+                        PreludeSupply::Cached { prelude } -> {
+                            let parsed: |batch|::BatchResult = |shared|::admit_pages_with_prelude(
+                                source_origin(origin),
+                                workspace,
+                                @mutable slabs.additional,
+                                @mutable slabs.scratch,
+                                |hosted_pages|::slice_bytes(@slabs.product_pool),
+                                prelude,
+                                cursor,
+                                limit,
+                                first,
+                                end
+                            );
+                            match parsed {
+                                |batch|::BatchResult::Complete { .. } ->
+                                    blocks? discover_unbound(origin, prefix, inventory, workspace, slabs, PreludeSupply::Cached { prelude: prelude }, limit),
+                                _ -> parsed
+                            }
+                        }
                     }
                 }
             }

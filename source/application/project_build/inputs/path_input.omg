@@ -4,13 +4,18 @@ use project_build/inputs/hosted_sources.omg;
 // A Path registration names a member below a caller-supplied workspace.
 // Resolve that exact issued row before querying the filesystem. The child
 // has its own implicit inventory and never inherits the parent's arguments.
+use {build_entry}/activation/receiver_inputs.omg as receiver;
+use {build_entry}/host/dependencies/checked_paths.omg as checked;
+use {build_entry}/host/dependencies/dependency_scope.omg as scope;
 use {build_entry}/host/dependencies/path_requests.omg as paths;
 use {build_entry}/host/dependencies/dependency_requests.omg as requests;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
 use {omega_package_manager}/driver/staged_entry.omg as entries;
 use {omega_source}/source.omg as source_tools;
+use {omega_source}/source_encoding.omg;
 use {wire}/codec_bytes.omg as wire;
+use {wire}/hashes/digest_encoder.omg as digest;
 use {wire}/record_views.omg as views;
 use arguments/build_inputs.omg as capture;
 use project_build/inputs/build_inputs.omg as inventory;
@@ -29,6 +34,7 @@ public data Result [copy] {
     case InvalidInventory;
     case Unavailable;
     case Capacity;
+    case Reused(slot: u64, alias: |views|::FieldSpan, member_start: u64, member_end: u64, result: |receiver|::Invocation);
     case InvalidSource(reason: |batch|::BatchResult);
     case Captured(slot: u64, alias: |views|::FieldSpan, member_start: u64, member_end: u64);
 }
@@ -42,12 +48,17 @@ public machine retain(
     identity: u64,
     structural_type: u64,
     root: @[u8],
+    root_canonical: bool8,
     base_dir: @[u8],
+    scopes: @|scope|::Stack,
+    scope_buffers: @|scope|::Buffers,
+    product: @mutable [u8],
     child: @|capture|::Inventory,
     path: @mutable [u8],
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
-    slabs: @mutable |hosted_pages|::PageStorage
+    slabs: @mutable |hosted_pages|::PageStorage,
+    prelude: @mutable |sources|::BuildPreludeBlock
 ) -> Result
     reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
@@ -72,7 +83,7 @@ public machine retain(
                 |paths|::Resolution::Selected { slot, alias, length } -> {
                     match {
                         length == 0 || length > path.length - start -> Result::Capacity,
-                        !blocks? |hosted_imports|::canonical(root) -> Result::InvalidRoot,
+                        !root_canonical && !blocks? |hosted_imports|::canonical(root) -> Result::InvalidRoot,
                         _ -> {
                             let parent: |wire|::WriteResult = |wire|::write_bytes(path, 0, root);
                             match start > root.length {
@@ -86,7 +97,25 @@ public machine retain(
                             };
                             match parent.ok {
                                 false -> Result::Capacity,
-                                true -> blocks? capture_entry(slot, alias, path, start, start + length, child, parsed, inputs, slabs)
+                                true ->
+                                    blocks? capture_entry(
+                                        host_bufs,
+                                        slot,
+                                        alias,
+                                        path,
+                                        start,
+                                        start,
+                                        start + length,
+                                        false,
+                                        scopes,
+                                        scope_buffers,
+                                        product,
+                                        child,
+                                        parsed,
+                                        inputs,
+                                        slabs,
+                                        prelude
+                                    )
                             }
                         }
                     }
@@ -119,11 +148,16 @@ public machine retain_external(
     identity: u64,
     structural_type: u64,
     requester: @[u8],
+    requester_canonical: bool8,
+    scopes: @|scope|::Stack,
+    scope_buffers: @|scope|::Buffers,
+    product: @mutable [u8],
     child: @|capture|::Inventory,
     path: @mutable [u8],
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
-    slabs: @mutable |hosted_pages|::PageStorage
+    slabs: @mutable |hosted_pages|::PageStorage,
+    prelude: @mutable |sources|::BuildPreludeBlock
 ) -> Result
     reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
@@ -141,7 +175,7 @@ public machine retain_external(
                     Result::InvalidInventory,
                 length == 0 || length > candidate.length || path.length == 0 -> Result::Capacity,
                 !|bytes|::no_nul(requester) -> Result::InvalidRoot,
-                !blocks? |hosted_imports|::canonical(requester) -> Result::InvalidRoot,
+                !requester_canonical && !blocks? |hosted_imports|::canonical(requester) -> Result::InvalidRoot,
                 _ -> {
                     // Reject links in the authored walk before canonicalization
                     // can hide them. The implicit inventory checks build.omg too.
@@ -166,11 +200,34 @@ public machine retain_external(
                                 true -> |paths|::root_prefix_length(@path[..end]),
                                 false -> 0
                             };
+                            let same_as_collapsed: bool8 = end == collapsed_length && end <= path.length && |views|::view_bytes_equal(
+                                path,
+                                |views|::FieldSpan { offset: 0u64, length: end },
+                                @collapsed[..collapsed_length]
+                            );
                             match {
                                 root_prefix == 0 || end <= root_prefix || end >= path.length -> Result::InvalidRoot,
                                 |views|::view_bytes_equal(path, |views|::FieldSpan { offset: 0, length: end }, requester) ->
                                     Result::Refused { reason: |paths|::Resolution::SelfDependency },
-                                _ -> blocks? capture_entry(slot, alias, path, root_prefix, end, child, parsed, inputs, slabs)
+                                _ ->
+                                    blocks? capture_entry(
+                                        host_bufs,
+                                        slot,
+                                        alias,
+                                        path,
+                                        0u64,
+                                        root_prefix,
+                                        end,
+                                        same_as_collapsed,
+                                        scopes,
+                                        scope_buffers,
+                                        product,
+                                        child,
+                                        parsed,
+                                        inputs,
+                                        slabs,
+                                        prelude
+                                    )
                             }
                         }
                     }
@@ -382,20 +439,278 @@ machine checked_directory(
     outcome
 }
 
+const INLINE_ENTRY_CAP: u64 = 4096u64;
+
+machine copy_inline_bytes(
+    destination: @mutable [u8],
+    source: @[u8],
+    offset: u64
+)
+    requires source.length <= destination.length && offset <= source.length
+    terminates by source.length - offset
+{
+    match {
+        source.length >= 8u64 && offset <= source.length - 8u64 -> {
+            |bytes|::store_u64_le(destination, offset, |bytes|::load_u64_le(source, offset));
+            copy_inline_bytes(destination, source, offset + 8u64)
+        },
+        offset == source.length -> {},
+        _ -> {
+            destination[offset] = source[offset];
+            copy_inline_bytes(destination, source, offset + 1u64)
+        }
+    };
+}
+
+machine normalize_windows_slashes(
+    path: @mutable [u8],
+    index: u64,
+    end: u64
+)
+    requires index <= end && end <= path.length
+    terminates by end - index
+{
+    match index < end {
+        true -> {
+            match path[index] == 47u8 {
+                true -> {
+                    path[index] = 92u8;
+                },
+                false -> {}
+            };
+            normalize_windows_slashes(path, index + 1u64, end)
+        },
+        false -> {}
+    };
+}
+
+// Hash the previously captured ordered local files directly from disk without
+// parsing. Any error or digest mismatch returns false so the caller falls back
+// to full parsing and preserves exact diagnostic precedence.
+machine verify_multifile_reuse(
+    entry_bytes: @[u8],
+    prefix: @[u8],
+    child: @|capture|::Inventory,
+    checked_table: @|checked|::Table,
+    checked_buffers: @|checked|::Buffers,
+    row_index: u64,
+    local_start: u64,
+    local_count: u64,
+    product: @mutable [u8]
+) -> |checked|::RawProbe
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable encoder: |digest|::DomainDigestEncoder;
+    |digest|::dde_init(@mutable encoder, "omega.local.build.inputs");
+    |digest|::dde_bytes(@mutable encoder, entry_bytes);
+    |digest|::dde_len(@mutable encoder, local_count);
+    let outcome: |checked|::RawProbe = match blocks? hash_local_files(@mutable encoder, prefix, child, checked_buffers, local_start, local_count, 0u64) {
+        false -> |checked|::RawProbe::Missing,
+        true -> {
+            let capture: [u8; 32] = |digest|::dde_finish(@encoder);
+            |checked|::complete_multifile_reuse(checked_table, checked_buffers, row_index, @capture, product)
+        }
+    };
+    outcome
+
+    machine hash_local_files(
+        encoder: @mutable |digest|::DomainDigestEncoder,
+        prefix: @[u8],
+        child: @|capture|::Inventory,
+        checked_buffers: @|checked|::Buffers,
+        local_start: u64,
+        local_count: u64,
+        index: u64
+    ) -> bool8
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        blocks?
+        requires index <= local_count
+        terminates?
+        crashes? Trap
+        crashes? Abort
+    {
+        let text: @[u8] = |checked|::text_slice(checked_buffers);
+        let outcome: bool8 = match index == local_count {
+            true -> true,
+            false -> {
+                let name_span: |views|::FieldSpan = |checked|::local_path_span(checked_buffers, local_start +| index);
+                match name_span.length == 0u64 || name_span.offset > text.length || name_span.length > text.length - name_span.offset {
+                    true -> false,
+                    false -> {
+                        let name: @[u8] = @text[name_span.offset..name_span.offset + name_span.length];
+                        match blocks? hash_one_local_file(encoder, prefix, child, name) {
+                            false -> false,
+                            true -> blocks? hash_local_files(encoder, prefix, child, checked_buffers, local_start, local_count, index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine hash_one_local_file(
+        encoder: @mutable |digest|::DomainDigestEncoder,
+        prefix: @[u8],
+        child: @|capture|::Inventory,
+        name: @[u8]
+    ) -> bool8
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+    {
+        mutable full_path: [u8; 4096];
+        let start: u64 = |source_encoding|::append_bytes(@mutable full_path[..], 0u64, prefix);
+        let end: u64 = |source_encoding|::append_bytes(@mutable full_path[..], start, name);
+        let outcome: bool8 = match {
+            start != prefix.length || end <= start || end > full_path.length || end - start != name.length -> false,
+            !|inventory|::admits_inventory_name(child, name) -> false,
+            _ -> {
+                match prefix.length > 0u64 && prefix[0] != 47u8 {
+                    true -> normalize_windows_slashes(@mutable full_path[..], start, end),
+                    false -> {}
+                };
+                match blocks? |inventory|::implicit_member(@full_path[..end], start) {
+                    |inventory|::Member::File -> blocks? read_and_hash(encoder, @full_path[..end], name),
+                    |inventory|::Member::Directory -> false,
+                    |inventory|::Member::Link -> false,
+                    |inventory|::Member::Absent { .. } -> false,
+                    |inventory|::Member::Unsupported -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine read_and_hash(
+        encoder: @mutable |digest|::DomainDigestEncoder,
+        full_path: @[u8],
+        name: @[u8]
+    ) -> bool8
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+    {
+        let outcome: bool8 = match blocks? |input|::open(full_path) {
+            |filesystem|::OpenResult::Error { .. } -> false,
+            |filesystem|::OpenResult::Ok { file } -> {
+                match blocks? |filesystem|::Filesystem::metadata(file) {
+                    |filesystem|::MetadataResult::Error { .. } -> {
+                        _ = blocks? |filesystem|::Filesystem::close(file);
+                        false
+                    },
+                    |filesystem|::MetadataResult::Ok { meta } -> {
+                        let executable_byte: u8 = match meta.permissions {
+                            |filesystem|::Permissions::Posix { mode } ->
+                                match (mode & 73u32) != 0u32 {
+                                    true -> 1u8,
+                                    false -> 0u8
+                                },
+                            |filesystem|::Permissions::Default -> 0u8,
+                            |filesystem|::Permissions::Readonly { .. } -> 0u8
+                        };
+                        mutable inline_buf: [u8; INLINE_ENTRY_CAP];
+                        match blocks? |input|::read_chunk(file, @mutable inline_buf[..], INLINE_ENTRY_CAP) {
+                            |filesystem|::IoResult::Error { .. } -> {
+                                _ = blocks? |filesystem|::Filesystem::close(file);
+                                false
+                            },
+                            |filesystem|::IoResult::Ok { count } -> {
+                                match count < INLINE_ENTRY_CAP {
+                                    true -> {
+                                        _ = blocks? |filesystem|::Filesystem::close(file);
+                                        |digest|::dde_bytes(encoder, name);
+                                        |digest|::dde_bytes(encoder, @inline_buf[..count]);
+                                        |digest|::dde_byte(encoder, executable_byte);
+                                        true
+                                    },
+                                    false -> {
+                                        match |input|::allocate(16384u64) {
+                                            |input|::Allocation::Failed -> {
+                                                _ = blocks? |filesystem|::Filesystem::close(file);
+                                                false
+                                            },
+                                            |input|::Allocation::Ready { buffer as owned } -> {
+                                                mutable staging: |input|::Buffer = move owned;
+                                                let staging_slice: @mutable [u8] = |input|::as_mut_slice(@mutable staging);
+                                                match staging_slice.length >= INLINE_ENTRY_CAP {
+                                                    false -> {
+                                                        |input|::release(move staging);
+                                                        _ = blocks? |filesystem|::Filesystem::close(file);
+                                                        false
+                                                    },
+                                                    true -> {
+                                                        copy_inline_bytes(staging_slice, @inline_buf[..INLINE_ENTRY_CAP], 0u64);
+                                                        let loaded: |input|::Result = blocks? |input|::read_to_end(
+                                                            file,
+                                                            move staging,
+                                                            INLINE_ENTRY_CAP,
+                                                            18446744073709551615u64
+                                                        );
+                                                        _ = blocks? |filesystem|::Filesystem::close(file);
+                                                        match loaded {
+                                                            |input|::Result::Failed { .. } -> false,
+                                                            |input|::Result::OutOfMemory -> false,
+                                                            |input|::Result::Loaded { buffer, length } -> {
+                                                                let storage: @[u8] = |input|::as_slice(@buffer);
+                                                                let ok: bool8 = match length <= storage.length {
+                                                                    false -> false,
+                                                                    true -> {
+                                                                        |digest|::dde_bytes(encoder, name);
+                                                                        |digest|::dde_bytes(encoder, @storage[..length]);
+                                                                        |digest|::dde_byte(encoder, executable_byte);
+                                                                        true
+                                                                    }
+                                                                };
+                                                                |input|::release(move buffer);
+                                                                ok
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 // Check each directory and the final regular file beneath this root.
 // Only imports requested by the child can extend the capture.
 machine capture_entry(
+    host_bufs: @|requests|::HostBuffers,
     slot: u64,
     alias: |views|::FieldSpan,
     path: @mutable [u8],
+    directory_start: u64,
     start: u64,
     end: u64,
+    already_admitted: bool8,
+    scopes: @|scope|::Stack,
+    scope_buffers: @|scope|::Buffers,
+    product: @mutable [u8],
     child: @|capture|::Inventory,
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
-    slabs: @mutable |hosted_pages|::PageStorage
+    slabs: @mutable |hosted_pages|::PageStorage,
+    prelude: @mutable |sources|::BuildPreludeBlock
 ) -> Result
-    requires start <= end && end <= path.length
+    requires directory_start <= start && start <= end && end <= path.length
     reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
@@ -409,70 +724,281 @@ machine capture_entry(
     let entry: |wire|::WriteResult = |wire|::write_bytes(path, end, entry_suffix);
     let outcome: Result = match {
         !entry.ok || entry.next_pos <= end || entry.next_pos > path.length -> Result::Capacity,
-        !blocks? |inventory|::admits_import(child, @path[..entry.next_pos], start) -> Result::Unavailable,
-        _ -> {
-            let result: |batch|::BatchResult = blocks? load(@path[..entry.next_pos], @path[..end + 1], child, parsed, inputs, slabs);
-            match result {
-                |batch|::BatchResult::Complete { .. } -> Result::Captured {
-                        slot: slot,
-                        alias: alias,
-                        member_start: start,
-                        member_end: end
-                    },
-                _ -> Result::InvalidSource { reason: result }
-            }
-        }
+        !already_admitted && !blocks? |inventory|::admits_import(child, @path[..entry.next_pos], start) -> Result::Unavailable,
+        _ ->
+            blocks? load_entry(
+                host_bufs,
+                slot,
+                alias,
+                @path[..entry.next_pos],
+                @path[..end + 1u64],
+                @path[directory_start..end],
+                start,
+                end,
+                scopes,
+                scope_buffers,
+                product,
+                child,
+                parsed,
+                inputs,
+                slabs,
+                prelude
+            )
     };
     outcome
 }
 
-machine load(
-    entry: @[u8],
+machine process_entry_bytes(
+    host_bufs: @|requests|::HostBuffers,
+    slot: u64,
+    alias: |views|::FieldSpan,
+    source: @[u8],
     prefix: @[u8],
+    directory: @[u8],
+    start: u64,
+    end: u64,
+    scopes: @|scope|::Stack,
+    scope_buffers: @|scope|::Buffers,
+    product: @mutable [u8],
     child: @|capture|::Inventory,
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
-    slabs: @mutable |hosted_pages|::PageStorage
-) -> |batch|::BatchResult
+    slabs: @mutable |hosted_pages|::PageStorage,
+    prelude: @mutable |sources|::BuildPreludeBlock
+) -> Result
     reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
-    let outcome: |batch|::BatchResult = match blocks? |input|::read(entry) {
-        |input|::Result::Failed { .. } -> |batch|::BatchResult::InvalidSource,
-        |input|::Result::OutOfMemory -> |batch|::BatchResult::PageCapacity,
-        |input|::Result::Loaded { buffer, length } -> {
-            let storage: @[u8] = |input|::as_slice(@buffer);
-            let result: |batch|::BatchResult = match {
-                length == 0 || length > storage.length -> |batch|::BatchResult::InvalidSource,
-                _ -> {
-                    let source: @[u8] = @storage[..length];
-                    match |source_tools|::validate_source_encoding(source) {
-                        |source_tools|::SourceEncoding::Invalid { .. } -> |batch|::BatchResult::InvalidSource,
-                        |source_tools|::SourceEncoding::Valid -> {
-                            let status: |syntax|::ParseResult = |syntax|::parse_text(source, parsed);
-                            match status {
-                                |syntax|::ParseResult::Complete ->
-                                    blocks? |hosted_sources|::retain(
-                                        source,
-                                        parsed,
-                                        "build.omg",
-                                        prefix,
-                                        child,
-                                        inputs,
-                                        slabs,
-                                        |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Build }
-                                    ),
-                                _ -> |batch|::BatchResult::Refused { source_id: 0, error: status }
+    let host_dependencies: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
+    let pre_probe: |checked|::RawProbe = match source.length != 0u64 && slot < host_dependencies.length && scopes.completed.count != 0u64 && !|scope|::contains (
+            scopes,
+            scope_buffers,
+            directory
+        ) {
+        false -> |checked|::RawProbe::Missing,
+        true -> {
+            let initial: |checked|::RawProbe = |checked|::probe_raw(
+                @scopes.completed,
+                @scope_buffers.completed,
+                @host_dependencies[slot],
+                child.arguments.cursor.count,
+                child.arguments.cursor.used,
+                directory,
+                source,
+                product
+            );
+            match initial {
+                |checked|::RawProbe::CheckMultiFile { row_index, local_start, local_count } ->
+                    blocks? verify_multifile_reuse(
+                        source,
+                        prefix,
+                        child,
+                        @scopes.completed,
+                        @scope_buffers.completed,
+                        row_index,
+                        local_start,
+                        local_count,
+                        product
+                    ),
+                |checked|::RawProbe::Found { .. } -> initial,
+                |checked|::RawProbe::Missing -> initial,
+                |checked|::RawProbe::Invalid -> initial
+            }
+        }
+    };
+    let outcome: Result = match pre_probe {
+        |checked|::RawProbe::Found { result } -> Result::Reused {
+                slot: slot,
+                alias: alias,
+                member_start: start,
+                member_end: end,
+                result: result
+            },
+        |checked|::RawProbe::Missing -> blocks? parse_and_retain(slot, alias, source, prefix, start, end, child, parsed, inputs, slabs, prelude),
+        |checked|::RawProbe::Invalid -> blocks? parse_and_retain(slot, alias, source, prefix, start, end, child, parsed, inputs, slabs, prelude),
+        |checked|::RawProbe::CheckMultiFile { .. } -> blocks? parse_and_retain(slot, alias, source, prefix, start, end, child, parsed, inputs, slabs, prelude)
+    };
+    outcome
+}
+
+machine parse_and_retain(
+    slot: u64,
+    alias: |views|::FieldSpan,
+    source: @[u8],
+    prefix: @[u8],
+    start: u64,
+    end: u64,
+    child: @|capture|::Inventory,
+    parsed: @mutable |syntax|::ParsedText,
+    inputs: @mutable |sources|::Workspace,
+    slabs: @mutable |hosted_pages|::PageStorage,
+    prelude: @mutable |sources|::BuildPreludeBlock
+) -> Result
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let result: |batch|::BatchResult = match source.length == 0u64 {
+        true -> |batch|::BatchResult::InvalidSource,
+        false ->
+            match |source_tools|::validate_source_encoding(source) {
+                |source_tools|::SourceEncoding::Invalid { .. } -> |batch|::BatchResult::InvalidSource,
+                |source_tools|::SourceEncoding::Valid -> {
+                    let status: |syntax|::ParseResult = |syntax|::parse_text(source, parsed);
+                    match status {
+                        |syntax|::ParseResult::Complete ->
+                            blocks? |hosted_sources|::retain_build_with_prelude(
+                                source,
+                                parsed,
+                                "build.omg",
+                                prefix,
+                                child,
+                                inputs,
+                                slabs,
+                                prelude,
+                                |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Build }
+                            ),
+                        _ -> |batch|::BatchResult::Refused { source_id: 0, error: status }
+                    }
+                }
+            }
+    };
+    let outcome: Result = match result {
+        |batch|::BatchResult::Complete { .. } -> Result::Captured {
+                slot: slot,
+                alias: alias,
+                member_start: start,
+                member_end: end
+            },
+        _ -> Result::InvalidSource { reason: result }
+    };
+    outcome
+}
+
+machine load_entry(
+    host_bufs: @|requests|::HostBuffers,
+    slot: u64,
+    alias: |views|::FieldSpan,
+    entry: @[u8],
+    prefix: @[u8],
+    directory: @[u8],
+    start: u64,
+    end: u64,
+    scopes: @|scope|::Stack,
+    scope_buffers: @|scope|::Buffers,
+    product: @mutable [u8],
+    child: @|capture|::Inventory,
+    parsed: @mutable |syntax|::ParsedText,
+    inputs: @mutable |sources|::Workspace,
+    slabs: @mutable |hosted_pages|::PageStorage,
+    prelude: @mutable |sources|::BuildPreludeBlock
+) -> Result
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: Result = match blocks? |input|::open(entry) {
+        |filesystem|::OpenResult::Error { .. } -> Result::InvalidSource { reason: |batch|::BatchResult::InvalidSource },
+        |filesystem|::OpenResult::Ok { file } -> {
+            mutable inline_source: [u8; INLINE_ENTRY_CAP];
+            match blocks? |input|::read_chunk(file, @mutable inline_source[..], INLINE_ENTRY_CAP) {
+                |filesystem|::IoResult::Error { .. } -> {
+                    _ = blocks? |filesystem|::Filesystem::close(file);
+                    Result::InvalidSource { reason: |batch|::BatchResult::InvalidSource }
+                },
+                |filesystem|::IoResult::Ok { count } -> {
+                    match count < INLINE_ENTRY_CAP {
+                        true -> {
+                            _ = blocks? |filesystem|::Filesystem::close(file);
+                            blocks? process_entry_bytes(
+                                host_bufs,
+                                slot,
+                                alias,
+                                @inline_source[..count],
+                                prefix,
+                                directory,
+                                start,
+                                end,
+                                scopes,
+                                scope_buffers,
+                                product,
+                                child,
+                                parsed,
+                                inputs,
+                                slabs,
+                                prelude
+                            )
+                        },
+                        false -> {
+                            match |input|::allocate(16384u64) {
+                                |input|::Allocation::Failed -> {
+                                    _ = blocks? |filesystem|::Filesystem::close(file);
+                                    Result::InvalidSource { reason: |batch|::BatchResult::PageCapacity }
+                                },
+                                |input|::Allocation::Ready { buffer as owned } -> {
+                                    mutable staging: |input|::Buffer = move owned;
+                                    let staging_slice: @mutable [u8] = |input|::as_mut_slice(@mutable staging);
+                                    match staging_slice.length >= INLINE_ENTRY_CAP {
+                                        false -> {
+                                            |input|::release(move staging);
+                                            _ = blocks? |filesystem|::Filesystem::close(file);
+                                            Result::InvalidSource { reason: |batch|::BatchResult::PageCapacity }
+                                        },
+                                        true -> {
+                                            copy_inline_bytes(staging_slice, @inline_source[..INLINE_ENTRY_CAP], 0u64);
+                                            let loaded: |input|::Result = blocks? |input|::read_to_end(
+                                                file,
+                                                move staging,
+                                                INLINE_ENTRY_CAP,
+                                                18446744073709551615u64
+                                            );
+                                            _ = blocks? |filesystem|::Filesystem::close(file);
+                                            match loaded {
+                                                |input|::Result::Failed { .. } -> Result::InvalidSource { reason: |batch|::BatchResult::InvalidSource },
+                                                |input|::Result::OutOfMemory -> Result::InvalidSource { reason: |batch|::BatchResult::PageCapacity },
+                                                |input|::Result::Loaded { buffer, length } -> {
+                                                    let storage: @[u8] = |input|::as_slice(@buffer);
+                                                    let result: Result = match length <= storage.length {
+                                                        false -> Result::InvalidSource { reason: |batch|::BatchResult::InvalidSource },
+                                                        true ->
+                                                            blocks? process_entry_bytes(
+                                                                host_bufs,
+                                                                slot,
+                                                                alias,
+                                                                @storage[..length],
+                                                                prefix,
+                                                                directory,
+                                                                start,
+                                                                end,
+                                                                scopes,
+                                                                scope_buffers,
+                                                                product,
+                                                                child,
+                                                                parsed,
+                                                                inputs,
+                                                                slabs,
+                                                                prelude
+                                                            )
+                                                    };
+                                                    |input|::release(move buffer);
+                                                    result
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            };
-            |input|::release(move buffer);
-            result
+            }
         }
     };
     outcome

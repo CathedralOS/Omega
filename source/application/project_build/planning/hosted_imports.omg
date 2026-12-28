@@ -215,6 +215,29 @@ public machine read_file(
     outcome
 }
 
+machine copy_inline_prefix(
+    destination: @mutable [u8],
+    source: @[u8],
+    offset: u64
+)
+    requires source.length <= destination.length && offset <= source.length
+    terminates by source.length - offset
+{
+    match {
+        source.length >= 8u64 && offset <= source.length - 8u64 -> {
+            |bytes|::store_u64_le(destination, offset, |bytes|::load_u64_le(source, offset));
+            copy_inline_prefix(destination, source, offset + 8u64)
+        },
+        offset == source.length -> {},
+        _ -> {
+            destination[offset] = source[offset];
+            copy_inline_prefix(destination, source, offset + 1u64)
+        }
+    };
+}
+
+const INLINE_SOURCE_CAP: u64 = 4096u64;
+
 machine load(
     path: @[u8],
     name: @[u8],
@@ -229,20 +252,82 @@ machine load(
     crashes? Trap
     crashes? Abort
 {
-    mutable executable: bool8 = false;
-    let loaded: |input|::Result = blocks? |input|::read_source(path, @mutable executable);
-    let outcome: |local|::Stored = match loaded {
-        |input|::Result::Failed { kind as _ } -> |local|::Stored::Unavailable,
-        |input|::Result::OutOfMemory -> |local|::Stored::Capacity,
-        |input|::Result::Loaded { buffer, length } -> {
-            let storage: @[u8] = |input|::as_slice(@buffer);
-            let result: |local|::Stored = match length <= storage.length {
-                true -> |local|::store_growing(name, @storage[..length], pool, captured, slot),
-                false -> |local|::Stored::Unavailable
-            };
-            captured.executable[slot] = executable;
-            |input|::release(move buffer);
-            result
+    let outcome: |local|::Stored = match blocks? |input|::open(path) {
+        |filesystem|::OpenResult::Error { kind as _ } -> |local|::Stored::Unavailable,
+        |filesystem|::OpenResult::Ok { file } -> {
+            match blocks? |filesystem|::Filesystem::metadata(file) {
+                |filesystem|::MetadataResult::Error { kind as _ } -> {
+                    _ = blocks? |filesystem|::Filesystem::close(file);
+                    |local|::Stored::Unavailable
+                },
+                |filesystem|::MetadataResult::Ok { meta } -> {
+                    let executable: bool8 = match meta.permissions {
+                        |filesystem|::Permissions::Posix { mode } -> (mode & 73u32) != 0u32,
+                        |filesystem|::Permissions::Default -> false,
+                        |filesystem|::Permissions::Readonly { .. } -> false
+                    };
+                    mutable inline_source: [u8; INLINE_SOURCE_CAP];
+                    match blocks? |input|::read_chunk(file, @mutable inline_source[..], INLINE_SOURCE_CAP) {
+                        |filesystem|::IoResult::Error { kind as _ } -> {
+                            _ = blocks? |filesystem|::Filesystem::close(file);
+                            |local|::Stored::Unavailable
+                        },
+                        |filesystem|::IoResult::Ok { count } -> {
+                            match count < INLINE_SOURCE_CAP {
+                                true -> {
+                                    _ = blocks? |filesystem|::Filesystem::close(file);
+                                    let stored: |local|::Stored = |local|::store_growing(name, @inline_source[..count], pool, captured, slot);
+                                    captured.executable[slot] = executable;
+                                    stored
+                                },
+                                false -> {
+                                    match |input|::allocate(16384u64) {
+                                        |input|::Allocation::Failed -> {
+                                            _ = blocks? |filesystem|::Filesystem::close(file);
+                                            |local|::Stored::Capacity
+                                        },
+                                        |input|::Allocation::Ready { buffer as owned } -> {
+                                            mutable staging: |input|::Buffer = move owned;
+                                            let staging_slice: @mutable [u8] = |input|::as_mut_slice(@mutable staging);
+                                            match staging_slice.length >= INLINE_SOURCE_CAP {
+                                                false -> {
+                                                    |input|::release(move staging);
+                                                    _ = blocks? |filesystem|::Filesystem::close(file);
+                                                    |local|::Stored::Capacity
+                                                },
+                                                true -> {
+                                                    copy_inline_prefix(staging_slice, @inline_source[..INLINE_SOURCE_CAP], 0u64);
+                                                    let loaded: |input|::Result = blocks? |input|::read_to_end(
+                                                        file,
+                                                        move staging,
+                                                        INLINE_SOURCE_CAP,
+                                                        18446744073709551615u64
+                                                    );
+                                                    _ = blocks? |filesystem|::Filesystem::close(file);
+                                                    match loaded {
+                                                        |input|::Result::Failed { kind as _ } -> |local|::Stored::Unavailable,
+                                                        |input|::Result::OutOfMemory -> |local|::Stored::Capacity,
+                                                        |input|::Result::Loaded { buffer, length } -> {
+                                                            let storage: @[u8] = |input|::as_slice(@buffer);
+                                                            let result: |local|::Stored = match length <= storage.length {
+                                                                true -> |local|::store_growing(name, @storage[..length], pool, captured, slot),
+                                                                false -> |local|::Stored::Unavailable
+                                                            };
+                                                            captured.executable[slot] = executable;
+                                                            |input|::release(move buffer);
+                                                            result
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     };
     outcome

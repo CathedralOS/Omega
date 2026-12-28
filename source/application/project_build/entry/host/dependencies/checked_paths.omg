@@ -17,6 +17,7 @@ public data Key [copy] {
     case Unavailable;
     case Captured(installed: bool8, identity: [u8; 32], capture: [u8; 32]);
     case Entry(identity: [u8; 32], source: |views|::FieldSpan);
+    case LocalCaptured(identity: [u8; 32], capture: [u8; 32], local_start: u64, local_count: u64);
 }
 
 public data Declaration [copy] {
@@ -24,6 +25,8 @@ public data Declaration [copy] {
     identity: [u8; 32];
     capture: [u8; 32];
     source: |views|::FieldSpan;
+    local_start: u64;
+    local_count: u64;
     previous: u64;
     result: |receiver|::Invocation;
     name: |views|::FieldSpan;
@@ -38,6 +41,7 @@ public data Buffers [linear] {
     heads: |dynamic_buffer|::DynamicBuffer<u64>;
     rows: |dynamic_buffer|::DynamicBuffer<Declaration>;
     text: |dynamic_buffer|::DynamicBuffer<u8>;
+    local_paths: |dynamic_buffer|::DynamicBuffer<|views|::FieldSpan>;
 }
 
 public data BuffersOutcome {
@@ -65,8 +69,22 @@ public machine allocate_buffers(
                             BuffersOutcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as heads } ->
-                            BuffersOutcome::Ok {
-                                buffers: Buffers { heads: move heads, rows: move rows, text: move text }
+                            match |dynamic_buffer|::allocate::<|views|::FieldSpan>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::<|views|::FieldSpan>::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move heads);
+                                    |dynamic_buffer|::release::<u8>(move text);
+                                    |dynamic_buffer|::release::<Declaration>(move rows);
+                                    BuffersOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::<|views|::FieldSpan>::Ok { buffer as local_paths } ->
+                                    BuffersOutcome::Ok {
+                                        buffers: Buffers {
+                                            heads: move heads,
+                                            rows: move rows,
+                                            text: move text,
+                                            local_paths: move local_paths
+                                        }
+                                    }
                             }
                     }
             }
@@ -79,7 +97,8 @@ public machine release_buffers(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { heads, rows, text } = move buffers;
+    let { heads, rows, text, local_paths } = move buffers;
+    |dynamic_buffer|::release::<|views|::FieldSpan>(move local_paths);
     |dynamic_buffer|::release::<u64>(move heads);
     |dynamic_buffer|::release::<u8>(move text);
     |dynamic_buffer|::release::<Declaration>(move rows);
@@ -94,6 +113,7 @@ public machine reset(
     |dynamic_buffer|::clear::<u64>(@mutable buffers.heads);
     |dynamic_buffer|::clear::<Declaration>(@mutable buffers.rows);
     |dynamic_buffer|::clear::<u8>(@mutable buffers.text);
+    |dynamic_buffer|::clear::<|views|::FieldSpan>(@mutable buffers.local_paths);
 }
 
 // Include ordered local import paths and file boundaries. Equal concatenated
@@ -274,12 +294,155 @@ public machine lookup(
     let outcome: Lookup = match key {
         Key::Unavailable -> Lookup::Missing,
         Key::Captured { installed, identity, capture } -> probe(table, buffers, installed, @identity, @capture, "", output),
+        Key::LocalCaptured { identity, capture,.. } -> probe(table, buffers, false, @identity, @capture, "", output),
         Key::Entry { identity, source } -> {
             let text: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.text);
             mutable empty: [u8; 32];
             match {
                 table.used > text.length || source.length == 0 || source.offset > table.used || source.length > table.used - source.offset -> Lookup::Invalid,
                 _ -> probe(table, buffers, false, @identity, @empty, @text[source.offset..source.offset + source.length], output)
+            }
+        }
+    };
+    outcome
+}
+
+public data RawProbe [copy] {
+    case Missing;
+    case Invalid;
+    case Found(result: |receiver|::Invocation);
+    case CheckMultiFile(row_index: u64, local_start: u64, local_count: u64);
+}
+
+public machine text_slice<'view>(
+    buffers: @'view Buffers
+) -> @'view [u8] {
+    |dynamic_buffer|::as_slice::<u8>(@buffers.text)
+}
+
+public machine local_path_span(
+    buffers: @Buffers,
+    index: u64
+) -> |views|::FieldSpan {
+    let paths: @[|views|::FieldSpan] = |dynamic_buffer|::as_slice::<|views|::FieldSpan>(@buffers.local_paths);
+    transition index < paths.length {
+        true -> paths[index],
+        false -> |views|::FieldSpan { .. }
+    }
+}
+
+// Fast pre-parse reuse probe using raw entry bytes. Returns `Missing` on any
+// mismatch so callers fall through to full UTF-8/syntax parsing and preserve
+// exact `InvalidSource` vs `Changed` diagnostic precedence.
+public machine probe_raw(
+    table: @Table,
+    buffers: @Buffers,
+    request: @|requests|::Dependency,
+    argument_count: u64,
+    argument_bytes: u64,
+    directory: @[u8],
+    entry_bytes: @[u8],
+    output: @mutable [u8]
+) -> RawProbe {
+    let heads: @[u64] = |dynamic_buffer|::as_slice::<u64>(@buffers.heads);
+    let rows: @[Declaration] = |dynamic_buffer|::as_slice::<Declaration>(@buffers.rows);
+    let text: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.text);
+    let outcome: RawProbe = match {
+        table.count == 0u64 -> RawProbe::Missing,
+        !(request.source in |requests|::Source::Path) || directory.length == 0u64 || entry_bytes.length == 0u64 -> RawProbe::Missing,
+        !empty_backing(request, argument_count, argument_bytes) -> RawProbe::Missing,
+        table.used > text.length || table.count > rows.length || table.count > heads.length -> RawProbe::Invalid,
+        _ -> {
+            let identity: [u8; 32] = |digest|::content_identity(directory);
+            let slot: u64 = bucket(@identity, heads.length);
+            match {
+                slot >= heads.length || heads[slot] > table.count -> RawProbe::Invalid,
+                _ -> scan_raw(rows, @text[..table.used], buffers.local_paths.length, @identity, entry_bytes, output, heads[slot])
+            }
+        }
+    };
+    outcome
+
+    machine scan_raw(
+        rows: @[Declaration],
+        text: @[u8],
+        local_paths_length: u64,
+        identity: @[u8; 32],
+        entry_bytes: @[u8],
+        output: @mutable [u8],
+        current: u64
+    ) -> RawProbe
+        terminates by current
+    {
+        let all: |views|::FieldSpan = |views|::FieldSpan { offset: 0u64, length: 32u64 };
+        let outcome: RawProbe = match {
+            current == 0u64 -> RawProbe::Missing,
+            current > rows.length -> RawProbe::Invalid,
+            _ -> {
+                let index: u64 = current - 1u64;
+                let previous: u64 = rows[index].previous;
+                match {
+                    previous >= current -> RawProbe::Invalid,
+                    rows[index].installed || !|views|::view_bytes_equal(@rows[index].identity[..], all, @identity[..]) ->
+                        scan_raw(rows, text, local_paths_length, identity, entry_bytes, output, previous),
+                    rows[index].source.length != 0u64 -> {
+                        match rows[index].source.length == entry_bytes.length && |views|::view_bytes_equal(text, rows[index].source, entry_bytes) {
+                            false -> RawProbe::Missing,
+                            true -> {
+                                let position: u64 = rows[index].name.offset;
+                                let size: u64 = rows[index].name.length;
+                                let end: u64 = position +| size;
+                                match {
+                                    size == 0u64 || size != |children|::package_length(rows[index].result) || position >= end || end > text.length || end - position != size ->
+                                        RawProbe::Invalid,
+                                    !|bytes|::patch_bytes(output, 0u64, @text[position..end]) -> RawProbe::Invalid,
+                                    _ -> RawProbe::Found { result: rows[index].result }
+                                }
+                            }
+                        }
+                    },
+                    rows[index].local_count != 0u64 && rows[index].local_start <= local_paths_length && rows[index].local_count <= local_paths_length - rows[index].local_start ->
+                        RawProbe::CheckMultiFile {
+                            row_index: index,
+                            local_start: rows[index].local_start,
+                            local_count: rows[index].local_count
+                        },
+                    _ -> RawProbe::Missing
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine complete_multifile_reuse(
+    table: @Table,
+    buffers: @Buffers,
+    row_index: u64,
+    capture: @[u8; 32],
+    output: @mutable [u8]
+) -> RawProbe {
+    let rows: @[Declaration] = |dynamic_buffer|::as_slice::<Declaration>(@buffers.rows);
+    let text: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.text);
+    let all: |views|::FieldSpan = |views|::FieldSpan { offset: 0u64, length: 32u64 };
+    let outcome: RawProbe = match {
+        table.used > text.length || row_index >= table.count || row_index >= rows.length -> RawProbe::Invalid,
+        _ -> {
+            let row: Declaration = rows[row_index];
+            match {
+                row.installed || row.source.length != 0u64 -> RawProbe::Invalid,
+                !|views|::view_bytes_equal(@row.capture[..], all, @capture[..]) -> RawProbe::Missing,
+                _ -> {
+                    let position: u64 = row.name.offset;
+                    let size: u64 = row.name.length;
+                    let end: u64 = position +| size;
+                    match {
+                        size == 0u64 || size != |children|::package_length(row.result) || position >= end || end > table.used || end - position != size ->
+                            RawProbe::Invalid,
+                        !|bytes|::patch_bytes(output, 0u64, @text[position..end]) -> RawProbe::Invalid,
+                        _ -> RawProbe::Found { result: row.result }
+                    }
+                }
             }
         }
     };
@@ -381,18 +544,32 @@ public machine select_path(
         !empty_backing(request, argument_count, argument_bytes) -> Lookup::Missing,
         count != 0 -> {
             let key: Key = identify(directory, pool, entry, files, executable, count);
-            match key in Key::Unavailable {
-                true -> Lookup::Invalid,
-                false -> {
+            match key {
+                Key::Captured { identity, capture,.. } -> {
                     let result: Lookup = lookup(table, buffers, key, output);
                     match result in Lookup::Missing {
+                        false -> result,
                         true -> {
-                            $pending = key;
-                        },
-                        false -> {}
-                    };
-                    result
-                }
+                            let local_start: u64 = buffers.local_paths.length;
+                            match table.used == buffers.text.length && retain_local_paths(buffers, pool, files, count, 0u64) {
+                                false -> Lookup::Invalid,
+                                true -> {
+                                    table.used = buffers.text.length;
+                                    $pending = Key::LocalCaptured {
+                                        identity: identity,
+                                        capture: capture,
+                                        local_start: local_start,
+                                        local_count: count
+                                    };
+                                    Lookup::Missing
+                                }
+                            }
+                        }
+                    }
+                },
+                Key::Unavailable -> Lookup::Invalid,
+                Key::Entry { .. } -> Lookup::Invalid,
+                Key::LocalCaptured { .. } -> Lookup::Invalid
             }
         },
         _ -> {
@@ -414,6 +591,35 @@ public machine select_path(
         }
     };
     outcome
+
+    machine retain_local_paths(
+        buffers: @mutable Buffers,
+        pool: @[u8],
+        files: @[|custody|::SourceFile],
+        count: u64,
+        index: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        requires index <= count
+        terminates by count - index
+    {
+        let outcome: bool8 = match {
+            index == count -> true,
+            index >= files.length -> false,
+            _ -> {
+                let span: |custody|::TextSpan = files[index].path;
+                let offset: u64 = buffers.text.length;
+                match {
+                    span.len == 0u64 || span.start > pool.length || span.len > pool.length - span.start -> false,
+                    !|dynamic_buffer|::extend_bytes_in_place(@mutable buffers.text, @pool[span.start..span.start + span.len]) -> false,
+                    !|dynamic_buffer|::push_in_place::<|views|::FieldSpan>(@mutable buffers.local_paths, |views|::FieldSpan { offset: offset, length: span.len }) ->
+                        false,
+                    _ -> retain_local_paths(buffers, pool, files, count, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
 }
 
 // Commit a miss only after its descendants have joined and its parent has
@@ -431,6 +637,21 @@ public machine remember(
         Key::Unavailable -> true,
         Key::Captured { installed, identity, capture } ->
             commit(table, buffers, Declaration { installed: installed, identity: identity, capture: capture, result: result,.. }, text),
+        Key::LocalCaptured { identity, capture, local_start, local_count } ->
+            local_count != 0u64 && local_start <= buffers.local_paths.length && local_count <= buffers.local_paths.length - local_start && commit(
+                table,
+                buffers,
+                Declaration {
+                    installed: false,
+                    identity: identity,
+                    capture: capture,
+                    local_start: local_start,
+                    local_count: local_count,
+                    result: result,
+                    ..
+                },
+                text
+            ),
         Key::Entry { identity, source } ->
             source.length != 0 && source.offset <= table.used && source.length <= table.used - source.offset && commit(
                 table,

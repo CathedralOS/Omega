@@ -1283,3 +1283,123 @@ public machine test_changed_entry_is_rejected_after_index_growth_and_collisions(
     visit_path(buffers, 1, 0, @mutable eval_count);
     require_ok(eval_count == 1);
 }
+
+public machine test_probe_raw_single_and_multifile_reuse_and_mismatch(
+    buffers: @mutable Buffers
+)
+    satisfies StagedChildrenTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    issue_paths(buffers, false);
+    mutable eval_count: u64 = 0;
+    visit_path(buffers, 0, 0, @mutable eval_count);
+    require_ok(eval_count == 1);
+    let edge: |requests|::Dependency = dep_at(@buffers.host_bufs, 1);
+    mutable output: [u8; 32];
+
+    // Positive single-file raw probe hits without parsing.
+    let single_hit: |checked|::RawProbe = |checked|::probe_raw(
+        @buffers.stack.completed,
+        @buffers.scope_buffers.completed,
+        @edge,
+        0,
+        0,
+        "app/lib",
+        "entry",
+        @mutable output[..]
+    );
+    require_ok(single_hit in |checked|::RawProbe::Found);
+    require_ok(|views|::view_bytes_equal(@output[..], |views|::FieldSpan { offset: 0, length: 3 }, "lib"));
+
+    // Negative twin: changed entry bytes return Missing so caller falls through to parse/select_path.
+    let single_miss: |checked|::RawProbe = |checked|::probe_raw(
+        @buffers.stack.completed,
+        @buffers.scope_buffers.completed,
+        @edge,
+        0,
+        0,
+        "app/lib",
+        "enter",
+        @mutable output[..]
+    );
+    require_ok(single_miss in |checked|::RawProbe::Missing);
+
+    // Positive multi-file LocalCaptured: select_path saves ordered relative paths and probe_raw returns CheckMultiFile.
+    let pool: @[u8] = "build_entryhelper.omghelper_body";
+    mutable files: [|custody|::SourceFile; 1];
+    files[0] = |custody|::SourceFile {
+        path: |custody|::TextSpan { start: 11u64, len: 10u64 },
+        source: |custody|::TextSpan { start: 21u64, len: 11u64 },
+        ..
+    };
+    mutable flags: [bool8; 1];
+    flags[0] = true;
+    mutable pending: |checked|::Key;
+    require_ok(|checked|::select_path(
+        @mutable buffers.stack.completed,
+        @mutable buffers.scope_buffers.completed,
+        @edge,
+        0,
+        0,
+        "app/multi",
+        pool,
+        11u64,
+        @files[..],
+        @flags[..],
+        1u64,
+        @mutable pending,
+        @mutable output[..]
+    ) in |checked|::Lookup::Missing);
+    let multi_child: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 5);
+    require_ok(|checked|::remember(@mutable buffers.stack.completed, @mutable buffers.scope_buffers.completed, pending, multi_child, "multi"));
+
+    let multi_probe: |checked|::RawProbe = |checked|::probe_raw(
+        @buffers.stack.completed,
+        @buffers.scope_buffers.completed,
+        @edge,
+        0,
+        0,
+        "app/multi",
+        @pool[..11u64],
+        @mutable output[..]
+    );
+    match multi_probe {
+        |checked|::RawProbe::CheckMultiFile { row_index, local_start, local_count } -> {
+            require_ok(local_count == 1u64);
+            let span: |views|::FieldSpan = |checked|::local_path_span(@buffers.scope_buffers.completed, local_start);
+            let stored_text: @[u8] = |checked|::text_slice(@buffers.scope_buffers.completed);
+            require_ok(|views|::view_bytes_equal(stored_text, span, "helper.omg"));
+            match pending {
+                |checked|::Key::LocalCaptured { capture,.. } -> {
+                    let completed: |checked|::RawProbe = |checked|::complete_multifile_reuse(
+                        @buffers.stack.completed,
+                        @buffers.scope_buffers.completed,
+                        row_index,
+                        @capture,
+                        @mutable output[..]
+                    );
+                    require_ok(completed in |checked|::RawProbe::Found);
+                    require_ok(|views|::view_bytes_equal(@output[..], |views|::FieldSpan { offset: 0, length: 5 }, "multi"));
+
+                    // Negative twin: altered capture digest falls back cleanly to Missing.
+                    mutable bad_capture: [u8; 32] = capture;
+                    bad_capture[0] = bad_capture[0] ^ 1u8;
+                    require_ok(|checked|::complete_multifile_reuse(
+                        @buffers.stack.completed,
+                        @buffers.scope_buffers.completed,
+                        row_index,
+                        @bad_capture,
+                        @mutable output[..]
+                    ) in |checked|::RawProbe::Missing);
+                },
+                |checked|::Key::Unavailable -> require_ok(false),
+                |checked|::Key::Captured { .. } -> require_ok(false),
+                |checked|::Key::Entry { .. } -> require_ok(false)
+            };
+        },
+        |checked|::RawProbe::Missing -> require_ok(false),
+        |checked|::RawProbe::Invalid -> require_ok(false),
+        |checked|::RawProbe::Found { .. } -> require_ok(false)
+    };
+}

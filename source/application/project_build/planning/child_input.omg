@@ -116,12 +116,17 @@ machine capture_path(
     host_buffers: @|requests|::HostBuffers,
     requester: Requester,
     root: @[u8],
+    requester_canonical: bool8,
     base_directory: @[u8],
+    scopes: @|scope|::Stack,
+    scope_buffers: @|scope|::Buffers,
+    product: @mutable [u8],
     inventory: @|capture_inputs|::Inventory,
     cursor: @mutable Cursor,
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
-    slabs: @mutable |hosted_pages|::PageStorage
+    slabs: @mutable |hosted_pages|::PageStorage,
+    prelude: @mutable |sources|::BuildPreludeBlock
 ) -> Result
     reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
@@ -146,11 +151,16 @@ machine capture_path(
                         marker.opaque_identity,
                         marker.structural_type,
                         root,
+                        requester_canonical,
+                        scopes,
+                        scope_buffers,
+                        product,
                         inventory,
                         @mutable cursor.path[..],
                         parsed,
                         inputs,
-                        slabs
+                        slabs,
+                        prelude
                     ),
                 false ->
                     blocks? |local|::retain(
@@ -159,12 +169,17 @@ machine capture_path(
                         marker.opaque_identity,
                         marker.structural_type,
                         root,
+                        requester_canonical,
                         base_directory,
+                        scopes,
+                        scope_buffers,
+                        product,
                         inventory,
                         @mutable cursor.path[..],
                         parsed,
                         inputs,
-                        slabs
+                        slabs,
+                        prelude
                     )
             };
             match captured {
@@ -189,7 +204,29 @@ machine capture_path(
                             }
                         }
                     },
-                _ -> Result::PathRefused { reason: captured }
+                |local|::Result::Reused { slot, alias, member_start, member_end, result } ->
+                    match {
+                        slot != cursor.slot || alias.offset != cursor.alias.offset || alias.length != cursor.alias.length -> Result::InvalidRequest,
+                        member_start >= member_end || member_end > cursor.path.length || (external && (member_start == 0 || member_start != |paths|::root_prefix_length(@cursor.path[..member_end]))) ->
+                            Result::InvalidRequest,
+                        _ -> {
+                            cursor.base_length = match external {
+                                true -> root.length,
+                                false -> base_directory.length
+                            };
+                            cursor.requester = requester;
+                            cursor.member_start = member_start;
+                            cursor.member_end = member_end;
+                            cursor.selected = |requests|::Source::Path;
+                            Result::Reused { result: result }
+                        }
+                    },
+                |local|::Result::Refused { .. } -> Result::PathRefused { reason: captured },
+                |local|::Result::InvalidRoot -> Result::PathRefused { reason: captured },
+                |local|::Result::InvalidInventory -> Result::PathRefused { reason: captured },
+                |local|::Result::Unavailable -> Result::PathRefused { reason: captured },
+                |local|::Result::Capacity -> Result::PathRefused { reason: captured },
+                |local|::Result::InvalidSource { .. } -> Result::PathRefused { reason: captured }
             }
         }
     };
@@ -201,14 +238,17 @@ machine capture_scoped_path(
     host_buffers: @|requests|::HostBuffers,
     requester: Requester,
     root: @[u8],
+    root_canonical: bool8,
     base_directory: @[u8],
     scopes: @|scope|::Stack,
     scope_buffers: @|scope|::Buffers,
+    product: @mutable [u8],
     inventory: @|capture_inputs|::Inventory,
     cursor: @mutable Cursor,
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
-    slabs: @mutable |hosted_pages|::PageStorage
+    slabs: @mutable |hosted_pages|::PageStorage,
+    prelude: @mutable |sources|::BuildPreludeBlock
 ) -> Result
     reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     blocks?
@@ -220,7 +260,24 @@ machine capture_scoped_path(
     let frames_slice: @[|scope|::Frame] = |dynamic_buffer|::as_slice::<|scope|::Frame>(@scope_buffers.frames);
     let scope_text: @[u8] = |dynamic_buffer|::as_slice::<u8>(@scope_buffers.text);
     let outcome: Result = match {
-        depth == 0 -> blocks? capture_path(host, host_buffers, requester, root, base_directory, inventory, cursor, parsed, inputs, slabs),
+        depth == 0 ->
+            blocks? capture_path(
+                host,
+                host_buffers,
+                requester,
+                root,
+                root_canonical,
+                base_directory,
+                scopes,
+                scope_buffers,
+                product,
+                inventory,
+                cursor,
+                parsed,
+                inputs,
+                slabs,
+                prelude
+            ),
         depth > frames_slice.length -> Result::InvalidRequest,
         _ -> {
             let top_frame: |scope|::Frame = frames_slice[depth - 1];
@@ -235,8 +292,42 @@ machine capture_scoped_path(
                         _ -> {
                             let parent: @[u8] = @scope_text[start..start + size];
                             match requester in Requester::ExternalLocal {
-                                true -> blocks? capture_path(host, host_buffers, requester, parent, base_directory, inventory, cursor, parsed, inputs, slabs),
-                                false -> blocks? capture_path(host, host_buffers, requester, root, parent, inventory, cursor, parsed, inputs, slabs)
+                                true ->
+                                    blocks? capture_path(
+                                        host,
+                                        host_buffers,
+                                        requester,
+                                        parent,
+                                        true,
+                                        base_directory,
+                                        scopes,
+                                        scope_buffers,
+                                        product,
+                                        inventory,
+                                        cursor,
+                                        parsed,
+                                        inputs,
+                                        slabs,
+                                        prelude
+                                    ),
+                                false ->
+                                    blocks? capture_path(
+                                        host,
+                                        host_buffers,
+                                        requester,
+                                        root,
+                                        root_canonical,
+                                        parent,
+                                        scopes,
+                                        scope_buffers,
+                                        product,
+                                        inventory,
+                                        cursor,
+                                        parsed,
+                                        inputs,
+                                        slabs,
+                                        prelude
+                                    )
                             }
                         }
                     }
@@ -257,6 +348,7 @@ public machine capture(
     slot: u64,
     requester: Requester,
     root: @[u8],
+    root_canonical: bool8,
     base_dir: @[u8],
     scopes: @mutable |scope|::Stack,
     scope_buffers: @mutable |scope|::Buffers,
@@ -271,6 +363,7 @@ public machine capture(
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
     slabs: @mutable |hosted_pages|::PageStorage,
+    prelude: @mutable |sources|::BuildPreludeBlock,
     rows: @mutable |children|::Workspace,
     spellings: @mutable |dynamic_buffer|::DynamicBuffer<u8>
 ) -> Result
@@ -315,14 +408,17 @@ public machine capture(
                                 host_bufs,
                                 requester,
                                 root,
+                                root_canonical,
                                 base_dir,
                                 scopes,
                                 scope_buffers,
+                                product,
                                 inventory,
                                 cursor,
                                 parsed,
                                 inputs,
-                                slabs
+                                slabs,
+                                prelude
                             ),
                         |requests|::Source::Bundled -> {
                             let package: |bundled|::Result = blocks? |bundled|::collect_one(
@@ -372,12 +468,12 @@ public machine capture(
             ),
         // Collect and verify the current bundle on every edge. Nested registrations
         // share a target and empty Build inputs. Their service ceilings stay on the
-        // issuing edge. Top-level slots still need fresh successor evidence.
+        // issuing edge. Top-level slots still need fresh successor evidence, so depth 0
+        // evaluates fresh while still recording its completion key for nested reuse.
         Result::Bundled { .. } -> {
             match {
                 slot >= host_dependencies.length -> Result::InvalidRequest,
-                scopes.depth == 0 || !|checked|::empty_backing(@host_dependencies[slot], inventory.arguments.cursor.count, inventory.arguments.cursor.used) ->
-                    acquired,
+                !|checked|::empty_backing(@host_dependencies[slot], inventory.arguments.cursor.count, inventory.arguments.cursor.used) -> acquired,
                 _ -> {
                     let sources_view: @[|bundled|::Source] = |dynamic_buffer|::as_slice::<|bundled|::Source>(@library_buffers.batch_sources);
                     match sources_view.length == 0 {
@@ -389,7 +485,19 @@ public machine capture(
                                 identity: source.package_key,
                                 capture: source.content
                             };
-                            check_declaration(cursor, acquired, scopes, scope_buffers, product, key)
+                            match scopes.depth == 0u64 {
+                                false -> check_declaration(cursor, acquired, scopes, scope_buffers, product, key),
+                                true ->
+                                    match |checked|::lookup(@scopes.completed, @scope_buffers.completed, key, product) {
+                                        |checked|::Lookup::Missing -> {
+                                            cursor.key = key;
+                                            acquired
+                                        },
+                                        |checked|::Lookup::Found { .. } -> acquired,
+                                        |checked|::Lookup::Changed -> Result::Changed,
+                                        |checked|::Lookup::Invalid -> Result::InvalidRequest
+                                    }
+                            }
                         }
                     }
                 }

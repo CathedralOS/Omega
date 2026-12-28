@@ -116,14 +116,23 @@ public data Workspace {
     entry_binding: |resolver|::ResolvedPage;
 }
 
+const OPTIONAL_CATALOG_COUNT: u64 = |authored|::FILE_COUNT - |prelude|::PRELUDE_UNIT_COUNT;
+
 // Pre-parsed static installed Build prelude pages (source IDs 1..=28, plus
-// optional `{omega}/build/dependency.omg` at source ID 29 when used). Held for
-// one Build invocation so repeated child Builds skip re-lexing and re-parsing
-// the immutable toolchain prelude.
+// optional `{omega}/build/dependency.omg` at source ID 29 in `block`, plus up
+// to two custom optional `{omega}/...` prelude combinations in `custom_block_0`
+// and `custom_block_1`). Released before Product compilation.
 public data BuildPreludeBlock [linear] {
     block: |packed|::Block;
+    custom_block_0: |packed|::Block;
+    custom_block_1: |packed|::Block;
     prelude_ready: bool8;
     dependency_ready: bool8;
+    custom0_count: u64;
+    custom0_ids: [u64; OPTIONAL_CATALOG_COUNT];
+    custom1_count: u64;
+    custom1_ids: [u64; OPTIONAL_CATALOG_COUNT];
+    next_custom_slot: u8;
 }
 
 public data BuildPreludeOutcome {
@@ -138,12 +147,36 @@ public machine allocate_build_prelude(
     let outcome: BuildPreludeOutcome = match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> BuildPreludeOutcome::Failed,
         |packed|::BlockCreateOutcome::Ok { block } ->
-            BuildPreludeOutcome::Ok {
-                prelude: BuildPreludeBlock {
-                    block: move block,
-                    prelude_ready: false,
-                    dependency_ready: false
-                }
+            match |packed|::block_create() {
+                |packed|::BlockCreateOutcome::Failed -> {
+                    |packed|::block_release(move block);
+                    BuildPreludeOutcome::Failed
+                },
+                |packed|::BlockCreateOutcome::Ok { block as custom_block_0 } ->
+                    match |packed|::block_create() {
+                        |packed|::BlockCreateOutcome::Failed -> {
+                            |packed|::block_release(move custom_block_0);
+                            |packed|::block_release(move block);
+                            BuildPreludeOutcome::Failed
+                        },
+                        |packed|::BlockCreateOutcome::Ok { block as custom_block_1 } -> {
+                            mutable zero_ids: [u64; OPTIONAL_CATALOG_COUNT];
+                            BuildPreludeOutcome::Ok {
+                                prelude: BuildPreludeBlock {
+                                    block: move block,
+                                    custom_block_0: move custom_block_0,
+                                    custom_block_1: move custom_block_1,
+                                    prelude_ready: false,
+                                    dependency_ready: false,
+                                    custom0_count: 0u64,
+                                    custom0_ids: zero_ids,
+                                    custom1_count: 0u64,
+                                    custom1_ids: zero_ids,
+                                    next_custom_slot: 0u8
+                                }
+                            }
+                        }
+                    }
             }
     };
     outcome
@@ -154,7 +187,20 @@ public machine release_build_prelude(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { block, prelude_ready as _, dependency_ready as _ } = move prelude;
+    let {
+        block,
+        custom_block_0,
+        custom_block_1,
+        prelude_ready as _,
+        dependency_ready as _,
+        custom0_count as _,
+        custom0_ids as _,
+        custom1_count as _,
+        custom1_ids as _,
+        next_custom_slot as _
+    } = move prelude;
+    |packed|::block_release(move custom_block_1);
+    |packed|::block_release(move custom_block_0);
     |packed|::block_release(move block);
 }
 
@@ -169,6 +215,20 @@ machine replace_packed_block(
     move previous
 }
 
+machine release_block_in_place(
+    slot: @mutable |packed|::Block
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> {},
+        |packed|::BlockCreateOutcome::Ok { block as empty } -> {
+            let previous: |packed|::Block = replace_packed_block(slot, move empty);
+            |packed|::block_release(move previous);
+        }
+    };
+}
+
 public machine release_build_prelude_in_place(
     prelude: @mutable BuildPreludeBlock
 )
@@ -176,21 +236,84 @@ public machine release_build_prelude_in_place(
 {
     prelude.prelude_ready = false;
     prelude.dependency_ready = false;
-    match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> {},
-        |packed|::BlockCreateOutcome::Ok { block as empty } -> {
-            let previous: |packed|::Block = replace_packed_block(@mutable prelude.block, move empty);
-            |packed|::block_release(move previous);
-        }
-    };
+    prelude.custom0_count = 0u64;
+    prelude.custom1_count = 0u64;
+    prelude.next_custom_slot = 0u8;
+    release_block_in_place(@mutable prelude.block);
+    release_block_in_place(@mutable prelude.custom_block_0);
+    release_block_in_place(@mutable prelude.custom_block_1);
+}
+
+public data PreludeChoice [copy] {
+    case Additional;
+    case Base;
+    case Custom0;
+    case Custom1;
 }
 
 public data PrepareResult [copy] {
-    case Ready(count: u64, use_prelude: bool8);
+    case Ready(count: u64, choice: PreludeChoice);
     case Refused(result: |batch|::BatchResult);
 }
 
 const DEPENDENCY_OPTIONAL_SLOT: u64 = 1u64;
+
+machine optional_ids_equal(
+    left: @[u64],
+    right: @[u64],
+    index: u64
+) -> bool8
+    requires index <= left.length && left.length == right.length
+    terminates by left.length - index
+{
+    let outcome: bool8 = match {
+        index == left.length -> true,
+        left[index] != right[index] -> false,
+        _ -> optional_ids_equal(left, right, index + 1u64)
+    };
+    outcome
+}
+
+machine copy_optional_ids(
+    destination: @mutable [u64],
+    source: @[u64],
+    index: u64
+)
+    requires index <= source.length && source.length <= destination.length
+    terminates by source.length - index
+{
+    match index < source.length {
+        true -> {
+            destination[index] = source[index];
+            copy_optional_ids(destination, source, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine selected_optional_count(
+    optional_ids: @[u64],
+    prelude_end: u64,
+    limit: u64,
+    index: u64,
+    total: u64
+) -> u64
+    requires index <= optional_ids.length
+    terminates by optional_ids.length - index
+{
+    let outcome: u64 = match index == optional_ids.length {
+        true -> total,
+        false -> {
+            let source_id: u64 = optional_ids[index];
+            match {
+                source_id == 0u64 -> selected_optional_count(optional_ids, prelude_end, limit, index + 1u64, total),
+                source_id >= prelude_end && source_id < limit -> selected_optional_count(optional_ids, prelude_end, limit, index + 1u64, total +| 1u64),
+                _ -> limit +| 1u64
+            }
+        }
+    };
+    outcome
+}
 
 machine update_prelude_source_files(
     block: @mutable |packed|::Block,
@@ -1204,13 +1327,13 @@ public machine admit_pages(
     outcome
 }
 
-machine admit_pages_with_prelude(
+public machine admit_pages_with_prelude(
     origin: Origin,
     workspace: @mutable Workspace,
     additional: @mutable |packed|::Block,
     scratch: @mutable |page_slabs|::Scratch,
     product_pool: @[u8],
-    prelude: @BuildPreludeBlock,
+    prelude: @mutable BuildPreludeBlock,
     cursor: u64,
     limit: u64,
     first: u64,
@@ -1229,13 +1352,19 @@ machine admit_pages_with_prelude(
             |batch|::BatchResult::InvalidSource,
         _ -> {
             let used: u64 = workspace.captured.used;
-            let reuse_prelude: bool8 = !workspace.captured.product && first == 1u64 && end >= prelude_end && prelude.prelude_ready;
-            let parsed: |batch|::BatchResult = match reuse_prelude {
+            let can_reuse_prelude: bool8 = !workspace.captured.product && first == 1u64 && end >= prelude_end;
+            let parsed: |batch|::BatchResult = match can_reuse_prelude {
                 true -> {
-                    |packed|::block_clear(additional);
-                    match copy_prelude_into(@prelude.block, additional, @workspace.files[..], scratch, 0u64, |prelude|::PRELUDE_UNIT_COUNT) {
-                        false -> |batch|::BatchResult::PageCapacity,
-                        true -> parse_range(workspace, additional, scratch, product_pool, prelude_end, end, used)
+                    let ensured: |batch|::BatchResult = ensure_retained_prelude_pages(workspace, scratch, product_pool, prelude, false, used);
+                    match ensured {
+                        |batch|::BatchResult::Complete { .. } -> {
+                            |packed|::block_clear(additional);
+                            match copy_prelude_into(@prelude.block, additional, @workspace.files[..], scratch, 0u64, |prelude|::PRELUDE_UNIT_COUNT) {
+                                false -> |batch|::BatchResult::PageCapacity,
+                                true -> parse_range(workspace, additional, scratch, product_pool, prelude_end, end, used)
+                            }
+                        },
+                        _ -> ensured
                     }
                 },
                 false -> parse_range(workspace, additional, scratch, product_pool, first, end, used)
@@ -1801,7 +1930,7 @@ public machine retain_child_with_prelude(
     scratch: @mutable |page_slabs|::Scratch,
     product_pool: @mutable [u8],
     successor_pool: @[u8],
-    prelude: @BuildPreludeBlock
+    prelude: @mutable BuildPreludeBlock
 ) -> |batch|::BatchResult
     reaches |virtual_memory|::OsPageMemory
     terminates?
@@ -1856,7 +1985,7 @@ machine parse_retained_with_prelude(
     scratch: @mutable |page_slabs|::Scratch,
     product_pool: @mutable [u8],
     successor_pool: @[u8],
-    prelude: @BuildPreludeBlock
+    prelude: @mutable BuildPreludeBlock
 ) -> |batch|::BatchResult
     reaches |virtual_memory|::OsPageMemory
     terminates?
@@ -1913,7 +2042,7 @@ machine discover_retained_with_prelude(
     entries: @[|member|::Entry],
     inventory: @[|member|::Entry],
     stage: Origin,
-    prelude: @BuildPreludeBlock,
+    prelude: @mutable BuildPreludeBlock,
     cursor: u64
 ) -> |batch|::BatchResult
     reaches |virtual_memory|::OsPageMemory
@@ -2761,6 +2890,104 @@ machine ensure_retained_prelude_pages(
     outcome
 }
 
+machine populate_custom_prelude(
+    workspace: @mutable Workspace,
+    scratch: @mutable |page_slabs|::Scratch,
+    product_pool: @[u8],
+    prelude: @mutable BuildPreludeBlock,
+    slot: u8,
+    has_dependency_first: bool8,
+    count: u64,
+    byte_count: u64
+) -> PrepareResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let ensured: |batch|::BatchResult = ensure_retained_prelude_pages(workspace, scratch, product_pool, prelude, has_dependency_first, byte_count);
+    let outcome: PrepareResult = match ensured {
+        |batch|::BatchResult::Complete { .. } -> {
+            let copy_count: u64 = match has_dependency_first {
+                true -> |prelude|::PRELUDE_UNIT_COUNT + 1u64,
+                false -> |prelude|::PRELUDE_UNIT_COUNT
+            };
+            let tail_first: u64 = 1u64 + copy_count;
+            match slot == 0u8 {
+                true -> {
+                    prelude.custom0_count = 0u64;
+                    |packed|::block_clear(@mutable prelude.custom_block_0);
+                    match copy_prelude_into(@prelude.block, @mutable prelude.custom_block_0, @workspace.files[..], scratch, 0u64, copy_count) {
+                        false -> {
+                            |prelude|::reset_prepared_sources(@mutable workspace.prepared);
+                            PrepareResult::Refused { result: |batch|::BatchResult::PageCapacity }
+                        },
+                        true -> {
+                            let tail: |batch|::BatchResult = parse_range(
+                                workspace,
+                                @mutable prelude.custom_block_0,
+                                scratch,
+                                product_pool,
+                                tail_first,
+                                count,
+                                byte_count
+                            );
+                            match tail {
+                                |batch|::BatchResult::Complete { .. } -> {
+                                    copy_optional_ids(@mutable prelude.custom0_ids[..], @workspace.prepared.units.optional_ids[..], 0u64);
+                                    prelude.custom0_count = count;
+                                    prelude.next_custom_slot = 1u8;
+                                    PrepareResult::Ready { count: count, choice: PreludeChoice::Custom0 }
+                                },
+                                _ -> {
+                                    |prelude|::reset_prepared_sources(@mutable workspace.prepared);
+                                    PrepareResult::Refused { result: tail }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    prelude.custom1_count = 0u64;
+                    |packed|::block_clear(@mutable prelude.custom_block_1);
+                    match copy_prelude_into(@prelude.block, @mutable prelude.custom_block_1, @workspace.files[..], scratch, 0u64, copy_count) {
+                        false -> {
+                            |prelude|::reset_prepared_sources(@mutable workspace.prepared);
+                            PrepareResult::Refused { result: |batch|::BatchResult::PageCapacity }
+                        },
+                        true -> {
+                            let tail: |batch|::BatchResult = parse_range(
+                                workspace,
+                                @mutable prelude.custom_block_1,
+                                scratch,
+                                product_pool,
+                                tail_first,
+                                count,
+                                byte_count
+                            );
+                            match tail {
+                                |batch|::BatchResult::Complete { .. } -> {
+                                    copy_optional_ids(@mutable prelude.custom1_ids[..], @workspace.prepared.units.optional_ids[..], 0u64);
+                                    prelude.custom1_count = count;
+                                    prelude.next_custom_slot = 0u8;
+                                    PrepareResult::Ready { count: count, choice: PreludeChoice::Custom1 }
+                                },
+                                _ -> {
+                                    |prelude|::reset_prepared_sources(@mutable workspace.prepared);
+                                    PrepareResult::Refused { result: tail }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {
+            |prelude|::reset_prepared_sources(@mutable workspace.prepared);
+            PrepareResult::Refused { result: ensured }
+        }
+    };
+    outcome
+}
+
 machine parse_prepared_with_prelude(
     workspace: @mutable Workspace,
     additional: @mutable |packed|::Block,
@@ -2778,24 +3005,47 @@ machine parse_prepared_with_prelude(
     let prelude_end: u64 = 1u64 + |prelude|::PRELUDE_UNIT_COUNT;
     let dependency_end: u64 = prelude_end + 1u64;
     let is_plain_prelude: bool8 = first == 1u64 && count == prelude_end;
-    let is_dependency_prelude: bool8 = first == 1u64 && count == dependency_end && DEPENDENCY_OPTIONAL_SLOT < workspace.prepared.units.optional_ids.length
+    let has_dependency_first: bool8 = first == 1u64 && count >= dependency_end && DEPENDENCY_OPTIONAL_SLOT < workspace.prepared.units.optional_ids.length
         && workspace.prepared.units.optional_ids[DEPENDENCY_OPTIONAL_SLOT] == prelude_end;
+    let is_dependency_prelude: bool8 = has_dependency_first && count == dependency_end;
+    let is_custom_catalog_only: bool8 = first == 1u64 && count > prelude_end && !is_dependency_prelude && workspace.prepared.units.count == |prelude|::PRELUDE_UNIT_COUNT
+        && selected_optional_count(@workspace.prepared.units.optional_ids[..], prelude_end, count, 0u64, 0u64) == count - prelude_end;
+    let matches_custom0: bool8 = is_custom_catalog_only && prelude.custom0_count == count && optional_ids_equal(
+        @prelude.custom0_ids[..],
+        @workspace.prepared.units.optional_ids[..],
+        0u64
+    );
+    let matches_custom1: bool8 = is_custom_catalog_only && prelude.custom1_count == count && optional_ids_equal(
+        @prelude.custom1_ids[..],
+        @workspace.prepared.units.optional_ids[..],
+        0u64
+    );
     let outcome: PrepareResult = match {
         allow_direct_prelude && (is_plain_prelude || is_dependency_prelude) -> {
             let ensured: |batch|::BatchResult = ensure_retained_prelude_pages(workspace, scratch, product_pool, prelude, is_dependency_prelude, byte_count);
             match ensured {
-                |batch|::BatchResult::Complete { .. } -> PrepareResult::Ready { count: count, use_prelude: true },
+                |batch|::BatchResult::Complete { .. } -> PrepareResult::Ready { count: count, choice: PreludeChoice::Base },
                 _ -> {
                     |prelude|::reset_prepared_sources(@mutable workspace.prepared);
                     PrepareResult::Refused { result: ensured }
                 }
             }
         },
-        prelude.prelude_ready && first == 1u64 && count >= prelude_end -> {
-            let ensured: |batch|::BatchResult = ensure_retained_prelude_pages(workspace, scratch, product_pool, prelude, is_dependency_prelude, byte_count);
+        allow_direct_prelude && matches_custom0 -> {
+            update_prelude_source_files(@mutable prelude.custom_block_0, @workspace.files[..], 0u64, count - 1u64);
+            PrepareResult::Ready { count: count, choice: PreludeChoice::Custom0 }
+        },
+        allow_direct_prelude && matches_custom1 -> {
+            update_prelude_source_files(@mutable prelude.custom_block_1, @workspace.files[..], 0u64, count - 1u64);
+            PrepareResult::Ready { count: count, choice: PreludeChoice::Custom1 }
+        },
+        allow_direct_prelude && is_custom_catalog_only ->
+            populate_custom_prelude(workspace, scratch, product_pool, prelude, prelude.next_custom_slot, has_dependency_first, count, byte_count),
+        first == 1u64 && count >= prelude_end -> {
+            let ensured: |batch|::BatchResult = ensure_retained_prelude_pages(workspace, scratch, product_pool, prelude, has_dependency_first, byte_count);
             match ensured {
                 |batch|::BatchResult::Complete { .. } -> {
-                    let copy_count: u64 = match is_dependency_prelude {
+                    let copy_count: u64 = match has_dependency_first {
                         true -> |prelude|::PRELUDE_UNIT_COUNT + 1u64,
                         false -> |prelude|::PRELUDE_UNIT_COUNT
                     };
@@ -2809,7 +3059,7 @@ machine parse_prepared_with_prelude(
                         true -> {
                             let tail: |batch|::BatchResult = parse_range(workspace, additional, scratch, product_pool, tail_first, count, byte_count);
                             match tail {
-                                |batch|::BatchResult::Complete { .. } -> PrepareResult::Ready { count: count, use_prelude: false },
+                                |batch|::BatchResult::Complete { .. } -> PrepareResult::Ready { count: count, choice: PreludeChoice::Additional },
                                 _ -> {
                                     |prelude|::reset_prepared_sources(@mutable workspace.prepared);
                                     PrepareResult::Refused { result: tail }
@@ -2833,7 +3083,7 @@ machine parse_prepared_with_prelude(
             };
             let parsed: |batch|::BatchResult = parse_range(workspace, additional, scratch, product_pool, first, count, byte_count);
             match parsed {
-                |batch|::BatchResult::Complete { .. } -> PrepareResult::Ready { count: count, use_prelude: false },
+                |batch|::BatchResult::Complete { .. } -> PrepareResult::Ready { count: count, choice: PreludeChoice::Additional },
                 _ -> {
                     |prelude|::reset_prepared_sources(@mutable workspace.prepared);
                     PrepareResult::Refused { result: parsed }

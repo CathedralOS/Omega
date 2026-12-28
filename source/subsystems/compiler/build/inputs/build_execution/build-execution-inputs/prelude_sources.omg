@@ -53,6 +53,17 @@ machine unit_slot(
     outcome
 }
 
+machine unit_slot_with_hint(
+    path: @[u8],
+    index: u64
+) -> u64 {
+    let outcome: u64 = match {
+        index >= 1u64 && index <= PRELUDE_UNIT_COUNT && |source_bytes|::equal(path, |imports|::unit_path(index - 1u64)) -> index - 1u64,
+        _ -> unit_slot(path, 0u64)
+    };
+    outcome
+}
+
 machine matches_catalog(
     expected: @[u8],
     bytes: @[u8],
@@ -88,7 +99,7 @@ machine collect(
                 path.len > bytes.length - path.start -> PRELUDE_INVALID_SOURCE,
                 _ -> {
                     let name: @[u8] = @bytes[path.start..path.start + path.len];
-                    let slot: u64 = unit_slot(name, 0);
+                    let slot: u64 = unit_slot_with_hint(name, index);
                     // Core imports share their spelling with ordinary paths. Only the
                     // toolchain's Build occurrence can supply the installed vocabulary.
                     let core: bool8 = slot >= |installed|::UNIT_COUNT && slot < PRELUDE_UNIT_COUNT && file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN
@@ -1566,7 +1577,6 @@ public machine prepare_sources_slices(
 
 const TINY_PREPARE_FILES: u64 = 128u64;
 const SMALL_PREPARE_FILES: u64 = 256u64;
-const TINY_PREPARE_EDGES: u64 = 32u64;
 const SMALL_PREPARE_EDGES: u64 = 512u64;
 
 machine prepare_sources_with_scratch_into(
@@ -1925,63 +1935,6 @@ machine prepare_sources_large_files_into(
     }
 }
 
-machine prepare_sources_tiny_edges_into(
-    imports_header: |imports|::EntryImportsHeader,
-    imports_in: @|imports|::EntryImports,
-    decision: |vocabulary|::BuildPreludeDecision,
-    entry_source_id: u64,
-    files: @mutable [|custody|::SourceFile],
-    file_count: u64,
-    bytes: @mutable [u8],
-    byte_count: u64,
-    selection: @mutable |sources|::SourceSelection,
-    pending_flags: @mutable [bool8],
-    scratch_flags: @mutable [bool8],
-    selected_buffer: @mutable [|bindings|::SelectedSourceEntry],
-    output: @mutable PreparedSources
-) -> u8 {
-    mutable tiny_edges: [|imports|::Occurrence; TINY_PREPARE_EDGES];
-    mutable tiny_requests: [|bindings|::ResolvedImportRow; TINY_PREPARE_EDGES];
-    mutable tiny_retained: [|bindings|::RetainedImportBinding; TINY_PREPARE_EDGES];
-    let status: u8 = prepare_sources_with_scratch_into(
-        imports_header,
-        imports_in,
-        decision,
-        entry_source_id,
-        files,
-        file_count,
-        bytes,
-        byte_count,
-        selection,
-        pending_flags,
-        scratch_flags,
-        selected_buffer,
-        @mutable tiny_edges[..],
-        @mutable tiny_requests[..],
-        @mutable tiny_retained[..],
-        output
-    );
-    transition status == PRELUDE_OK {
-        true -> PRELUDE_OK,
-        false ->
-            prepare_sources_small_edges_into(
-                imports_header,
-                imports_in,
-                decision,
-                entry_source_id,
-                files,
-                file_count,
-                bytes,
-                byte_count,
-                selection,
-                pending_flags,
-                scratch_flags,
-                selected_buffer,
-                output
-            )
-    }
-}
-
 machine prepare_sources_small_edges_into(
     imports_header: |imports|::EntryImportsHeader,
     imports_in: @|imports|::EntryImports,
@@ -2055,22 +2008,6 @@ machine prepare_sources_tier_edges_into(
     output: @mutable PreparedSources
 ) -> u8 {
     transition {
-        imports_header.count <= TINY_PREPARE_EDGES ->
-            prepare_sources_tiny_edges_into(
-                imports_header,
-                imports_in,
-                decision,
-                entry_source_id,
-                files,
-                file_count,
-                bytes,
-                byte_count,
-                selection,
-                pending_flags,
-                scratch_flags,
-                selected_buffer,
-                output
-            ),
         imports_header.count <= SMALL_PREPARE_EDGES ->
             prepare_sources_small_edges_into(
                 imports_header,
