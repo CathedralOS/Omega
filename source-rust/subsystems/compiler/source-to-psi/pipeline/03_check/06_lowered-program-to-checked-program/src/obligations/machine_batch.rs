@@ -161,12 +161,12 @@ pub(crate) fn check_wave_with_scratch<T: Send>(
                     }
                     slot.completed = Some((verdict, local));
                 }
+                // Nothing in the projection borrows a lane's knowledge or goal
+                // interner. Free them on the worker as soon as its run ends.
+                lane_scratch.finish_wave();
             });
         }
     });
-    for scratch in &mut lane_scratches[..persistent] {
-        scratch.finish_wave();
-    }
     // Merge every completed search, including work beyond a refusal.
     let mut failure = None;
     for (id, rank) in projection {

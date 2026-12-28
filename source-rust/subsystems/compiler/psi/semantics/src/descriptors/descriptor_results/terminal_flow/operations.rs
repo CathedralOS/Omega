@@ -40,7 +40,7 @@ impl FlowAdapter<'_> {
                 ..Default::default()
             };
             step.successors.push(DescriptorFlowEdge {
-                borrowed_header_ends: std::sync::Arc::from([]),
+                borrowed_header_ends: Default::default(),
                 edge: None,
                 effects: Vec::new(),
                 definitions: Vec::new(),
@@ -631,7 +631,7 @@ impl FlowAdapter<'_> {
             step.authority_derivations = step.derivations.clone();
         }
         step.successors.push(DescriptorFlowEdge {
-            borrowed_header_ends: std::sync::Arc::from([]),
+            borrowed_header_ends: Default::default(),
             edge: None,
             effects: Vec::new(),
             definitions: Vec::new(),

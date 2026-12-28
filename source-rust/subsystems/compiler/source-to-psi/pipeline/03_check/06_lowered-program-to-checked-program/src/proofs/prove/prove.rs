@@ -2370,7 +2370,18 @@ impl<'a> Prover<'a> {
     /// A proof evidence record whose conclusion is exactly `goal`: directly, or by a
     /// case split over a disjunctive fact.
     pub(crate) fn prove(&mut self, goal: &Proposition) -> Result<ProofNode, Unproven> {
-        self.with_search_stack(|prover| prover.prove_entered(goal, true))
+        self.prove_with_diagnosis(goal, true)
+    }
+
+    /// A probe that discards refusal details has no use for the separate
+    /// search proving the opposite order after failure. The proof search
+    /// itself has the same budget and case rules in both modes.
+    pub(crate) fn prove_with_diagnosis(
+        &mut self,
+        goal: &Proposition,
+        diagnose: bool,
+    ) -> Result<ProofNode, Unproven> {
+        self.with_search_stack(|prover| prover.prove_entered(goal, diagnose))
     }
 
     /// Advisory refutation probe for unreachable-branch warnings.

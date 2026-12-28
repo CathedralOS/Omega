@@ -224,7 +224,7 @@ impl ExpandedFacts {
 }
 
 /// Immutable per-machine knowledge index built once per wave or discharge pass
-/// and shared across parallel worker threads via [`KnowledgeIndexPool`].
+/// and shared by workers with independent narrowing scratch.
 pub(crate) struct SharedKnowledgeIndex {
     rows: Vec<IndexedRow>,
     trail: terminal_semantics::control_graph::DominatorTrail,
@@ -442,33 +442,6 @@ impl NarrowingWalk<'_> {
         self.follow(scratch)?;
         scratch.sort_kept();
         Ok(())
-    }
-}
-
-/// Pool of reusable [`KnowledgeIndex`] scratch buffers sharing one immutable
-/// [`SharedKnowledgeIndex`]. Checking out a guard avoids rebuilding the index
-/// on every Rayon work item while keeping per-worker scratch memory bounded to
-/// the active thread count.
-pub(crate) struct KnowledgeIndexPool {
-    shared: std::sync::Arc<SharedKnowledgeIndex>,
-    idle: std::sync::Mutex<Vec<KnowledgeIndex>>,
-}
-
-impl KnowledgeIndexPool {
-    pub(crate) fn into_index(self) -> KnowledgeIndex {
-        self.idle
-            .into_inner()
-            .expect("knowledge index pool")
-            .pop()
-            .unwrap_or_else(|| KnowledgeIndex::from_shared(self.shared))
-    }
-
-    pub(crate) fn checkout_owned(&self) -> KnowledgeIndex {
-        self.idle
-            .lock()
-            .expect("knowledge index pool")
-            .pop()
-            .unwrap_or_else(|| KnowledgeIndex::from_shared(std::sync::Arc::clone(&self.shared)))
     }
 }
 

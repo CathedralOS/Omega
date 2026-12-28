@@ -1266,6 +1266,17 @@ fn empty_interface_rejects_writable_parameter_paths() {
 }
 
 #[test]
+fn local_validation_shares_the_graph_for_a_sparse_machine_id() {
+    let identity = MachineId::new(u64::MAX).unwrap();
+    let mut machine = bare_machine(identity, Vec::new(), BTreeMap::new(), BTreeSet::new());
+    machine.flow.insert(machine.entry, flow_step([]));
+    let dataflow = DescriptorDataflow::new(&[], std::slice::from_ref(&machine));
+    let first = dataflow.validate_graph_cached(&machine).unwrap();
+    let second = dataflow.validate_graph_cached(&machine).unwrap();
+    assert!(Arc::ptr_eq(&first, &second));
+}
+
+#[test]
 fn dataflow_graph_visits_sparse_cycles_in_postorder_and_rejects_incomplete_flow() {
     let identity = MachineId::new(1).unwrap();
     let mut machine = bare_machine(identity, Vec::new(), BTreeMap::new(), BTreeSet::new());

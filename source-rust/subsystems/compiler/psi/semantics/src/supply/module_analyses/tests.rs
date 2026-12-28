@@ -615,8 +615,21 @@ fn reading_callee_edges_after_eviction_keeps_body_rows_cold() {
         let expected = terminal_graph_closure(&module, [id(ROOT)], kind, &[]).unwrap();
         let rows = analyses.descriptor_closure(kind, [id(ROOT)]).unwrap();
         assert_eq!(shapes(rows.iter()), shapes(&expected));
+        let root = module.machine_position(id(ROOT)).unwrap();
+        let edges = analyses
+            .shared_row(kind, analyses.family(kind), root)
+            .as_ref()
+            .unwrap()
+            .callees
+            .clone();
         analyses.evict_descriptor_rows();
         let rows = analyses.descriptor_closure(kind, [id(ROOT)]).unwrap();
+        let restored = analyses.family(kind).by_slot[root]
+            .get()
+            .unwrap()
+            .as_ref()
+            .unwrap();
+        assert!(Arc::ptr_eq(&edges, &restored.callees));
         let mut callees = Vec::new();
         rows.visit_callees(|machine| callees.push(machine));
         assert_eq!(callees, [id(SELECTING), id(LEAF)]);
@@ -762,4 +775,27 @@ fn last_hybrid_root_is_prepared_even_when_its_edges_are_cached() {
     assert!(hybrid.is_affected(root));
     assert!(analyses.family(kind).adapted(root).is_some());
     assert_eq!(analyses.family(kind).populated_rows(), 1);
+}
+
+#[test]
+fn editing_a_callee_after_wave_eviction_invalidates_its_edges() {
+    let mut module = TerminalModule::for_entry(id(ROOT));
+    module.machines = (1..=130)
+        .map(|number| machine(number, Vec::new()))
+        .collect();
+    module.machines[0] = machine(ROOT, vec![call(1, 65)]);
+    module.machines[64] = machine(65, vec![call(1, 130)]);
+    let kind = DescriptorSlotKind::BorrowedStorage;
+    let mut analyses = ModuleAnalyses::new(&module).unwrap();
+    let rows = analyses.descriptor_closure(kind, [id(ROOT)]).unwrap();
+    assert_eq!(
+        rows.view().machine_ids().collect::<Vec<_>>(),
+        [id(ROOT), id(65), id(130)]
+    );
+    analyses.evict_descriptor_rows();
+    let reusable = analyses.into_reusable();
+
+    module.machines[64] = machine(65, vec![call(1, 131)]);
+    let updated = ModuleAnalyses::from_reusable(&module, reusable, &[64]).unwrap();
+    assert!(updated.descriptor_closure(kind, [id(ROOT)]).is_err());
 }

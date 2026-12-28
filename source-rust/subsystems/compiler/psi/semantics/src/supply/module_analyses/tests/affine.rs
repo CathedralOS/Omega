@@ -158,6 +158,26 @@ fn bundle_walks_without_a_dynamic_call_read_the_shared_rows_and_answer_as_a_walk
 }
 
 #[test]
+fn a_failed_root_after_eviction_overrides_its_cached_callees() {
+    let mut module = affine_module();
+    let kind = DescriptorSlotKind::BorrowedStorage;
+    let mut analyses = ModuleAnalyses::new(&module).unwrap();
+    analyses.descriptor_closure(kind, [id(ROOT)]).unwrap();
+    analyses.evict_descriptor_rows();
+    let reusable = analyses.into_reusable();
+
+    // The callee now requires a structural argument that its caller omits.
+    // Re-adapting the caller must report the same failure as a fresh walk.
+    module.machines[1].contract = module.machines[0].contract.clone();
+    module.machines[1].structural_places = module.machines[0].structural_places.clone();
+    let fresh = ModuleAnalyses::new(&module).unwrap();
+    let error = fresh.descriptor_closure(kind, [id(ROOT)]).err();
+    assert!(error.is_some());
+    let updated = ModuleAnalyses::from_reusable(&module, reusable, &[1]).unwrap();
+    assert_eq!(updated.descriptor_closure(kind, [id(ROOT)]).err(), error);
+}
+
+#[test]
 fn a_machine_outside_the_catalog_is_refused_as_a_walk_alone_refuses_it() {
     let module = affine_module();
     let analyses = ModuleAnalyses::new(&module).unwrap();

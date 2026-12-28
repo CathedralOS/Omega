@@ -54,8 +54,7 @@ pub(crate) use goals::{
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use goals::{GoalBuildContext, goal};
 pub(crate) use knowledge_index::{
-    BorrowedHypotheses, KnowledgeIndex, KnowledgeIndexPool, formed_observation_axioms,
-    search_proof_evidence, unproved,
+    BorrowedHypotheses, KnowledgeIndex, formed_observation_axioms, search_proof_evidence, unproved,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use knowledge_index::{NarrowedKnowledge, connected};
@@ -1822,25 +1821,32 @@ pub(crate) struct DischargeExecutionContext<'a, 'r> {
     pub(crate) monitor: &'a crate::reports::slow_check::SlowCheckMonitor,
 }
 
-const DISCHARGE_WAVE_MACHINES: usize = 256;
-const HEAVY_WAVE_MACHINES: usize = 64;
+const HEAVY_WAVE_MACHINES: usize = 48;
+const DISCHARGE_WAVE_MACHINES: usize = 512;
 
-// The highest ranked machines also retain the largest descriptor graphs.
-// Bound the live set of that leading group without changing rank order.
+// The largest machines retain the most descriptor and proof state. Bound
+// their concurrency, then amortize wave setup and teardown over more of the
+// smaller jobs. Both transitions land on a complete wave boundary.
 fn discharge_waves<Row>(ranked: &[Row]) -> impl Iterator<Item = &[Row]> {
-    let (heavy, remaining) = ranked.split_at(ranked.len().min(DISCHARGE_WAVE_MACHINES));
+    let (leading, remaining) = ranked.split_at(ranked.len().min(DISCHARGE_WAVE_MACHINES));
+    let (heavy, medium) = leading.split_at(leading.len().min(4 * HEAVY_WAVE_MACHINES));
     heavy
         .chunks(HEAVY_WAVE_MACHINES)
+        .chain(medium.chunks(DISCHARGE_WAVE_MACHINES))
         .chain(remaining.chunks(DISCHARGE_WAVE_MACHINES))
 }
 
 #[test]
 fn discharge_waves_keep_rank_order_across_group_boundaries() {
-    for count in [0, 1, 64, 65, 255, 256, 257, 513] {
+    for count in [0, 1, 48, 49, 191, 192, 193, 511, 512, 513, 1025] {
         let ranked: Vec<_> = (0..count).collect();
         let mut offset = 0;
         for wave in discharge_waves(&ranked) {
-            let width = if offset < 256 { 64 } else { 256 };
+            let width: usize = match offset {
+                0..192 => 48,
+                192..512 => 320,
+                512.. => 512,
+            };
             assert_eq!(wave.len(), width.min(count - offset));
             assert_eq!(wave, &ranked[offset..offset + wave.len()]);
             offset += wave.len();
@@ -2449,6 +2455,7 @@ pub(crate) fn finish_discharge_with_reuse(
                     activity,
                     &mut guard,
                 );
+                drop(reference_history);
                 let prelude_affine = if capture_prelude && local_affine_unavailable.is_empty() {
                     local_affine
                         .map(|verified| (id, verified.borrowed_header_ends, verified.claims))

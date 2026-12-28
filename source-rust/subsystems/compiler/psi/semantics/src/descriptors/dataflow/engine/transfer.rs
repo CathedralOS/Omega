@@ -1,7 +1,7 @@
 //! Initial state setup, operation/edge transfers, invocations, and cleanup effects.
 
 use super::super::contents_queries::{PayloadTargetSet, has_frozen_target, merge_replacement};
-use super::super::location_map::LocationId;
+use super::super::location_map::{LocationId, ValueId as SlotValueId};
 use super::super::location_map::{merge_sorted_owned, sort_and_dedup_last_wins};
 use super::state::RootStorage;
 use super::*;
@@ -93,6 +93,7 @@ impl<'a> DescriptorDataflow<'a> {
     fn build_initial(&self, machine: &DescriptorMachine) -> Option<State> {
         let mut independent = Vec::with_capacity(machine.places.len());
         let mut root_entries = Vec::with_capacity(machine.places.len());
+        let mut known_values = Vec::new();
         let mut indirect = Vec::new();
         let mut unknown_projected_roots = Vec::new();
         let mut places_strictly_sorted = true;
@@ -127,7 +128,7 @@ impl<'a> DescriptorDataflow<'a> {
                 &row.definition,
             )?;
             let whole = root_entries.len();
-            root_entries.push((DescriptorLocation::whole(row.place), None));
+            root_entries.push((DescriptorLocation::whole(row.place), SlotValueId::UNKNOWN));
             let sorted_non_empty = &template.sorted_non_empty;
             root_entries.reserve(sorted_non_empty.len());
             let mut has_unknown_projected = false;
@@ -164,9 +165,11 @@ impl<'a> DescriptorDataflow<'a> {
                     ..
                 } = row.definition
             {
-                let origin = if self
-                    .slot_kind
-                    .parameter_is_incoming_slot_indexed(&self.type_index, structural_type)
+                let origin = if (access != StructuralAccess::WriteOnlyBorrow
+                    && template.whole_unknown_value)
+                    || self
+                        .slot_kind
+                        .parameter_is_incoming_slot_indexed(&self.type_index, structural_type)
                 {
                     Origin::Incoming(DescriptorLocation::whole(row.place))
                 } else if self.is_descriptor(structural_type) {
@@ -177,15 +180,8 @@ impl<'a> DescriptorDataflow<'a> {
                 } else {
                     Origin::Storage(DescriptorLocation::whole(row.place))
                 };
-                root_entries[whole].1 = if access != StructuralAccess::WriteOnlyBorrow
-                    && template.whole_unknown_value
-                {
-                    Some(OriginSet::singleton(Origin::Incoming(
-                        DescriptorLocation::whole(row.place),
-                    )))
-                } else {
-                    Some(OriginSet::singleton(origin))
-                };
+                root_entries[whole].1 =
+                    SlotValueId::append(&mut known_values, Some(OriginSet::singleton(origin)));
                 let allow_unknown_value = access != StructuralAccess::WriteOnlyBorrow;
                 for entry in sorted_non_empty {
                     let location = DescriptorLocation {
@@ -207,12 +203,15 @@ impl<'a> DescriptorDataflow<'a> {
                         }
                     };
                     if is_known {
-                        let origin_value =
-                            Some(OriginSet::singleton(Origin::Incoming(location.clone())));
-                        root_entries.push((location, origin_value));
+                        let origin = Origin::Incoming(location.clone());
+                        let value = SlotValueId::append(
+                            &mut known_values,
+                            Some(OriginSet::singleton(origin)),
+                        );
+                        root_entries.push((location, value));
                     } else {
                         has_unknown_projected = true;
-                        root_entries.push((location, None));
+                        root_entries.push((location, SlotValueId::UNKNOWN));
                     }
                 }
             } else if !sorted_non_empty.is_empty() {
@@ -227,7 +226,7 @@ impl<'a> DescriptorDataflow<'a> {
                     {
                         indirect.push(LocationId::at(root_entries.len()));
                     }
-                    root_entries.push((slot, None));
+                    root_entries.push((slot, SlotValueId::UNKNOWN));
                 }
             }
 
@@ -256,7 +255,7 @@ impl<'a> DescriptorDataflow<'a> {
                 .all(|pair| pair[0] < pair[1])
         );
 
-        let values = LocationMap::from_entries(root_entries, Some(None));
+        let values = LocationMap::from_indexed_entries(root_entries, known_values, None);
         let independent = super::state::IndependentRoots::from_sorted(independent);
         if !places_strictly_sorted {
             // Sorting or coalescing duplicate places changed their dense IDs.

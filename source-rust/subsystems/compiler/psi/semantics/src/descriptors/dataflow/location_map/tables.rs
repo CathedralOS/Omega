@@ -85,14 +85,22 @@ impl<Value: PartialEq> Inventory<Value> {
             ids.push(if unknown.as_ref() == Some(&value) {
                 ValueId::UNKNOWN
             } else {
-                values.push(value);
-                ValueId::known(values.len() - 1)
+                ValueId::append(&mut values, value)
             });
         }
+        (Self::new(keys, values, unknown), ids)
+    }
+
+    pub(super) fn new(
+        keys: Vec<DescriptorLocation>,
+        values: Vec<Value>,
+        unknown: Option<Value>,
+    ) -> Self {
         let mut offsets = Vec::new();
         if let Some(last) = keys.last()
             && last.root.get() <= 2 * keys.len() as u64
         {
+            offsets.reserve_exact(last.root.get() as usize + 1);
             for (index, location) in keys.iter().enumerate() {
                 offsets.resize(
                     location.root.get() as usize,
@@ -101,15 +109,12 @@ impl<Value: PartialEq> Inventory<Value> {
             }
             offsets.push(u32::try_from(keys.len()).expect("location count"));
         }
-        (
-            Self {
-                keys,
-                offsets,
-                values,
-                unknown,
-            },
-            ids,
-        )
+        Self {
+            keys,
+            offsets,
+            values,
+            unknown,
+        }
     }
 }
 

@@ -13,10 +13,7 @@
 //   `IncomingTopology` graphs for machines the caller actually inspects.
 // - `PreparedFlowTable` retains `Arc`-shared prepared `DescriptorFlowStep` maps
 //   so repeated flow queries on the same machine reuse the canonicalized graph.
-// Both tables scan their dense `Vec` linearly up to
-// `ANALYSIS_MACHINE_TABLE_INLINE_LIMIT` (16) entries and then promote to a
-// power-of-two open-addressed `u32` slot index (`EMPTY_SLOT = u32::MAX`), so
-// sparse `MachineId` values never determine allocation size.
+// Both tables store only machines the analysis has queried.
 //
 // Storage resolutions themselves are intentionally left out of `StorageQueries`:
 // almost every lookup asks for a new `(position, location)` cut, so caching
@@ -51,13 +48,13 @@ type IncomingSources = Option<Vec<DescriptorSourceOrigin>>;
 type IncomingTopology =
     std::sync::Arc<crate::descriptor_results::payload_reachability::IncomingFlow>;
 
-#[derive(Default)]
-struct StorageQuery {
-    incoming: LocationMap<IncomingSources>,
-}
+type IncomingAtPosition = FlatIdMap<DescriptorLocation, IncomingSources>;
 
+#[derive(Default)]
 struct MachineStorageQueries {
-    positions: Vec<(DescriptorPosition, StorageQuery)>,
+    // A lookup result never forks into new snapshots. Store the few queried
+    // locations directly and leave untouched flow positions unallocated.
+    positions: arena::InlineProbeTable<(DescriptorPosition, IncomingAtPosition)>,
     incoming: Option<Option<IncomingTopology>>,
 }
 
@@ -65,17 +62,7 @@ impl StorageQueries {
     fn machine(&mut self, machine: &DescriptorMachine) -> &mut MachineStorageQueries {
         let key = machine.id.get();
         if !self.machines.contains_key(key) {
-            self.machines.insert(
-                key,
-                MachineStorageQueries {
-                    incoming: None,
-                    positions: machine
-                        .flow
-                        .keys()
-                        .map(|position| (*position, StorageQuery::default()))
-                        .collect(),
-                },
-            );
+            self.machines.insert(key, MachineStorageQueries::default());
         }
         self.machines
             .get_mut(key)
@@ -86,12 +73,15 @@ impl StorageQueries {
         &mut self,
         machine: &DescriptorMachine,
         position: DescriptorPosition,
-    ) -> Option<&mut LocationMap<IncomingSources>> {
+    ) -> Option<&mut IncomingAtPosition> {
+        let ordinal = machine.flow.index_of(&position)?;
         let positions = &mut self.machine(machine).positions;
-        let index = positions
-            .binary_search_by_key(&position, |(position, _)| *position)
-            .ok()?;
-        Some(&mut positions[index].1.incoming)
+        let (index, _) = positions.insert_or_get_index(
+            ordinal as u64,
+            |(cut, _)| *cut == position,
+            || (position, IncomingAtPosition::new()),
+        );
+        Some(&mut positions.as_mut_slice()[index].1)
     }
 
     fn incoming(&mut self, machine: &DescriptorMachine) -> Option<IncomingTopology> {

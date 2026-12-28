@@ -141,7 +141,6 @@ pub(crate) fn check<'a>(
     let mut weakened = Vec::new();
     let mut changed_since = 0;
 
-    let mut prior_pool: Option<crate::KnowledgeIndexPool> = None;
     let mut prepared_targets: Vec<Option<super::inference::PreparedTargetPredicate>> =
         (0..block_count).map(|_| None).collect();
     let save_verdicts = reuse && decided.is_none();
@@ -155,7 +154,18 @@ pub(crate) fn check<'a>(
             axioms: Vec<terminal_check_tables::KnowledgeId>,
         },
     }
-    let from_outcome = |outcome: crate::ArrivalOutcome| match outcome {
+    let from_outcome = |slot: usize, outcome: crate::ArrivalOutcome| match outcome {
+        crate::ArrivalOutcome::Pending { entry, share_goal } => {
+            entry.publish(
+                &machine.plan.verified_arrivals[slot],
+                if share_goal {
+                    machine.verified_goals
+                } else {
+                    None
+                },
+            );
+            JoinVerdict::Discharged(Discharged::Verified)
+        }
         crate::ArrivalOutcome::Verified => JoinVerdict::Discharged(Discharged::Verified),
         crate::ArrivalOutcome::Evidence(evidence) => {
             JoinVerdict::Discharged(Discharged::ProofEvidence(std::sync::Arc::new(evidence)))
@@ -229,7 +239,6 @@ pub(crate) fn check<'a>(
             obligation: ObligationId,
             target: BlockId,
             point: ProgramPoint,
-            formed: Checked<Proposition>,
             is_identity: bool,
             target_can_weaken: bool,
         }
@@ -273,14 +282,13 @@ pub(crate) fn check<'a>(
                 obligation,
                 target,
                 point,
-                formed,
                 is_identity,
                 target_can_weaken,
             };
             if is_identity {
-                sequential_items.push(item);
+                sequential_items.push((item, formed));
             } else {
-                parallel_items.push(item);
+                parallel_items.push((item, formed));
             }
         }
         will_weaken.clear_dirty();
@@ -303,14 +311,18 @@ pub(crate) fn check<'a>(
             disposition
         };
 
-        let mut record_outcome = |slot: usize,
-                                  index: usize,
-                                  obligation: ObligationId,
-                                  target: BlockId,
-                                  target_can_weaken: bool,
+        let mut record_outcome = |item: &PendingArrival,
                                   verdict: Checked<JoinVerdict>,
                                   will_weaken: &mut InlineBitset|
          -> Checked<()> {
+            let PendingArrival {
+                slot,
+                index,
+                obligation,
+                target,
+                target_can_weaken,
+                ..
+            } = *item;
             let refuse = |detail: &str| {
                 refusal(
                     RefusalReason::ForeignIdentity,
@@ -346,62 +358,191 @@ pub(crate) fn check<'a>(
             Ok(())
         };
 
-        let mut shared_pool: Option<crate::KnowledgeIndexPool> = None;
-        let _ = (release_proofs, any_weakenable, block_count, &mut prior_pool);
         sequential_items.extend(parallel_items);
 
+        let (context, graph, id, verified_goals, unreached, verified_arrivals) = (
+            machine.context,
+            machine.graph,
+            machine.id,
+            machine.verified_goals,
+            machine.unreached,
+            &machine.plan.verified_arrivals,
+        );
+        let decide = |item: &PendingArrival,
+                      goal: Proposition,
+                      knowledge: &mut crate::KnowledgeIndex,
+                      search_activity: &mut crate::ProofSearchActivity,
+                      counterexamples: Option<
+            &mut Vec<(ObligationId, crate::prove::OrderCounterexample)>,
+        >| {
+            crate::decide_indexed_with_arrivals(
+                &mut crate::discharge::DecisionContext {
+                    context,
+                    graph,
+                    tables,
+                    knowledge,
+                    id,
+                    activity: search_activity,
+                    verified_goals,
+                },
+                crate::discharge::ObligationTarget {
+                    obligation: item.obligation,
+                    point: item.point,
+                    goal,
+                    unreached,
+                },
+                crate::discharge::ArrivalSlot {
+                    verified_arrivals,
+                    slot: item.slot,
+                    disposition: if item.is_identity {
+                        disposition
+                    } else {
+                        scalar_disposition
+                    },
+                    diagnose: want_diagnose && !item.target_can_weaken,
+                },
+                counterexamples,
+            )
+        };
         let mut sequential_knowledge: Option<crate::KnowledgeIndex> = prepared_knowledge.take();
         if !sequential_items.is_empty() {
-            for item in sequential_items {
-                if item.target_can_weaken && will_weaken.contains(block_position(item.target)) {
+            let workers = worker_budget::current_workers().min(3);
+            let mut pending = sequential_items.into_iter();
+            let mut ready = std::collections::VecDeque::new();
+            while let Some((item, formed)) = pending.next() {
+                let skipped =
+                    item.target_can_weaken && will_weaken.contains(block_position(item.target));
+                // Only independent, verdict-only probes may run ahead. Every
+                // compound goal in this window is distinct, so a lookup cannot
+                // depend on a new proof from an earlier arrival in the window.
+                if !skipped
+                    && ready.is_empty()
+                    && block_count >= 128
+                    && workers > 1
+                    && matches!(
+                        scalar_disposition,
+                        crate::ArrivalDisposition::VerifyOnly { cache: true }
+                    )
+                    && !item.is_identity
+                    && item.target_can_weaken
+                    && activity.exhausted_steps() == 0
+                    && matches!(
+                        &formed,
+                        Ok(Proposition::Conjunction(_) | Proposition::Disjunction(_))
+                    )
+                    && let Some(index) = sequential_knowledge.as_ref()
+                {
+                    let mut batch: Vec<(&PendingArrival, &Proposition)> = Vec::with_capacity(16);
+                    let next = pending
+                        .as_slice()
+                        .iter()
+                        .map(|(candidate, formed)| (candidate, formed));
+                    for (candidate, formed) in
+                        std::iter::once((&item, &formed)).chain(next).take(32)
+                    {
+                        let Ok(goal @ (Proposition::Conjunction(_) | Proposition::Disjunction(_))) =
+                            formed
+                        else {
+                            continue;
+                        };
+                        if !candidate.target_can_weaken
+                            || batch.iter().any(|(_, prior)| *prior == goal)
+                        {
+                            break;
+                        }
+                        if !will_weaken.contains(block_position(candidate.target)) {
+                            batch.push((candidate, goal));
+                        }
+                        if batch.len() == 16 {
+                            break;
+                        }
+                    }
+                    // Keep consecutive arrivals of each target on one lane.
+                    // A refusal cancels its siblings before their search starts.
+                    let groups: Vec<_> = batch
+                        .chunk_by(|left, right| left.0.target == right.0.target)
+                        .collect();
+                    if groups.len() >= 4 {
+                        let shared = index.shared_handle();
+                        ready.extend(
+                            worker_budget::run_units(
+                                &groups,
+                                workers,
+                                || {
+                                    (
+                                        crate::KnowledgeIndex::from_shared(shared.clone()),
+                                        crate::CheckingScratch::default(),
+                                    )
+                                },
+                                |(knowledge, scratch), _, &group| {
+                                    let mut answers = Vec::with_capacity(group.len());
+                                    for &(candidate, goal) in group {
+                                        let mut probe = activity.independent_scope_with_scratch(
+                                            std::mem::take(scratch),
+                                        );
+                                        let answer = decide(
+                                            candidate,
+                                            goal.clone(),
+                                            knowledge,
+                                            &mut probe,
+                                            None,
+                                        );
+                                        *scratch = std::mem::take(&mut probe.scratch);
+                                        let refused = answer.is_err();
+                                        answers.push((candidate.slot, probe, answer));
+                                        if refused {
+                                            break;
+                                        }
+                                    }
+                                    answers
+                                },
+                            )
+                            .into_iter()
+                            .flatten(),
+                        );
+                    }
+                }
+                if let Some((_, mut probe, answer)) =
+                    ready.pop_front_if(|(slot, ..)| *slot == item.slot)
+                {
+                    if !skipped && activity.exhausted_steps() == 0 {
+                        let verdict = answer.map(|outcome| from_outcome(item.slot, outcome));
+                        if verdict.is_err() {
+                            probe.set_exhausted_steps(0);
+                        }
+                        activity.merge(probe);
+                        record_outcome(&item, verdict, &mut will_weaken)?;
+                        continue;
+                    }
+                    // An earlier failure may have superseded the target, or
+                    // an earlier success may have changed the search budget.
+                    activity.record_continuation_work(&mut probe);
+                }
+                if skipped {
                     continue;
                 }
                 let mut local_activity = item.target_can_weaken.then(|| activity.take_probe());
-                let verdict = item.formed.and_then(|goal| {
+                let verdict = formed.and_then(|goal| {
                     let mut certify = |goal| {
                         let knowledge = match &mut sequential_knowledge {
                             Some(index) => index,
-                            None => match &shared_pool {
-                                Some(pool) => sequential_knowledge.insert(pool.checkout_owned()),
-                                None => sequential_knowledge.insert(
-                                    crate::KnowledgeIndex::checkout_from(
-                                        &mut activity.scratch,
-                                        machine.graph,
-                                        tables,
-                                    )?,
-                                ),
-                            },
+                            None => {
+                                sequential_knowledge.insert(crate::KnowledgeIndex::checkout_from(
+                                    &mut activity.scratch,
+                                    machine.graph,
+                                    tables,
+                                )?)
+                            }
                         };
                         let search_activity = local_activity.as_mut().unwrap_or(activity);
-                        crate::decide_indexed_with_arrivals(
-                            &mut crate::discharge::DecisionContext {
-                                context: machine.context,
-                                graph: machine.graph,
-                                tables,
-                                knowledge,
-                                id: machine.id,
-                                activity: search_activity,
-                                verified_goals: machine.verified_goals,
-                            },
-                            crate::discharge::ObligationTarget {
-                                obligation: item.obligation,
-                                point: item.point,
-                                goal,
-                                unreached: machine.unreached,
-                            },
-                            crate::discharge::ArrivalSlot {
-                                verified_arrivals: &machine.plan.verified_arrivals,
-                                slot: item.slot,
-                                disposition: if item.is_identity {
-                                    disposition
-                                } else {
-                                    scalar_disposition
-                                },
-                                diagnose: want_diagnose && !item.target_can_weaken,
-                            },
+                        decide(
+                            &item,
+                            goal,
+                            knowledge,
+                            search_activity,
                             counterexamples.as_deref_mut(),
                         )
-                        .map(from_outcome)
+                        .map(|outcome| from_outcome(item.slot, outcome))
                     };
                     if let Proposition::DeclarationIdentity(clause) = &goal
                         && !clause.is_float_meaning()
@@ -492,19 +633,8 @@ pub(crate) fn check<'a>(
                 if let Some(searched) = local_activity {
                     activity.finish_probe(searched, verdict.is_ok());
                 }
-                record_outcome(
-                    item.slot,
-                    item.index,
-                    item.obligation,
-                    item.target,
-                    item.target_can_weaken,
-                    verdict,
-                    &mut will_weaken,
-                )?;
+                record_outcome(&item, verdict, &mut will_weaken)?;
             }
-        }
-        if let Some(pool) = shared_pool.take() {
-            prior_pool = Some(pool);
         }
         changed_since = weakened.len();
         for (target, row) in failed {
@@ -578,9 +708,7 @@ pub(crate) fn check<'a>(
             if decided.is_some() {
                 machine.plan.release_caches();
             }
-            let reusable_knowledge = sequential_knowledge
-                .or_else(|| shared_pool.map(crate::KnowledgeIndexPool::into_index));
-            return Ok((weakened, reusable_knowledge));
+            return Ok((weakened, sequential_knowledge));
         }
         // Return the worker's knowledge index before the next weakening wave so
         // `KnowledgeIndex::checkout_from` reuses its backing allocations in place.

@@ -38,7 +38,13 @@ pub(super) struct ValueId(u32);
 
 impl ValueId {
     const ABSENT: Self = Self(0);
-    const UNKNOWN: Self = Self(1);
+    pub(super) const UNKNOWN: Self = Self(1);
+
+    pub(super) fn append<Value>(values: &mut Vec<Value>, value: Value) -> Self {
+        let id = Self::known(values.len());
+        values.push(value);
+        id
+    }
 
     fn known(index: usize) -> Self {
         Self(

@@ -777,7 +777,7 @@ impl<'source> Known<'source> {
         values: ProofValues<'_>,
         transport: &mut TransportInputs,
         fact_users: &FactUserIndex,
-        implication_indices: &[usize],
+        matches_implication: impl Fn(&[Fact<'_>], &Proposition) -> bool,
     ) -> bool {
         let IncrementalBranchState {
             facts,
@@ -787,21 +787,29 @@ impl<'source> Known<'source> {
         } = state;
         let scan_tail_end = facts.len();
         let mut worklist: VecDeque<usize> = VecDeque::with_capacity(16);
-        let mut in_worklist: Vec<usize> = Vec::with_capacity(16);
+        // Membership changes twice per queued fact. A bit per input keeps
+        // those changes constant-time even for a widely used branch value.
+        let mut in_worklist = vec![0u64; scan_tail_end.div_ceil(64)];
         let enqueue_users = |id: ValueId,
                              facts: &[Fact<'_>],
                              fact_users: &FactUserIndex,
                              worklist: &mut VecDeque<usize>,
-                             in_worklist: &mut Vec<usize>| {
+                             in_worklist: &mut [u64]| {
+            let mut enqueue = |index: usize| {
+                if index < scan_tail_end {
+                    let word = &mut in_worklist[index / 64];
+                    let bit = 1u64 << (index % 64);
+                    if *word & bit == 0 {
+                        *word |= bit;
+                        worklist.push_back(index);
+                    }
+                }
+            };
             if let Some(&head) = fact_users.heads.get(id) {
                 let mut cursor = head;
                 while cursor != u32::MAX {
                     let (fact_u32, next) = fact_users.nodes[cursor as usize];
-                    let fact_index = fact_u32 as usize;
-                    if !in_worklist.contains(&fact_index) {
-                        in_worklist.push(fact_index);
-                        worklist.push_back(fact_index);
-                    }
+                    enqueue(fact_u32 as usize);
                     cursor = next;
                 }
             }
@@ -814,11 +822,8 @@ impl<'source> Known<'source> {
                 if fact.axiom.is_some() {
                     continue;
                 }
-                if fact.proposition().any_value_id(|vid| vid == id)
-                    && !in_worklist.contains(&fact_index)
-                {
-                    in_worklist.push(fact_index);
-                    worklist.push_back(fact_index);
+                if fact.proposition().any_value_id(|vid| vid == id) {
+                    enqueue(fact_index);
                 }
             }
         };
@@ -827,10 +832,8 @@ impl<'source> Known<'source> {
         }
         let mut conjuncts: Vec<usize> = Vec::new();
         while let Some(idx) = worklist.pop_front() {
-            if let Some(pos) = in_worklist.iter().position(|&queued| queued == idx) {
-                in_worklist.swap_remove(pos);
-            }
-            if idx >= scan_tail_end || facts[idx].axiom.is_some() {
+            in_worklist[idx / 64] &= !(1u64 << (idx % 64));
+            if facts[idx].axiom.is_some() {
                 continue;
             }
             let prop = facts[idx].proposition();
@@ -870,14 +873,7 @@ impl<'source> Known<'source> {
             let after_flatten = facts.len();
             for derived_index in first..after_flatten {
                 let derived_prop = facts[derived_index].proposition();
-                let matches_implication = implication_indices.iter().any(|&imp_idx| {
-                    matches!(
-                        facts[imp_idx].proposition(),
-                        Proposition::Implication { premise, .. }
-                            if premise.as_ref() == derived_prop
-                    )
-                });
-                if matches_implication
+                if matches_implication(facts, derived_prop)
                     || matches!(
                         derived_prop,
                         Proposition::Implication { .. }

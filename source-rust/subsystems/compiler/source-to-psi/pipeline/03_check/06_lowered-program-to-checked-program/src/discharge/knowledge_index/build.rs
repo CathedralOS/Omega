@@ -67,12 +67,10 @@ impl SharedKnowledgeIndex {
         let mut exact_edge_rows = Vec::new();
         let mut cleanup_rows = Vec::new();
         let mut always_kept = Vec::new();
-        let mut raw_row_vals: Vec<(ValueId, usize, usize, u32)> = Vec::new();
+        let mut row_inputs = Vec::with_capacity(row_count);
         let mut distinct_values = Vec::new();
         let mut row_def_raw: Vec<Option<ValueId>> = Vec::with_capacity(row_count);
         let mut row_seeds_constraint: Vec<bool> = Vec::with_capacity(row_count);
-        let mut row_val_slices = Vec::with_capacity(row_count);
-        let mut flat_raw_vals = Vec::new();
         let mut has_incomplete_rows = false;
 
         for (row_pos, (row, knowledge_row)) in tables.knowledge.iter().enumerate() {
@@ -103,11 +101,8 @@ impl SharedKnowledgeIndex {
                 .map_or(0, |row| {
                     row.prop_hash.load(std::sync::atomic::Ordering::Relaxed)
                 });
-            let (is_axiom, defined) = definition(
-                tables,
-                knowledge_row,
-                inputs.map_or(&[][..], |(values, _)| values),
-            );
+            let row_values = inputs.map_or(&[][..], |(values, _)| values);
+            let (is_axiom, defined) = definition(tables, knowledge_row, row_values);
             let (location, sort_start, sort_pos) = match knowledge_row.available_from {
                 ProgramPoint::BlockEntry(_) | ProgramPoint::AfterOperation(_) => {
                     let (block, position, dom) =
@@ -137,7 +132,10 @@ impl SharedKnowledgeIndex {
                     (RowLocation::Cleanup, 0, 0)
                 }
             };
-            let start = flat_raw_vals.len() as u32;
+            // Borrow the arena's input slice and store the dominance key once
+            // per row. A join predicate can mention many values.
+            distinct_values.extend_from_slice(row_values);
+            row_inputs.push((row_values, sort_start, sort_pos));
             let is_incomplete = if let Some((values, raw_complete)) = inputs {
                 let complete = raw_complete && !has_symbolic_app;
                 if !complete {
@@ -145,18 +143,9 @@ impl SharedKnowledgeIndex {
                 }
                 if !complete || values.is_empty() {
                     always_kept.push(row_idx);
-                    for &value in values {
-                        distinct_values.push(value);
-                        flat_raw_vals.push(value);
-                    }
                     row_def_raw.push(None);
                     row_seeds_constraint.push(false);
                 } else {
-                    for &value in values {
-                        distinct_values.push(value);
-                        flat_raw_vals.push(value);
-                        raw_row_vals.push((value, sort_start, sort_pos, row_idx));
-                    }
                     let seeds = defined.is_none()
                         && !matches!(knowledge_row.justification, Justification::FormalType);
                     row_def_raw.push(defined);
@@ -193,7 +182,6 @@ impl SharedKnowledgeIndex {
             } else {
                 rows.push(indexed);
             }
-            row_val_slices.push((start, flat_raw_vals.len() as u32));
         }
 
         for slot in 0..block_count {
@@ -277,6 +265,7 @@ impl SharedKnowledgeIndex {
         let has_edge_or_cleanup_rows =
             !cleanup_rows.is_empty() || !exact_edge_rows.is_empty() || !edge_target_rows.is_empty();
 
+        let input_count = distinct_values.len();
         if distinct_values.len() > 1 {
             if !distinct_values.is_sorted() {
                 distinct_values.sort_unstable();
@@ -311,23 +300,32 @@ impl SharedKnowledgeIndex {
         };
 
         let val_count = distinct_values.len();
-        let mut counts = vec![0u32; val_count];
-        for &(value, _, _, _) in &raw_row_vals {
-            if let Some(dense) = lookup_val(value) {
-                counts[dense as usize] += 1;
+        // Resolve each mention once. Incomplete rows keep their value
+        // ranges for narrowing, but never become direct adjacency entries.
+        let mut row_vals = Vec::with_capacity(input_count);
+        let mut write_pos = vec![0u32; val_count];
+        for (row, &(inputs, _, _)) in rows.iter_mut().zip(&row_inputs) {
+            let start = row_vals.len() as u32;
+            for &value in inputs {
+                if let Some(dense) = lookup_val(value) {
+                    row_vals.push(dense);
+                    if !row.is_incomplete() {
+                        write_pos[dense as usize] += 1;
+                    }
+                }
             }
+            row.val_range = (start, row_vals.len() as u32);
         }
         let mut values = Vec::with_capacity(val_count);
-        let mut write_pos = Vec::with_capacity(val_count);
         let mut offset = 0u32;
-        for (&id, &count) in distinct_values.iter().zip(&counts) {
+        for (&id, position) in distinct_values.iter().zip(&mut write_pos) {
+            let count = std::mem::replace(position, offset);
             let range = (offset, offset + count);
             values.push(IndexedValue {
                 id,
                 direct_rows: range,
                 cone_rows: range,
             });
-            write_pos.push(offset);
             offset += count;
         }
         let mut val_rows = vec![
@@ -338,17 +336,25 @@ impl SharedKnowledgeIndex {
             };
             offset as usize
         ];
-        for (value, traversal_start, position, row_idx) in raw_row_vals {
-            if let Some(dense) = lookup_val(value) {
-                let slot = write_pos[dense as usize] as usize;
-                write_pos[dense as usize] += 1;
-                val_rows[slot] = ValueRowRef {
-                    traversal_start,
-                    position,
-                    row_idx,
-                };
+        for (row_pos, (row, (_, traversal_start, position))) in
+            rows.iter().zip(row_inputs).enumerate()
+        {
+            if row.is_incomplete() {
+                continue;
+            }
+            let (start, end) = row.val_range;
+            let entry = ValueRowRef {
+                traversal_start,
+                position,
+                row_idx: u32::try_from(row_pos).unwrap_or(u32::MAX),
+            };
+            for &dense in &row_vals[start as usize..end as usize] {
+                let slot = &mut write_pos[dense as usize];
+                val_rows[*slot as usize] = entry;
+                *slot += 1;
             }
         }
+        drop(write_pos);
         for entry in &values {
             let (start, end) = entry.direct_rows;
             let slice = &mut val_rows[start as usize..end as usize];
@@ -361,17 +367,6 @@ impl SharedKnowledgeIndex {
                     (entry.traversal_start, entry.position, entry.row_idx)
                 });
             }
-        }
-
-        let mut row_vals = Vec::with_capacity(flat_raw_vals.len());
-        for (row, &(raw_start, raw_end)) in rows.iter_mut().zip(&row_val_slices) {
-            let out_start = row_vals.len() as u32;
-            for &value in &flat_raw_vals[raw_start as usize..raw_end as usize] {
-                if let Some(dense) = lookup_val(value) {
-                    row_vals.push(dense);
-                }
-            }
-            row.val_range = (out_start, row_vals.len() as u32);
         }
 
         // Build directed cone-of-influence adjacency: pure single-result definitions
@@ -389,6 +384,7 @@ impl SharedKnowledgeIndex {
                 total_defs += 1;
             }
         }
+        drop(distinct_values);
         let (has_cone_rows, cone_val_rows) = if total_defs == 0 {
             (false, Vec::new())
         } else {
