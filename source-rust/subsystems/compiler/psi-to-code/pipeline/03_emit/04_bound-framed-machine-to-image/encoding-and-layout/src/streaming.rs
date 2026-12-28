@@ -361,6 +361,7 @@ impl PreparedEmissionSession {
         &self,
         sorted_index: usize,
         selected: &SelectedFunction,
+        value_ranges: Option<&selected_instructions::SelectedValueRanges>,
         machine_rows: &MachineRows,
         frame_layout: &FunctionTargetFrameLayout,
         protocol_recipe: &FrameRecipe,
@@ -697,6 +698,8 @@ impl PreparedEmissionSession {
                     Some(PlacementContext {
                         controls: &mut resolved_controls,
                         contracts: Some(&self.contracts),
+                        value_ranges: value_ranges
+                            .or_else(|| self.contracts.selected_value_ranges(selected.machine)),
                         next_machine,
                         preserve_unwritten_volatiles: self
                             .ipra_callees

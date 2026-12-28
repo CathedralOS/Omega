@@ -1073,12 +1073,13 @@ fn bounded_search_consumes_current_ranges_and_invalidates_rewritten_registers() 
                 .collect::<Vec<_>>();
             if redundant {
                 assert_eq!(kinds, [Kind::BitwiseNotI64]);
-                assert!(
-                    output
-                        .contracts
-                        .selected_value_ranges(output.entry)
-                        .is_none()
-                );
+                let preserved = output
+                    .contracts
+                    .selected_value_ranges(output.entry)
+                    .expect("surviving entry parameter range must be preserved across aegraph");
+                selected_instructions::verify_selected_function_value_ranges(rewritten, preserved)
+                    .unwrap();
+                assert_eq!(preserved, &selected_input_range(input, upper));
             } else {
                 assert_eq!(kinds, [Kind::ZeroExtendU8, Kind::BitwiseNotI64]);
             }
@@ -1154,8 +1155,8 @@ fn baseline_rebuild_keeps_ranges_only_for_unchanged_functions() {
             Some(&selected_input_range(0, 256))
         );
 
-        // Explicit graph selection rewrites only function 0, dropping its ranges
-        // while keeping the unchanged entry function's ranges intact.
+        // Explicit graph selection rewrites only function 0, keeping its
+        // surviving entry parameter ranges intact alongside the unchanged entry.
         let custody = StagedOptimizedCustodyCore {
             psi: program.plan.psi,
             target,
@@ -1174,12 +1175,12 @@ fn baseline_rebuild_keeps_ranges_only_for_unchanged_functions() {
         assert!(
             matches!(&rewritten.blocks[0].instructions[..], [row] if row.kind == Kind::BitwiseNotI64)
         );
-        assert!(
-            output
-                .contracts
-                .selected_value_ranges(rewritten.machine)
-                .is_none()
-        );
+        let preserved = output
+            .contracts
+            .selected_value_ranges(rewritten.machine)
+            .expect("rewritten function keeps valid surviving entry parameter ranges");
+        selected_instructions::verify_selected_function_value_ranges(rewritten, preserved).unwrap();
+        assert_eq!(preserved, &selected_input_range(0, 255));
         assert_eq!(
             output.function(original.entry),
             original.function(original.entry)

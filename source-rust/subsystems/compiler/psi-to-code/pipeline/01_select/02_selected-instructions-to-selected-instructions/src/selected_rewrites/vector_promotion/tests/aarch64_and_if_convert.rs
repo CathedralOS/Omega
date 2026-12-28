@@ -11961,10 +11961,17 @@ fn unroll_tiny_constant_loops_unrolls_small_counted_loop_and_skips_large() {
         "4-iteration loop should emit 4 accumulator adds + 4 iv adds before DCE"
     );
 
-    let mut large = build_loop_fn(9);
+    let mut medium = build_loop_fn(9);
+    assert!(
+        super::loop_unroll::unroll_tiny_constant_loops(&mut medium, &env, &keys, gpr_class),
+        "9-iteration tiny loop fits within UNROLL_INSTRUCTION_BUDGET=192 and should unroll"
+    );
+    assert_eq!(medium.blocks.len(), 2);
+
+    let mut large = build_loop_fn(97);
     assert!(
         !super::loop_unroll::unroll_tiny_constant_loops(&mut large, &env, &keys, gpr_class),
-        "9-iteration loop exceeds MAX_UNROLL_TRIP_COUNT=8 and must not unroll"
+        "97-iteration loop exceeds UNROLL_INSTRUCTION_BUDGET=192 and must not unroll"
     );
     assert_eq!(large.blocks.len(), 4);
 }

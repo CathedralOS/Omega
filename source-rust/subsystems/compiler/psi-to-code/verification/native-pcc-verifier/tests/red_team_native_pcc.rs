@@ -562,7 +562,8 @@ fn win64_private_tail_jump_requires_the_call_operation_for_argument_homes() {
             .machines
             .iter()
             .map(|machine| machine.id),
-    );
+    )
+    .unwrap();
     // jmp callee (unchanged RDI, RSI) then the callee's subtraction and return.
     let text = [0xe9, 0, 0, 0, 0, 0x48, 0x89, 0xf8, 0x48, 0x29, 0xf0, 0xc3];
     let descriptor = FunctionWitnessDescriptor {

@@ -1903,19 +1903,29 @@ mod tests {
         let index = varying_bound.blocks[1].instructions[1].operands[0].virtual_register;
         varying_bound.blocks[1].instructions[0].operands[0].virtual_register = index;
         let original = varying_bound.clone();
-        let report =
-            optimize_function_scalar_loops(&mut varying_bound, Some(&contract), &environment);
+        let report = optimize_function_scalar_loops(
+            &mut varying_bound,
+            Some(&contract),
+            &environment,
+            &mut None,
+        );
         assert_eq!(report.total_rewritten(), 0);
         assert_eq!(varying_bound, original);
 
         let mut early_step = function.clone();
         early_step.blocks[2].instructions.swap(1, 2);
         let original = early_step.clone();
-        let report = optimize_function_scalar_loops(&mut early_step, Some(&contract), &environment);
+        let report = optimize_function_scalar_loops(
+            &mut early_step,
+            Some(&contract),
+            &environment,
+            &mut None,
+        );
         assert_eq!(report.total_rewritten(), 0);
         assert_eq!(early_step, original);
 
-        let report = optimize_function_scalar_loops(&mut function, Some(&contract), &environment);
+        let report =
+            optimize_function_scalar_loops(&mut function, Some(&contract), &environment, &mut None);
         assert_eq!(report.interleaved_scalar_loops, 1);
         assert_eq!(
             function.blocks[0].instructions.last().unwrap().kind,

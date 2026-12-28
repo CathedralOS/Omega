@@ -4014,6 +4014,7 @@ fn x86_64_loop_reload_promotion_preserves_header_live_in_and_foreign_call_inputs
         Some(super::PlacementContext {
             controls: &mut ipra_controls,
             contracts: None,
+            value_ranges: None,
             next_machine: None,
             preserve_unwritten_volatiles: true,
             ipra_enabled: true,
