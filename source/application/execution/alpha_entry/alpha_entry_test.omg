@@ -1341,6 +1341,23 @@ public machine assert_alpha_tape_compiles(
     bufs.tape_length = output.response_length;
 }
 
+public machine assert_alpha_check_refused(
+    bufs: @mutable AlphaEntryTestBufs,
+    source_bytes: @[u8]
+)
+    requires source_bytes.length <= 512u64
+    crashes? Trap
+{
+    let response_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable bufs.response);
+    require_ok(response_slice.length >= |entry|::ALPHA_RESPONSE_CAPACITY);
+    let request_length: u64 = build_single_file_ocreq(@mutable bufs.request_buffer[..], true, source_bytes, "alpha_bootstrap");
+    let output: |entry|::StandaloneDispatchOutcome = response_for(@bufs.request_buffer[..request_length], false, @mutable bufs.workspace, response_slice);
+    require_ok(output.encoded && output.exit_code == |entry|::ALPHA_EXIT_REJECT && output.response_length == |standalone|::OCOUT_SOURCE_FRAME_BYTES
+        && response_slice[0u64] == 255u8 && response_slice[1u64] == 79u8 && response_slice[2u64] == 67u8 && response_slice[8u64] == |standalone|::HALT_REJECT
+        && response_slice[9u64] == |standalone|::SPACE_CANONICAL_SOURCE && response_slice[12u64] == 90u8);
+    bufs.tape_length = 0u64;
+}
+
 public machine test_alpha_entry_requires_the_root_callable(
     bufs: @mutable AlphaEntryTestBufs
 )
