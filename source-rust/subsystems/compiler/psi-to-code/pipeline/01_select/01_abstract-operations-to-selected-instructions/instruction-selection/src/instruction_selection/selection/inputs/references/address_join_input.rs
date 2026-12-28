@@ -5,8 +5,8 @@ use crate::instruction_selection::selection::place_declaration::{
     arrivals, declares_block_parameter,
 };
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
-    PointerSlot, descriptor_source_geometry_at, projected_scalar_codec_at,
-    reference_source_geometry_at, scalar_storage_type,
+    PointerSlot, borrowed_projection_geometry_at, descriptor_source_geometry_at,
+    projected_scalar_codec_at, scalar_storage_type,
 };
 use structural_storage_queries::address_joins::is_address_join_in;
 
@@ -117,7 +117,16 @@ pub(crate) fn projection(
     let mut geometry = if owner_loan {
         descriptor_source_geometry_at(root, formal, &argument.path, source.geometry())
     } else {
-        reference_source_geometry_at(root, formal, &argument.path, source.geometry())
+        // Keep the same borrowed carrier as a call when inlining turns its
+        // argument into a block edge. Several numeric policies can share a layout.
+        borrowed_projection_geometry_at(
+            root,
+            formal,
+            &argument.path,
+            argument.access,
+            Some(parameter.structural_type),
+            source.geometry(),
+        )
     }?;
     if !crate::instruction_selection::structural_inputs::runtime_indices_match(
         indices,
