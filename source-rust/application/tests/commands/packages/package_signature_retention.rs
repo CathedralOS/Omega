@@ -189,6 +189,57 @@ machine bad(bytes: @[u8; 0]) -> u8 reaches Bytes {
 }
 
 #[test]
+fn retains_generic_provider_arguments_and_domain_membership_on_const_parameters() {
+    let source = r#"public trait Read<Board> {
+    machine size(board: @Board) -> u32 reaches none;
+}
+
+public machine count<Board, const Device: Read<Board>>(board: @Board) -> u32 {
+    Device::size(board)
+}
+
+public domain u64::NonZero requires self > 0u64;
+
+public data Table<Element, const Capacity: u64>
+    requires Capacity in NonZero
+{
+    values: [Element; Capacity];
+}
+
+public machine capacity<const Size: u64>() -> u64
+    requires Size in NonZero
+{
+    Size
+}"#;
+    let update = [
+        "packages",
+        "update",
+        "--offline",
+        "--target",
+        "windows_x86_64",
+    ];
+    let positive = project::stage(
+        "pkgrev-open-provider",
+        &[("build.omg", PACKAGE_BUILD), ("main.omg", source)],
+    );
+    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
+    assert!(accepted, "{diagnostic}");
+
+    for (declaration, private) in [
+        ("public trait Read", "trait Read"),
+        ("public domain", "domain"),
+    ] {
+        let hidden = source.replace(declaration, private);
+        let negative = project::stage(
+            "pkgrev-private-binder",
+            &[("build.omg", PACKAGE_BUILD), ("main.omg", &hidden)],
+        );
+        let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
+        assert!(!accepted, "leaked {private}: {diagnostic}");
+    }
+}
+
+#[test]
 fn retains_public_generic_machines_and_rejects_private_service_reach_in_generic_machine() {
     let positive = project::stage(
         "pkgrev-public-generic-machine-pos",

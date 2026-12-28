@@ -936,6 +936,15 @@ pub(super) fn open_type(
                         ast.items.type_parameters(data.type_parameters),
                     )
                 }
+                Item::Trait(target)
+                    if !target.is_boundary && target.lifetime_parameters.is_empty() =>
+                {
+                    (
+                        &target.name,
+                        target.is_public,
+                        ast.items.type_parameters(target.type_parameters),
+                    )
+                }
                 Item::TypeAlias(target_alias) if target_alias.lifetime_parameters.is_empty() => (
                     &target_alias.name,
                     target_alias.is_public,

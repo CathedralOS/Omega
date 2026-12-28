@@ -536,6 +536,13 @@ impl Inventory<'_> {
             return Err(incomplete());
         }
         let raw_type_parameters = syntax.items.type_parameters(machine.type_parameters);
+        let type_ctx = super::traits::TraitMemberTypeContext {
+            declarations: self.declarations,
+            files: self.files,
+            owner_parameters: &[],
+            signature_parameters: raw_type_parameters,
+            owner_path: &identity.path,
+        };
         let mut type_parameters = Vec::with_capacity(raw_type_parameters.len());
         for parameter in raw_type_parameters {
             let kind = match parameter.kind {
@@ -548,11 +555,17 @@ impl Inventory<'_> {
                     )? {
                         PackagePolicyTypeParameterKind::Machine(machine_contract)
                     } else {
-                        let canonical = declared_type(
-                            self.declarations,
-                            self.files,
+                        // A static provider can depend on the enclosing machine's
+                        // type parameters. Keep those arguments as ordinal binders.
+                        let canonical = super::traits::trait_member_type(
+                            type_ctx,
                             type_reference,
-                            Some(&identity.path),
+                            &mut super::traits::TraitRegions {
+                                names: &[],
+                                count: 0,
+                            },
+                            false,
+                            0,
                         )?;
                         PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity {
                             canonical,
@@ -584,13 +597,6 @@ impl Inventory<'_> {
         let mut lifetimes = super::traits::TraitRegions {
             names: &machine.lifetime_parameters,
             count: machine.lifetime_parameters.len(),
-        };
-        let type_ctx = super::traits::TraitMemberTypeContext {
-            declarations: self.declarations,
-            files: self.files,
-            owner_parameters: &[],
-            signature_parameters: raw_type_parameters,
-            owner_path: &identity.path,
         };
         let parameters = syntax
             .items

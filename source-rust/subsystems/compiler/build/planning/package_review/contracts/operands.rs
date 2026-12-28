@@ -3,6 +3,39 @@
 use super::*;
 
 impl<'a> Scope<'a> {
+    // Contract identities number value binders in the full signature,
+    // including preceding type parameters and any trait owner parameters.
+    fn value_parameter(
+        &self,
+        declarations: &PackageDeclarations,
+        name: &str,
+    ) -> Option<(usize, TypeReferenceHandle)> {
+        use syntax_trees::item::TypeParameterKind;
+        let ast = &declarations.syntax.ast;
+        let (owner, parameters) = match self.kind {
+            ScopeKind::Data(_, data, _, _) => {
+                (&[][..], ast.items.type_parameters(data.type_parameters))
+            }
+            ScopeKind::Callable(_, _, _, _, owner, parameters, _, _) => (owner, parameters),
+            ScopeKind::Domain(..) | ScopeKind::MathematicalDefinition(..) => return None,
+        };
+        let (ordinal, parameter) = owner
+            .iter()
+            .chain(parameters)
+            .enumerate()
+            .find(|(_, parameter)| parameter.name.as_str(ast) == name)?;
+        match parameter.kind {
+            TypeParameterKind::Const { type_reference }
+            | TypeParameterKind::Value { type_reference } => Some((ordinal, type_reference)),
+            TypeParameterKind::Type
+            | TypeParameterKind::Implementation
+            | TypeParameterKind::Proof { .. }
+            | TypeParameterKind::Machine { .. }
+            | TypeParameterKind::Proposition { .. }
+            | TypeParameterKind::SomeType => None,
+        }
+    }
+
     pub(super) fn place_expression(
         &self,
         declarations: &PackageDeclarations,
@@ -37,6 +70,19 @@ impl<'a> Scope<'a> {
             root = field.receiver;
         }
         let receiver = name(root).ok_or_else(|| unavailable("a checked predicate operand"))?;
+        if fields.is_empty()
+            && let Some((ordinal, reference)) = self.value_parameter(declarations, receiver)
+        {
+            if let ScopeKind::Callable(_, _, _, _, owner, _, _, arguments) = self.kind
+                && ordinal < owner.len()
+                && !arguments.is_empty()
+            {
+                return Err(unavailable(
+                    "a concrete owner argument for an inherited predicate",
+                ));
+            }
+            return Ok((Expression::GenericBinder(ordinal as u32), reference));
+        }
         match self.kind {
             ScopeKind::Data(identity, data, _, files) => {
                 let first_field = if receiver == "self" {
@@ -698,45 +744,13 @@ impl<'a> Scope<'a> {
             }
         };
         match self.kind {
-            ScopeKind::Data(_, data, _, files) => {
-                if member.is_none() && dereferenced.is_none() {
-                    if let Some(constant) =
+            ScopeKind::Data(_, _, _, files) => {
+                if member.is_none()
+                    && dereferenced.is_none()
+                    && let Some(constant) =
                         constant_operand(declarations, files, self.public_owner(), handle)?
-                    {
-                        return Ok(constant);
-                    }
-                    if let Some(receiver) = name(handle)
-                        && let Some((ordinal, type_reference)) =
-                            ast.items
-                                .type_parameters(data.type_parameters)
-                                .iter()
-                                .enumerate()
-                                .find_map(|(ordinal, parameter)| {
-                                    (parameter.name.as_str(ast) == receiver)
-                                        .then_some((ordinal, &parameter.kind))
-                                })
-                                .and_then(|(ordinal, kind)| match kind {
-                                    syntax_trees::item::TypeParameterKind::Const {
-                                        type_reference,
-                                    }
-                                    | syntax_trees::item::TypeParameterKind::Value {
-                                        type_reference,
-                                    } => Some((ordinal, *type_reference)),
-                                    syntax_trees::item::TypeParameterKind::Type
-                                    | syntax_trees::item::TypeParameterKind::Implementation
-                                    | syntax_trees::item::TypeParameterKind::Proof { .. }
-                                    | syntax_trees::item::TypeParameterKind::Machine { .. }
-                                    | syntax_trees::item::TypeParameterKind::Proposition {
-                                        ..
-                                    }
-                                    | syntax_trees::item::TypeParameterKind::SomeType => None,
-                                })
-                    {
-                        return Ok((
-                            Expression::GenericBinder(ordinal as u32),
-                            comparison_scalar(declarations, type_reference)?,
-                        ));
-                    }
+                {
+                    return Ok(constant);
                 }
                 let (expression, reference) = self.place_expression(declarations, handle)?;
                 Ok((expression, comparison_scalar(declarations, reference)?))
@@ -829,7 +843,7 @@ impl<'a> Scope<'a> {
                 files,
                 public_owner,
                 owner_parameters,
-                type_parameters,
+                _,
                 arm_bindings,
                 owner_trait_arguments,
             ) => {
@@ -961,30 +975,8 @@ impl<'a> Scope<'a> {
                             .ok_or_else(|| unavailable("the parameter of a comparison"))?;
                         if fields.is_empty()
                             && dereferenced.is_none()
-                            && let Some((ordinal, type_reference)) = owner_parameters
-                                .iter()
-                                .chain(type_parameters.iter())
-                                .enumerate()
-                                .find_map(|(ordinal, parameter)| {
-                                    (parameter.name.as_str(ast) == receiver)
-                                        .then_some((ordinal, &parameter.kind))
-                                })
-                                .and_then(|(ordinal, kind)| match kind {
-                                    syntax_trees::item::TypeParameterKind::Const {
-                                        type_reference,
-                                    }
-                                    | syntax_trees::item::TypeParameterKind::Value {
-                                        type_reference,
-                                    } => Some((ordinal, *type_reference)),
-                                    syntax_trees::item::TypeParameterKind::Type
-                                    | syntax_trees::item::TypeParameterKind::Implementation
-                                    | syntax_trees::item::TypeParameterKind::Proof { .. }
-                                    | syntax_trees::item::TypeParameterKind::Machine { .. }
-                                    | syntax_trees::item::TypeParameterKind::Proposition {
-                                        ..
-                                    }
-                                    | syntax_trees::item::TypeParameterKind::SomeType => None,
-                                })
+                            && let Some((ordinal, type_reference)) =
+                                self.value_parameter(declarations, receiver)
                         {
                             if ordinal < owner_parameters.len() && !owner_trait_arguments.is_empty()
                             {
