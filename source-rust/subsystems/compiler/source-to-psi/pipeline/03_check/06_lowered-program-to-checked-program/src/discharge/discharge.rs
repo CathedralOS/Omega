@@ -47,9 +47,9 @@ mod verification;
 
 pub(crate) use goals::{
     ArrivalDisposition, ArrivalOutcome, ArrivalSlot, DecisionContext, ObligationTarget,
-    VerifiedArrivalEvidence, contains_non_integer_declaration_identity, decide_identity,
-    decide_indexed, decide_indexed_with_arrivals, split_mixed_identity_conjunction,
-    unproved_conservation,
+    VerifiedArrivalEvidence, contains_non_integer_declaration_identity, contract_covers_goal,
+    decide_identity, decide_indexed, decide_indexed_with_arrivals,
+    split_mixed_identity_conjunction, unproved_conservation,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use goals::{GoalBuildContext, goal};
@@ -68,12 +68,13 @@ pub(crate) use preparation::{
 pub(crate) use substitution::{
     Bindings, CallClauseMode, CaseAnswer, ErasedTerms, Unbound, at_call_actuals, entry_goal,
     entry_snapshot_conjuncts, erased_actuals, is_unsupported_operation_semantics, operation_result,
-    position, push_knowledge, result_equation, scalar_actual, scalar_actuals, semantics_refusal,
-    storage_conjuncts, substitute, substitute_goal, substitute_observed_premise,
+    position, push_knowledge, scalar_actual, scalar_actuals, semantics_refusal, storage_conjuncts,
+    substitute, substitute_goal, substitute_observed_premise, validates_scalar_result_equation,
 };
 pub use verification::derive_contract_obligation;
 pub(crate) use verification::{
-    Hypotheses, derive_theorem_obligation, hypotheses, verify, verify_proof_evidence,
+    Hypotheses, PendingBatchProof, derive_theorem_obligation, hypotheses, verify,
+    verify_pending_batch, verify_proof_evidence,
 };
 
 use crate::calls::static_contracts;
@@ -171,6 +172,26 @@ impl HashedPremises {
     }
 }
 
+/// Kernel-verified Pass 1 proof for one `ArrivalInvariant` obligation kept in
+/// memory until Pass 2 finishes re-checking the optimized body.
+pub(crate) struct PassOneArrivalCertificate {
+    pub(crate) obligation: ObligationId,
+    pub(crate) edge_scalar_arguments: Box<[ValueId]>,
+    pub(crate) has_erased_arguments: bool,
+    pub(crate) goal: Proposition,
+    pub(crate) assumptions: std::sync::Arc<[Proposition]>,
+    pub(crate) axioms: std::sync::Arc<[Proposition]>,
+    pub(crate) proof_evidence: ProofEvidenceEnvelope,
+}
+
+/// Settled Pass 1 join predicates and arrival certificates kept in memory only
+/// for machines that Pass 2 re-checks after optimization. Every Pass 2 arrival
+/// still passes full premise resolution and proof-kernel verification.
+pub(crate) struct PassOneJoinWitness {
+    pub(crate) settled_predicates: std::sync::Arc<[(BlockId, Proposition)]>,
+    pub(crate) arrival_certificates: std::sync::Arc<[PassOneArrivalCertificate]>,
+}
+
 /// Accepted Pass 1 per-machine snapshot surviving until the optimizer reports changes.
 #[derive(Default)]
 pub(crate) struct PassOneSnapshotSlot {
@@ -179,6 +200,9 @@ pub(crate) struct PassOneSnapshotSlot {
     /// Per-machine Pass 1 seals compressed inline on the worker thread so Pass
     /// 1 never retains ~250 MiB of unpacked `ProofNode` trees across optimization.
     pub(crate) seals: Option<PassOneMachineSeals>,
+    pub(crate) join_witness: Option<PassOneJoinWitness>,
+    pub(crate) prepared_reuse: Option<preparation::PassOnePreparedReuse>,
+    pub(crate) pass_one_context: Option<std::sync::Arc<semantic_vocabulary::PropositionContext>>,
 }
 
 /// Captured in dense machine order, before optimization runs.
@@ -217,6 +241,9 @@ impl PassOneMachineSeals {
                 count: 0,
                 blob: Box::default(),
             };
+        }
+        if seals.len() <= 32 {
+            return Self::Raw(seals.into_boxed_slice());
         }
         match terminal_codec::proof_ledger::encode_machine_seals_blob(slot, &seals) {
             Some((count, blob)) => Self::Compressed {
@@ -260,6 +287,9 @@ pub(crate) struct PassOneMachineEntry {
 #[derive(Default)]
 pub(crate) struct PassOneReusePending {
     pub(crate) entry: Option<PassOneMachineEntry>,
+    pub(crate) join_witness: Option<PassOneJoinWitness>,
+    pub(crate) prepared_reuse: Option<preparation::PassOnePreparedReuse>,
+    pub(crate) pass_one_context: Option<std::sync::Arc<semantic_vocabulary::PropositionContext>>,
 }
 
 pub(crate) struct PassOneReuseSlot {
@@ -425,6 +455,21 @@ impl PassOneMachineReuse {
             } else {
                 None
             };
+            let keep_join_witness = if entry.is_none() {
+                captured.join_witness
+            } else {
+                None
+            };
+            let keep_prepared_reuse = if entry.is_none() {
+                captured.prepared_reuse
+            } else {
+                None
+            };
+            let keep_pass_one_context = if entry.is_none() {
+                captured.pass_one_context
+            } else {
+                None
+            };
             PassOneReuseSlot {
                 changed: !machine_unchanged,
                 borrowed_header_ends: if machine_unchanged {
@@ -432,7 +477,12 @@ impl PassOneMachineReuse {
                 } else {
                     None
                 },
-                pending: std::sync::Mutex::new(PassOneReusePending { entry }),
+                pending: std::sync::Mutex::new(PassOneReusePending {
+                    entry,
+                    join_witness: keep_join_witness,
+                    prepared_reuse: keep_prepared_reuse,
+                    pass_one_context: keep_pass_one_context,
+                }),
             }
         };
         let slots: Vec<PassOneReuseSlot> = if worker_budget::current_workers() > 1 && count >= 64 {
@@ -1569,6 +1619,7 @@ pub(crate) fn prepare_discharge<'l>(
         laws,
         identities,
         None,
+        None,
         activity,
         &mut Vec::new(),
         &crate::reports::slow_check::SlowCheckMonitor::disabled(),
@@ -1577,11 +1628,13 @@ pub(crate) fn prepare_discharge<'l>(
 
 /// Both entry points have validated the nominal call table. Cleanup only adds
 /// cleanup invocations and their requirements, leaving nominal calls intact.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_discharge_collecting<'l>(
     elaboration: &mut Elaboration,
     laws: &'l [laws::LawJudgment],
     identities: Option<&terminal_check_tables::mathematics::IdentityTable>,
     pass_one_reuse: Option<&PassOneMachineReuse>,
+    retained_analyses: Option<(terminal_semantics::ReusableModuleAnalyses, Box<[usize]>)>,
     activity: &mut ProofSearchActivity,
     further: &mut Vec<Refusal>,
     monitor: &crate::reports::slow_check::SlowCheckMonitor,
@@ -1637,6 +1690,7 @@ pub(crate) fn prepare_discharge_collecting<'l>(
     let mut scope = prepare_contract_checking_collecting(
         elaboration,
         pass_one_reuse,
+        retained_analyses,
         activity,
         further,
         monitor,
@@ -1810,6 +1864,7 @@ pub(crate) struct StreamedDischargeOutcome {
     pub(crate) affine_unestablished: Vec<crate::verdict::UnestablishedUse>,
     pub(crate) discharge: Checked<Discharge>,
     pub(crate) prelude_affine: Option<VerifiedAffine>,
+    pub(crate) reusable_analyses: Option<terminal_semantics::ReusableModuleAnalyses>,
 }
 
 pub(crate) struct DischargeExecutionContext<'a, 'r> {
@@ -1980,6 +2035,7 @@ pub(crate) fn finish_discharge_with_reuse(
                 obligation: None,
             }),
             prelude_affine: None,
+            reusable_analyses: None,
         });
     }
     enum StreamedMachineOutcome {
@@ -2000,6 +2056,8 @@ pub(crate) fn finish_discharge_with_reuse(
                 PassOneMachineSnapshot,
                 Option<std::sync::Arc<[(EdgeId, PlaceId)]>>,
                 Option<PassOneMachineSeals>,
+                Option<PassOneJoinWitness>,
+                Option<preparation::PassOnePreparedReuse>,
             )>,
             unavailable: Vec<crate::verdict::UnestablishedUse>,
             prelude_affine: Option<(
@@ -2056,6 +2114,12 @@ pub(crate) fn finish_discharge_with_reuse(
     if !work_order.is_sorted_by_key(|row| row.0) {
         work_order.sort_unstable_by_key(|row| row.0);
     }
+    let claim_needs_walk: Option<Box<[bool]>> = streamed_affine
+        .is_some()
+        .then(|| crate::verdict::affine::compute_claim_needs_walk(module));
+    let ref_ends_needs_mask: Option<Box<[bool]>> = streamed_affine
+        .is_some()
+        .then(|| crate::verdict::affine::compute_reference_ends_needs_mask(module));
     let mut outcome_slots: Vec<Option<StreamedMachineOutcome>> =
         (0..total_machines).map(|_| None).collect();
     let mut lane_scratches: Vec<crate::CheckingScratch> = Vec::new();
@@ -2066,7 +2130,11 @@ pub(crate) fn finish_discharge_with_reuse(
         );
     let requires_reference_ends = |machine: MachineId| {
         let slot = usize::try_from(machine.get() - 1).unwrap_or(usize::MAX);
-        !prelude_plan.is_some_and(|plan| plan.hit_for_slot(slot).is_some())
+        ref_ends_needs_mask
+            .as_deref()
+            .and_then(|flags| flags.get(slot).copied())
+            != Some(false)
+            && !prelude_plan.is_some_and(|plan| plan.hit_for_slot(slot).is_some())
             && !reuse_ref.is_some_and(|reuse| {
                 reuse.can_reuse_machine(slot) || reuse.affine_borrow_ends(slot).is_some()
             })
@@ -2269,37 +2337,57 @@ pub(crate) fn finish_discharge_with_reuse(
                     None
                 } else if let Some(affine_ctx) = streamed_affine.as_ref() {
                     let _affine_guard = monitor.machine("check_affine", id, 0, 0);
+                    static EMPTY_CANDIDATES: terminal_semantics::reference_ends::Candidates =
+                        terminal_semantics::reference_ends::Candidates::new();
                     let fallback_ends;
-                    let candidates = match requested_candidates.as_ref() {
-                        Some(found) => Some(found),
-                        None => {
-                            match terminal_semantics::reference_ends::candidates_for_machines_in(
-                                &wave_analyses,
-                                Some(&[id]),
-                            ) {
-                                Ok(table) => {
-                                    fallback_ends = table;
-                                    fallback_ends.get(id)
-                                }
-                                Err(error) => {
-                                    drop(owned_formed);
-                                    first_affine_deciding.fetch_min(id.get(), Ordering::Relaxed);
-                                    return Ok(StreamedMachineOutcome::AffineRefusal(
-                                        id,
-                                        crate::verdict::affine::AffineRefusal::Refused(refusal(
-                                            crate::verdict::affine::reference_end_refusal_reason(
-                                                error.kind,
-                                            ),
-                                            error.machine,
-                                            Construct::Machine,
-                                            &error.detail,
-                                        )),
-                                    ));
+                    let candidates = if ref_ends_needs_mask
+                        .as_deref()
+                        .and_then(|flags| flags.get(machine_slot).copied())
+                        == Some(false)
+                    {
+                        Some(&EMPTY_CANDIDATES)
+                    } else {
+                        match requested_candidates.as_ref() {
+                            Some(found) => Some(found),
+                            None => {
+                                match terminal_semantics::reference_ends::candidates_for_machines_in(
+                                    &wave_analyses,
+                                    Some(&[id]),
+                                ) {
+                                    Ok(table) => {
+                                        fallback_ends = table;
+                                        fallback_ends.get(id)
+                                    }
+                                    Err(error) => {
+                                        drop(owned_formed);
+                                        first_affine_deciding.fetch_min(id.get(), Ordering::Relaxed);
+                                        return Ok(StreamedMachineOutcome::AffineRefusal(
+                                            id,
+                                            crate::verdict::affine::AffineRefusal::Refused(refusal(
+                                                crate::verdict::affine::reference_end_refusal_reason(
+                                                    error.kind,
+                                                ),
+                                                error.machine,
+                                                Construct::Machine,
+                                                &error.detail,
+                                            )),
+                                        ));
+                                    }
                                 }
                             }
                         }
                     };
-                    match crate::verdict::affine::affine_plan(&wave_analyses, id, candidates, reference_history.as_ref()) {
+                    let needs_claims = claim_needs_walk
+                        .as_deref()
+                        .and_then(|flags| flags.get(machine_slot).copied())
+                        != Some(false);
+                    match crate::verdict::affine::affine_plan(
+                        &wave_analyses,
+                        id,
+                        candidates,
+                        reference_history.as_ref(),
+                        needs_claims,
+                    ) {
                         Ok(mut verified_machine) => {
                             if !verified_machine.unavailable.is_empty() {
                                 match crate::verdict::affine::locate_unavailable(
@@ -2415,14 +2503,38 @@ pub(crate) fn finish_discharge_with_reuse(
                 {
                     (minted::MachineClaims::PassOneVerified, Some(ends))
                 } else if let Some(verified) = local_affine.as_ref() {
-                    (
-                        minted::MachineClaims::Streamed(&verified.claims),
-                        Some(verified.borrowed_header_ends.as_ref()),
-                    )
+                    let claims_source = if verified.has_claims {
+                        minted::MachineClaims::Streamed(&verified.claims)
+                    } else {
+                        minted::MachineClaims::PassOneVerified
+                    };
+                    (claims_source, Some(verified.borrowed_header_ends.as_ref()))
                 } else {
                     (minted::MachineClaims::Module, None)
                 };
-                let discharge_res = machine(
+                let (pass_one_joins, pass_one_prepared, pass_one_context) = reuse_ref
+                    .and_then(|reuse| reuse.slots.get(machine_slot))
+                    .and_then(|slot| {
+                        let mut pending = slot.pending.lock().ok()?;
+                        Some((
+                            pending.join_witness.take(),
+                            pending.prepared_reuse.take(),
+                            pending.pass_one_context.take(),
+                        ))
+                    })
+                    .unwrap_or((None, None, None));
+                let used_pass_one_joins = pass_one_joins.is_some();
+                let used_pass_one_prepared = pass_one_prepared.is_some();
+                let summaries = ModuleCheckContext {
+                    analyses: &wave_analyses,
+                    reference_history: reference_history.as_ref(),
+                    borrowed_storage: &borrowed_storage_summaries,
+                    cleanup_catalog: &cleanup_catalog,
+                    carried_referents: &carried_referents,
+                    field_overlaps: &field_overlaps,
+                    type_clauses: &type_clauses,
+                };
+                let mut discharge_res = machine(
                     proofs.cloned(),
                     formed,
                     owned_formed,
@@ -2439,22 +2551,63 @@ pub(crate) fn finish_discharge_with_reuse(
                     },
                     proved,
                     &empty_contracts,
-                    &ModuleCheckContext {
-                        analyses: &wave_analyses,
-                        reference_history: reference_history.as_ref(),
-                        borrowed_storage: &borrowed_storage_summaries,
-                        cleanup_catalog: &cleanup_catalog,
-                        carried_referents: &carried_referents,
-                        field_overlaps: &field_overlaps,
-                        type_clauses: &type_clauses,
-                    },
+                    &summaries,
                     claims_source,
                     machine_borrow_ends,
                     retention,
                     allow_nested_parallel,
+                    pass_one_joins.as_ref(),
+                    pass_one_prepared,
+                    pass_one_context.as_deref(),
+                    capture_snapshots,
                     activity,
                     &mut guard,
                 );
+                drop(pass_one_joins);
+                drop(pass_one_context);
+                let seeded_failed = (used_pass_one_joins || used_pass_one_prepared)
+                    && match &discharge_res {
+                        Err(_) => true,
+                        Ok((res, _, _)) => {
+                            !res.verdicts.values().all(Result::is_ok)
+                                || !res.uses.iter().all(|used| used.verdict.is_ok())
+                                || !res.windows.iter().all(|window| window.verdict.is_ok())
+                                || !res.conflicts.is_empty()
+                        }
+                    };
+                if seeded_failed {
+                    tables.knowledge = Default::default();
+                    tables.propositions = Default::default();
+                    discharge_res = machine(
+                        proofs.cloned(),
+                        formed,
+                        None,
+                        &inhabitation,
+                        id,
+                        tables,
+                        &beyond,
+                        &call_witnesses,
+                        inputs.carried.map(|position| &carried[position]),
+                        inputs.branches,
+                        equality::LawScope {
+                            instances: &law_instances,
+                            identities: identities.as_ref(),
+                        },
+                        proved,
+                        &empty_contracts,
+                        &summaries,
+                        claims_source,
+                        machine_borrow_ends,
+                        retention,
+                        allow_nested_parallel,
+                        None,
+                        None,
+                        None,
+                        capture_snapshots,
+                        activity,
+                        &mut guard,
+                    );
+                }
                 drop(reference_history);
                 let prelude_affine = if capture_prelude && local_affine_unavailable.is_empty() {
                     local_affine
@@ -2463,7 +2616,7 @@ pub(crate) fn finish_discharge_with_reuse(
                     drop(local_affine);
                     None
                 };
-                let mut result = match discharge_res {
+                let (mut result, captured_join_witness, captured_prepared) = match discharge_res {
                     Ok(result) => result,
                     Err(refused) => {
                         first_discharge_failure.fetch_min(id.get(), Ordering::Relaxed);
@@ -2558,13 +2711,31 @@ pub(crate) fn finish_discharge_with_reuse(
                 let (machine_capture, out_seals) = if let Some((snapshot, ends)) = captured_snapshot
                 {
                     if !capture_prelude {
-                        let compressed = PassOneMachineSeals::compress(machine_slot, machine_seals);
+                        let compressed =
+                            PassOneMachineSeals::compress(machine_slot, machine_seals);
                         (
-                            Some((machine_slot, snapshot, ends, Some(compressed))),
+                            Some((
+                                machine_slot,
+                                snapshot,
+                                ends,
+                                Some(compressed),
+                                captured_join_witness,
+                                captured_prepared,
+                            )),
                             Vec::new(),
                         )
                     } else {
-                        (Some((machine_slot, snapshot, ends, None)), machine_seals)
+                        (
+                            Some((
+                                machine_slot,
+                                snapshot,
+                                ends,
+                                None,
+                                captured_join_witness,
+                                captured_prepared,
+                            )),
+                            machine_seals,
+                        )
                     }
                 } else {
                     (None, machine_seals)
@@ -2586,7 +2757,8 @@ pub(crate) fn finish_discharge_with_reuse(
                 let (_, slot_index) = wave_chunk[rank];
                 outcome_slots[slot_index] = Some(outcome);
             },
-        ).map_err(crate::verdict::affine::AffineStreamFailure::Refused)?;
+        )
+        .map_err(crate::verdict::affine::AffineStreamFailure::Refused)?;
         if let Some(error) = wave_error {
             return Err(reference_failure(error));
         }
@@ -2618,7 +2790,7 @@ pub(crate) fn finish_discharge_with_reuse(
     drop(lane_scratches);
     drop(table_slots);
     drop(structures);
-    drop(wave_analyses);
+    let reusable_analyses = Some(wave_analyses.into_reusable());
     drop(borrowed_storage_summaries);
     if total_machines >= 1024 {
         worker_budget::purge_phase_memory();
@@ -2682,12 +2854,23 @@ pub(crate) fn finish_discharge_with_reuse(
                         collected.facts.append(&mut extracted.facts);
                         collected.unresolved.append(&mut extracted.unresolved);
                     }
-                    if let (Some((slot, snapshot, ends, compressed_seals)), Some(snapshots)) =
-                        (machine_capture, &mut captured)
+                    if let (
+                        Some((
+                            slot,
+                            snapshot,
+                            ends,
+                            compressed_seals,
+                            join_witness,
+                            prepared_reuse,
+                        )),
+                        Some(snapshots),
+                    ) = (machine_capture, &mut captured)
                     {
                         snapshots.slots[slot].machine = Some(snapshot);
                         snapshots.slots[slot].borrowed_header_ends = ends;
                         snapshots.slots[slot].seals = compressed_seals;
+                        snapshots.slots[slot].join_witness = join_witness;
+                        snapshots.slots[slot].prepared_reuse = prepared_reuse;
                     }
                     machines.push(machine);
                 }
@@ -2707,6 +2890,7 @@ pub(crate) fn finish_discharge_with_reuse(
             affine_unestablished,
             discharge: Err(refused),
             prelude_affine: None,
+            reusable_analyses: None,
         });
     }
     if let Some(collected) = &mut collected_facts {
@@ -2749,6 +2933,7 @@ pub(crate) fn finish_discharge_with_reuse(
             semantic_facts: collected_facts,
         }),
         prelude_affine,
+        reusable_analyses,
     })
 }
 

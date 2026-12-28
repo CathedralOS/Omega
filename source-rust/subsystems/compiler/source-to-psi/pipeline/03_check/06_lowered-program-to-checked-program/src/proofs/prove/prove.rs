@@ -746,7 +746,8 @@ pub(crate) struct Prover<'a> {
     context: &'a PropositionContext,
     assumptions: Assumptions<'a>,
     normalized_premises: crate::known::NormalizedPremises,
-    axioms: &'a [Proposition],
+    axioms: PropositionSlice<'a>,
+    contiguous_axioms: std::cell::OnceCell<Vec<Proposition>>,
     values: ProofValues<'a>,
     width_binders: std::cell::OnceCell<Arc<[ValueId]>>, // Sorted parameter widths of this immutable proof value environment.
     facts: Vec<Fact<'a>>,
@@ -789,13 +790,15 @@ pub(crate) struct Prover<'a> {
     /// Guard preventing `prewarm_deep_bounds` from re-entering itself while
     /// settling bottom-up dependencies.
     prewarming_bounds: bool,
+    /// Ensures `recycle_scratch` returns pooled buffers at most once (including on `Drop`).
+    scratch_recycled: bool,
     /// All order facts stay fixed within one branch. Repeated failed goals
     /// share the result of looking for a positive cycle among those facts.
     order_contradiction: std::cell::OnceCell<Option<Arc<ProofNode>>>,
     /// For each term asked about, the facts that bound it from above and
     /// from below (`mathematical_relation_image`), by `Direction::index`.
     facts_bounding: [CandidateMap<IntegerMathTerm, Option<Arc<[usize]>>>; 2],
-    arithmetic_image_table: [CandidateMap<IntegerMathTerm, Result<ProofNode, Unproven>>; 2],
+    arithmetic_image_table: [CandidateMap<IntegerMathTerm, ArithmeticImageEntry>; 2],
     /// Each fact as a mathematical relation, allocated lazily the first time a
     /// bound image asks for it.
     fact_relations: std::cell::OnceCell<
@@ -832,6 +835,10 @@ pub(crate) struct Prover<'a> {
     /// Same as `linear_system`, skipping opaque `ScalarTerm::Value` equalities
     /// that `Form::of_scalar` cannot expand; built lazily once on fallback.
     linear_only_system: std::cell::OnceCell<Option<Arc<arithmetic::linear::CachedLinearSystem>>>,
+    /// Shared checked linear-only value equalities reused by `linear_only_system`
+    /// and `linear_order_premises` so acyclic filtering and kernel validation run once.
+    linear_only_equalities:
+        std::cell::OnceCell<Option<Arc<arithmetic::linear::LinearOnlyEqualities>>>,
     /// Pre-denoted and parsed linear order premises for `linear_order_from_premise`,
     /// built lazily once per `Prover`.
     linear_order_premises:
@@ -1746,6 +1753,12 @@ impl BoundTable {
     }
 }
 
+#[derive(Clone)]
+pub(in crate::proofs::prove) struct ArithmeticImageEntry {
+    pub(in crate::proofs::prove) best: Result<ProofNode, Unproven>,
+    pub(in crate::proofs::prove) complete: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct ProverScratchPool {
     exact_facts: ExactFacts,
@@ -1753,7 +1766,7 @@ pub(crate) struct ProverScratchPool {
     pub(in crate::proofs::prove) facts_bounding:
         [CandidateMap<IntegerMathTerm, Option<Arc<[usize]>>>; 2],
     pub(in crate::proofs::prove) arithmetic_image_table:
-        [CandidateMap<IntegerMathTerm, Result<ProofNode, Unproven>>; 2],
+        [CandidateMap<IntegerMathTerm, ArithmeticImageEntry>; 2],
     pub(in crate::proofs::prove) failed_goals: FailedGoals,
     pub(in crate::proofs::prove) active_cuts: Vec<ActiveCut>,
     pub(in crate::proofs::prove) active_goals: Vec<PropId>,
@@ -1797,7 +1810,33 @@ impl ProverScratchPool {
 }
 
 impl<'a> Prover<'a> {
+    #[inline]
+    pub(in crate::proofs::prove) fn has_settled_bound(
+        &self,
+        id: ValueId,
+        direction: Direction,
+    ) -> bool {
+        if self.assumptions.scoped_depth > 0 {
+            u32::try_from(self.assumptions.scoped_depth).is_ok_and(|depth| {
+                matches!(
+                    self.scoped_bounds
+                        .get(&(id, direction.index() as u8, depth)),
+                    Some(Slot::Done(_))
+                )
+            })
+        } else {
+            self.bounds
+                .as_ref()
+                .and_then(|table| table.get(id))
+                .is_some_and(|pair| matches!(pair[direction.index()], Slot::Done(_)))
+        }
+    }
+
     pub(crate) fn recycle_scratch(&mut self) {
+        if self.scratch_recycled {
+            return;
+        }
+        self.scratch_recycled = true;
         if let Some(mut bounds) = self.bounds.take() {
             bounds.rows.clear();
             bounds.extra.clear();
@@ -1818,6 +1857,16 @@ impl<'a> Prover<'a> {
         };
         self.activity.scratch.release_prover(scratch);
     }
+    pub(in crate::proofs::prove) fn contiguous_axioms(&self) -> &[Proposition] {
+        match self.axioms {
+            PropositionSlice::Contiguous(slice) => slice,
+            PropositionSlice::Borrowed(_) | PropositionSlice::BorrowedPlus(_, _) => self
+                .contiguous_axioms
+                .get_or_init(|| self.axioms.to_vec())
+                .as_slice(),
+        }
+    }
+
     pub(crate) fn new(
         context: &'a PropositionContext,
         assumptions: &'a [Proposition],
@@ -1828,7 +1877,7 @@ impl<'a> Prover<'a> {
         Self::from_slice(
             context,
             PropositionSlice::Contiguous(assumptions),
-            axioms,
+            PropositionSlice::Contiguous(axioms),
             values,
             activity,
         )
@@ -1837,7 +1886,7 @@ impl<'a> Prover<'a> {
     pub(crate) fn new_borrowed(
         context: &'a PropositionContext,
         assumptions: &'a [&'a Proposition],
-        axioms: &'a [Proposition],
+        axioms: PropositionSlice<'a>,
         values: impl Into<ProofValues<'a>>,
         activity: &'a mut ProofSearchActivity,
     ) -> Self {
@@ -1853,7 +1902,7 @@ impl<'a> Prover<'a> {
     pub(crate) fn from_slice(
         context: &'a PropositionContext,
         original: PropositionSlice<'a>,
-        axioms: &'a [Proposition],
+        axioms: PropositionSlice<'a>,
         values: impl Into<ProofValues<'a>>,
         activity: &'a mut ProofSearchActivity,
     ) -> Self {
@@ -1874,7 +1923,7 @@ impl<'a> Prover<'a> {
     fn prepare(
         context: &'a PropositionContext,
         assumptions: Assumptions<'a>,
-        axioms: &'a [Proposition],
+        axioms: PropositionSlice<'a>,
         values: ProofValues<'a>,
         activity: &'a mut ProofSearchActivity,
         parent: Option<(
@@ -1898,7 +1947,7 @@ impl<'a> Prover<'a> {
         } = crate::known::Known::prepare_with_scratch(
             context,
             assumptions.iter_source(),
-            axioms,
+            axioms.iter(),
             values,
             Some(&mut branch),
             &mut activity.scratch.worker().known,
@@ -1939,6 +1988,7 @@ impl<'a> Prover<'a> {
             assumptions,
             normalized_premises: branch.prepared,
             axioms,
+            contiguous_axioms: std::cell::OnceCell::new(),
             values,
             facts,
             exact_facts,
@@ -1959,6 +2009,7 @@ impl<'a> Prover<'a> {
             bound_search_depth: 0,
             bound_hit_in_progress: false,
             prewarming_bounds: false,
+            scratch_recycled: false,
             order_contradiction: std::cell::OnceCell::new(),
             fact_relations: std::cell::OnceCell::new(),
             integer_relation_facts: std::cell::OnceCell::new(),
@@ -1973,6 +2024,7 @@ impl<'a> Prover<'a> {
             linear_system: std::cell::OnceCell::new(),
             translated_order_facts: None,
             linear_only_system: std::cell::OnceCell::new(),
+            linear_only_equalities: std::cell::OnceCell::new(),
             linear_order_premises: std::cell::OnceCell::new(),
             case_split: true,
             remaining_case_combinations: CASE_COMBINATION_BUDGET - 1,
@@ -2041,8 +2093,15 @@ impl<'a> Prover<'a> {
         self
     }
 
-    pub(crate) fn with_compact_arrival_budget(mut self) -> Self {
-        self.speculative_step_limit = Some(COMPACT_ARRIVAL_STEP_BUDGET);
+    pub(crate) fn with_compact_arrival_budget(mut self, goal: &Proposition) -> Self {
+        let step_budget = if let Proposition::Conjunction(parts) = goal
+            && parts.len() > 256
+        {
+            parts.len().saturating_add(256).clamp(512, 4096)
+        } else {
+            COMPACT_ARRIVAL_STEP_BUDGET
+        };
+        self.speculative_step_limit = Some(step_budget);
         self.remaining_case_combinations = self
             .remaining_case_combinations
             .min(COMPACT_ARRIVAL_CASE_COMBINATIONS);
@@ -2088,7 +2147,14 @@ impl<'a> Prover<'a> {
         // the value already has a bound on is left as it is: the search is
         // for what nothing else says, and each try costs a proof search.
         let (mut try_lower, mut try_upper) = (lower.is_none(), upper.is_none());
-        let has_disjunction_bounds = !self.bound_facts().disjunctions(value).is_empty();
+        if !self
+            .facts
+            .iter()
+            .any(|fact| matches!(fact.proposition(), Proposition::Disjunction(_)))
+        {
+            return (lower, upper);
+        }
+        let has_disjunction_bounds = self.bound_facts().has_disjunctions_for(value);
         try_lower |= has_disjunction_bounds;
         try_upper |= has_disjunction_bounds;
         let subject = ScalarTerm::value(value, ScalarType::Integer(integer));
@@ -2101,6 +2167,9 @@ impl<'a> Prover<'a> {
                     &mut compared,
                 );
             }
+        }
+        if compared.is_empty() {
+            return (lower, upper);
         }
         let mut candidates = Vec::new();
         for literal in compared {
@@ -2304,7 +2373,7 @@ impl<'a> Prover<'a> {
         if self.bound_facts().all_disjunctions().is_empty() {
             return None;
         }
-        let has_disjunction_bounds = !self.bound_facts().disjunctions(value).is_empty();
+        let has_disjunction_bounds = self.bound_facts().has_disjunctions_for(value);
         if !has_disjunction_bounds && lower.is_some() && upper.is_some() {
             return None;
         }
@@ -2332,6 +2401,14 @@ impl<'a> Prover<'a> {
     /// failure is a resource limit and says nothing about the goal.
     pub(crate) fn steps_exhausted(&self) -> bool {
         self.steps_exhausted
+    }
+
+    pub(crate) fn budget_exhausted(&self) -> bool {
+        self.steps_exhausted || self.case_combinations_exhausted
+    }
+
+    pub(crate) fn found_scalar_counterexample(&self) -> bool {
+        self.found_scalar_counterexample
     }
 
     /// The step budget the last goal's search was given: the full budget,
@@ -2717,6 +2794,24 @@ impl<'a> Prover<'a> {
         result
     }
 
+    pub(crate) fn prove_direct_only(&mut self, goal: &Proposition) -> bool {
+        self.prove_direct_subgoal(goal).is_ok()
+    }
+
+    pub(crate) fn has_reachable_scalar_model(&self) -> bool {
+        self.has_scalar_counterexample(&Proposition::Falsehood)
+    }
+
+    pub(crate) fn has_speculative_scalar_counterexample(&mut self, goal: &Proposition) -> bool {
+        let saved = self.speculative_step_limit;
+        if saved.is_none() {
+            self.speculative_step_limit = Some(SPECULATIVE_BOUND_STEP_BUDGET);
+        }
+        let refuted = self.has_scalar_counterexample(goal);
+        self.speculative_step_limit = saved;
+        refuted
+    }
+
     fn prove_goal(&mut self, goal: &Proposition) -> Result<ProofNode, Unproven> {
         let direct = self.prove_direct(goal);
         // A disjunct can contain a negation. Proving it introduces a premise
@@ -2782,22 +2877,28 @@ impl<'a> Prover<'a> {
                     direct.err().unwrap_or("no proof")
                 });
         }
+        let mut ran_counterexample = false;
+        let mut ran_fast_counterexample = false;
         if !self.branch || self.remaining_case_combinations > 0 {
             let refuted_by_model = if !self.bound_facts().all_disjunctions().is_empty()
                 || (matches!(goal, Proposition::Falsehood)
                     && self.active_cuts.is_empty()
                     && self.facts.len() >= 6)
             {
+                ran_counterexample = true;
                 self.has_scalar_counterexample(goal)
-            } else {
+            } else if !matches!(goal, Proposition::Falsehood)
+                && self.assumptions.local.is_empty()
+                && self.active_cuts.is_empty()
+            {
                 // When no local branch assumption or active cut is in scope, a
                 // concrete assignment verified against every original assumption
                 // and axiom mathematically rules out any derivation of `goal`
                 // (including `unreachable` and boolean/integer case splits).
-                !matches!(goal, Proposition::Falsehood)
-                    && self.assumptions.local.is_empty()
-                    && self.active_cuts.is_empty()
-                    && self.has_fast_scalar_counterexample(goal)
+                ran_fast_counterexample = true;
+                self.has_fast_scalar_counterexample(goal)
+            } else {
+                false
             };
             if refuted_by_model {
                 self.found_scalar_counterexample = true;
@@ -2812,6 +2913,15 @@ impl<'a> Prover<'a> {
         let child_found_ce =
             std::mem::replace(&mut self.child_counterexample_for_goal, saved_child_ce);
         if child_found_ce {
+            self.found_scalar_counterexample = true;
+            return direct;
+        }
+        if !ran_counterexample
+            && !ran_fast_counterexample
+            && (!matches!(goal, Proposition::Falsehood) || self.facts.len() >= 6)
+            && (!self.branch || self.remaining_case_combinations > 0)
+            && self.has_fast_scalar_counterexample(goal)
+        {
             self.found_scalar_counterexample = true;
             return direct;
         }

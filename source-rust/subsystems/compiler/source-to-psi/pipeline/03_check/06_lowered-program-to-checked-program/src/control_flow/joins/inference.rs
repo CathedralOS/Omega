@@ -18,7 +18,7 @@ use terminal_check_tables::{Checked, Construct, MachineTables, ProgramPoint, Ref
 use terminal_psi::{ScalarBlockInvariant, TerminalMachine};
 
 use super::description::{DominanceRowIndex, describe};
-use super::scope::{arrival, connective, joined_predicate, predicate_row, rename};
+use super::scope::{arrival, connective, joined_predicate_with_arm_map, predicate_row, rename};
 use super::{BlockPredicates, JoinPlan};
 use crate::arrivals::{self, block};
 use crate::graph::Graph;
@@ -281,8 +281,8 @@ fn infer<'a>(
                 .filter(|_| need_knowledge)
                 .map_or_else(Vec::new, |knowledge| {
                     argument_bounds(
-                        id, tables, graph, knowledge, context, join, edge, at_edge, arguments,
-                        activity,
+                        lowered, id, tables, graph, knowledge, context, join, edge, at_edge,
+                        arguments, activity,
                     )
                 });
             let description = describe(
@@ -304,6 +304,7 @@ fn infer<'a>(
             )?;
             disjuncts.push(description);
         }
+        let mut edge_arms: Vec<Option<u32>> = Vec::new();
         let predicate = if skip || disjuncts.is_empty() {
             let recurrence = candidate
                 .recurrence
@@ -321,10 +322,12 @@ fn infer<'a>(
                 true,
             )
         } else {
+            let (joined, arms) = joined_predicate_with_arm_map(disjuncts);
+            edge_arms = arms;
             // Append byte predicates, forwarded view lengths, and monotone input
             // bounds as destination conclusions checked on each arrival.
             connective(
-                std::iter::once(joined_predicate(disjuncts))
+                std::iter::once(joined)
                     .chain(byte_predicates)
                     .chain(view_extents)
                     .chain(monotone_bounds)
@@ -347,8 +350,15 @@ fn infer<'a>(
                             "a declared block predicate has no proposition",
                         )
                     })?;
-                let fitted = fit_inferred_predicate(Some(&previous), predicate);
+                let fitted = fit_inferred_predicate(Some(&previous), predicate.clone());
                 if fitted != Proposition::Truth {
+                    if fitted == predicate && edge_arms.len() == incoming.len() {
+                        for (&(edge, _), arm_opt) in incoming.iter().zip(&edge_arms) {
+                            if let Some(arm_idx) = *arm_opt {
+                                predicates.record_edge_arm_hint(edge, join.id, arm_idx);
+                            }
+                        }
+                    }
                     let strengthened = connective(vec![previous, fitted], true);
                     let id = tables.propositions.intern(strengthened);
                     tables
@@ -359,9 +369,16 @@ fn infer<'a>(
                     dirty_blocks.push(join.id);
                 }
             } else {
-                let predicate = fit_inferred_predicate(None, predicate);
-                if predicate != Proposition::Truth {
-                    let predicate = tables.propositions.intern(predicate);
+                let fitted = fit_inferred_predicate(None, predicate.clone());
+                if fitted != Proposition::Truth {
+                    if fitted == predicate && edge_arms.len() == incoming.len() {
+                        for (&(edge, _), arm_opt) in incoming.iter().zip(&edge_arms) {
+                            if let Some(arm_idx) = *arm_opt {
+                                predicates.record_edge_arm_hint(edge, join.id, arm_idx);
+                            }
+                        }
+                    }
+                    let predicate = tables.propositions.intern(fitted);
                     let row = predicates.append(tables, join.id, predicate);
                     let pushed = if dirty_blocks.is_empty()
                         && let Some(index) = &mut cached_knowledge
@@ -380,6 +397,7 @@ fn infer<'a>(
             }
         }
     }
+    predicates.finalize_edge_arm_hints();
     Ok(if dirty_blocks.is_empty() {
         cached_knowledge
     } else {

@@ -707,8 +707,8 @@ impl<'a> Storage<'a> {
                         budget.record_remaining(budget.remaining - recorded_depth);
                         return Ok(Supply::Direct(reached));
                     }
-                    if self.cleanup_writes.is_empty()
-                        && let Asked::Contents(leaf) = asked
+                    if let Asked::Contents(leaf) = asked
+                        && !self.cleanup_written_roots.contains(index(leaf.root.get()))
                         && budget.observations != Observations::All
                         && !matches!(budget.used, Some(ProgramPoint::BeforeCleanup { .. }))
                         && !self.written_roots.contains(index(leaf.root.get()))

@@ -103,7 +103,68 @@ fn goal_violating_endpoint(goal: &Proposition) -> Option<(ValueId, ScalarTerm)> 
     Some((*id, endpoint.scalar(*integer)?))
 }
 
-fn is_uninterpretable_top_level_premise(proposition: &Proposition) -> bool {
+fn distinct_scalar_endpoints(scalar_type: ScalarType) -> Option<(ScalarTerm, ScalarTerm)> {
+    match scalar_type {
+        ScalarType::BooleanBits(_) => Some((ScalarTerm::Boolean(false), ScalarTerm::Boolean(true))),
+        ScalarType::Integer(integer) if integer.bits().is_some() => {
+            let low = Interval::carrier_endpoint(integer, false)?.scalar(integer)?;
+            let high = Interval::carrier_endpoint(integer, true)?.scalar(integer)?;
+            (low != high).then_some((low, high))
+        }
+        ScalarType::Integer(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => None,
+    }
+}
+
+fn goal_violating_equality_pair(
+    goal: &Proposition,
+    upper: bool,
+) -> Option<[(ValueId, ScalarTerm); 2]> {
+    let Proposition::Equal(
+        ScalarTerm::Value {
+            id: left_id,
+            scalar_type: left_type,
+        },
+        ScalarTerm::Value {
+            id: right_id,
+            scalar_type: right_type,
+        },
+    ) = goal
+    else {
+        return None;
+    };
+    if left_id == right_id || left_type != right_type {
+        return None;
+    }
+    let (low, high) = distinct_scalar_endpoints(*left_type)?;
+    Some(if upper {
+        [(*left_id, high), (*right_id, low)]
+    } else {
+        [(*left_id, low), (*right_id, high)]
+    })
+}
+
+fn goal_violating_equality_literal(goal: &Proposition) -> Option<(ValueId, ScalarTerm)> {
+    let Proposition::Equal(left, right) = goal else {
+        return None;
+    };
+    let (id, scalar_type, literal) = match (left, right) {
+        (ScalarTerm::Value { id, scalar_type }, other)
+        | (other, ScalarTerm::Value { id, scalar_type })
+            if matches!(
+                other,
+                ScalarTerm::Boolean(_) | semantic_vocabulary::scalar_integer_literal!()
+            ) =>
+        {
+            (*id, *scalar_type, other)
+        }
+        _ => return None,
+    };
+    let (low, high) = distinct_scalar_endpoints(scalar_type)?;
+    let chosen = if &low != literal { low } else { high };
+    Some((id, chosen))
+}
+
+fn proposition_contains_opaque_atom(proposition: &Proposition) -> bool {
     match proposition {
         Proposition::Truth
         | Proposition::Falsehood
@@ -113,25 +174,79 @@ fn is_uninterpretable_top_level_premise(proposition: &Proposition) -> bool {
         | Proposition::IntegerMathEqual(..)
         | Proposition::IntegerMathLessThan(..)
         | Proposition::IntegerMathLessOrEqual(..)
-        | Proposition::Disjunction(_)
-        | Proposition::Implication { .. } => false,
-        Proposition::Conjunction(parts) => parts.iter().any(is_uninterpretable_top_level_premise),
-        Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
+        | Proposition::StructuralCaseMembership { .. }
         | Proposition::IeeeFloatComparison { .. }
         | Proposition::ScalarIeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::ContentConservation(_)
         | Proposition::FloatIntegerConversion(_)
         | Proposition::IeeeFloatIntegerExact { .. }
         | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::Universal { .. } => false,
+        Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+            parts.iter().any(proposition_contains_opaque_atom)
+        }
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => {
+            proposition_contains_opaque_atom(premise)
+                || proposition_contains_opaque_atom(conclusion)
+        }
+        Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::ContentConservation(_)
         | Proposition::DeclarationIdentity(_)
         | Proposition::IsMere(_)
         | Proposition::Squash(_)
         | Proposition::Boxed(_)
-        | Proposition::Universal { .. }
         | Proposition::PortWritten { .. }
         | Proposition::ModelSpecificWritten { .. } => true,
+    }
+}
+
+fn is_uninterpretable_top_level_premise(
+    proposition: &Proposition,
+    allow_structural_cases: bool,
+    allow_inert_opaque: bool,
+) -> bool {
+    match proposition {
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..) => false,
+        Proposition::Disjunction(parts) => {
+            allow_inert_opaque && parts.iter().any(proposition_contains_opaque_atom)
+        }
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => {
+            allow_inert_opaque
+                && (proposition_contains_opaque_atom(premise)
+                    || proposition_contains_opaque_atom(conclusion))
+        }
+        Proposition::StructuralCaseMembership { .. } => !allow_structural_cases,
+        Proposition::Conjunction(parts) => parts.iter().any(|part| {
+            is_uninterpretable_top_level_premise(part, allow_structural_cases, allow_inert_opaque)
+        }),
+        Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::ContentConservation(_)
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => !allow_inert_opaque,
+        Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::Universal { .. } => true,
     }
 }
 
@@ -364,6 +479,8 @@ impl EquationRuleGraph {
             let lookup = guided::RowsFallbackLookup {
                 rows: values,
                 fallback: extremal,
+                known_cases: None,
+                allow_inert_opaque: false,
             };
             if let Some(calculated) = guided::eval_scalar_fast(term, &lookup)
                 && let Some(slot) = values.get_mut(rule.subject)
@@ -386,6 +503,8 @@ impl EquationRuleGraph {
                 let lookup = guided::RowsFallbackLookup {
                     rows: values,
                     fallback: extremal,
+                    known_cases: None,
+                    allow_inert_opaque: false,
                 };
                 if let Some(calculated) = guided::eval_scalar_fast(term, &lookup)
                     && let Some(slot) = values.get_mut(rule.subject)
@@ -404,10 +523,40 @@ pub(super) struct AssignmentPrep {
     pub(super) equation_graph: EquationRuleGraph,
     pub(super) boolean_choice_offsets: Vec<u32>, // CSR offsets into `boolean_choice_values` for sum-case disjunctions.
     pub(super) boolean_choice_values: Vec<ValueId>,
+    pub(super) known_cases: Box<
+        [(
+            semantic_vocabulary::StructuralCaseSubject,
+            semantic_vocabulary::StructuralCaseId,
+        )],
+    >,
+    pub(super) cases_consistent: bool,
+    pub(super) allow_inert_opaque: bool,
+}
+
+impl AssignmentPrep {
+    #[inline]
+    pub(super) fn known_cases_if_consistent(
+        &self,
+    ) -> Option<
+        &[(
+            semantic_vocabulary::StructuralCaseSubject,
+            semantic_vocabulary::StructuralCaseId,
+        )],
+    > {
+        self.cases_consistent.then_some(&self.known_cases)
+    }
 }
 
 impl Prover<'_> {
     fn prepare_assignment(&self) -> AssignmentPrep {
+        self.prepare_assignment_with_cases(false, false)
+    }
+
+    fn prepare_assignment_with_cases(
+        &self,
+        allow_structural_cases: bool,
+        allow_inert_opaque: bool,
+    ) -> AssignmentPrep {
         // Extremal free scalars often survive a chain of exclusions. A
         // checked SSA definition, including a known literal or a join/storage
         // alias defined by a prepared equation, takes priority and must not
@@ -467,7 +616,27 @@ impl Prover<'_> {
         // when that input has no defining SSA operation. Use the prepared
         // equality to propose that value, then replay the original path.
         let mut base_values = self.definitions.sparse_like(None);
+        let mut known_cases: Vec<(
+            semantic_vocabulary::StructuralCaseSubject,
+            semantic_vocabulary::StructuralCaseId,
+        )> = Vec::new();
+        let mut cases_consistent = allow_structural_cases;
         for fact in &self.facts {
+            if allow_structural_cases
+                && let Proposition::StructuralCaseMembership { subject, case } = fact.proposition()
+            {
+                if let Some((_, existing)) = known_cases
+                    .iter()
+                    .find(|(known_subject, _)| known_subject == subject)
+                {
+                    if *existing != *case {
+                        cases_consistent = false;
+                    }
+                } else {
+                    known_cases.push((subject.clone(), *case));
+                }
+                continue;
+            }
             let Some((left, right)) = fact.proposition().as_equal() else {
                 continue;
             };
@@ -478,10 +647,33 @@ impl Prover<'_> {
                 if matches!(
                     literal,
                     semantic_vocabulary::scalar_integer_literal!() | ScalarTerm::Boolean(_)
-                ) && subject.scalar_type() == literal.scalar_type()
-                    && let Some(slot) = base_values.get_mut(*id)
+                ) && guided::scalar_types_compatible(
+                    subject.scalar_type(),
+                    literal.scalar_type(),
+                ) && let Some(slot) = base_values.get_mut(*id)
                 {
                     *slot = Some(literal.clone());
+                }
+            }
+        }
+        if cases_consistent && known_cases.len() > 1 {
+            'outer: for (outer_subject, outer_case) in &known_cases {
+                let outer_path = outer_subject.path();
+                for (inner_subject, _) in &known_cases {
+                    if inner_subject.root() != outer_subject.root() {
+                        continue;
+                    }
+                    let inner_path = inner_subject.path();
+                    if inner_path.len() > outer_path.len()
+                        && inner_path[..outer_path.len()] == *outer_path
+                        && let semantic_vocabulary::CanonicalStructuralPathSegment::Case(
+                            selected_case,
+                        ) = inner_path[outer_path.len()]
+                        && selected_case != *outer_case
+                    {
+                        cases_consistent = false;
+                        break 'outer;
+                    }
                 }
             }
         }
@@ -516,6 +708,9 @@ impl Prover<'_> {
             equation_graph,
             boolean_choice_offsets,
             boolean_choice_values,
+            known_cases: known_cases.into_boxed_slice(),
+            cases_consistent,
+            allow_inert_opaque,
         }
     }
 
@@ -545,15 +740,18 @@ impl Prover<'_> {
         goal: &Proposition,
         allow_guided: bool,
     ) -> bool {
-        if self
-            .assumptions
-            .iter()
-            .chain(self.axioms)
-            .any(is_uninterpretable_top_level_premise)
-        {
+        let allow_structural_cases = true;
+        let allow_inert_opaque = false;
+        if self.assumptions.iter().chain(self.axioms).any(|premise| {
+            is_uninterpretable_top_level_premise(
+                premise,
+                allow_structural_cases,
+                allow_inert_opaque,
+            )
+        }) {
             return false;
         }
-        let prep = self.prepare_assignment();
+        let prep = self.prepare_assignment_with_cases(allow_structural_cases, allow_inert_opaque);
         let falsifies = |assigned: &AssignedScalarLookup<'_, '_>| {
             (guided::eval_scalar_prop_fast(goal, assigned) == Some(false)).then_some(())
         };
@@ -601,14 +799,13 @@ impl Prover<'_> {
                 return true;
             }
             // For `Falsehood` probes (such as branch-warning reachability),
-            // multi-variable guards like `start <= len && count <= len - start`
-            // fail both all-lower (`0 <= 0 && 5 <= 0`) and all-upper (`MAX <= 0`).
-            // Flipping one seed at a time to its interior or upper endpoint catches
-            // these mixed corners without slowing down provable obligations.
-            if self.active_cuts.is_empty()
-                && matches!(goal, Proposition::Falsehood)
+            // multi-variable guards often fail both all-lower and all-upper.
+            // Flipping one seed at a time to its interior or upper endpoint
+            // catches mixed corners in O(1) without burning case splits.
+            let allow_single_seed_flips = self.active_cuts.is_empty()
                 && seeds.len() >= 2
-            {
+                && matches!(goal, Proposition::Falsehood);
+            if allow_single_seed_flips {
                 let limit = seeds.len().min(8);
                 for flip in 0..limit {
                     let flip_choice = if seeds[flip].endpoints[2].is_some() {
@@ -632,7 +829,8 @@ impl Prover<'_> {
                 }
             }
         }
-        if let Some(endpoint) = goal_violating_endpoint(goal)
+        if let Some(endpoint) =
+            goal_violating_endpoint(goal).or_else(|| goal_violating_equality_literal(goal))
             && [false, true].into_iter().any(|upper| {
                 self.observe_scalar_assignment_with_prep(
                     &prep,
@@ -647,22 +845,44 @@ impl Prover<'_> {
         {
             return true;
         }
+        if [false, true].into_iter().any(|upper| {
+            goal_violating_equality_pair(goal, upper).is_some_and(|pair| {
+                self.observe_scalar_assignment_with_prep(
+                    &prep,
+                    upper,
+                    &seeds,
+                    |_| usize::from(upper),
+                    &pair,
+                    falsifies,
+                )
+                .is_some()
+            })
+        }) {
+            return true;
+        }
         if !allow_guided || !self.active_cuts.is_empty() {
             return false;
+        }
+        if let Proposition::Conjunction(parts) = goal {
+            return parts
+                .iter()
+                .take(12)
+                .any(|part| self.find_guided_scalar_counterexample(&prep, &seeds, part));
         }
         self.find_guided_scalar_counterexample(&prep, &seeds, goal)
     }
 
     pub(super) fn has_any_scalar_counterexample(&self, goals: &[&Proposition]) -> bool {
+        let allow_inert_opaque = false;
         if self
             .assumptions
             .iter()
             .chain(self.axioms)
-            .any(is_uninterpretable_top_level_premise)
+            .any(|premise| is_uninterpretable_top_level_premise(premise, true, allow_inert_opaque))
         {
             return false;
         }
-        let prep = self.prepare_assignment();
+        let prep = self.prepare_assignment_with_cases(true, allow_inert_opaque);
         let falsifies = |assigned: &AssignedScalarLookup<'_, '_>| {
             goals
                 .iter()
@@ -683,8 +903,8 @@ impl Prover<'_> {
             return true;
         }
         let seeds = self.integer_seeds();
-        if !seeds.is_empty()
-            && [false, true].into_iter().any(|upper| {
+        if !seeds.is_empty() {
+            if [false, true].into_iter().any(|upper| {
                 self.observe_scalar_assignment_with_prep(
                     &prep,
                     upper,
@@ -694,55 +914,91 @@ impl Prover<'_> {
                     falsifies,
                 )
                 .is_some()
-            })
-        {
-            return true;
+            }) {
+                return true;
+            }
+            if seeds.iter().any(|seed| seed.endpoints[2].is_some())
+                && self
+                    .observe_scalar_assignment_with_prep(
+                        &prep,
+                        false,
+                        &seeds,
+                        |_| 2,
+                        &[],
+                        falsifies,
+                    )
+                    .is_some()
+            {
+                return true;
+            }
         }
         if !self.active_cuts.is_empty() {
             return false;
         }
         let mut endpoint_tries = 0usize;
         for &goal in goals {
-            let Some(endpoint) = goal_violating_endpoint(goal) else {
+            if let Some(endpoint) =
+                goal_violating_endpoint(goal).or_else(|| goal_violating_equality_literal(goal))
+            {
+                endpoint_tries += 1;
+                if [false, true].into_iter().any(|upper| {
+                    self.observe_scalar_assignment_with_prep(
+                        &prep,
+                        upper,
+                        &seeds,
+                        |_| usize::from(upper),
+                        std::slice::from_ref(&endpoint),
+                        falsifies,
+                    )
+                    .is_some()
+                }) {
+                    return true;
+                }
+            } else if goal_violating_equality_pair(goal, false).is_some() {
+                endpoint_tries += 1;
+                if [false, true].into_iter().any(|upper| {
+                    goal_violating_equality_pair(goal, upper).is_some_and(|pair| {
+                        self.observe_scalar_assignment_with_prep(
+                            &prep,
+                            upper,
+                            &seeds,
+                            |_| usize::from(upper),
+                            &pair,
+                            falsifies,
+                        )
+                        .is_some()
+                    })
+                }) {
+                    return true;
+                }
+            } else {
                 continue;
-            };
-            endpoint_tries += 1;
-            if [false, true].into_iter().any(|upper| {
-                self.observe_scalar_assignment_with_prep(
-                    &prep,
-                    upper,
-                    &seeds,
-                    |_| usize::from(upper),
-                    std::slice::from_ref(&endpoint),
-                    falsifies,
-                )
-                .is_some()
-            }) {
-                return true;
             }
             if endpoint_tries >= 6 {
                 break;
             }
         }
-        if self.speculative_step_limit.is_some() {
-            let mut guided_tries = 0usize;
-            for &goal in goals {
-                if !matches!(
-                    goal,
-                    Proposition::LessOrEqual(..)
-                        | Proposition::LessThan(..)
-                        | Proposition::Equal(..)
-                        | Proposition::Disjunction(_)
-                ) {
-                    continue;
-                }
-                guided_tries += 1;
-                if self.find_guided_scalar_counterexample(&prep, &seeds, goal) {
-                    return true;
-                }
-                if guided_tries >= 4 {
-                    break;
-                }
+        let mut guided_tries = 0usize;
+        for &goal in goals {
+            if !matches!(
+                goal,
+                Proposition::LessOrEqual(..)
+                    | Proposition::LessThan(..)
+                    | Proposition::Equal(..)
+                    | Proposition::Disjunction(_)
+                    | Proposition::Implication { .. }
+                    | Proposition::IntegerMathEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathLessOrEqual(..)
+            ) {
+                continue;
+            }
+            guided_tries += 1;
+            if self.find_guided_scalar_counterexample(&prep, &seeds, goal) {
+                return true;
+            }
+            if guided_tries >= 12 {
+                break;
             }
         }
         false
@@ -1040,7 +1296,8 @@ impl Prover<'_> {
             Interval::new(integer, minimum.into(), maximum.into()),
         );
         let seeds = self.integer_seeds();
-        let prep = self.prepare_assignment();
+        let allow_inert_opaque = false;
+        let prep = self.prepare_assignment_with_cases(true, allow_inert_opaque);
         let observe = |assigned: &AssignedScalarLookup<'_, '_>| {
             guided::ScalarLookup::get_owned(assigned, id)?
                 .integer_value()
@@ -1349,5 +1606,23 @@ impl guided::ScalarLookup for AssignedScalarLookup<'_, '_> {
                 .is_some(),
             None => false,
         }
+    }
+
+    #[inline]
+    fn structural_case_holds(
+        &self,
+        subject: &semantic_vocabulary::StructuralCaseSubject,
+        case: semantic_vocabulary::StructuralCaseId,
+    ) -> Option<bool> {
+        self.prep
+            .known_cases_if_consistent()?
+            .iter()
+            .find(|(known_subject, _)| known_subject == subject)
+            .map(|(_, known_case)| *known_case == case)
+    }
+
+    #[inline]
+    fn inert_opaque_holds(&self) -> bool {
+        self.prep.allow_inert_opaque
     }
 }

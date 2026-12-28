@@ -45,7 +45,6 @@ pub(in super::super) struct TargetDependencyReachOutcome {
     pub analyses: Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>,
 }
 
-#[derive(Clone, Copy)]
 pub(in super::super) struct TargetDependencyReachInputs<'a> {
     pub exports: &'a [LoweredExport],
     pub side_table_explicit_providers: &'a [SideTableProviderSelection],
@@ -55,6 +54,7 @@ pub(in super::super) struct TargetDependencyReachInputs<'a> {
     pub unsafe_services: &'a semantic_vocabulary::dependency_reach::UnsafeServices,
     pub summary: &'a checked_program_to_psi::AcceptedTerminalSummary,
     pub audit: bool,
+    pub reusable_analyses: Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>,
 }
 
 pub(in super::super) fn close_and_check_target_dependency_reach(
@@ -72,9 +72,14 @@ pub(in super::super) fn close_and_check_target_dependency_reach(
         unsafe_services,
         summary,
         audit,
+        reusable_analyses,
     } = inputs;
     let provider_reach =
-        psi_provider_selections::logical_reach::ProviderReach::with_identity(module, identity);
+        psi_provider_selections::logical_reach::ProviderReach::with_identity_and_analyses(
+            module,
+            identity,
+            reusable_analyses,
+        );
     let entry = if !module.interfaces.program_entry_contracts.is_empty() {
         let contract = module.program_entry_contract(target).map_err(|reason| {
             vec![

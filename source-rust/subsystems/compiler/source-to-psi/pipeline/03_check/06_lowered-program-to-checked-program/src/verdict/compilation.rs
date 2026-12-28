@@ -61,6 +61,7 @@ pub(crate) struct PassOneReuse {
     pub(crate) proof_scope: terminal_psi::ProofApplicationScope,
     pub(crate) post_forms_exhausted_steps: usize, // Seeded into Pass 2 activity so optimization rechecking inherits the post-form budget floor.
     pub(crate) snapshots: Option<crate::PassOneSnapshots>, // Per-machine Pass 1 snapshots verified before reusing unchanged machines in Pass 2.
+    pub(crate) reusable_analyses: Option<terminal_semantics::ReusableModuleAnalyses>, // Warm Pass 1 analyses reused incrementally in Pass 2.
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +98,7 @@ pub(crate) struct CompilationJudgmentRequest<'a> {
     pub retain_reuse: bool,
     pub proof_session: Option<&'a crate::ProofSession>,
     pub verified_prelude: Option<crate::publication::VerifiedPreludeRequest<'a>>,
+    pub retained_analyses: Option<(terminal_semantics::ReusableModuleAnalyses, Box<[usize]>)>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -108,6 +110,7 @@ impl<'a> CompilationJudgmentRequest<'a> {
             retain_reuse: false,
             proof_session: None,
             verified_prelude: None,
+            retained_analyses: None,
         }
     }
 }
@@ -115,6 +118,7 @@ impl<'a> CompilationJudgmentRequest<'a> {
 pub(crate) struct CompilationJudgmentOutcome {
     pub judgment: CompilationJudgment,
     pub reuse: Option<PassOneReuse>,
+    pub reusable_analyses: Option<terminal_semantics::ReusableModuleAnalyses>,
 }
 
 impl CompilationJudgmentOutcome {
@@ -122,6 +126,7 @@ impl CompilationJudgmentOutcome {
         Self {
             judgment,
             reuse: None,
+            reusable_analyses: None,
         }
     }
 }
@@ -162,17 +167,43 @@ pub(crate) enum Recheck {
     Body,
 }
 
+pub(crate) struct OptimizationChanges {
+    pub(crate) rechecks: Vec<Recheck>,
+    pub(crate) storage_scalar_changed: Box<[bool]>,
+    pub(crate) ranked_scc_changed: Box<[bool]>,
+}
+
+impl OptimizationChanges {
+    #[cfg(test)]
+    pub(crate) fn from_rechecks(rechecks: Vec<Recheck>) -> Self {
+        let count = rechecks.len();
+        Self {
+            rechecks,
+            storage_scalar_changed: vec![true; count].into_boxed_slice(),
+            ranked_scc_changed: vec![true; count].into_boxed_slice(),
+        }
+    }
+}
+
 /// Re-judges only the optimized root closure in Pass 2 against the already-checked
 /// generic forms, conformance witnesses, and laws retained from Pass 1.
 pub(crate) fn rejudge_optimized_closure(
     accepted: super::AcceptedClosure,
     additional: &mut [super::AcceptedClosure],
     mut reuse: PassOneReuse,
-    changes: Vec<Recheck>,
+    opt_changes: OptimizationChanges,
     policy: crate::ProofWorkPolicy,
     fact_accounting: crate::FactAccountingMode,
     proof_session: Option<&crate::ProofSession>,
-) -> CompilationJudgment {
+) -> (
+    CompilationJudgment,
+    Option<terminal_semantics::ReusableModuleAnalyses>,
+) {
+    let OptimizationChanges {
+        rechecks: changes,
+        storage_scalar_changed,
+        ranked_scc_changed,
+    } = opt_changes;
     let mut optimized = accepted.elaboration;
     // Conclusion publishes candidates and accepted callable headers.
     // They cannot be premises of their own second judgment.
@@ -190,13 +221,16 @@ pub(crate) fn rejudge_optimized_closure(
             captured.slots.len() == changes.len()
                 && changes.len() == optimized.module.machines.len()
         }) else {
-            return CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
-                Refusal::at(
-                    RefusalReason::ForeignIdentity,
-                    terminal_check_tables::RefusalSite::Program,
-                    "the optimizer lost the dense machine proof inputs",
-                ),
-            ))]);
+            return (
+                CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
+                    Refusal::at(
+                        RefusalReason::ForeignIdentity,
+                        terminal_check_tables::RefusalSite::Program,
+                        "the optimizer lost the dense machine proof inputs",
+                    ),
+                ))]),
+                None,
+            );
         };
         let scalar_bodies: Vec<_> = optimized
             .module
@@ -204,12 +238,15 @@ pub(crate) fn rejudge_optimized_closure(
             .iter()
             .zip(&changes)
             .filter_map(|(machine, &change)| {
-                (change == Recheck::ScalarInputs).then_some(machine.id)
+                matches!(change, Recheck::ScalarInputs | Recheck::BranchPolarity)
+                    .then_some(machine.id)
             })
             .collect();
         if !scalar_bodies.is_empty() {
-            // These bodies have no control, contract or storage edits. Revalidate
-            // membership for the new operands before using any ownership plan.
+            // These bodies have no control-edge, contract, or storage edits
+            // (BranchPolarity only swaps identical Conditional successor edges).
+            // Revalidate membership for any updated scalar operands before reusing
+            // Pass 1's affine ownership plan.
             let checked = optimized.with_provisional_provider_candidates(|elaboration| {
                 terminal_semantics::scalar_qualifications::validate_for_bodies_keeping_memberships(
                     &elaboration.module,
@@ -218,21 +255,25 @@ pub(crate) fn rejudge_optimized_closure(
                 .map(drop)
             });
             if let Err(error) = checked {
-                return CompilationJudgment::non_witness(vec![Err(
-                    CompilationRefusal::Elaboration(Refusal::at(
-                        RefusalReason::ForeignIdentity,
-                        terminal_check_tables::RefusalSite::Program,
-                        format!("invalid optimized scalar operands: {error:?}"),
-                    )),
-                )]);
+                return (
+                    CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
+                        Refusal::at(
+                            RefusalReason::ForeignIdentity,
+                            terminal_check_tables::RefusalSite::Program,
+                            format!("invalid optimized scalar operands: {error:?}"),
+                        ),
+                    ))]),
+                    None,
+                );
             }
         }
-        // A proven complement changes which predicate establishes a branch.
-        // Recheck its body locally. The same two complete successor records
-        // give callers the same storage and control dependencies.
+        // A proven complement swaps two byte-identical Conditional successor
+        // edges without changing storage operations, edge IDs, arguments, or
+        // cleanup rosters. Its branch proofs are still re-checked via `prove`,
+        // while affine ownership and reference ends match Pass 1.
         let body_changes: Vec<_> = changes
             .iter()
-            .map(|change| matches!(change, Recheck::BranchPolarity | Recheck::Body))
+            .map(|change| *change == Recheck::Body)
             .collect();
         let structural_changes: Vec<_> = changes
             .iter()
@@ -271,8 +312,12 @@ pub(crate) fn rejudge_optimized_closure(
             // A partial dependency graph cannot justify proof reuse.
             prove.fill(true);
         }
-        for ((slot, needs_proof), needs_plan) in
-            snapshots.slots.iter_mut().zip(prove).zip(&affected)
+        for (slot_index, ((slot, needs_proof), needs_plan)) in snapshots
+            .slots
+            .iter_mut()
+            .zip(prove)
+            .zip(&affected)
+            .enumerate()
         {
             if *needs_plan {
                 slot.borrowed_header_ends = None;
@@ -280,6 +325,23 @@ pub(crate) fn rejudge_optimized_closure(
             if needs_proof {
                 slot.machine = None;
                 slot.seals = None;
+            }
+            let keep_prepared = slot.machine.is_none()
+                && !*needs_plan
+                && changes[slot_index] != Recheck::Body
+                && storage_scalar_changed.get(slot_index).copied() == Some(false)
+                && ranked_scc_changed.get(slot_index).copied() == Some(false);
+            if !keep_prepared {
+                if slot.machine.is_none()
+                    && !*needs_plan
+                    && changes[slot_index] != Recheck::Body
+                    && let Some(prepared) = slot.prepared_reuse.as_ref()
+                {
+                    slot.pass_one_context = Some(std::sync::Arc::new(
+                        prepared.structure.branch_inputs.context.clone(),
+                    ));
+                }
+                slot.prepared_reuse = None;
             }
         }
         if crate::reports::slow_check::timed() {
@@ -312,14 +374,17 @@ pub(crate) fn rejudge_optimized_closure(
     };
     let form_count = reuse.form_templates.len();
     if additional.len() < form_count {
-        return CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
-            crate::refusal(
-                RefusalReason::ForeignIdentity,
-                semantic_vocabulary::MachineId::new(1).expect("1 is nonzero"),
-                terminal_check_tables::Construct::Machine,
-                "accepted compilation lost its generic forms before optimization recheck",
-            ),
-        ))]);
+        return (
+            CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
+                crate::refusal(
+                    RefusalReason::ForeignIdentity,
+                    semantic_vocabulary::MachineId::new(1).expect("1 is nonzero"),
+                    terminal_check_tables::Construct::Machine,
+                    "accepted compilation lost its generic forms before optimization recheck",
+                ),
+            ))]),
+            None,
+        );
     }
     let mut activity = crate::ProofSearchActivity::with_mode(policy.automatic_discharge);
     activity.set_index_expansion_terms(policy.index_expansion_terms);
@@ -346,14 +411,17 @@ pub(crate) fn rejudge_optimized_closure(
                     for (restore_index, storage) in hidden_opaque_storage {
                         let _ = storage.restore(&mut additional[restore_index].elaboration.module);
                     }
-                    return CompilationJudgment::non_witness(vec![Err(
-                        CompilationRefusal::Elaboration(crate::refusal(
-                            RefusalReason::ForeignIdentity,
-                            semantic_vocabulary::MachineId::new(1).expect("1 is nonzero"),
-                            terminal_check_tables::Construct::Machine,
-                            reason,
-                        )),
-                    )]);
+                    return (
+                        CompilationJudgment::non_witness(vec![Err(
+                            CompilationRefusal::Elaboration(crate::refusal(
+                                RefusalReason::ForeignIdentity,
+                                semantic_vocabulary::MachineId::new(1).expect("1 is nonzero"),
+                                terminal_check_tables::Construct::Machine,
+                                reason,
+                            )),
+                        )]),
+                        None,
+                    );
                 }
             }
         }
@@ -400,6 +468,17 @@ pub(crate) fn rejudge_optimized_closure(
             advisories: crate::AdvisoryRequest::Discard,
             fact_accounting,
         };
+        let pass_two_retained_analyses = reuse.reusable_analyses.take().map(|analyses| {
+            let dirty_slots: Box<[usize]> = (0..changes.len())
+                .filter(|&slot| {
+                    changes[slot] == Recheck::Body
+                        || (changes[slot] == Recheck::ScalarInputs
+                            && storage_scalar_changed.get(slot).copied() != Some(false))
+                        || ranked_scc_changed.get(slot).copied() != Some(false)
+                })
+                .collect();
+            (analyses, dirty_slots)
+        });
         examine(
             Ok(optimized),
             &carried_list,
@@ -415,49 +494,66 @@ pub(crate) fn rejudge_optimized_closure(
                 proof_session,
                 verified_prelude: None,
                 policy,
+                retained_analyses: pass_two_retained_analyses,
             },
             &mut activity,
             &mut further,
         )
     };
+    let mut pass_two_reusable_analyses = None;
     let closure_verdict = match examined {
-        Ok(examined) => conclude(
-            examined,
-            AppliedContracts::Undecided,
-            JudgmentSubject::SelectedClosure(reuse.root_purpose, &reuse.synchronization_providers),
-            &mut further,
-        ),
+        Ok(mut examined) => {
+            pass_two_reusable_analyses = examined.reusable_analyses.take();
+            conclude(
+                examined,
+                AppliedContracts::Undecided,
+                JudgmentSubject::SelectedClosure(
+                    reuse.root_purpose,
+                    &reuse.synchronization_providers,
+                ),
+                &mut further,
+            )
+        }
         Err(decided) => decided,
     };
 
     for (index, opaque_storage) in hidden_opaque_storage {
         if let Err(reason) = opaque_storage.restore(&mut additional[index].elaboration.module) {
-            return CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
-                crate::refusal(
-                    RefusalReason::ForeignIdentity,
-                    semantic_vocabulary::MachineId::new(1).expect("1 is nonzero"),
-                    terminal_check_tables::Construct::Machine,
-                    reason,
-                ),
-            ))]);
+            return (
+                CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
+                    crate::refusal(
+                        RefusalReason::ForeignIdentity,
+                        semantic_vocabulary::MachineId::new(1).expect("1 is nonzero"),
+                        terminal_check_tables::Construct::Machine,
+                        reason,
+                    ),
+                ))]),
+                None,
+            );
         }
     }
 
     if let Ok(RouteVerdict::Accepted(ref root)) = closure_verdict {
         if !root.elaboration().root_witness_callees.is_empty() {
-            return CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
-                Refusal::at(
-                    RefusalReason::ForeignIdentity,
-                    terminal_check_tables::RefusalSite::Program,
-                    "the root cannot import its own witness helpers",
-                ),
-            ))]);
+            return (
+                CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
+                    Refusal::at(
+                        RefusalReason::ForeignIdentity,
+                        terminal_check_tables::RefusalSite::Program,
+                        "the root cannot import its own witness helpers",
+                    ),
+                ))]),
+                None,
+            );
         }
         for witness in additional.iter() {
             if let Err(refused) = check_root_callees(root.elaboration(), witness.elaboration()) {
-                return CompilationJudgment::non_witness(vec![Err(
-                    CompilationRefusal::Elaboration(refused),
-                )]);
+                return (
+                    CompilationJudgment::non_witness(vec![Err(CompilationRefusal::Elaboration(
+                        refused,
+                    ))]),
+                    None,
+                );
             }
         }
     }
@@ -469,7 +565,10 @@ pub(crate) fn rejudge_optimized_closure(
             .into_iter()
             .map(|refused| Ok(RouteVerdict::FallBack(refused))),
     );
-    CompilationJudgment::non_witness(verdicts)
+    (
+        CompilationJudgment::non_witness(verdicts),
+        pass_two_reusable_analyses,
+    )
 }
 
 /// Judges the complete prepared Terminal compilation and retains the witness
@@ -488,6 +587,7 @@ pub(crate) fn judge_compilation_judgment(
         retain_reuse,
         proof_session,
         verified_prelude,
+        retained_analyses,
     } = request;
     let mut activity = crate::ProofSearchActivity::with_mode(policy.automatic_discharge);
     activity.set_mode(policy.automatic_discharge);
@@ -535,6 +635,7 @@ pub(crate) fn judge_compilation_judgment(
 
     // The application can reuse the checked forms and witnesses above.
     let mut root_snapshots: Option<crate::PassOneSnapshots> = None;
+    let mut root_reusable_analyses: Option<terminal_semantics::ReusableModuleAnalyses> = None;
     let mut lowered_inputs = arena::IdTable::default();
     let mut provider_intents = Box::default();
     let mut scalar_conditions = terminal_psi::ScalarConditions::default();
@@ -577,6 +678,7 @@ pub(crate) fn judge_compilation_judgment(
                     proof_session,
                     verified_prelude,
                     policy,
+                    retained_analyses,
                 },
                 activity,
                 &mut further,
@@ -584,6 +686,7 @@ pub(crate) fn judge_compilation_judgment(
                 Ok(mut examined) => {
                     let pending_prelude = examined.pending_prelude.take();
                     if retain_reuse {
+                        root_reusable_analyses = examined.reusable_analyses.take();
                         provider_intents = examined
                             .elaboration
                             .provider_candidate_intents
@@ -684,20 +787,28 @@ pub(crate) fn judge_compilation_judgment(
             Err(unproved) => RouteVerdict::UnprovedLaws(unproved),
         }));
     }
-    let reuse = retain_reuse.then_some(PassOneReuse {
-        root_purpose: prepared.root_purpose,
-        synchronization_providers: prepared.synchronization_providers,
-        specializations: prepared.specializations,
-        selection_witnesses: prepared.selection_witnesses,
-        form_templates,
-        laws: reuse_laws,
-        lowered_inputs,
-        provider_intents,
-        scalar_conditions,
-        proof_scope,
-        post_forms_exhausted_steps,
-        snapshots: root_snapshots,
-    });
+    let (reuse, outcome_reusable_analyses) = if retain_reuse {
+        (
+            Some(PassOneReuse {
+                root_purpose: prepared.root_purpose,
+                synchronization_providers: prepared.synchronization_providers,
+                specializations: prepared.specializations,
+                selection_witnesses: prepared.selection_witnesses,
+                form_templates,
+                laws: reuse_laws,
+                lowered_inputs,
+                provider_intents,
+                scalar_conditions,
+                proof_scope,
+                post_forms_exhausted_steps,
+                snapshots: root_snapshots,
+                reusable_analyses: root_reusable_analyses,
+            }),
+            None,
+        )
+    } else {
+        (None, root_reusable_analyses)
+    };
     CompilationJudgmentOutcome {
         judgment: CompilationJudgment {
             verdicts,
@@ -705,6 +816,7 @@ pub(crate) fn judge_compilation_judgment(
             witness_count,
         },
         reuse,
+        reusable_analyses: outcome_reusable_analyses,
     }
 }
 

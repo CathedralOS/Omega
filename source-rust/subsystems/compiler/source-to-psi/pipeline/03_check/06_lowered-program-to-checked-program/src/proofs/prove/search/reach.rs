@@ -220,7 +220,7 @@ impl Prover<'_> {
                 literal
             } else if let Some(axiom_index) = at_axiom
                 && let Some(landing) = self.landing(term, axiom_index)
-                && let Proposition::Equal(_, literal) = &self.axioms[landing]
+                && let Some(Proposition::Equal(_, literal)) = self.axioms.get(landing)
             {
                 literal.integer_value()?.1
             } else {

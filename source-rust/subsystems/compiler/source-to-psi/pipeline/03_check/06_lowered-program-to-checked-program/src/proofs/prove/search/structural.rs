@@ -132,12 +132,15 @@ impl<'a> Prover<'a> {
                 }
                 None
             }
+            Proposition::LessOrEqual(left, right) => self
+                .exact_facts
+                .find_less_than(&self.facts, left, right, self.activity)
+                .and_then(|fact| weaken_arc(self.facts[fact].proof_arc(&self.facts)).ok()),
             Proposition::Truth
             | Proposition::Falsehood
             | Proposition::Atom(_)
             | Proposition::CpuSupports(_)
             | Proposition::LessThan(..)
-            | Proposition::LessOrEqual(..)
             | Proposition::IntegerMathEqual(..)
             | Proposition::IntegerMathLessThan(..)
             | Proposition::IntegerMathLessOrEqual(..)
@@ -433,10 +436,8 @@ impl<'a> Prover<'a> {
         // the outer goal still tries its ordinary cases and contradiction pass.
         let refuting = self.refuting;
         self.refuting |= matches!(goal, Proposition::Falsehood);
-        let result = match self.prove_structural(goal) {
-            Ok(proof) => Ok(proof),
-            Err(detail) => self
-                .by_normalized_integer_fact(goal)
+        let result = self.prove_structural(goal).or_else(|detail| {
+            self.by_normalized_integer_fact(goal)
                 .or_else(|| self.order_with_carrier_bounds(goal))
                 .or_else(|| self.equivalent_integer_equality(goal))
                 .or_else(|| self.by_implication(goal))
@@ -479,10 +480,13 @@ impl<'a> Prover<'a> {
                         | Proposition::PortWritten { .. }
                         | Proposition::ModelSpecificWritten { .. } => false,
                     };
-                    (!already_tried).then(|| self.by_transport(goal)).flatten()
+                    if already_tried {
+                        return None;
+                    }
+                    self.by_transport(goal)
                 })
-                .ok_or(detail),
-        };
+                .ok_or(detail)
+        });
         self.refuting = refuting;
         result
     }
@@ -723,12 +727,13 @@ impl<'a> Prover<'a> {
             };
             let fact = self.facts[index].proof(&self.facts);
             let original_assumptions = self.assumptions.original.to_cow();
+            let original_axioms = self.contiguous_axioms();
             if [&proof, &fact].into_iter().all(|node| {
                 proof_admission::accept_proof_evidence(
                     self.context,
                     &node.conclusion,
                     &original_assumptions,
-                    self.axioms,
+                    original_axioms,
                     node,
                 )
                 .is_ok()
@@ -741,7 +746,7 @@ impl<'a> Prover<'a> {
                             self.context,
                             condition,
                             &original_assumptions,
-                            self.axioms,
+                            self.contiguous_axioms(),
                             &proof,
                         )
                         .is_ok()
@@ -772,6 +777,23 @@ impl<'a> Prover<'a> {
         &mut self,
         goal: &Proposition,
     ) -> Result<ProofNode, Unproven> {
+        if let Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right) = goal {
+            if let Some(proof) = self.closed_ref(goal) {
+                return Ok(proof);
+            }
+            if let Some(proof) = self.scalar_carrier_bound(goal) {
+                return Ok(proof);
+            }
+            if matches!(goal, Proposition::LessOrEqual(..))
+                && let Some(fact) =
+                    self.exact_facts
+                        .find_less_than(&self.facts, left, right, self.activity)
+                && let Ok(weakened) = weaken_arc(self.facts[fact].proof_arc(&self.facts))
+            {
+                return Ok(weakened);
+            }
+        }
+
         if let Some(proof) = self
             .premise_order(goal)
             .or_else(|| self.order_through_cast(goal))
@@ -806,27 +828,107 @@ impl<'a> Prover<'a> {
             }
             Proposition::Falsehood => Err("the goal is false"),
             Proposition::Conjunction(parts) => {
-                // When case splitting is enabled over multiple conjuncts, run a
-                // cheap direct pass first. If any unproved conjunct already has
-                // a scalar counterexample, reject the conjunction immediately
-                // instead of spending case splits on earlier conjuncts.
-                if self.case_split && parts.len() >= 2 {
-                    let mut proofs: Vec<Option<ProofNode>> = vec![None; parts.len()];
-                    let mut unproved: Vec<(usize, Unproven)> = Vec::new();
-                    self.case_split = false;
-                    for (index, part) in parts.iter().enumerate() {
-                        match self.prove(part) {
-                            Ok(proof) => proofs[index] = Some(proof),
-                            Err(reason) => {
-                                unproved.push((index, reason));
-                                if self.steps_exhausted {
-                                    break;
+                (|| -> Result<ProofNode, Unproven> {
+                    // When case splitting is enabled over multiple conjuncts, run a
+                    // cheap direct pass first. If any unproved conjunct already has
+                    // a scalar counterexample, reject the conjunction immediately
+                    // instead of spending case splits on earlier conjuncts.
+                    if self.case_split && parts.len() >= 2 {
+                        let mut proofs: Vec<Option<ProofNode>> = vec![None; parts.len()];
+                        let mut unproved: Vec<(usize, Unproven)> = Vec::new();
+                        self.case_split = false;
+                        for (index, part) in parts.iter().enumerate() {
+                            match self.prove(part) {
+                                Ok(proof) => proofs[index] = Some(proof),
+                                Err(reason) => {
+                                    unproved.push((index, reason));
+                                    if self.steps_exhausted {
+                                        break;
+                                    }
                                 }
                             }
                         }
-                    }
-                    self.case_split = true;
-                    if unproved.is_empty() {
+                        self.case_split = true;
+                        if unproved.is_empty() {
+                            return Ok(node(
+                                goal.clone(),
+                                ProofRule::ConjunctionIntroduction(
+                                    proofs
+                                        .into_iter()
+                                        .map(|proof| Arc::new(proof.unwrap()))
+                                        .collect(),
+                                ),
+                            ));
+                        }
+                        if self.steps_exhausted {
+                            return Err(STEPS_EXHAUSTED);
+                        }
+                        if !unproved.is_empty()
+                            && self.assumptions.local.is_empty()
+                            && (!self.bound_facts().all_disjunctions().is_empty() || !self.branch)
+                        {
+                            let remaining_goals: Vec<&Proposition> =
+                                unproved.iter().map(|&(index, _)| &parts[index]).collect();
+                            if self.has_any_scalar_counterexample(&remaining_goals) {
+                                self.found_scalar_counterexample = true;
+                                return Err(unproved[0].1);
+                            }
+                        }
+                        // Failed partial conjunction proofs are discarded; return any
+                        // combinations spent by earlier conjuncts so an outer split
+                        // can share one case tree across the whole conjunction.
+                        // If the very first conjunct exhausted the entire `before`
+                        // budget on its own, no shared split over the full
+                        // conjunction can succeed either — keep `case_combinations_exhausted`
+                        // only when an earlier conjunct actually spent combinations.
+                        let before = self.remaining_case_combinations;
+                        let mut any_spent = false;
+                        self.conjunction_spent_combinations = false;
+                        // When 2+ conjuncts remain unproved and disjunctions are in
+                        // scope, try proving overlapping conjuncts under a single
+                        // shared split so we build one branch frame and one
+                        // `DisjunctionElimination` tree instead of repeating the
+                        // same split once per conjunct.
+                        if unproved.len() >= 2 && !self.bound_facts().all_disjunctions().is_empty()
+                        {
+                            let first_goal = &parts[unproved[0].0];
+                            if let Some(shared_plan) =
+                                self.try_shared_conjunction_split(parts, &unproved, first_goal)
+                            {
+                                let (covered_indices, shared_proof) = shared_plan;
+                                if covered_indices.len() == parts.len() {
+                                    return Ok(shared_proof);
+                                }
+                                let shared_arc = Arc::new(shared_proof);
+                                for (conjunct_pos, &part_index) in
+                                    covered_indices.iter().enumerate()
+                                {
+                                    proofs[part_index] = Some(node(
+                                        parts[part_index].clone(),
+                                        ProofRule::ConjunctionElimination {
+                                            conjunction: Arc::clone(&shared_arc),
+                                            conjunct: conjunct_pos,
+                                        },
+                                    ));
+                                }
+                                any_spent |= self.remaining_case_combinations < before;
+                                unproved.retain(|&(idx, _)| proofs[idx].is_none());
+                            }
+                        }
+                        for (index, _) in unproved {
+                            let before_part = self.remaining_case_combinations;
+                            match self.prove(&parts[index]) {
+                                Ok(proof) => {
+                                    any_spent |= self.remaining_case_combinations < before_part;
+                                    proofs[index] = Some(proof);
+                                }
+                                Err(reason) => {
+                                    self.remaining_case_combinations = before;
+                                    self.conjunction_spent_combinations = any_spent;
+                                    return Err(reason);
+                                }
+                            }
+                        }
                         return Ok(node(
                             goal.clone(),
                             ProofRule::ConjunctionIntroduction(
@@ -837,190 +939,83 @@ impl<'a> Prover<'a> {
                             ),
                         ));
                     }
-                    if self.steps_exhausted {
-                        return Err(STEPS_EXHAUSTED);
-                    }
-                    if unproved.len() >= 2
-                        && self.assumptions.local.is_empty()
-                        && self
-                            .facts
-                            .iter()
-                            .any(|fact| matches!(fact.proposition(), Proposition::Disjunction(_)))
-                    {
-                        let remaining_goals: Vec<&Proposition> =
-                            unproved.iter().map(|&(index, _)| &parts[index]).collect();
-                        if self.has_any_scalar_counterexample(&remaining_goals) {
-                            return Err(unproved[0].1);
-                        }
-                    }
                     // Failed partial conjunction proofs are discarded; return any
                     // combinations spent by earlier conjuncts so an outer split
                     // can share one case tree across the whole conjunction.
-                    // If the very first conjunct exhausted the entire `before`
-                    // budget on its own, no shared split over the full
-                    // conjunction can succeed either — keep `case_combinations_exhausted`
-                    // only when an earlier conjunct actually spent combinations.
-                    let before = self.remaining_case_combinations;
-                    let mut any_spent = false;
-                    self.conjunction_spent_combinations = false;
-                    for (index, _) in unproved {
-                        let before_part = self.remaining_case_combinations;
-                        match self.prove(&parts[index]) {
-                            Ok(proof) => {
-                                any_spent |= self.remaining_case_combinations < before_part;
-                                proofs[index] = Some(proof);
-                            }
-                            Err(reason) => {
-                                self.remaining_case_combinations = before;
-                                self.conjunction_spent_combinations = any_spent;
-                                return Err(reason);
-                            }
-                        }
+                    // Prove atomic conjuncts before compound ones (`Conjunction`,
+                    // `Disjunction`, `Implication`) so a wrong disjunct fails fast
+                    // on a cheap scalar relation instead of expanding nested
+                    // disjunctions first.
+                    if !self.case_split
+                        && parts.len() >= 2
+                        && parts.iter().any(|part| {
+                            self.is_trivially_contradicted_atom(part)
+                                && self.exact_fact(part).is_none()
+                        })
+                    {
+                        return Err("conjunct contradicted by known literal definition");
                     }
-                    return Ok(node(
-                        goal.clone(),
-                        ProofRule::ConjunctionIntroduction(
-                            proofs
-                                .into_iter()
-                                .map(|proof| Arc::new(proof.unwrap()))
-                                .collect(),
-                        ),
-                    ));
-                }
-                // Failed partial conjunction proofs are discarded; return any
-                // combinations spent by earlier conjuncts so an outer split
-                // can share one case tree across the whole conjunction.
-                // Prove atomic conjuncts before compound ones (`Conjunction`,
-                // `Disjunction`, `Implication`) so a wrong disjunct fails fast
-                // on a cheap scalar relation instead of expanding nested
-                // disjunctions first.
-                if !self.case_split
-                    && parts.len() >= 2
-                    && parts.iter().any(|part| {
-                        self.is_trivially_contradicted_atom(part) && self.exact_fact(part).is_none()
-                    })
-                {
-                    return Err("conjunct contradicted by known literal definition");
-                }
-                let before = self.remaining_case_combinations;
-                let has_compound = parts.len() >= 2
-                    && parts.iter().any(|part| {
-                        matches!(
-                            part,
-                            Proposition::Conjunction(_)
-                                | Proposition::Disjunction(_)
-                                | Proposition::Implication { .. }
-                        )
-                    });
-                let proofs = if has_compound {
-                    let mut slots: Vec<Option<Arc<ProofNode>>> = vec![None; parts.len()];
-                    for compound in [false, true] {
-                        for (index, part) in parts.iter().enumerate() {
-                            let is_compound = matches!(
+                    let before = self.remaining_case_combinations;
+                    let has_compound = parts.len() >= 2
+                        && parts.iter().any(|part| {
+                            matches!(
                                 part,
                                 Proposition::Conjunction(_)
                                     | Proposition::Disjunction(_)
                                     | Proposition::Implication { .. }
-                            );
-                            if is_compound != compound {
-                                continue;
+                            )
+                        });
+                    let proofs = if has_compound {
+                        let mut slots: Vec<Option<Arc<ProofNode>>> = vec![None; parts.len()];
+                        for compound in [false, true] {
+                            for (index, part) in parts.iter().enumerate() {
+                                let is_compound = matches!(
+                                    part,
+                                    Proposition::Conjunction(_)
+                                        | Proposition::Disjunction(_)
+                                        | Proposition::Implication { .. }
+                                );
+                                if is_compound != compound {
+                                    continue;
+                                }
+                                match self.prove(part) {
+                                    Ok(proof) => slots[index] = Some(Arc::new(proof)),
+                                    Err(reason) => {
+                                        self.remaining_case_combinations = before;
+                                        return Err(reason);
+                                    }
+                                }
                             }
+                        }
+                        slots.into_iter().map(Option::unwrap).collect()
+                    } else {
+                        let mut proofs = Vec::with_capacity(parts.len());
+                        for part in parts {
                             match self.prove(part) {
-                                Ok(proof) => slots[index] = Some(Arc::new(proof)),
+                                Ok(proof) => proofs.push(Arc::new(proof)),
                                 Err(reason) => {
                                     self.remaining_case_combinations = before;
                                     return Err(reason);
                                 }
                             }
                         }
-                    }
-                    slots.into_iter().map(Option::unwrap).collect()
-                } else {
-                    let mut proofs = Vec::with_capacity(parts.len());
-                    for part in parts {
-                        match self.prove(part) {
-                            Ok(proof) => proofs.push(Arc::new(proof)),
-                            Err(reason) => {
-                                self.remaining_case_combinations = before;
-                                return Err(reason);
-                            }
-                        }
-                    }
-                    proofs
-                };
-                Ok(node(
-                    goal.clone(),
-                    ProofRule::ConjunctionIntroduction(proofs),
-                ))
+                        proofs
+                    };
+                    Ok(node(
+                        goal.clone(),
+                        ProofRule::ConjunctionIntroduction(proofs),
+                    ))
+                })()
             }
             Proposition::Disjunction(parts) => {
-                // Fast O(1) direct-match pre-pass: an arrival edge proving a wide
-                // join disjunction typically matches its own arm directly by exact
-                // facts and reflexive/closed leaves without running full search
-                // (linear arithmetic, antisymmetry, transport) on earlier arms.
-                if parts.len() >= 2 {
-                    for (index, part) in parts.iter().enumerate() {
-                        if let Some(disjunct) = self.direct_disjunct_proof(part) {
-                            return Ok(node(
-                                goal.clone(),
-                                ProofRule::DisjunctionIntroduction {
-                                    disjunct: Arc::new(disjunct),
-                                    index,
-                                },
-                            ));
-                        }
-                    }
-                }
-                // If a premise already states a disjunction of this arity, try
-                // exact equality transport before proving each arm individually
-                // (avoids burning search on renamed carried disjunctions).
-                if parts.len() >= 2
-                    && self.exact_facts.has_disjunction_of_len(parts.len())
-                    && let Some(proof) = self.fast_transport_exact(goal)
-                {
-                    return Ok(proof);
-                }
-                // Try direct introduction for every alternative before
-                // splitting the premises for the whole disjunction, attempting
-                // live arms ahead of arms directly contradicted by a literal
-                // definition so a winning arm does not starve behind dead ones.
-                let case_split = std::mem::replace(&mut self.case_split, false);
-                let mut last = "no disjunct is provable";
-                let mut deferred_indices: Vec<usize> = Vec::new();
-                for (index, part) in parts.iter().enumerate() {
-                    if parts.len() >= 2 && self.is_trivially_contradicted_arm(part) {
-                        deferred_indices.push(index);
-                        continue;
-                    }
-                    match self.prove(part) {
-                        Ok(disjunct) => {
-                            self.case_split = case_split;
-                            return Ok(node(
-                                goal.clone(),
-                                ProofRule::DisjunctionIntroduction {
-                                    disjunct: Arc::new(disjunct),
-                                    index,
-                                },
-                            ));
-                        }
-                        Err(reason) => {
-                            last = reason;
-                            if self.steps_exhausted {
-                                break;
-                            }
-                        }
-                    }
-                }
-                // When the outer goal permits splitting, `prove_goal` follows
-                // a failed direct pass with `split` and `unreachable(goal)` so
-                // inconsistent contexts still close via `ex_falso` without
-                // spending direct search on arms already contradicted by known
-                // literal definitions.
-                if !self.steps_exhausted && !case_split {
-                    for index in deferred_indices {
-                        match self.prove(&parts[index]) {
-                            Ok(disjunct) => {
-                                self.case_split = case_split;
+                (|| -> Result<ProofNode, Unproven> {
+                    // Fast O(1) direct-match pre-pass: an arrival edge proving a wide
+                    // join disjunction typically matches its own arm directly by exact
+                    // facts and reflexive/closed leaves without running full search
+                    // (linear arithmetic, antisymmetry, transport) on earlier arms.
+                    if parts.len() >= 2 {
+                        for (index, part) in parts.iter().enumerate() {
+                            if let Some(disjunct) = self.direct_disjunct_proof(part) {
                                 return Ok(node(
                                     goal.clone(),
                                     ProofRule::DisjunctionIntroduction {
@@ -1029,38 +1024,130 @@ impl<'a> Prover<'a> {
                                     },
                                 ));
                             }
-                            Err(reason) => {
-                                last = reason;
-                                if self.steps_exhausted {
-                                    break;
+                        }
+                    }
+                    // If a premise already states a disjunction of this arity, try
+                    // exact equality transport before proving each arm individually
+                    // (avoids burning search on renamed carried disjunctions).
+                    if parts.len() >= 2
+                        && self.exact_facts.has_disjunction_of_len(parts.len())
+                        && let Some(proof) = self.fast_transport_exact(goal)
+                    {
+                        return Ok(proof);
+                    }
+                    // Try direct introduction for every alternative before
+                    // splitting the premises for the whole disjunction, attempting
+                    // live arms ahead of arms directly contradicted by a literal
+                    // definition so a winning arm does not starve behind dead ones.
+                    let case_split = std::mem::replace(&mut self.case_split, false);
+                    let mut last = "no disjunct is provable";
+                    let mut deferred_indices: Vec<usize> = Vec::new();
+                    if parts.len() >= 3 {
+                        let mut live_scored: Vec<(u32, usize)> = Vec::with_capacity(parts.len());
+                        for (index, part) in parts.iter().enumerate() {
+                            if self.is_trivially_contradicted_arm(part) {
+                                deferred_indices.push(index);
+                                continue;
+                            }
+                            let score = self.disjunction_arm_match_score(part);
+                            live_scored.push((score, index));
+                        }
+                        if live_scored.len() > 1 && live_scored.iter().any(|&(score, _)| score > 0)
+                        {
+                            live_scored
+                                .sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+                        }
+                        for (_, index) in live_scored {
+                            match self.prove(&parts[index]) {
+                                Ok(disjunct) => {
+                                    self.case_split = case_split;
+                                    return Ok(node(
+                                        goal.clone(),
+                                        ProofRule::DisjunctionIntroduction {
+                                            disjunct: Arc::new(disjunct),
+                                            index,
+                                        },
+                                    ));
+                                }
+                                Err(reason) => {
+                                    last = reason;
+                                    if self.steps_exhausted {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        for (index, part) in parts.iter().enumerate() {
+                            if parts.len() >= 2 && self.is_trivially_contradicted_arm(part) {
+                                deferred_indices.push(index);
+                                continue;
+                            }
+                            match self.prove(part) {
+                                Ok(disjunct) => {
+                                    self.case_split = case_split;
+                                    return Ok(node(
+                                        goal.clone(),
+                                        ProofRule::DisjunctionIntroduction {
+                                            disjunct: Arc::new(disjunct),
+                                            index,
+                                        },
+                                    ));
+                                }
+                                Err(reason) => {
+                                    last = reason;
+                                    if self.steps_exhausted {
+                                        break;
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                self.case_split = case_split;
-                self.case_exhaustion(goal).ok_or(last)
+                    // When the outer goal permits splitting, `prove_goal` follows
+                    // a failed direct pass with `split` and `unreachable(goal)` so
+                    // inconsistent contexts still close via `ex_falso` without
+                    // spending direct search on arms already contradicted by known
+                    // literal definitions.
+                    if !self.steps_exhausted && !case_split {
+                        for index in deferred_indices {
+                            match self.prove(&parts[index]) {
+                                Ok(disjunct) => {
+                                    self.case_split = case_split;
+                                    return Ok(node(
+                                        goal.clone(),
+                                        ProofRule::DisjunctionIntroduction {
+                                            disjunct: Arc::new(disjunct),
+                                            index,
+                                        },
+                                    ));
+                                }
+                                Err(reason) => {
+                                    last = reason;
+                                    if self.steps_exhausted {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    self.case_split = case_split;
+                    self.case_exhaustion(goal).ok_or(last)
+                })()
             }
             Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right) => {
-                if let Some(proof) = self.closed_ref(goal) {
-                    return Ok(proof);
-                }
-                if let Some(proof) = self.scalar_carrier_bound(goal) {
-                    return Ok(proof);
-                }
                 let strict = matches!(goal, Proposition::LessThan(..));
-                self.compare_goal(goal, left, right, strict)
-                    .or_else(|detail| {
-                        self.lowered_math_scalar_relation(goal)
-                            .or_else(|| {
-                                (!self.floor_only())
-                                    .then(|| self.linear_order(goal))
-                                    .flatten()
-                            })
-                            .ok_or(detail)
-                    })
+                let cmp = self.compare_goal(goal, left, right, strict);
+                cmp.or_else(|detail| {
+                    self.lowered_math_scalar_relation(goal)
+                        .or_else(|| {
+                            (!self.floor_only())
+                                .then(|| self.linear_order(goal))
+                                .flatten()
+                        })
+                        .ok_or(detail)
+                })
             }
-            Proposition::Equal(left, right) => {
+            Proposition::Equal(left, right) => (|| -> Result<ProofNode, Unproven> {
                 if left == right {
                     return Ok(primitive(
                         goal.clone(),
@@ -1074,7 +1161,8 @@ impl<'a> Prover<'a> {
                 {
                     return Ok(flipped);
                 }
-                if let Some(proof) = self.closed_ref(goal).or_else(|| self.by_transport(goal)) {
+                let tr = self.closed_ref(goal).or_else(|| self.by_transport(goal));
+                if let Some(proof) = tr {
                     return Ok(proof);
                 }
                 if left.scalar_type() != right.scalar_type()
@@ -1100,67 +1188,83 @@ impl<'a> Prover<'a> {
                     Proposition::LessOrEqual(left.clone(), right.clone()),
                     Proposition::LessOrEqual(right.clone(), left.clone()),
                 )
-            }
+            })(),
             Proposition::IntegerMathLessOrEqual(left, right) => {
-                if let Some(proof) = self.closed_ref(goal) {
-                    return Ok(proof);
-                }
-                let width = |value| self.is_width_binder(value);
-                let width_failure = if arithmetic::widths::mentions_parameter_width(left, &width)
-                    || arithmetic::widths::mentions_parameter_width(right, &width)
-                {
-                    match self.width_goal(left, right) {
-                        Ok(proof) => return Ok(proof),
-                        Err(detail) => Some(detail),
+                (|| -> Result<ProofNode, Unproven> {
+                    if let Some(proof) = self.closed_ref(goal) {
+                        return Ok(proof);
                     }
-                } else {
-                    None
-                };
-                let (carrier_proof, tried_lowered_scalar) = self.carrier_order_checked(goal);
-                if let Some(proof) = carrier_proof {
-                    return Ok(proof);
-                }
-                if matches!(
-                    (left, right),
-                    (
-                        IntegerMathTerm::MathValue { .. },
-                        IntegerMathTerm::MathValue { .. }
-                    )
-                ) && let Some(proof) = self.mathematical_bound_order(left, right, false)
-                {
-                    return Ok(proof);
-                }
-                if let Some(proof) = self.mathematical_transitive_order(goal, left, right) {
-                    return Ok(proof);
-                }
-                if let Some(proof) = self.translated_exact_math_order(goal, left, right) {
-                    return Ok(proof);
-                }
-                if let Some(proof) = self
-                    .by_transport(goal)
-                    .or_else(|| {
-                        (!tried_lowered_scalar)
-                            .then(|| self.lifted_scalar_math_relation(goal))
-                            .flatten()
-                    })
-                    .or_else(|| self.quotient_or_remainder_order(goal))
-                    .or_else(|| self.bounded_product_order(goal))
-                {
-                    return Ok(proof);
-                }
-                if !self.floor_only()
-                    && let Some(proof) = self
-                        .summand_product_order(left, right)
-                        .or_else(|| self.product_premise_order(goal, left, right))
-                {
-                    return Ok(proof);
-                }
-                self.arithmetic(left, right).or_else(|detail| {
-                    (!self.floor_only())
-                        .then(|| self.linear_order(goal))
-                        .flatten()
-                        .ok_or(width_failure.unwrap_or(detail))
-                })
+                    let width = |value| self.is_width_binder(value);
+                    let width_failure =
+                        if arithmetic::widths::mentions_parameter_width(left, &width)
+                            || arithmetic::widths::mentions_parameter_width(right, &width)
+                        {
+                            match self.width_goal(left, right) {
+                                Ok(proof) => return Ok(proof),
+                                Err(detail) => Some(detail),
+                            }
+                        } else {
+                            None
+                        };
+                    let (carrier_proof, tried_lowered_scalar) = self.carrier_order_checked(goal);
+                    if let Some(proof) = carrier_proof {
+                        return Ok(proof);
+                    }
+                    if matches!(
+                        (left, right),
+                        (
+                            IntegerMathTerm::MathValue { .. },
+                            IntegerMathTerm::MathValue { .. }
+                        )
+                    ) && let Some(proof) = self.mathematical_bound_order(left, right, false)
+                    {
+                        return Ok(proof);
+                    }
+                    let trans_hit = self
+                        .mathematical_transitive_order(goal, left, right)
+                        .or_else(|| self.translated_exact_math_order(goal, left, right));
+                    if let Some(proof) = trans_hit {
+                        return Ok(proof);
+                    }
+                    let direct_xp_hit = self.by_transport_direct(goal);
+                    if let Some(proof) = direct_xp_hit {
+                        return Ok(proof);
+                    }
+                    let xp_hit = self
+                        .by_transport(goal)
+                        .or_else(|| {
+                            (!tried_lowered_scalar)
+                                .then(|| self.lifted_scalar_math_relation(goal))
+                                .flatten()
+                        })
+                        .or_else(|| self.quotient_or_remainder_order(goal))
+                        .or_else(|| self.bounded_product_order(goal));
+                    if let Some(proof) = xp_hit {
+                        return Ok(proof);
+                    }
+                    if !self.floor_only() {
+                        let prod_hit = self
+                            .summand_product_order(left, right)
+                            .or_else(|| self.product_premise_order(goal, left, right));
+                        if let Some(proof) = prod_hit {
+                            return Ok(proof);
+                        }
+                    }
+                    let interval = self.arithmetic_interval(left, right);
+                    if interval.is_ok() {
+                        return interval;
+                    }
+                    self.correlated_subtract(left, right)
+                        .or_else(|| self.mathematical_offset_order(left, right))
+                        .or_else(|| self.equal_term_order(left, right))
+                        .ok_or_else(|| interval.err().unwrap_or("no bound"))
+                        .or_else(|detail| {
+                            (!self.floor_only())
+                                .then(|| self.linear_order(goal))
+                                .flatten()
+                                .ok_or(width_failure.unwrap_or(detail))
+                        })
+                })()
             }
             Proposition::IntegerMathEqual(left, right) => {
                 // An exact result equation makes the goal one transport
@@ -1335,6 +1439,78 @@ impl<'a> Prover<'a> {
                 .ok_or("the required model-specific register write is not established on this path")
             }
         }
+    }
+
+    fn disjunction_arm_match_score(&mut self, proposition: &Proposition) -> u32 {
+        fn score_rec(prover: &mut Prover<'_>, prop: &Proposition, depth: u8) -> u32 {
+            if depth == 0 {
+                return 0;
+            }
+            match prop {
+                Proposition::Truth => 1,
+                Proposition::Conjunction(parts) => {
+                    let mut total = 0u32;
+                    for part in parts {
+                        total = total.saturating_add(score_rec(prover, part, depth - 1));
+                    }
+                    total
+                }
+                Proposition::Equal(left, right) if left == right => 1,
+                Proposition::LessOrEqual(left, right) if left == right => 1,
+                Proposition::IntegerMathEqual(left, right) if left == right => 1,
+                Proposition::IntegerMathLessOrEqual(left, right) if left == right => 1,
+                Proposition::Equal(left, right) => {
+                    if prover
+                        .exact_facts
+                        .find(&prover.facts, prop, prover.activity)
+                        .is_some()
+                        || prover
+                            .exact_facts
+                            .find_reversed_equal(&prover.facts, left, right, prover.activity)
+                            .is_some()
+                    {
+                        4
+                    } else {
+                        0
+                    }
+                }
+                Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => {
+                    if prover
+                        .exact_facts
+                        .find(&prover.facts, prop, prover.activity)
+                        .is_some()
+                    {
+                        4
+                    } else {
+                        0
+                    }
+                }
+            }
+        }
+        score_rec(self, proposition, 4)
     }
 
     fn assembly_effect_by_equality<'g>(

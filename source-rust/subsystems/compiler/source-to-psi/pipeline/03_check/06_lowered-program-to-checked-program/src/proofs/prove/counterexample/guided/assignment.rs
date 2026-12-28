@@ -348,6 +348,7 @@ impl Prover<'_> {
                 &mut read_values,
                 effective_intervals,
                 &hints.join_outputs,
+                prep.known_cases_if_consistent(),
                 &no_fallback,
                 None,
                 upper,
@@ -391,6 +392,7 @@ impl Prover<'_> {
                 &mut read_values,
                 effective_intervals,
                 &hints.join_outputs,
+                prep.known_cases_if_consistent(),
                 &extremal,
                 Some(upper),
                 upper,
@@ -406,6 +408,8 @@ impl Prover<'_> {
         let lookup = RowsFallbackLookup {
             rows: &values,
             fallback: &extremal,
+            known_cases: prep.known_cases_if_consistent(),
+            allow_inert_opaque: prep.allow_inert_opaque,
         };
         let eval = |proposition: &Proposition| -> Option<bool> {
             eval_prop_fast(
@@ -448,6 +452,12 @@ impl Prover<'_> {
         read_values: &mut Vec<(StructuralReadKey, ScalarTerm)>,
         intervals: &ValueRows<Option<TightRange>>,
         join_outputs: &ValueRows<bool>,
+        known_cases: Option<
+            &[(
+                semantic_vocabulary::StructuralCaseSubject,
+                semantic_vocabulary::StructuralCaseId,
+            )],
+        >,
         fallback: &F,
         read_upper: Option<bool>,
         prefer_last_arm: bool,
@@ -469,6 +479,7 @@ impl Prover<'_> {
                         fallback(id)
                     }
                 },
+                known_cases,
             };
             eval_prop_fast(proposition, &lookup, reads, None, has_structural_reads)
         };
@@ -708,7 +719,9 @@ impl Prover<'_> {
                         if let ScalarTerm::Value { id, .. } = val_side {
                             let val_now = lookup(*id, values);
                             match (val_now, existing_read) {
-                                (Some(lit), None) if lit.scalar_type() == *scalar_type => {
+                                (Some(lit), None)
+                                    if scalar_types_compatible(lit.scalar_type(), *scalar_type) =>
+                                {
                                     read_values.push((
                                         StructuralReadKey {
                                             root: *root,
@@ -755,7 +768,7 @@ impl Prover<'_> {
                             }
                         } else if let Some(lit) =
                             eval_scalar_fast(val_side, &|value_id| lookup(value_id, values))
-                            && lit.scalar_type() == *scalar_type
+                            && scalar_types_compatible(lit.scalar_type(), *scalar_type)
                         {
                             if let Some(read_lit) = existing_read {
                                 return if lit == read_lit { Ok(false) } else { Err(()) };

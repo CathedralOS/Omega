@@ -647,6 +647,83 @@ impl SparseKeyIndex {
             bucket = (bucket + 1) & mask;
         }
     }
+
+    fn find_matching<T, K: Copy + Eq>(
+        &self,
+        entries: &[T],
+        key: K,
+        key_of: impl Fn(&T) -> K,
+        hash_key: impl Fn(K) -> usize,
+        mut predicate: impl FnMut(&T) -> bool,
+    ) -> Option<usize> {
+        if entries.is_empty() {
+            return None;
+        }
+        if self.indexed_len == entries.len() && !self.buckets.is_empty() {
+            let mask = self.buckets.len() - 1;
+            let mut bucket = hash_key(key) & mask;
+            loop {
+                let raw = self.buckets[bucket];
+                if raw == 0 {
+                    return None;
+                }
+                let slot_index = (raw - 1) as usize;
+                if let Some(entry) = entries.get(slot_index)
+                    && key_of(entry) == key
+                    && predicate(entry)
+                {
+                    return Some(slot_index);
+                }
+                bucket = (bucket + 1) & mask;
+            }
+        }
+        entries
+            .iter()
+            .position(|entry| key_of(entry) == key && predicate(entry))
+    }
+
+    fn push_entry<T, K: Copy + Eq>(
+        &mut self,
+        entries: &mut Vec<T>,
+        entry: T,
+        key_of: impl Fn(&T) -> K,
+        hash_key: impl Fn(K) -> usize,
+    ) {
+        let key = key_of(&entry);
+        if self.indexed_len != entries.len()
+            || self.buckets.is_empty()
+            || (entries.len() + 1) * 10 >= self.buckets.len() * 7
+        {
+            let target_cap = self
+                .buckets
+                .len()
+                .saturating_mul(2)
+                .max(entries.len().saturating_mul(2))
+                .max(32);
+            self.rebuild(entries, target_cap, &key_of, &hash_key);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut bucket = hash_key(key) & mask;
+        while self.buckets[bucket] != 0 {
+            bucket = (bucket + 1) & mask;
+        }
+        let slot_index = entries.len();
+        let encoded = u32::try_from(slot_index)
+            .ok()
+            .and_then(|value| value.checked_add(1))
+            .expect("sparse resolved side-table entry count exceeds u32");
+        entries.push(entry);
+        self.buckets[bucket] = encoded;
+        self.indexed_len = entries.len();
+    }
+}
+
+#[inline]
+fn hash_source_span(span: SourceSpan) -> usize {
+    let mut mixed = mix_u64(span.source_id.0 as u64);
+    mixed ^= mix_u64((span.span.start as u64).rotate_left(17));
+    mixed ^= mix_u64((span.span.end as u64).rotate_left(33));
+    mixed as usize
 }
 
 /// A named static argument without a type reference. An implementation also
@@ -999,6 +1076,8 @@ pub struct ResolvedSideTable {
     file_alias_index: SparseKeyIndex,
     #[record(skip)]
     machine_overload_index: SparseKeyIndex,
+    #[record(skip)]
+    parameter_symbol_index: SparseKeyIndex,
 }
 
 // Compare only serialized semantic fields; derived `SparseKeyIndex` tables may
@@ -1148,6 +1227,7 @@ impl ResolvedSideTable {
             conformance_member_index: SparseKeyIndex::default(),
             file_alias_index: SparseKeyIndex::default(),
             machine_overload_index: SparseKeyIndex::default(),
+            parameter_symbol_index: SparseKeyIndex::default(),
         }
     }
 
@@ -1407,13 +1487,13 @@ impl ResolvedSideTable {
                 .map(|(state, symbol)| (state, remap_id(symbol))),
         );
         if chunk.parameter_symbols.len() > base_parameter_symbols_len {
-            self.parameter_symbols.extend(
-                chunk
-                    .parameter_symbols
-                    .into_iter()
-                    .skip(base_parameter_symbols_len)
-                    .map(|(span, symbol)| (span, remap_id(symbol))),
-            );
+            for (span, symbol) in chunk
+                .parameter_symbols
+                .into_iter()
+                .skip(base_parameter_symbols_len)
+            {
+                self.bind_parameter_symbol(span, remap_id(symbol));
+            }
         }
         self.parameter_bounds.extend(
             chunk
@@ -1748,10 +1828,38 @@ impl ResolvedSideTable {
             .any(|(_, descriptor)| *descriptor == expected)
     }
 
+    pub fn bind_parameter_symbol(&mut self, span: SourceSpan, symbol: SymbolId) {
+        self.parameter_symbol_index.push_entry(
+            &mut self.parameter_symbols,
+            (span, symbol),
+            |entry| entry.0,
+            hash_source_span,
+        );
+    }
+
     pub fn parameter_symbol(&self, span: SourceSpan) -> Option<SymbolId> {
-        self.parameter_symbols
-            .iter()
-            .find_map(|&(declaration, symbol)| (declaration == span).then_some(symbol))
+        let position = self.parameter_symbol_index.find(
+            &self.parameter_symbols,
+            span,
+            |entry| entry.0,
+            hash_source_span,
+        )?;
+        Some(self.parameter_symbols[position].1)
+    }
+
+    pub fn find_parameter_symbol_matching(
+        &self,
+        span: SourceSpan,
+        mut predicate: impl FnMut(SymbolId) -> bool,
+    ) -> Option<SymbolId> {
+        let position = self.parameter_symbol_index.find_matching(
+            &self.parameter_symbols,
+            span,
+            |entry| entry.0,
+            hash_source_span,
+            |entry| predicate(entry.1),
+        )?;
+        Some(self.parameter_symbols[position].1)
     }
 
     pub fn trait_method(&self, member: SymbolId) -> Option<(SymbolId, u32)> {

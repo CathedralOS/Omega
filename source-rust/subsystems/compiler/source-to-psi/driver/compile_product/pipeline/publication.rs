@@ -16,6 +16,8 @@ pub(in super::super) struct DependencyAdmissionInputs<'product> {
     pub reach_policy: &'product semantic_vocabulary::dependency_reach::ExecutionReachPolicy,
     pub unsafe_services: &'product semantic_vocabulary::dependency_reach::UnsafeServices,
     pub targets: &'product [super::super::source_targets::SourceTarget],
+    pub reusable_analyses:
+        std::cell::Cell<Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>>,
 }
 
 impl DependencyAdmissionInputs<'_> {
@@ -58,8 +60,10 @@ impl DependencyAdmissionInputs<'_> {
             })?;
         if targets.is_empty() {
             let provider_reach =
-                psi_provider_selections::logical_reach::ProviderReach::with_identity(
-                    module, identity,
+                psi_provider_selections::logical_reach::ProviderReach::with_identity_and_analyses(
+                    module,
+                    identity,
+                    self.reusable_analyses.take(),
                 );
             let imported_calls = self.summary.dependency_calls();
             let source_reach = psi_provider_selections::dependency_reach::SourceReach {
@@ -103,6 +107,7 @@ impl DependencyAdmissionInputs<'_> {
                     unsafe_services: self.unsafe_services,
                     summary: self.summary,
                     audit: false,
+                    reusable_analyses: self.reusable_analyses.take(),
                 },
             )?;
             if retain_reaches {
@@ -151,6 +156,7 @@ impl SideTableCompiledProduct {
             reach_policy: &self.reach_policy,
             unsafe_services: &self.unsafe_services,
             targets: source.product.targets,
+            reusable_analyses: std::cell::Cell::new(None),
         }
         .admit(targets)
     }
@@ -177,6 +183,7 @@ impl SideTableCompiledProduct {
             reach_policy: &self.reach_policy,
             unsafe_services: &self.unsafe_services,
             targets: source.product.targets,
+            reusable_analyses: std::cell::Cell::new(None),
         }
         .admit_with_reaches(&[target]);
         match result {
@@ -532,6 +539,7 @@ impl CompletedProductSource {
                 unsafe_services: &self.unsafe_services,
                 summary: &self.summary,
                 audit,
+                reusable_analyses: None,
             },
         )?;
         let mut labels: Vec<(semantic_vocabulary::BoundaryMachineId, std::sync::Arc<str>)> = module

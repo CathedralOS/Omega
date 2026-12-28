@@ -239,6 +239,41 @@ impl<Row> DenseHandleIndex<Row> {
                 })
             })
     }
+
+    /// Iterates every `(dense_index, handle)` pair in dense `start_dense..len()` order
+    /// using a single `partition_point` seek over page ranges instead of per-slot binary search.
+    pub fn handles_from(
+        &self,
+        start_dense: usize,
+    ) -> impl Iterator<Item = (usize, Handle<Row>)> + '_ {
+        let first_page_offset = if start_dense >= self.total_count {
+            self.page_ranges.len()
+        } else {
+            self.page_ranges.partition_point(|range| {
+                (range.dense_base as usize) + (range.slot_count as usize) <= start_dense
+            })
+        };
+        let first_generation = self.first_generation;
+        self.page_ranges[first_page_offset..]
+            .iter()
+            .enumerate()
+            .flat_map(move |(relative_page, range)| {
+                let page_offset = first_page_offset + relative_page;
+                let generation = first_generation + page_offset as u32;
+                let dense_base = range.dense_base as usize;
+                let first_slot = if relative_page == 0 {
+                    start_dense.saturating_sub(dense_base) as u32
+                } else {
+                    0
+                };
+                (first_slot..range.slot_count).map(move |slot_offset| {
+                    (
+                        dense_base + slot_offset as usize,
+                        Handle::from_parts(slot_offset + 1, generation),
+                    )
+                })
+            })
+    }
 }
 
 fn record_page_range(

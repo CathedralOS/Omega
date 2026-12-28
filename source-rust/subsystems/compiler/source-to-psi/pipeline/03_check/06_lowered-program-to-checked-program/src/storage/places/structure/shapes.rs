@@ -84,13 +84,19 @@ impl<'a> Storage<'a> {
             | StructuralPlaceKind::ByteSequenceLiteral {
                 structural_type, ..
             } => Ok(structural_type),
-            StructuralPlaceKind::Parameter { position } => self
-                .lowered
-                .structural_parameters
-                .iter()
-                .find(|parameter| parameter.position == position && parameter.place == root)
-                .map(|parameter| parameter.structural_type)
-                .ok_or_else(|| self.foreign(concerns, "a formal's place has no declaration")),
+            StructuralPlaceKind::Parameter { position } => {
+                self.lowered
+                    .structural_parameters
+                    .get(usize::try_from(position).unwrap_or(usize::MAX))
+                    .filter(|parameter| parameter.position == position && parameter.place == root)
+                    .or_else(|| {
+                        self.lowered.structural_parameters.iter().find(|parameter| {
+                            parameter.position == position && parameter.place == root
+                        })
+                    })
+                    .map(|parameter| parameter.structural_type)
+                    .ok_or_else(|| self.foreign(concerns, "a formal's place has no declaration"))
+            }
             StructuralPlaceKind::Result => match &self.lowered.result {
                 TerminalMachineResult::Structural(result) if result.place == root => {
                     Ok(result.structural_type)
@@ -125,8 +131,9 @@ impl<'a> Storage<'a> {
         concerns: Construct,
     ) -> Checked<Shape<'a>> {
         let declared = fields
-            .iter()
-            .find(|declared| declared.id == field)
+            .get(index(field.get()))
+            .filter(|declared| declared.id == field)
+            .or_else(|| fields.iter().find(|declared| declared.id == field))
             .ok_or_else(|| self.foreign(concerns, "a field is not of the type it projects"))?;
         match &declared.field_type {
             StructuralFieldType::Atomic(_) | StructuralFieldType::AtomicBoundedInteger(_) => {
@@ -224,20 +231,43 @@ impl<'a> Storage<'a> {
         extended(actual.clone(), &path)
     }
 
-    /// Resolve each typed segment once. A consumer may restrict the meanings
-    /// it observes, after the ordinary step is validated; zero cannot turn an
-    /// extent or a reference into scalar contents merely by sharing its type.
-    pub(in crate::storage::places) fn shape_with(
+    /// Resolves the `(Shape, root PlaceId)` of an interned `ExactPlaceId` using a
+    /// machine-scoped dense per-place table so scanning many sibling or nested
+    /// owner places visits each tree node at most once and allocates zero
+    /// `Lineage` vectors.
+    pub(in crate::storage::places) fn shape_of_place_indexed(
         &self,
-        root: PlaceId,
-        segments: &[Segment],
+        tables: &MachineTables,
+        place: ExactPlaceId,
         concerns: Construct,
-        mut accepts: impl FnMut(&Shape<'a>, &Segment) -> Checked<bool>,
-    ) -> Checked<Option<Shape<'a>>> {
-        // A root of a primitive type (a scalar home, a borrowed scalar
-        // formal) is itself a scalar leaf.
+        resolved: &mut PlaceShapeTable<'a>,
+    ) -> Checked<(Shape<'a>, PlaceId)> {
+        let slot = index(place.get());
+        if let Some(Some(existing)) = resolved.entries.get(slot).copied() {
+            return Ok(existing);
+        }
+        let row = tables.places.checked(place, self.machine, concerns)?;
+        let computed = match row.origin {
+            terminal_check_tables::bindings::PlaceOrigin::Root(root) => {
+                (self.root_shape(root, concerns)?, root)
+            }
+            terminal_check_tables::bindings::PlaceOrigin::Projection { parent, segment } => {
+                let (parent_shape, root) =
+                    self.shape_of_place_indexed(tables, parent, concerns, resolved)?;
+                (self.step_shape(parent_shape, &segment, concerns)?, root)
+            }
+        };
+        if resolved.entries.len() <= slot {
+            resolved.entries.resize(slot + 1, None);
+        }
+        resolved.entries[slot] = Some(computed);
+        Ok(computed)
+    }
+
+    #[inline]
+    fn root_shape(&self, root: PlaceId, concerns: Construct) -> Checked<Shape<'a>> {
         let root = self.root_type(root, concerns)?;
-        let mut at = match &self.declaration(root, concerns)?.shape {
+        Ok(match &self.declaration(root, concerns)?.shape {
             StructuralTypeShape::AtomicCell(cell) => Shape::Atomic(*cell),
             StructuralTypeShape::PrimitiveScalar(scalar_type) => Shape::Scalar(*scalar_type),
             StructuralTypeShape::Opaque
@@ -251,306 +281,25 @@ impl<'a> Storage<'a> {
             | StructuralTypeShape::Mixed { .. }
             | StructuralTypeShape::TargetSum { .. }
             | StructuralTypeShape::TypeParameter => Shape::Typed(root),
-        };
+        })
+    }
+
+    /// Resolve each typed segment once. A consumer may restrict the meanings
+    /// it observes, after the ordinary step is validated; zero cannot turn an
+    /// extent or a reference into scalar contents merely by sharing its type.
+    pub(in crate::storage::places) fn shape_with(
+        &self,
+        root: PlaceId,
+        segments: &[Segment],
+        concerns: Construct,
+        mut accepts: impl FnMut(&Shape<'a>, &Segment) -> Checked<bool>,
+    ) -> Checked<Option<Shape<'a>>> {
+        // A root of a primitive type (a scalar home, a borrowed scalar
+        // formal) is itself a scalar leaf.
+        let mut at = self.root_shape(root, concerns)?;
         for segment in segments {
             let accepted = accepts(&at, segment)?;
-            at = match (at, segment) {
-                (
-                    Shape::Typed(_) | Shape::Scalar(_) | Shape::ArrayWindow { .. },
-                    Segment::RepresentationView {
-                        structural_type,
-                        stored_scalar,
-                    },
-                ) => {
-                    let view = terminal_semantics::StructuralDeclarations::representation_view(
-                        &self.type_index,
-                        *structural_type,
-                        *stored_scalar,
-                    )
-                    .ok_or_else(|| {
-                        self.foreign(
-                            concerns,
-                            "a storage view has no matching presentation and codec",
-                        )
-                    })?;
-                    match view.shape {
-                        StructuralTypeShape::AtomicCell(cell) => Shape::Atomic(cell),
-                        StructuralTypeShape::PrimitiveScalar(scalar) => Shape::Scalar(scalar),
-                        StructuralTypeShape::Opaque
-                        | StructuralTypeShape::BorrowingOpaque { .. }
-                        | StructuralTypeShape::Reference { .. }
-                        | StructuralTypeShape::ByteSequence(_)
-                        | StructuralTypeShape::ElementView { .. }
-                        | StructuralTypeShape::Record { .. }
-                        | StructuralTypeShape::FixedArray { .. }
-                        | StructuralTypeShape::Sum { .. }
-                        | StructuralTypeShape::Mixed { .. }
-                        | StructuralTypeShape::TargetSum { .. }
-                        | StructuralTypeShape::TypeParameter => Shape::Typed(view.id),
-                    }
-                }
-                (Shape::Payload(_), Segment::RepresentationView { .. }) => {
-                    return Err(
-                        self.foreign(concerns, "a storage view is applied to a case namespace")
-                    );
-                }
-                (Shape::Atomic(_), _) => {
-                    return Err(self.foreign(concerns, "a place lies beneath an atomic cell"));
-                }
-                (Shape::Scalar(_), _) => {
-                    return Err(self.foreign(concerns, "a place lies beneath a scalar field"));
-                }
-                (Shape::View, Segment::Extent) => Shape::Scalar(ScalarType::Integer(
-                    semantic_vocabulary::IntegerType::new(
-                        semantic_vocabulary::IntegerSign::Unsigned,
-                        64,
-                    )
-                    .expect("u64 is valid"),
-                )),
-                (
-                    Shape::View,
-                    Segment::FixedIndex(_) | Segment::RuntimeIndex { .. } | Segment::AnyElement,
-                ) => Shape::Scalar(ScalarType::Integer(
-                    semantic_vocabulary::IntegerType::new(
-                        semantic_vocabulary::IntegerSign::Unsigned,
-                        8,
-                    )
-                    .expect("u8 is valid"),
-                )),
-                (Shape::View, _) => {
-                    return Err(self.foreign(concerns, "a place lies beneath a stored view"));
-                }
-                (Shape::Typed(owner), Segment::FixedRange { start, end }) => {
-                    let element = self
-                        .declaration(owner, concerns)?
-                        .shape
-                        .fixed_range_element(*start, *end)
-                        .ok_or_else(|| {
-                            self.foreign(concerns, "a range exceeds its fixed backing array")
-                        })?;
-                    Shape::ArrayWindow {
-                        element,
-                        start: *start,
-                        end: *end,
-                    }
-                }
-                (Shape::ArrayWindow { .. }, _) => {
-                    return Err(self.foreign(
-                        concerns,
-                        "an array window needs a presentation before a further projection",
-                    ));
-                }
-                (Shape::Payload(_), Segment::FixedRange { .. }) => {
-                    return Err(self.foreign(
-                        concerns,
-                        "a range has no matching fixed array and presentation",
-                    ));
-                }
-                (Shape::Typed(owner), Segment::Referent) => {
-                    let StructuralTypeShape::Reference { referent, .. } =
-                        self.declaration(owner, concerns)?.shape
-                    else {
-                        return Err(self.foreign(
-                            concerns,
-                            "a referent crossing without a reference descriptor",
-                        ));
-                    };
-                    match self.declaration(referent, concerns)?.shape {
-                        StructuralTypeShape::AtomicCell(cell) => Shape::Atomic(cell),
-                        StructuralTypeShape::PrimitiveScalar(scalar) => Shape::Scalar(scalar),
-                        StructuralTypeShape::Opaque
-                        | StructuralTypeShape::BorrowingOpaque { .. }
-                        | StructuralTypeShape::Reference { .. }
-                        | StructuralTypeShape::ByteSequence(_)
-                        | StructuralTypeShape::ElementView { .. }
-                        | StructuralTypeShape::Record { .. }
-                        | StructuralTypeShape::FixedArray { .. }
-                        | StructuralTypeShape::Sum { .. }
-                        | StructuralTypeShape::Mixed { .. }
-                        | StructuralTypeShape::TargetSum { .. }
-                        | StructuralTypeShape::TypeParameter => Shape::Typed(referent),
-                    }
-                }
-                (Shape::Payload(_), Segment::Referent) => {
-                    return Err(self.foreign(concerns, "a referent crossing on a case namespace"));
-                }
-                (Shape::Typed(owner), Segment::Extent) => {
-                    let shape = &self.declaration(owner, concerns)?.shape;
-                    if !shape.is_borrowed_byte_view()
-                        && !matches!(
-                            shape,
-                            StructuralTypeShape::ElementView {
-                                access: None
-                                    | Some(
-                                        StructuralAccess::SharedBorrow
-                                            | StructuralAccess::MutableBorrow
-                                    ),
-                                ..
-                            } | StructuralTypeShape::FixedArray {
-                                length: terminal_psi::ArrayExtent::Literal(_),
-                                ..
-                            }
-                        )
-                    {
-                        return Err(self.foreign(
-                            concerns,
-                            "an extent requires a readable descriptor or a closed array",
-                        ));
-                    }
-                    Shape::Scalar(ScalarType::Integer(
-                        semantic_vocabulary::IntegerType::new(
-                            semantic_vocabulary::IntegerSign::Unsigned,
-                            64,
-                        )
-                        .expect("u64 is valid"),
-                    ))
-                }
-                (Shape::Payload(_), Segment::Extent) => {
-                    return Err(self.foreign(concerns, "an extent is applied to a case namespace"));
-                }
-                (Shape::Typed(owner), Segment::Field(field)) => {
-                    let Some(fields) = self.declaration(owner, concerns)?.shape.direct_fields()
-                    else {
-                        return Err(self.foreign(concerns, "a field of storage that is no record"));
-                    };
-                    self.field_shape(fields, *field, concerns)?
-                }
-                (Shape::Typed(owner), Segment::Case(case)) => {
-                    let Some(cases) = self.declaration(owner, concerns)?.shape.sum_cases() else {
-                        return Err(self.foreign(concerns, "a case of storage that is no sum"));
-                    };
-                    Shape::Payload(
-                        cases
-                            .iter()
-                            .find(|declared| declared.id == *case)
-                            .ok_or_else(|| {
-                                self.foreign(concerns, "a case is not of the sum it is applied to")
-                            })?,
-                    )
-                }
-                (Shape::Payload(case), Segment::Field(field)) => {
-                    self.field_shape(&case.fields, *field, concerns)?
-                }
-                (Shape::Payload(_), Segment::Case(_)) => {
-                    return Err(self.foreign(concerns, "a case beneath a case"));
-                }
-                (
-                    Shape::Typed(owner),
-                    Segment::FixedIndex(_) | Segment::RuntimeIndex { .. } | Segment::AnyElement,
-                ) if matches!(
-                    self.declaration(owner, concerns)?.shape,
-                    StructuralTypeShape::ByteSequence(_)
-                ) =>
-                {
-                    let StructuralTypeShape::ByteSequence(carrier) =
-                        self.declaration(owner, concerns)?.shape
-                    else {
-                        unreachable!()
-                    };
-                    if let Segment::FixedIndex(index) = segment {
-                        match carrier {
-                            terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. } => {
-                                if *index >= capacity {
-                                    return Err(self.foreign(
-                                        concerns,
-                                        "a literal byte index exceeds its declared extent",
-                                    ));
-                                }
-                            }
-                            terminal_psi::ByteSequenceCarrier::BorrowedView { .. } => {}
-                            _ => {
-                                return Err(self.foreign(
-                                    concerns,
-                                    "a fixed byte index needs a declared fixed extent",
-                                ));
-                            }
-                        }
-                    }
-                    Shape::Scalar(ScalarType::Integer(
-                        semantic_vocabulary::IntegerType::new(
-                            semantic_vocabulary::IntegerSign::Unsigned,
-                            8,
-                        )
-                        .expect("u8 is valid"),
-                    ))
-                }
-                (
-                    Shape::Typed(owner),
-                    Segment::FixedIndex(_) | Segment::RuntimeIndex { .. } | Segment::AnyElement,
-                ) => {
-                    let element = match self.declaration(owner, concerns)?.shape {
-                        StructuralTypeShape::FixedArray {
-                            element,
-                            length: terminal_psi::ArrayExtent::Literal(length),
-                        } => {
-                            if matches!(segment, Segment::FixedIndex(index) if *index >= length) {
-                                return Err(self.foreign(
-                                    concerns,
-                                    "a literal index exceeds its array extent",
-                                ));
-                            }
-                            element
-                        }
-                        StructuralTypeShape::FixedArray {
-                            element,
-                            length:
-                                terminal_psi::ArrayExtent::Parameter { .. }
-                                | terminal_psi::ArrayExtent::Application(_),
-                        } if matches!(
-                            segment,
-                            Segment::RuntimeIndex { .. } | Segment::AnyElement
-                        ) =>
-                        {
-                            element
-                        }
-                        StructuralTypeShape::ElementView { element, .. } => element,
-                        StructuralTypeShape::Opaque
-                        | StructuralTypeShape::BorrowingOpaque { .. }
-                        | StructuralTypeShape::Reference { .. }
-                        | StructuralTypeShape::PrimitiveScalar(_)
-                        | StructuralTypeShape::ByteSequence(_)
-                        | StructuralTypeShape::Record { .. }
-                        | StructuralTypeShape::FixedArray { .. }
-                        | StructuralTypeShape::Sum { .. }
-                        | StructuralTypeShape::Mixed { .. }
-                        | StructuralTypeShape::TargetSum { .. }
-                        | StructuralTypeShape::AtomicCell(_)
-                        | StructuralTypeShape::TypeParameter => {
-                            return Err(self.foreign(
-                                concerns,
-                                "an index needs a closed array or a live view bound",
-                            ));
-                        }
-                    };
-                    match self.declaration(element, concerns)?.shape {
-                        StructuralTypeShape::AtomicCell(cell) => Shape::Atomic(cell),
-                        StructuralTypeShape::PrimitiveScalar(scalar) => Shape::Scalar(scalar),
-                        StructuralTypeShape::Opaque
-                        | StructuralTypeShape::BorrowingOpaque { .. }
-                        | StructuralTypeShape::Reference { .. }
-                        | StructuralTypeShape::ByteSequence(_)
-                        | StructuralTypeShape::ElementView { .. }
-                        | StructuralTypeShape::Record { .. }
-                        | StructuralTypeShape::FixedArray { .. }
-                        | StructuralTypeShape::Sum { .. }
-                        | StructuralTypeShape::Mixed { .. }
-                        | StructuralTypeShape::TargetSum { .. }
-                        | StructuralTypeShape::TypeParameter => Shape::Typed(element),
-                    }
-                }
-                (
-                    Shape::Payload(_),
-                    Segment::FixedIndex(_) | Segment::RuntimeIndex { .. } | Segment::AnyElement,
-                ) => {
-                    return Err(self.foreign(concerns, "an index is applied to a case namespace"));
-                }
-                (_, Segment::UnknownContents) => {
-                    return Err(self.foreign(
-                        concerns,
-                        "unknown contents are not a physical storage projection",
-                    ));
-                }
-            };
+            at = self.step_shape(at, segment, concerns)?;
             // Check `accepted` only after validating the segment against `at`,
             // so a caller's filter can never mask a malformed projection.
             if !accepted {
@@ -558,6 +307,328 @@ impl<'a> Storage<'a> {
             }
         }
         Ok(Some(at))
+    }
+
+    pub(in crate::storage::places) fn shape_from_typed(
+        &self,
+        start: StructuralTypeId,
+        path: &[CanonicalStructuralPathSegment],
+        append_extent: bool,
+        concerns: Construct,
+    ) -> Checked<Shape<'a>> {
+        let mut at = Shape::Typed(start);
+        for segment in path {
+            let step = match segment {
+                CanonicalStructuralPathSegment::Field(field) => Segment::Field(*field),
+                CanonicalStructuralPathSegment::Case(case) => Segment::Case(*case),
+                CanonicalStructuralPathSegment::FixedIndex(position) => {
+                    Segment::FixedIndex(*position)
+                }
+                CanonicalStructuralPathSegment::Referent => Segment::Referent,
+            };
+            at = self.step_shape(at, &step, concerns)?;
+        }
+        if append_extent {
+            at = self.step_shape(at, &Segment::Extent, concerns)?;
+        }
+        Ok(at)
+    }
+
+    fn step_shape(
+        &self,
+        at: Shape<'a>,
+        segment: &Segment,
+        concerns: Construct,
+    ) -> Checked<Shape<'a>> {
+        Ok(match (at, segment) {
+            (
+                Shape::Typed(_) | Shape::Scalar(_) | Shape::ArrayWindow { .. },
+                Segment::RepresentationView {
+                    structural_type,
+                    stored_scalar,
+                },
+            ) => {
+                let view = terminal_semantics::StructuralDeclarations::representation_view(
+                    &self.type_index,
+                    *structural_type,
+                    *stored_scalar,
+                )
+                .ok_or_else(|| {
+                    self.foreign(
+                        concerns,
+                        "a storage view has no matching presentation and codec",
+                    )
+                })?;
+                match view.shape {
+                    StructuralTypeShape::AtomicCell(cell) => Shape::Atomic(cell),
+                    StructuralTypeShape::PrimitiveScalar(scalar) => Shape::Scalar(scalar),
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::ElementView { .. }
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::FixedArray { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::TypeParameter => Shape::Typed(view.id),
+                }
+            }
+            (Shape::Payload(_), Segment::RepresentationView { .. }) => {
+                return Err(self.foreign(concerns, "a storage view is applied to a case namespace"));
+            }
+            (Shape::Atomic(_), _) => {
+                return Err(self.foreign(concerns, "a place lies beneath an atomic cell"));
+            }
+            (Shape::Scalar(_), _) => {
+                return Err(self.foreign(concerns, "a place lies beneath a scalar field"));
+            }
+            (Shape::View, Segment::Extent) => Shape::Scalar(ScalarType::Integer(
+                semantic_vocabulary::IntegerType::new(
+                    semantic_vocabulary::IntegerSign::Unsigned,
+                    64,
+                )
+                .expect("u64 is valid"),
+            )),
+            (
+                Shape::View,
+                Segment::FixedIndex(_) | Segment::RuntimeIndex { .. } | Segment::AnyElement,
+            ) => Shape::Scalar(ScalarType::Integer(
+                semantic_vocabulary::IntegerType::new(
+                    semantic_vocabulary::IntegerSign::Unsigned,
+                    8,
+                )
+                .expect("u8 is valid"),
+            )),
+            (Shape::View, _) => {
+                return Err(self.foreign(concerns, "a place lies beneath a stored view"));
+            }
+            (Shape::Typed(owner), Segment::FixedRange { start, end }) => {
+                let element = self
+                    .declaration(owner, concerns)?
+                    .shape
+                    .fixed_range_element(*start, *end)
+                    .ok_or_else(|| {
+                        self.foreign(concerns, "a range exceeds its fixed backing array")
+                    })?;
+                Shape::ArrayWindow {
+                    element,
+                    start: *start,
+                    end: *end,
+                }
+            }
+            (Shape::ArrayWindow { .. }, _) => {
+                return Err(self.foreign(
+                    concerns,
+                    "an array window needs a presentation before a further projection",
+                ));
+            }
+            (Shape::Payload(_), Segment::FixedRange { .. }) => {
+                return Err(self.foreign(
+                    concerns,
+                    "a range has no matching fixed array and presentation",
+                ));
+            }
+            (Shape::Typed(owner), Segment::Referent) => {
+                let StructuralTypeShape::Reference { referent, .. } =
+                    self.declaration(owner, concerns)?.shape
+                else {
+                    return Err(self.foreign(
+                        concerns,
+                        "a referent crossing without a reference descriptor",
+                    ));
+                };
+                match self.declaration(referent, concerns)?.shape {
+                    StructuralTypeShape::AtomicCell(cell) => Shape::Atomic(cell),
+                    StructuralTypeShape::PrimitiveScalar(scalar) => Shape::Scalar(scalar),
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::ElementView { .. }
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::FixedArray { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::TypeParameter => Shape::Typed(referent),
+                }
+            }
+            (Shape::Payload(_), Segment::Referent) => {
+                return Err(self.foreign(concerns, "a referent crossing on a case namespace"));
+            }
+            (Shape::Typed(owner), Segment::Extent) => {
+                let shape = &self.declaration(owner, concerns)?.shape;
+                if !shape.is_borrowed_byte_view()
+                    && !matches!(
+                        shape,
+                        StructuralTypeShape::ElementView {
+                            access: None
+                                | Some(
+                                    StructuralAccess::SharedBorrow
+                                        | StructuralAccess::MutableBorrow
+                                ),
+                            ..
+                        } | StructuralTypeShape::FixedArray {
+                            length: terminal_psi::ArrayExtent::Literal(_),
+                            ..
+                        }
+                    )
+                {
+                    return Err(self.foreign(
+                        concerns,
+                        "an extent requires a readable descriptor or a closed array",
+                    ));
+                }
+                Shape::Scalar(ScalarType::Integer(
+                    semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        64,
+                    )
+                    .expect("u64 is valid"),
+                ))
+            }
+            (Shape::Payload(_), Segment::Extent) => {
+                return Err(self.foreign(concerns, "an extent is applied to a case namespace"));
+            }
+            (Shape::Typed(owner), Segment::Field(field)) => {
+                let Some(fields) = self.declaration(owner, concerns)?.shape.direct_fields() else {
+                    return Err(self.foreign(concerns, "a field of storage that is no record"));
+                };
+                self.field_shape(fields, *field, concerns)?
+            }
+            (Shape::Typed(owner), Segment::Case(case)) => {
+                let Some(cases) = self.declaration(owner, concerns)?.shape.sum_cases() else {
+                    return Err(self.foreign(concerns, "a case of storage that is no sum"));
+                };
+                Shape::Payload(
+                    cases
+                        .iter()
+                        .find(|declared| declared.id == *case)
+                        .ok_or_else(|| {
+                            self.foreign(concerns, "a case is not of the sum it is applied to")
+                        })?,
+                )
+            }
+            (Shape::Payload(case), Segment::Field(field)) => {
+                self.field_shape(&case.fields, *field, concerns)?
+            }
+            (Shape::Payload(_), Segment::Case(_)) => {
+                return Err(self.foreign(concerns, "a case beneath a case"));
+            }
+            (
+                Shape::Typed(owner),
+                Segment::FixedIndex(_) | Segment::RuntimeIndex { .. } | Segment::AnyElement,
+            ) if matches!(
+                self.declaration(owner, concerns)?.shape,
+                StructuralTypeShape::ByteSequence(_)
+            ) =>
+            {
+                let StructuralTypeShape::ByteSequence(carrier) =
+                    self.declaration(owner, concerns)?.shape
+                else {
+                    unreachable!()
+                };
+                if let Segment::FixedIndex(index) = segment {
+                    match carrier {
+                        terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. } => {
+                            if *index >= capacity {
+                                return Err(self.foreign(
+                                    concerns,
+                                    "a literal byte index exceeds its declared extent",
+                                ));
+                            }
+                        }
+                        terminal_psi::ByteSequenceCarrier::BorrowedView { .. } => {}
+                        _ => {
+                            return Err(self.foreign(
+                                concerns,
+                                "a fixed byte index needs a declared fixed extent",
+                            ));
+                        }
+                    }
+                }
+                Shape::Scalar(ScalarType::Integer(
+                    semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        8,
+                    )
+                    .expect("u8 is valid"),
+                ))
+            }
+            (
+                Shape::Typed(owner),
+                Segment::FixedIndex(_) | Segment::RuntimeIndex { .. } | Segment::AnyElement,
+            ) => {
+                let element = match self.declaration(owner, concerns)?.shape {
+                    StructuralTypeShape::FixedArray {
+                        element,
+                        length: terminal_psi::ArrayExtent::Literal(length),
+                    } => {
+                        if matches!(segment, Segment::FixedIndex(index) if *index >= length) {
+                            return Err(
+                                self.foreign(concerns, "a literal index exceeds its array extent")
+                            );
+                        }
+                        element
+                    }
+                    StructuralTypeShape::FixedArray {
+                        element,
+                        length:
+                            terminal_psi::ArrayExtent::Parameter { .. }
+                            | terminal_psi::ArrayExtent::Application(_),
+                    } if matches!(segment, Segment::RuntimeIndex { .. } | Segment::AnyElement) => {
+                        element
+                    }
+                    StructuralTypeShape::ElementView { element, .. } => element,
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::PrimitiveScalar(_)
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::FixedArray { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::TypeParameter => {
+                        return Err(self.foreign(
+                            concerns,
+                            "an index needs a closed array or a live view bound",
+                        ));
+                    }
+                };
+                match self.declaration(element, concerns)?.shape {
+                    StructuralTypeShape::AtomicCell(cell) => Shape::Atomic(cell),
+                    StructuralTypeShape::PrimitiveScalar(scalar) => Shape::Scalar(scalar),
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::ElementView { .. }
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::FixedArray { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::TypeParameter => Shape::Typed(element),
+                }
+            }
+            (
+                Shape::Payload(_),
+                Segment::FixedIndex(_) | Segment::RuntimeIndex { .. } | Segment::AnyElement,
+            ) => {
+                return Err(self.foreign(concerns, "an index is applied to a case namespace"));
+            }
+            (_, Segment::UnknownContents) => {
+                return Err(self.foreign(
+                    concerns,
+                    "unknown contents are not a physical storage projection",
+                ));
+            }
+        })
     }
 
     /// The place a Terminal Psi storage path names beneath a root. Each

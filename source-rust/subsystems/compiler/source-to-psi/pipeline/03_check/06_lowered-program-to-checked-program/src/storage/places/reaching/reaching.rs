@@ -1137,6 +1137,7 @@ impl Reaching {
 }
 
 /// What a place is, by the lowered form's own declarations.
+#[derive(Clone, Copy)]
 pub(super) enum Shape<'a> {
     /// A range captures backing bytes. Only a representation view gives them a value type.
     ArrayWindow {

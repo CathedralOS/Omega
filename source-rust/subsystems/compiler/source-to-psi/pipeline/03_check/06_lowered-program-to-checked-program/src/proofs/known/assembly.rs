@@ -30,6 +30,7 @@ impl<'source> Known<'source> {
         base_assumption_index: usize,
         facts: &mut Vec<Fact<'source>>,
         scratch: &mut KnownScratch,
+        emit_integer_equalities: bool,
     ) {
         let start = facts.len();
         scratch.conjuncts.clear();
@@ -43,15 +44,17 @@ impl<'source> Known<'source> {
                 &mut scratch.conjuncts,
             );
         }
-        let end = facts.len();
-        for index in start..end {
-            if let Some(proposition) = integer_equality(facts[index].proposition()) {
-                facts.push(Fact {
-                    proof_cell: ProofCell::new(),
-                    proposition: FactProp::Shared(Arc::new(proposition)),
-                    origin: Origin::IntegerEquality { premise: index },
-                    axiom: None,
-                });
+        if emit_integer_equalities {
+            let end = facts.len();
+            for index in start..end {
+                if let Some(proposition) = integer_equality(facts[index].proposition()) {
+                    facts.push(Fact {
+                        proof_cell: ProofCell::new(),
+                        proposition: FactProp::Shared(Arc::new(proposition)),
+                        origin: Origin::IntegerEquality { premise: index },
+                        axiom: None,
+                    });
+                }
             }
         }
         scratch.reset();
@@ -142,32 +145,53 @@ impl<'source> Known<'source> {
         discharged_implications.clear();
         if !pending_implications.is_empty() {
             use std::hash::BuildHasher;
+            #[inline]
+            fn proposition_tag_bit(proposition: &Proposition) -> u32 {
+                let shift = match proposition {
+                    Proposition::Truth => 0,
+                    Proposition::Falsehood => 1,
+                    Proposition::Atom(_) => 2,
+                    Proposition::CpuSupports(_) => 3,
+                    Proposition::Equal(..) => 4,
+                    Proposition::LessThan(..) => 5,
+                    Proposition::LessOrEqual(..) => 6,
+                    Proposition::IntegerMathEqual(..) => 7,
+                    Proposition::IntegerMathLessThan(..) => 8,
+                    Proposition::IntegerMathLessOrEqual(..) => 9,
+                    Proposition::IeeeFloatComparison { .. } => 10,
+                    Proposition::ScalarIeeeFloatComparison { .. } => 11,
+                    Proposition::StructuralCaseMembership { .. } => 12,
+                    Proposition::Conjunction(_) => 13,
+                    Proposition::Disjunction(_) => 14,
+                    Proposition::Implication { .. } => 15,
+                    Proposition::ContentConservation(_) => 16,
+                    Proposition::FloatIntegerConversion(_) => 17,
+                    Proposition::IeeeFloatIntegerExact { .. } => 18,
+                    Proposition::IntegerIeeeFloatExact { .. } => 19,
+                    Proposition::DeclarationIdentity(_) => 20,
+                    Proposition::IsMere(_) => 21,
+                    Proposition::Squash(_) => 22,
+                    Proposition::Boxed(_) => 23,
+                    Proposition::Universal { .. } => 24,
+                    Proposition::PortWritten { .. } => 25,
+                    Proposition::ModelSpecificWritten { .. } => 26,
+                };
+                1u32 << shift
+            }
             let hash_builder = arena::BuildIndexHasher;
-            let mut has_disjunction_premise = pending_implications.iter().any(|&index| {
-                matches!(
-                    facts[index].proposition(),
-                    Proposition::Implication { premise, .. }
-                        if matches!(premise.as_ref(), Proposition::Disjunction(_))
-                )
-            });
-            let mut has_implication_premise = pending_implications.iter().any(|&index| {
-                matches!(
-                    facts[index].proposition(),
-                    Proposition::Implication { premise, .. }
-                        if matches!(premise.as_ref(), Proposition::Implication { .. })
-                )
-            });
+            let mut needed_premise_tags = 0u32;
+            for &index in pending_implications.iter() {
+                if let Proposition::Implication { premise, .. } = facts[index].proposition() {
+                    needed_premise_tags |= proposition_tag_bit(premise.as_ref());
+                }
+            }
             let mut fact_hashes = FactHashIndex::reset_for(
                 &mut scratch.fact_hash_slots,
                 &mut scratch.fact_hash_dirty,
                 facts.len(),
             );
             for (index, fact) in facts.iter().enumerate() {
-                if (!has_disjunction_premise
-                    && matches!(fact.proposition(), Proposition::Disjunction(_)))
-                    || (!has_implication_premise
-                        && matches!(fact.proposition(), Proposition::Implication { .. }))
-                {
+                if (needed_premise_tags & proposition_tag_bit(fact.proposition())) == 0 {
                     continue;
                 }
                 fact_hashes.insert_if_absent(hash_builder.hash_one(fact.proposition()), index);
@@ -280,41 +304,20 @@ impl<'source> Known<'source> {
                         }
                     }
                     for (index, fact) in facts.iter().enumerate().skip(before) {
-                        let skip_disjunction = !has_disjunction_premise
-                            && matches!(fact.proposition(), Proposition::Disjunction(_));
-                        let skip_implication = !has_implication_premise
-                            && matches!(fact.proposition(), Proposition::Implication { .. });
-                        if !skip_disjunction && !skip_implication {
+                        if (needed_premise_tags & proposition_tag_bit(fact.proposition())) != 0 {
                             fact_hashes
                                 .insert_if_absent(hash_builder.hash_one(fact.proposition()), index);
                         }
                         if let Proposition::Implication { premise, .. } = fact.proposition() {
-                            if !has_disjunction_premise
-                                && matches!(premise.as_ref(), Proposition::Disjunction(_))
-                            {
-                                has_disjunction_premise = true;
-                                for (i, existing) in facts[..before].iter().enumerate() {
-                                    if matches!(existing.proposition(), Proposition::Disjunction(_))
-                                    {
+                            let premise_bit = proposition_tag_bit(premise.as_ref());
+                            if (needed_premise_tags & premise_bit) == 0 {
+                                needed_premise_tags |= premise_bit;
+                                for (existing_index, existing) in facts[..=index].iter().enumerate()
+                                {
+                                    if proposition_tag_bit(existing.proposition()) == premise_bit {
                                         fact_hashes.insert_if_absent(
                                             hash_builder.hash_one(existing.proposition()),
-                                            i,
-                                        );
-                                    }
-                                }
-                            }
-                            if !has_implication_premise
-                                && matches!(premise.as_ref(), Proposition::Implication { .. })
-                            {
-                                has_implication_premise = true;
-                                for (i, existing) in facts[..before].iter().enumerate() {
-                                    if matches!(
-                                        existing.proposition(),
-                                        Proposition::Implication { .. }
-                                    ) {
-                                        fact_hashes.insert_if_absent(
-                                            hash_builder.hash_one(existing.proposition()),
-                                            i,
+                                            existing_index,
                                         );
                                     }
                                 }
@@ -573,7 +576,7 @@ impl<'source> Known<'source> {
             .and_then(BranchPreparation::parent_family)
             .cloned()
             .unwrap_or_else(|| {
-                ValueFamily::of(
+                ValueFamily::for_known_with_scratch(
                     values,
                     result
                         .facts
@@ -583,6 +586,7 @@ impl<'source> Known<'source> {
                             !inactive_implications.get(index).copied().unwrap_or(false)
                         })
                         .map(|(_, fact)| fact.proposition()),
+                    &mut scratch.family_members,
                 )
             })
             .rows(None::<usize>);

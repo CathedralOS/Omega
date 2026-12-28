@@ -436,7 +436,8 @@ impl<'a> Prover<'a> {
         goal: &Proposition,
         local_only: bool,
     ) -> Option<ProofNode> {
-        match self.split_candidate(goal, local_only)? {
+        let selection = self.split_candidate(goal, local_only);
+        match selection? {
             SplitSelection::Branch(index) => {
                 let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
                     unreachable!("a split candidate is a disjunctive fact");
@@ -472,6 +473,108 @@ impl<'a> Prover<'a> {
             }
             SplitSelection::UnitBatch(batch) => self.prove_unit_batch(batch, goal),
         }
+    }
+
+    /// Attempts to prove 2+ unproved conjuncts of a conjunction under a single
+    /// shared disjunction split (`UnitBatch` or `Branch`), returning the
+    /// covered part indices and the single `DisjunctionElimination` proof so
+    /// repeated branch preparation and kernel verification are avoided.
+    pub(in crate::proofs::prove) fn try_shared_conjunction_split(
+        &mut self,
+        parts: &[Proposition],
+        unproved: &[(usize, Unproven)],
+        first_goal: &Proposition,
+    ) -> Option<(Vec<usize>, ProofNode)> {
+        if unproved.len() < 2 {
+            return None;
+        }
+        let saved_cases = self.remaining_case_combinations;
+        let saved_exhausted = self.case_combinations_exhausted;
+        let saved_subgoal_exhausted = self.subgoal_case_exhausted;
+        let saved_child_ce = self.child_counterexample_for_goal;
+        let selection = self.split_candidate(first_goal, false)?;
+        match selection {
+            SplitSelection::UnitBatch(batch) => {
+                let covered: Vec<usize> = unproved.iter().map(|&(idx, _)| idx).collect();
+                let group_goal = Proposition::Conjunction(
+                    covered.iter().map(|&idx| parts[idx].clone()).collect(),
+                );
+                if let Some(proof) = self.prove_unit_batch(batch, &group_goal) {
+                    return Some((covered, proof));
+                }
+            }
+            SplitSelection::Branch(index) => {
+                let Proposition::Disjunction(disj_parts) = self.facts[index].proposition() else {
+                    return None;
+                };
+                let disj_closure =
+                    self.definition_closure(proposition_subjects(self.facts[index].proposition()));
+                let mut covered: Vec<usize> = Vec::with_capacity(unproved.len());
+                covered.push(unproved[0].0);
+                for &(part_idx, _) in &unproved[1..] {
+                    let part_subjects = proposition_subjects(&parts[part_idx]);
+                    if part_subjects
+                        .iter()
+                        .any(|subject| disj_closure.contains(subject))
+                        || self
+                            .definition_closure(part_subjects)
+                            .iter()
+                            .any(|subject| disj_closure.contains(subject))
+                    {
+                        covered.push(part_idx);
+                    }
+                }
+                if covered.len() < 2 {
+                    return None;
+                }
+                let disj_parts = disj_parts.clone();
+                let Some(before) = reserve_cases(
+                    &mut self.remaining_case_combinations,
+                    &mut self.case_combinations_exhausted,
+                    disj_parts.len(),
+                ) else {
+                    self.remaining_case_combinations = saved_cases;
+                    self.case_combinations_exhausted = saved_exhausted;
+                    self.subgoal_case_exhausted = saved_subgoal_exhausted;
+                    self.child_counterexample_for_goal = saved_child_ce;
+                    return None;
+                };
+                let group_goal = Proposition::Conjunction(
+                    covered.iter().map(|&idx| parts[idx].clone()).collect(),
+                );
+                self.active_cuts.push(ActiveCut {
+                    proposition: self.facts[index].proposition().clone(),
+                    origin: self.facts[index].disjunction_origin(&self.facts),
+                });
+                let branches = self.prove_alternatives_with_refutations(
+                    &disj_parts,
+                    &group_goal,
+                    before,
+                    None,
+                );
+                self.active_cuts.pop();
+                if let Some(branches) = branches {
+                    let disjunction = self.facts[index].proof_arc(&self.facts);
+                    #[cfg(test)]
+                    {
+                        self.activity.disjunction_materializations += 1;
+                    }
+                    let proof = node(
+                        group_goal,
+                        ProofRule::DisjunctionElimination {
+                            disjunction,
+                            branches,
+                        },
+                    );
+                    return Some((covered, proof));
+                }
+            }
+        }
+        self.remaining_case_combinations = saved_cases;
+        self.case_combinations_exhausted = saved_exhausted;
+        self.subgoal_case_exhausted = saved_subgoal_exhausted;
+        self.child_counterexample_for_goal = saved_child_ce;
+        None
     }
 
     /// Unwrap a batch of simultaneously unit-propagatable disjunctions in a
@@ -1213,8 +1316,10 @@ impl<'a> Prover<'a> {
             crate::known::Fact::share_proof_cells(&mut self.facts);
             self.proof_cells_shared = true;
         }
-        let mut new_def_ids: Vec<ValueId> = Vec::new();
-        let mut fast_branch_eligible = !self.has_application_equations && {
+        let mut needs_incremental = false;
+        let mut fast_branch_eligible = if self.has_application_equations {
+            false
+        } else {
             let mut eligible = true;
             let mut stack: Vec<&Proposition> = Vec::with_capacity(premises.len());
             for &premise in premises {
@@ -1227,35 +1332,96 @@ impl<'a> Prover<'a> {
                             stack.push(conjunct);
                         }
                     }
-                    Proposition::Equal(
-                        ScalarTerm::Value { id, .. },
-                        semantic_vocabulary::scalar_integer_literal!()
-                        | ScalarTerm::Boolean(_)
-                        | ScalarTerm::IeeeFloatLiteral(_),
-                    ) => {
-                        if !self.arrival_equations.is_empty()
-                            || self.definitions.get(*id) != Some(&None)
-                            || new_def_ids.contains(id)
-                            || (self.has_implications
-                                && self.exact_facts.has_implication_premise(&self.facts, part))
-                        {
-                            eligible = false;
-                            break;
-                        }
-                        new_def_ids.push(*id);
+                    Proposition::Implication { .. } | Proposition::DeclarationIdentity(_) => {
+                        eligible = false;
+                        break;
                     }
                     Proposition::Equal(left, right)
-                        if matches!(
-                            left,
-                            ScalarTerm::Value { .. } | ScalarTerm::Application { .. }
-                        ) || matches!(right, ScalarTerm::Application { .. }) =>
+                        if matches!(left, ScalarTerm::Application { .. })
+                            || matches!(right, ScalarTerm::Application { .. }) =>
                     {
                         eligible = false;
                         break;
                     }
-                    Proposition::Implication { .. } | Proposition::DeclarationIdentity(_) => {
-                        eligible = false;
-                        break;
+                    Proposition::Equal(
+                        ScalarTerm::Value {
+                            id,
+                            scalar_type: subject_type,
+                        },
+                        rhs,
+                    ) => {
+                        let Some(&existing) = self.definitions.get(*id) else {
+                            eligible = false;
+                            break;
+                        };
+                        match rhs {
+                            semantic_vocabulary::scalar_integer_literal!()
+                            | ScalarTerm::Boolean(_)
+                            | ScalarTerm::IeeeFloatLiteral(_) => {
+                                needs_incremental = true;
+                            }
+                            ScalarTerm::Value { id: right_id, .. } => {
+                                if self.definitions.get(*right_id).is_none() {
+                                    eligible = false;
+                                    break;
+                                }
+                                needs_incremental = true;
+                            }
+                            ScalarTerm::Application { .. } => {
+                                eligible = false;
+                                break;
+                            }
+                            ScalarTerm::DeclarationApplication { .. }
+                            | ScalarTerm::StructuralRead { .. }
+                            | ScalarTerm::BooleanField { .. }
+                            | ScalarTerm::IntegerField { .. }
+                            | ScalarTerm::IeeeFloatField { .. }
+                            | ScalarTerm::ViewExtent { .. }
+                            | ScalarTerm::BooleanNot { .. }
+                            | ScalarTerm::BooleanEqual { .. }
+                            | ScalarTerm::IntegerEqual { .. }
+                            | ScalarTerm::IntegerLessThan { .. }
+                            | ScalarTerm::IntegerLessOrEqual { .. }
+                            | ScalarTerm::IntegerBitwiseAnd { .. }
+                            | ScalarTerm::IntegerBitwiseNot { .. }
+                            | ScalarTerm::IntegerWiden { .. }
+                            | ScalarTerm::IntegerExactCast { .. }
+                            | ScalarTerm::IntegerBitwiseOr { .. }
+                            | ScalarTerm::IntegerBitwiseXor { .. }
+                            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+                            | ScalarTerm::WrappingIntegerShiftRight { .. }
+                            | ScalarTerm::ExactIntegerShiftLeft { .. }
+                            | ScalarTerm::ExactIntegerShiftRight { .. }
+                            | ScalarTerm::ExactIntegerAdd { .. }
+                            | ScalarTerm::ExactIntegerSubtract { .. }
+                            | ScalarTerm::ExactIntegerMultiply { .. }
+                            | ScalarTerm::ExactIntegerDivide { .. }
+                            | ScalarTerm::ExactIntegerRemainder { .. }
+                            | ScalarTerm::WrappingIntegerDivide { .. }
+                            | ScalarTerm::WrappingIntegerRemainder { .. }
+                            | ScalarTerm::SaturatingIntegerDivide { .. }
+                            | ScalarTerm::SaturatingIntegerRemainder { .. }
+                            | ScalarTerm::WrappingIntegerAdd { .. }
+                            | ScalarTerm::SaturatingIntegerAdd { .. }
+                            | ScalarTerm::WrappingIntegerSubtract { .. }
+                            | ScalarTerm::SaturatingIntegerSubtract { .. }
+                            | ScalarTerm::WrappingIntegerMultiply { .. }
+                            | ScalarTerm::SaturatingIntegerMultiply { .. }
+                            | ScalarTerm::ByteSequencePredicate { .. }
+                            | ScalarTerm::IeeeFloatBits { .. } => {
+                                if *subject_type == ScalarType::Boolean
+                                    && let Some(eq_idx) = existing
+                                    && self.facts[self.equations[eq_idx]].axiom.is_none()
+                                    && crate::known::is_branch_fact(
+                                        self.facts[self.equations[eq_idx]].proposition(),
+                                    )
+                                {
+                                    eligible = false;
+                                    break;
+                                }
+                                needs_incremental = true;
+                            }
+                        }
                     }
                     Proposition::Equal(..)
                     | Proposition::IntegerMathEqual(..)
@@ -1281,14 +1447,15 @@ impl<'a> Prover<'a> {
                     | Proposition::Universal { .. }
                     | Proposition::PortWritten { .. }
                     | Proposition::ModelSpecificWritten { .. } => {
-                        if part.any_value_id(|id| {
-                            self.definitions.get(id).copied().flatten().is_some()
-                        }) || crate::known::Known::premise_needs_closed_normalization(part)
-                            || (self.has_implications
-                                && self.exact_facts.has_implication_premise(&self.facts, part))
+                        if !needs_incremental
+                            && (crate::known::Known::premise_needs_closed_normalization(part)
+                                || part.any_value_id(|id| {
+                                    self.definitions.get(id).copied().flatten().is_some()
+                                })
+                                || (self.has_implications
+                                    && self.exact_facts.has_implication_premise(&self.facts, part)))
                         {
-                            eligible = false;
-                            break;
+                            needs_incremental = true;
                         }
                     }
                 }
@@ -1296,10 +1463,12 @@ impl<'a> Prover<'a> {
             eligible
         };
         let mut defined_undo: Vec<ValueId> = Vec::new();
-        let mut prepared_fast_branch: Option<(usize, usize, usize, usize)> = None;
+        let mut arrival_defined_undo: Vec<ValueId> = Vec::new();
+        let mut prepared_fast_branch: Option<(usize, usize, usize, usize, usize)> = None;
         if fast_branch_eligible {
             let parent_len = self.facts.len();
             let parent_eq_len = self.equations.len();
+            let parent_arr_eq_len = self.arrival_equations.len();
             let local_watermark = self.assumptions.local.len();
             let saved_scoped_depth = std::mem::replace(&mut self.assumptions.scoped_depth, 0);
             self.assumptions.local.resize(
@@ -1316,34 +1485,26 @@ impl<'a> Prover<'a> {
                 base_assumption_index,
                 &mut self.facts,
                 &mut self.activity.scratch.worker().known,
+                !needs_incremental,
             );
-            if !new_def_ids.is_empty() {
-                if self.fact_users.is_none() {
-                    self.fact_users = Some(crate::known::Known::build_fact_users(
-                        &self.facts[..parent_len],
-                        &self.definitions,
-                    ));
-                }
-                for fact_index in parent_len..self.facts.len() {
-                    if let Proposition::Equal(
-                        ScalarTerm::Value { id, .. },
-                        semantic_vocabulary::scalar_integer_literal!()
-                        | ScalarTerm::Boolean(_)
-                        | ScalarTerm::IeeeFloatLiteral(_),
-                    ) = self.facts[fact_index].proposition()
-                        && new_def_ids.contains(id)
-                        && self.definitions.get(*id) == Some(&None)
-                    {
-                        let eq_idx = self.equations.len();
-                        self.equations.push(fact_index);
-                        if let Some(slot) = self.definitions.get_mut(*id) {
-                            *slot = Some(eq_idx);
+            if needs_incremental {
+                let imp_indices: Vec<usize> = if self.has_implications {
+                    let mut indices: Vec<usize> = self
+                        .implications()
+                        .positions
+                        .iter()
+                        .map(|&(_, imp_idx)| imp_idx)
+                        .collect();
+                    if indices.len() > 1 {
+                        if !indices.is_sorted() {
+                            indices.sort_unstable();
                         }
-                        defined_undo.push(*id);
+                        indices.dedup();
                     }
-                }
-                // Fast branches can append no implications. Check their
-                // consequences against the parent's immutable premise index.
+                    indices
+                } else {
+                    Vec::new()
+                };
                 let exact = &self.exact_facts;
                 let has_implications = self.has_implications;
                 let ok = crate::known::Known::normalize_incremental_branch(
@@ -1353,10 +1514,15 @@ impl<'a> Prover<'a> {
                         equations: &mut self.equations,
                         definitions: &mut self.definitions,
                         defined_undo: &mut defined_undo,
+                        arrival_equations: &mut self.arrival_equations,
+                        arrival_definitions: &mut self.arrival_definitions,
+                        arrival_defined_undo: &mut arrival_defined_undo,
                     },
                     self.values,
                     &mut self.transport,
-                    self.fact_users.as_ref().expect("built above"),
+                    &mut self.fact_users,
+                    parent_len,
+                    &imp_indices,
                     |facts, target| {
                         has_implications && exact.has_implication_premise(facts, target)
                     },
@@ -1364,6 +1530,18 @@ impl<'a> Prover<'a> {
                 if !ok {
                     self.facts.truncate(parent_len);
                     self.equations.truncate(parent_eq_len);
+                    if parent_arr_eq_len == 0 && !self.arrival_equations.is_empty() {
+                        self.arrival_equations.clear();
+                        self.arrival_definitions = Default::default();
+                        arrival_defined_undo.clear();
+                    } else {
+                        self.arrival_equations.truncate(parent_arr_eq_len);
+                        for id in arrival_defined_undo.drain(..) {
+                            if let Some(slot) = self.arrival_definitions.get_mut(id) {
+                                *slot = None;
+                            }
+                        }
+                    }
                     for id in defined_undo.drain(..) {
                         if let Some(slot) = self.definitions.get_mut(id) {
                             *slot = None;
@@ -1378,57 +1556,219 @@ impl<'a> Prover<'a> {
                 prepared_fast_branch = Some((
                     parent_len,
                     parent_eq_len,
+                    parent_arr_eq_len,
                     local_watermark,
                     saved_scoped_depth,
                 ));
             }
         }
-        if let Some((parent_len, parent_eq_len, local_watermark, saved_scoped_depth)) =
-            prepared_fast_branch
+        if let Some((
+            parent_len,
+            parent_eq_len,
+            parent_arr_eq_len,
+            local_watermark,
+            saved_scoped_depth,
+        )) = prepared_fast_branch
         {
+            // Classify newly appended tail facts so unaffected parent lazy
+            // tables stay hot across case-split arms without O(facts) rebuilds.
+            let mut tail_has_equality = false;
+            let mut tail_has_order_le = false;
+            let mut tail_has_integer_rel = false;
+            let mut tail_has_float = false;
+            let mut tail_has_disjunction = false;
+            let mut tail_has_falsehood = false;
+            let mut tail_has_implication = false;
+            for fact in &self.facts[parent_len..] {
+                match fact.proposition() {
+                    Proposition::IntegerMathEqual(..) => {
+                        tail_has_equality = true;
+                        tail_has_integer_rel = true;
+                    }
+                    Proposition::IntegerMathLessOrEqual(..) => {
+                        tail_has_order_le = true;
+                        tail_has_integer_rel = true;
+                    }
+                    Proposition::IntegerMathLessThan(..) => {
+                        tail_has_integer_rel = true;
+                    }
+                    Proposition::Equal(left, _) => {
+                        tail_has_equality = true;
+                        match left.scalar_type() {
+                            ScalarType::Integer(_) => tail_has_integer_rel = true,
+                            ScalarType::IeeeFloat(_) => tail_has_float = true,
+                            ScalarType::BooleanBits(_) | ScalarType::Callable(_) => {}
+                        }
+                    }
+                    Proposition::LessOrEqual(left, _) => {
+                        tail_has_order_le = true;
+                        if left.scalar_type().as_integer().is_some() {
+                            tail_has_integer_rel = true;
+                        }
+                    }
+                    Proposition::LessThan(left, _) => {
+                        if left.scalar_type().as_integer().is_some() {
+                            tail_has_integer_rel = true;
+                        }
+                    }
+                    Proposition::IeeeFloatComparison { .. }
+                    | Proposition::ScalarIeeeFloatComparison { .. }
+                    | Proposition::FloatIntegerConversion(_)
+                    | Proposition::IeeeFloatIntegerExact { .. }
+                    | Proposition::IntegerIeeeFloatExact { .. }
+                    | Proposition::DeclarationIdentity(_) => {
+                        tail_has_float = true;
+                    }
+                    Proposition::Disjunction(_) => {
+                        tail_has_disjunction = true;
+                    }
+                    Proposition::Implication { .. } => {
+                        tail_has_implication = true;
+                    }
+                    Proposition::Falsehood => {
+                        tail_has_falsehood = true;
+                    }
+                    Proposition::Truth
+                    | Proposition::Atom(_)
+                    | Proposition::CpuSupports(_)
+                    | Proposition::StructuralCaseMembership { .. }
+                    | Proposition::Conjunction(_)
+                    | Proposition::ContentConservation(_)
+                    | Proposition::IsMere(_)
+                    | Proposition::Squash(_)
+                    | Proposition::Boxed(_)
+                    | Proposition::Universal { .. }
+                    | Proposition::PortWritten { .. }
+                    | Proposition::ModelSpecificWritten { .. } => {}
+                }
+            }
+            let tail_affects_bounds = tail_has_integer_rel
+                || tail_has_disjunction
+                || tail_has_equality
+                || tail_has_falsehood;
+            let had_new_defs = !defined_undo.is_empty() || !arrival_defined_undo.is_empty();
             // In-place watermark push/prove/rewind: zero `Vec<Fact>` clones,
-            // zero `Arc` refcount churn, and all parent lazy indexes stay hot.
+            // zero `Arc` refcount churn, and unaffected lazy indexes stay hot.
             self.activity.started = self.activity.started.saturating_add(1);
             let (tail_watermark, saved_first_falsehood) =
                 self.exact_facts.push_range(&self.facts, parent_len);
 
             let child_scratch = self.activity.scratch.acquire_prover();
             let saved_normalized_premises = std::mem::take(&mut self.normalized_premises);
-            let saved_implications = std::mem::take(&mut self.implications);
-            let saved_float_integer_equalities = std::mem::take(&mut self.float_integer_equalities);
-            let saved_literal_landings = std::mem::take(&mut self.literal_landings);
-            let saved_float_meaning_index = std::mem::take(&mut self.float_meaning_index);
+            let saved_implications = if tail_has_implication || had_new_defs {
+                Some(std::mem::take(&mut self.implications))
+            } else {
+                None
+            };
+            let saved_float_integer_equalities = if tail_has_float || had_new_defs {
+                Some(std::mem::take(&mut self.float_integer_equalities))
+            } else {
+                None
+            };
+            let saved_literal_landings = if had_new_defs {
+                Some(std::mem::take(&mut self.literal_landings))
+            } else {
+                None
+            };
+            let saved_float_meaning_index = if tail_has_float || had_new_defs {
+                Some(std::mem::take(&mut self.float_meaning_index))
+            } else {
+                None
+            };
             let saved_transport = std::mem::take(&mut self.transport);
-            let saved_bounds = self.bounds.take();
+            let saved_bounds = if tail_affects_bounds {
+                Some(self.bounds.take())
+            } else {
+                None
+            };
             let saved_scoped_bounds =
                 std::mem::replace(&mut self.scoped_bounds, child_scratch.scoped_bounds);
-            let saved_bound_facts = std::mem::take(&mut self.bound_facts);
+            let (saved_bound_facts, bound_facts_checkpoint) =
+                if !tail_has_float && let Some(bound_facts) = self.bound_facts.get_mut() {
+                    let checkpoint = bound_facts.push_tail(&self.facts, parent_len);
+                    (None, Some(checkpoint))
+                } else {
+                    (Some(std::mem::take(&mut self.bound_facts)), None)
+                };
             let saved_bound_search_depth = std::mem::replace(&mut self.bound_search_depth, 0);
             let saved_bound_hit_in_progress =
                 std::mem::replace(&mut self.bound_hit_in_progress, false);
             let saved_prewarming_bounds = std::mem::replace(&mut self.prewarming_bounds, false);
-            let saved_order_contradiction = std::mem::take(&mut self.order_contradiction);
-            let saved_fact_relations = std::mem::take(&mut self.fact_relations);
-            let saved_integer_relation_facts = std::mem::take(&mut self.integer_relation_facts);
+            let saved_order_contradiction = if tail_has_integer_rel {
+                Some(std::mem::take(&mut self.order_contradiction))
+            } else {
+                None
+            };
+            let saved_fact_relations = if tail_has_integer_rel {
+                Some(std::mem::take(&mut self.fact_relations))
+            } else {
+                None
+            };
+            let saved_integer_relation_facts = if tail_has_integer_rel {
+                Some(std::mem::take(&mut self.integer_relation_facts))
+            } else {
+                None
+            };
             let saved_math_equality_diffs = std::mem::take(&mut self.math_equality_diffs);
             let saved_math_composed_orders = std::mem::take(&mut self.math_composed_orders);
             let saved_active_equal_term_limits = std::mem::take(&mut self.active_equal_term_limits);
             let saved_active_equal_term_limit_len =
                 std::mem::replace(&mut self.active_equal_term_limit_len, 0);
-            let saved_facts_bounding =
-                std::mem::replace(&mut self.facts_bounding, child_scratch.facts_bounding);
-            let saved_arithmetic_image_table = std::mem::replace(
-                &mut self.arithmetic_image_table,
-                child_scratch.arithmetic_image_table,
-            );
-            let saved_order_graph = std::mem::take(&mut self.order_graph);
+            let (saved_facts_bounding, child_facts_bounding_unused) = if tail_affects_bounds {
+                (
+                    Some(std::mem::replace(
+                        &mut self.facts_bounding,
+                        child_scratch.facts_bounding,
+                    )),
+                    None,
+                )
+            } else {
+                (None, Some(child_scratch.facts_bounding))
+            };
+            let (saved_arithmetic_image_table, child_arith_image_unused) = if tail_affects_bounds {
+                (
+                    Some(std::mem::replace(
+                        &mut self.arithmetic_image_table,
+                        child_scratch.arithmetic_image_table,
+                    )),
+                    None,
+                )
+            } else {
+                (None, Some(child_scratch.arithmetic_image_table))
+            };
+            let saved_order_graph = if tail_has_integer_rel {
+                Some(std::mem::take(&mut self.order_graph))
+            } else {
+                None
+            };
             let saved_contradiction_result = self.contradiction_result.take();
             let saved_speculative_no_contradiction =
                 std::mem::replace(&mut self.speculative_no_contradiction, false);
-            let saved_linear_system = std::mem::take(&mut self.linear_system);
-            let saved_translated_order_facts = self.translated_order_facts.take();
-            let saved_linear_only_system = std::mem::take(&mut self.linear_only_system);
-            let saved_linear_order_premises = std::mem::take(&mut self.linear_order_premises);
+            let saved_linear_system = if tail_has_equality {
+                Some(std::mem::take(&mut self.linear_system))
+            } else {
+                None
+            };
+            let saved_translated_order_facts = if tail_has_integer_rel {
+                Some(self.translated_order_facts.take())
+            } else {
+                None
+            };
+            let saved_linear_only_system = if tail_has_equality {
+                Some(std::mem::take(&mut self.linear_only_system))
+            } else {
+                None
+            };
+            let saved_linear_only_equalities = if tail_has_equality {
+                Some(std::mem::take(&mut self.linear_only_equalities))
+            } else {
+                None
+            };
+            let saved_linear_order_premises = if tail_has_equality || tail_has_order_le {
+                Some(std::mem::take(&mut self.linear_order_premises))
+            } else {
+                None
+            };
             let saved_in_transport_at = self.in_transport_at.take();
             let saved_in_landed_denotation =
                 std::mem::replace(&mut self.in_landed_denotation, false);
@@ -1466,6 +1806,10 @@ impl<'a> Prover<'a> {
                 std::mem::replace(&mut self.subgoal_landing_truncated, false);
             let saved_branch = std::mem::replace(&mut self.branch, true);
             let saved_step_limit = std::mem::replace(&mut self.step_limit, PROOF_STEP_BUDGET);
+            let saved_has_implications = self.has_implications;
+            if tail_has_implication {
+                self.has_implications = true;
+            }
 
             let proof = self.prove(goal);
 
@@ -1477,9 +1821,28 @@ impl<'a> Prover<'a> {
 
             self.facts.truncate(parent_len);
             self.equations.truncate(parent_eq_len);
+            if self
+                .fact_users
+                .as_ref()
+                .is_some_and(|users| users.base_len > parent_len)
+            {
+                self.fact_users = None;
+            }
+            let had_new_defs = !defined_undo.is_empty() || !arrival_defined_undo.is_empty();
             for id in defined_undo {
                 if let Some(slot) = self.definitions.get_mut(id) {
                     *slot = None;
+                }
+            }
+            if parent_arr_eq_len == 0 && !self.arrival_equations.is_empty() {
+                self.arrival_equations.clear();
+                self.arrival_definitions = Default::default();
+            } else {
+                self.arrival_equations.truncate(parent_arr_eq_len);
+                for id in arrival_defined_undo {
+                    if let Some(slot) = self.arrival_definitions.get_mut(id) {
+                        *slot = None;
+                    }
                 }
             }
             self.exact_facts
@@ -1487,19 +1850,32 @@ impl<'a> Prover<'a> {
             self.assumptions.local.truncate(local_watermark);
             self.assumptions.scoped_depth = saved_scoped_depth;
             self.normalized_premises = saved_normalized_premises;
-            self.implications = saved_implications;
-            self.float_integer_equalities = saved_float_integer_equalities;
-            self.literal_landings = saved_literal_landings;
-            self.float_meaning_index = saved_float_meaning_index;
+            if let Some(saved) = saved_implications {
+                self.implications = saved;
+            }
+            if let Some(saved) = saved_float_integer_equalities {
+                self.float_integer_equalities = saved;
+            }
+            if let Some(saved) = saved_literal_landings {
+                self.literal_landings = saved;
+            }
+            if let Some(saved) = saved_float_meaning_index {
+                self.float_meaning_index = saved;
+            }
             self.transport = saved_transport;
+            let recycled_facts_bounding = match saved_facts_bounding {
+                Some(saved) => std::mem::replace(&mut self.facts_bounding, saved),
+                None => child_facts_bounding_unused.unwrap_or_default(),
+            };
+            let recycled_arithmetic_image_table = match saved_arithmetic_image_table {
+                Some(saved) => std::mem::replace(&mut self.arithmetic_image_table, saved),
+                None => child_arith_image_unused.unwrap_or_default(),
+            };
             let recycled = ProverScratchPool {
                 exact_facts: child_scratch.exact_facts,
                 scoped_bounds: std::mem::replace(&mut self.scoped_bounds, saved_scoped_bounds),
-                facts_bounding: std::mem::replace(&mut self.facts_bounding, saved_facts_bounding),
-                arithmetic_image_table: std::mem::replace(
-                    &mut self.arithmetic_image_table,
-                    saved_arithmetic_image_table,
-                ),
+                facts_bounding: recycled_facts_bounding,
+                arithmetic_image_table: recycled_arithmetic_image_table,
                 failed_goals: std::mem::replace(&mut self.failed_goals, saved_failed_goals),
                 active_cuts: child_active_cuts,
                 active_goals: std::mem::replace(&mut self.active_goals, saved_active_goals),
@@ -1517,25 +1893,52 @@ impl<'a> Prover<'a> {
                 ),
             };
             self.activity.scratch.release_prover(recycled);
-            self.bounds = saved_bounds;
-            self.bound_facts = saved_bound_facts;
+            if let Some(saved) = saved_bounds {
+                self.bounds = saved;
+            }
+            if let Some(checkpoint) = bound_facts_checkpoint {
+                if let Some(bound_facts) = self.bound_facts.get_mut() {
+                    bound_facts.pop_tail(checkpoint);
+                }
+            } else if let Some(saved) = saved_bound_facts {
+                self.bound_facts = saved;
+            }
             self.bound_search_depth = saved_bound_search_depth;
             self.bound_hit_in_progress = saved_bound_hit_in_progress;
             self.prewarming_bounds = saved_prewarming_bounds;
-            self.order_contradiction = saved_order_contradiction;
-            self.fact_relations = saved_fact_relations;
-            self.integer_relation_facts = saved_integer_relation_facts;
+            if let Some(saved) = saved_order_contradiction {
+                self.order_contradiction = saved;
+            }
+            if let Some(saved) = saved_fact_relations {
+                self.fact_relations = saved;
+            }
+            if let Some(saved) = saved_integer_relation_facts {
+                self.integer_relation_facts = saved;
+            }
             self.math_equality_diffs = saved_math_equality_diffs;
             self.math_composed_orders = saved_math_composed_orders;
             self.active_equal_term_limits = saved_active_equal_term_limits;
             self.active_equal_term_limit_len = saved_active_equal_term_limit_len;
-            self.order_graph = saved_order_graph;
+            if let Some(saved) = saved_order_graph {
+                self.order_graph = saved;
+            }
             self.contradiction_result = saved_contradiction_result;
             self.speculative_no_contradiction = saved_speculative_no_contradiction;
-            self.linear_system = saved_linear_system;
-            self.translated_order_facts = saved_translated_order_facts;
-            self.linear_only_system = saved_linear_only_system;
-            self.linear_order_premises = saved_linear_order_premises;
+            if let Some(saved) = saved_linear_system {
+                self.linear_system = saved;
+            }
+            if let Some(saved) = saved_translated_order_facts {
+                self.translated_order_facts = saved;
+            }
+            if let Some(saved) = saved_linear_only_system {
+                self.linear_only_system = saved;
+            }
+            if let Some(saved) = saved_linear_only_equalities {
+                self.linear_only_equalities = saved;
+            }
+            if let Some(saved) = saved_linear_order_premises {
+                self.linear_order_premises = saved;
+            }
             self.in_transport_at = saved_in_transport_at;
             self.in_landed_denotation = saved_in_landed_denotation;
             self.conjunction_spent_combinations = saved_conjunction_spent;
@@ -1552,13 +1955,14 @@ impl<'a> Prover<'a> {
                 saved_subgoal_landing_truncated | child_landing_truncated;
             self.branch = saved_branch;
             self.step_limit = saved_step_limit;
+            self.has_implications = saved_has_implications;
 
             if proof.is_err()
                 && self.contradiction_result.is_none()
                 && matches!(child_contradiction_result, Some(None))
                 && !child_steps_exhausted
                 && !child_landing_truncated
-                && new_def_ids.is_empty()
+                && !had_new_defs
             {
                 self.contradiction_result = Some(None);
             }

@@ -3,6 +3,7 @@
 // `ProofSearchActivity` counters and parallel-continuation budget tracking.
 
 use super::super::*;
+use semantic_vocabulary::IntegerSign;
 
 #[inline]
 fn scalar_leaf(term: &ScalarTerm) -> bool {
@@ -15,69 +16,1302 @@ fn scalar_leaf(term: &ScalarTerm) -> bool {
     )
 }
 
+const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0100_0000_01b3;
+const FINGERPRINT_MAX_DEPTH: u8 = 4;
+const FINGERPRINT_MAX_NODES: usize = 32;
+
 #[inline]
-fn scalar_head_id(term: &ScalarTerm) -> u64 {
-    match term {
-        ScalarTerm::Value { id, .. } => id.get(),
-        ScalarTerm::Application { application, .. } => application.get(),
-        ScalarTerm::DeclarationApplication { .. }
-        | ScalarTerm::StructuralRead { .. }
-        | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::BooleanField { .. }
-        | ScalarTerm::IntegerField { .. }
-        | ScalarTerm::IeeeFloatField { .. }
-        | ScalarTerm::ViewExtent { .. }
-        | ScalarTerm::Boolean(_)
-        | ScalarTerm::BooleanNot { .. }
-        | ScalarTerm::BooleanEqual { .. }
-        | ScalarTerm::IntegerEqual { .. }
-        | ScalarTerm::IntegerLessThan { .. }
-        | ScalarTerm::IntegerLessOrEqual { .. }
-        | ScalarTerm::IntegerBitwiseAnd { .. }
-        | ScalarTerm::IntegerBitwiseNot { .. }
-        | ScalarTerm::IntegerWiden { .. }
-        | ScalarTerm::IntegerExactCast { .. }
-        | ScalarTerm::IntegerBitwiseOr { .. }
-        | ScalarTerm::IntegerBitwiseXor { .. }
-        | ScalarTerm::WrappingIntegerShiftLeft { .. }
-        | ScalarTerm::WrappingIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerShiftLeft { .. }
-        | ScalarTerm::ExactIntegerShiftRight { .. }
-        | ScalarTerm::ExactIntegerAdd { .. }
-        | ScalarTerm::ExactIntegerSubtract { .. }
-        | ScalarTerm::ExactIntegerMultiply { .. }
-        | ScalarTerm::ExactIntegerDivide { .. }
-        | ScalarTerm::ExactIntegerRemainder { .. }
-        | ScalarTerm::WrappingIntegerDivide { .. }
-        | ScalarTerm::WrappingIntegerRemainder { .. }
-        | ScalarTerm::SaturatingIntegerDivide { .. }
-        | ScalarTerm::SaturatingIntegerRemainder { .. }
-        | ScalarTerm::Integer { .. }
-        | ScalarTerm::WrappingIntegerAdd { .. }
-        | ScalarTerm::SaturatingIntegerAdd { .. }
-        | ScalarTerm::WrappingIntegerSubtract { .. }
-        | ScalarTerm::SaturatingIntegerSubtract { .. }
-        | ScalarTerm::WrappingIntegerMultiply { .. }
-        | ScalarTerm::SaturatingIntegerMultiply { .. }
-        | ScalarTerm::ByteSequencePredicate { .. }
-        | ScalarTerm::WideInteger { .. }
-        | ScalarTerm::IeeeFloatBits { .. } => 0,
+fn mix_u64(hash: &mut u64, value: u64) {
+    *hash ^= value;
+    *hash = hash.wrapping_mul(FNV_PRIME);
+}
+
+#[inline]
+fn mix_u8(hash: &mut u64, value: u8) {
+    mix_u64(hash, u64::from(value));
+}
+
+#[inline]
+fn mix_integer_type(hash: &mut u64, int_type: IntegerType) {
+    mix_u64(hash, u64::from(int_type.bits().unwrap_or(0)));
+    mix_u8(
+        hash,
+        match int_type.sign() {
+            IntegerSign::Unsigned => 0,
+            IntegerSign::Signed => 1,
+        },
+    );
+}
+
+#[inline]
+fn mix_scalar_type(hash: &mut u64, scalar_type: ScalarType) {
+    match scalar_type {
+        ScalarType::BooleanBits(width) => {
+            mix_u8(hash, 1);
+            mix_u64(hash, u64::from(width.bits()));
+        }
+        ScalarType::Integer(int_type) => {
+            mix_u8(hash, 2);
+            mix_integer_type(hash, int_type);
+        }
+        ScalarType::IeeeFloat(format) => {
+            mix_u8(hash, 3);
+            mix_u8(hash, format.byte_size() as u8);
+        }
+        ScalarType::Callable(contract) => {
+            mix_u8(hash, 4);
+            mix_u64(hash, contract.get());
+        }
     }
 }
 
 #[inline]
-fn math_head_id(term: &IntegerMathTerm) -> u64 {
-    match term {
-        IntegerMathTerm::MathValue { value, .. } => value.get(),
-        IntegerMathTerm::IntegerLiteral(_)
-        | IntegerMathTerm::Embed(_)
-        | IntegerMathTerm::Add(..)
-        | IntegerMathTerm::Subtract(..)
-        | IntegerMathTerm::Multiply(..)
-        | IntegerMathTerm::ShiftLeft { .. }
-        | IntegerMathTerm::Quotient(..)
-        | IntegerMathTerm::Remainder(..) => 0,
+fn mix_content_version(hash: &mut u64, version: semantic_vocabulary::ContentPlaceVersion) {
+    mix_u8(
+        hash,
+        match version {
+            semantic_vocabulary::ContentPlaceVersion::Entry => 0,
+            semantic_vocabulary::ContentPlaceVersion::Current => 1,
+        },
+    );
+}
+
+#[inline]
+fn mix_float_comparison(hash: &mut u64, operator: semantic_vocabulary::IeeeFloatComparisonKind) {
+    mix_u8(
+        hash,
+        match operator {
+            semantic_vocabulary::IeeeFloatComparisonKind::Equal => 0,
+            semantic_vocabulary::IeeeFloatComparisonKind::NotEqual => 1,
+            semantic_vocabulary::IeeeFloatComparisonKind::LessThan => 2,
+            semantic_vocabulary::IeeeFloatComparisonKind::LessOrEqual => 3,
+            semantic_vocabulary::IeeeFloatComparisonKind::NotLessThan => 4,
+            semantic_vocabulary::IeeeFloatComparisonKind::NotLessOrEqual => 5,
+        },
+    );
+}
+
+#[derive(Clone, Copy)]
+enum FingerprintItem<'a> {
+    Prop(&'a Proposition, u8),
+    Scalar(&'a ScalarTerm, u8),
+    Math(&'a IntegerMathTerm, u8),
+}
+
+fn bounded_structural_fingerprint(root: FingerprintItem<'_>) -> u64 {
+    let mut hash = FNV_OFFSET_BASIS;
+    let mut worklist: [Option<FingerprintItem<'_>>; FINGERPRINT_MAX_NODES] =
+        [None; FINGERPRINT_MAX_NODES];
+    let mut top = 1usize;
+    worklist[0] = Some(root);
+    let mut visited = 0usize;
+    fn push<'a>(
+        worklist: &mut [Option<FingerprintItem<'a>>; FINGERPRINT_MAX_NODES],
+        top: &mut usize,
+        item: FingerprintItem<'a>,
+    ) {
+        if *top < FINGERPRINT_MAX_NODES {
+            worklist[*top] = Some(item);
+            *top += 1;
+        }
     }
+    while top > 0 && visited < FINGERPRINT_MAX_NODES {
+        top -= 1;
+        let Some(item) = worklist[top].take() else {
+            continue;
+        };
+        visited += 1;
+        match item {
+            FingerprintItem::Prop(prop, depth) => {
+                mix_u8(&mut hash, 0x10);
+                match prop {
+                    Proposition::Truth => mix_u8(&mut hash, 0),
+                    Proposition::Falsehood => mix_u8(&mut hash, 1),
+                    Proposition::Equal(left, right) => {
+                        mix_u8(&mut hash, 2);
+                        if depth < FINGERPRINT_MAX_DEPTH {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, depth + 1),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, depth + 1),
+                            );
+                        }
+                    }
+                    Proposition::LessThan(left, right) => {
+                        mix_u8(&mut hash, 3);
+                        if depth < FINGERPRINT_MAX_DEPTH {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, depth + 1),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, depth + 1),
+                            );
+                        }
+                    }
+                    Proposition::LessOrEqual(left, right) => {
+                        mix_u8(&mut hash, 4);
+                        if depth < FINGERPRINT_MAX_DEPTH {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, depth + 1),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, depth + 1),
+                            );
+                        }
+                    }
+                    Proposition::IntegerMathEqual(left, right) => {
+                        mix_u8(&mut hash, 5);
+                        if depth < FINGERPRINT_MAX_DEPTH {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Math(right, depth + 1),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Math(left, depth + 1),
+                            );
+                        }
+                    }
+                    Proposition::IntegerMathLessThan(left, right) => {
+                        mix_u8(&mut hash, 6);
+                        if depth < FINGERPRINT_MAX_DEPTH {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Math(right, depth + 1),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Math(left, depth + 1),
+                            );
+                        }
+                    }
+                    Proposition::IntegerMathLessOrEqual(left, right) => {
+                        mix_u8(&mut hash, 7);
+                        if depth < FINGERPRINT_MAX_DEPTH {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Math(right, depth + 1),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Math(left, depth + 1),
+                            );
+                        }
+                    }
+                    Proposition::Conjunction(parts) => {
+                        mix_u8(&mut hash, 8);
+                        mix_u64(&mut hash, parts.len() as u64);
+                        if depth < FINGERPRINT_MAX_DEPTH {
+                            for part in parts.iter().take(4).rev() {
+                                push(
+                                    &mut worklist,
+                                    &mut top,
+                                    FingerprintItem::Prop(part, depth + 1),
+                                );
+                            }
+                        }
+                    }
+                    Proposition::Disjunction(parts) => {
+                        mix_u8(&mut hash, 9);
+                        mix_u64(&mut hash, parts.len() as u64);
+                        if depth < FINGERPRINT_MAX_DEPTH {
+                            for part in parts.iter().take(4).rev() {
+                                push(
+                                    &mut worklist,
+                                    &mut top,
+                                    FingerprintItem::Prop(part, depth + 1),
+                                );
+                            }
+                        }
+                    }
+                    Proposition::Implication {
+                        premise,
+                        conclusion,
+                    } => {
+                        mix_u8(&mut hash, 10);
+                        if depth < FINGERPRINT_MAX_DEPTH {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Prop(conclusion, depth + 1),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Prop(premise, depth + 1),
+                            );
+                        }
+                    }
+                    Proposition::Atom(id) => {
+                        mix_u8(&mut hash, 11);
+                        mix_u64(&mut hash, id.get());
+                    }
+                    Proposition::DeclarationIdentity(identity) => {
+                        mix_u8(&mut hash, 12);
+                        mix_u64(&mut hash, identity.values.len() as u64);
+                        mix_u64(&mut hash, u64::from(identity.left));
+                        mix_u64(&mut hash, u64::from(identity.right));
+                    }
+                    Proposition::StructuralCaseMembership { subject, case } => {
+                        mix_u8(&mut hash, 13);
+                        mix_u64(&mut hash, case.get());
+                        mix_u64(&mut hash, subject.root().get());
+                        mix_u64(&mut hash, subject.path().len() as u64);
+                    }
+                    Proposition::ScalarIeeeFloatComparison {
+                        kind,
+                        format,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 14);
+                        mix_float_comparison(&mut hash, *kind);
+                        mix_u8(&mut hash, format.byte_size() as u8);
+                        if depth < FINGERPRINT_MAX_DEPTH {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, depth + 1),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, depth + 1),
+                            );
+                        }
+                    }
+                    Proposition::IeeeFloatComparison {
+                        kind,
+                        format,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 15);
+                        mix_float_comparison(&mut hash, *kind);
+                        mix_u8(&mut hash, format.byte_size() as u8);
+                        mix_u64(&mut hash, left.root().get());
+                        mix_u64(&mut hash, left.path().len() as u64);
+                        mix_u64(&mut hash, right.root().get());
+                        mix_u64(&mut hash, right.path().len() as u64);
+                    }
+                    Proposition::FloatIntegerConversion(conversion) => {
+                        mix_u8(&mut hash, 16);
+                        if depth < FINGERPRINT_MAX_DEPTH {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(&conversion.result, depth + 1),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(&conversion.source, depth + 1),
+                            );
+                        }
+                    }
+                    Proposition::IntegerIeeeFloatExact { source, target } => {
+                        mix_u8(&mut hash, 17);
+                        mix_u8(&mut hash, target.byte_size() as u8);
+                        if depth < FINGERPRINT_MAX_DEPTH {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(source, depth + 1),
+                            );
+                        }
+                    }
+                    Proposition::IeeeFloatIntegerExact { source, target } => {
+                        mix_u8(&mut hash, 18);
+                        mix_integer_type(&mut hash, *target);
+                        if depth < FINGERPRINT_MAX_DEPTH {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(source, depth + 1),
+                            );
+                        }
+                    }
+                    Proposition::ContentConservation(_conservation) => {
+                        mix_u8(&mut hash, 19);
+                    }
+                    Proposition::CpuSupports(feature) => {
+                        mix_u8(&mut hash, 20);
+                        let (arch, tag) = feature.tags();
+                        mix_u8(&mut hash, arch);
+                        mix_u8(&mut hash, tag);
+                    }
+                    Proposition::IsMere(inner) => {
+                        mix_u8(&mut hash, 21);
+                        if depth < FINGERPRINT_MAX_DEPTH {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Prop(inner, depth + 1),
+                            );
+                        }
+                    }
+                    Proposition::Squash(inner) => {
+                        mix_u8(&mut hash, 22);
+                        if depth < FINGERPRINT_MAX_DEPTH {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Prop(inner, depth + 1),
+                            );
+                        }
+                    }
+                    Proposition::Boxed(inner) => {
+                        mix_u8(&mut hash, 23);
+                        if depth < FINGERPRINT_MAX_DEPTH {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Prop(inner, depth + 1),
+                            );
+                        }
+                    }
+                    Proposition::Universal {
+                        carrier,
+                        binder,
+                        body,
+                    } => {
+                        mix_u8(&mut hash, 24);
+                        mix_u64(&mut hash, carrier.get());
+                        mix_u64(&mut hash, binder.get());
+                        if depth < FINGERPRINT_MAX_DEPTH {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Prop(body, depth + 1),
+                            );
+                        }
+                    }
+                    Proposition::PortWritten { port, byte } => {
+                        mix_u8(&mut hash, 25);
+                        if depth < FINGERPRINT_MAX_DEPTH {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(byte, depth + 1),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(port, depth + 1),
+                            );
+                        }
+                    }
+                    Proposition::ModelSpecificWritten { index, value } => {
+                        mix_u8(&mut hash, 26);
+                        if depth < FINGERPRINT_MAX_DEPTH {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(value, depth + 1),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(index, depth + 1),
+                            );
+                        }
+                    }
+                }
+            }
+            FingerprintItem::Scalar(term, depth) => {
+                mix_u8(&mut hash, 0x20);
+                let next_depth = depth + 1;
+                let descend = depth < FINGERPRINT_MAX_DEPTH;
+                match term {
+                    ScalarTerm::Value { id, scalar_type } => {
+                        mix_u8(&mut hash, 0);
+                        mix_u64(&mut hash, id.get());
+                        mix_scalar_type(&mut hash, *scalar_type);
+                    }
+                    ScalarTerm::Boolean(value) => {
+                        mix_u8(&mut hash, 1);
+                        mix_u8(&mut hash, u8::from(*value));
+                    }
+                    ScalarTerm::Integer { scalar_type, value } => {
+                        mix_u8(&mut hash, 2);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        match value {
+                            IntegerValue::Signed(signed) => {
+                                mix_u8(&mut hash, 0);
+                                mix_u64(&mut hash, *signed as u64);
+                                mix_u64(&mut hash, (*signed as u128 >> 64) as u64);
+                            }
+                            IntegerValue::Unsigned(unsigned) => {
+                                mix_u8(&mut hash, 1);
+                                mix_u64(&mut hash, *unsigned as u64);
+                                mix_u64(&mut hash, (*unsigned >> 64) as u64);
+                            }
+                        }
+                    }
+                    ScalarTerm::WideInteger { scalar_type, .. } => {
+                        mix_u8(&mut hash, 3);
+                        mix_integer_type(&mut hash, *scalar_type);
+                    }
+                    ScalarTerm::IeeeFloatLiteral(value) => {
+                        mix_u8(&mut hash, 4);
+                        match value {
+                            semantic_vocabulary::IeeeFloatValue::Binary32(bits) => {
+                                mix_u8(&mut hash, 32);
+                                mix_u64(&mut hash, u64::from(*bits));
+                            }
+                            semantic_vocabulary::IeeeFloatValue::Binary64(bits) => {
+                                mix_u8(&mut hash, 64);
+                                mix_u64(&mut hash, *bits);
+                            }
+                        }
+                    }
+                    ScalarTerm::Application {
+                        application,
+                        scalar_type,
+                    } => {
+                        mix_u8(&mut hash, 5);
+                        mix_u64(&mut hash, application.get());
+                        mix_scalar_type(&mut hash, *scalar_type);
+                    }
+                    ScalarTerm::DeclarationApplication {
+                        arguments,
+                        scalar_type,
+                        ..
+                    } => {
+                        mix_u8(&mut hash, 6);
+                        mix_u64(&mut hash, arguments.len() as u64);
+                        mix_scalar_type(&mut hash, *scalar_type);
+                        if descend {
+                            for arg in arguments.iter().take(4).rev() {
+                                push(
+                                    &mut worklist,
+                                    &mut top,
+                                    FingerprintItem::Scalar(arg, next_depth),
+                                );
+                            }
+                        }
+                    }
+                    ScalarTerm::StructuralRead {
+                        root,
+                        path,
+                        scalar_type,
+                    } => {
+                        mix_u8(&mut hash, 7);
+                        mix_u64(&mut hash, root.get());
+                        mix_u64(&mut hash, path.len() as u64);
+                        mix_scalar_type(&mut hash, *scalar_type);
+                    }
+                    ScalarTerm::BooleanField {
+                        version,
+                        root,
+                        path,
+                    } => {
+                        mix_u8(&mut hash, 8);
+                        mix_content_version(&mut hash, *version);
+                        mix_u64(&mut hash, root.get());
+                        mix_u64(&mut hash, path.len() as u64);
+                    }
+                    ScalarTerm::IntegerField {
+                        version,
+                        root,
+                        path,
+                        scalar_type,
+                    } => {
+                        mix_u8(&mut hash, 9);
+                        mix_content_version(&mut hash, *version);
+                        mix_u64(&mut hash, root.get());
+                        mix_u64(&mut hash, path.len() as u64);
+                        mix_integer_type(&mut hash, *scalar_type);
+                    }
+                    ScalarTerm::IeeeFloatField {
+                        version,
+                        root,
+                        path,
+                        format,
+                    } => {
+                        mix_u8(&mut hash, 10);
+                        mix_content_version(&mut hash, *version);
+                        mix_u64(&mut hash, root.get());
+                        mix_u64(&mut hash, path.len() as u64);
+                        mix_u8(&mut hash, format.byte_size() as u8);
+                    }
+                    ScalarTerm::ViewExtent {
+                        root,
+                        path,
+                        scalar_type,
+                    } => {
+                        mix_u8(&mut hash, 11);
+                        mix_u64(&mut hash, root.get());
+                        mix_u64(&mut hash, path.len() as u64);
+                        mix_integer_type(&mut hash, *scalar_type);
+                    }
+                    ScalarTerm::ByteSequencePredicate {
+                        predicate,
+                        root,
+                        path,
+                    } => {
+                        mix_u8(&mut hash, 12);
+                        mix_u8(
+                            &mut hash,
+                            match predicate {
+                                semantic_vocabulary::ByteSequencePredicate::ValidUtf8 => 0,
+                                semantic_vocabulary::ByteSequencePredicate::NoNul => 1,
+                                semantic_vocabulary::ByteSequencePredicate::AsciiOnly => 2,
+                                semantic_vocabulary::ByteSequencePredicate::NonEmpty => 3,
+                            },
+                        );
+                        mix_u64(&mut hash, root.get());
+                        mix_u64(&mut hash, path.len() as u64);
+                    }
+                    ScalarTerm::BooleanNot { operand } => {
+                        mix_u8(&mut hash, 13);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(operand, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::IntegerBitwiseNot {
+                        scalar_type,
+                        operand,
+                    } => {
+                        mix_u8(&mut hash, 14);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(operand, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::IntegerWiden {
+                        source_type,
+                        target_type,
+                        operand,
+                    } => {
+                        mix_u8(&mut hash, 15);
+                        mix_integer_type(&mut hash, *source_type);
+                        mix_integer_type(&mut hash, *target_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(operand, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::IntegerExactCast {
+                        source_type,
+                        target_type,
+                        operand,
+                    } => {
+                        mix_u8(&mut hash, 16);
+                        mix_integer_type(&mut hash, *source_type);
+                        mix_integer_type(&mut hash, *target_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(operand, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::IeeeFloatBits { format, operand } => {
+                        mix_u8(&mut hash, 17);
+                        mix_u8(&mut hash, format.byte_size() as u8);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(operand, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::BooleanEqual { left, right } => {
+                        mix_u8(&mut hash, 18);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::IntegerEqual {
+                        scalar_type,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 19);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::IntegerLessThan {
+                        scalar_type,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 20);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::IntegerLessOrEqual {
+                        scalar_type,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 21);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::IntegerBitwiseAnd {
+                        scalar_type,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 22);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::IntegerBitwiseOr {
+                        scalar_type,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 23);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::IntegerBitwiseXor {
+                        scalar_type,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 24);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::ExactIntegerAdd {
+                        scalar_type,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 25);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::ExactIntegerSubtract {
+                        scalar_type,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 26);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::ExactIntegerMultiply {
+                        scalar_type,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 27);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::ExactIntegerDivide {
+                        scalar_type,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 28);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::ExactIntegerRemainder {
+                        scalar_type,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 29);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::WrappingIntegerAdd {
+                        scalar_type,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 30);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::WrappingIntegerSubtract {
+                        scalar_type,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 31);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::WrappingIntegerMultiply {
+                        scalar_type,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 32);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::WrappingIntegerDivide {
+                        scalar_type,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 33);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::WrappingIntegerRemainder {
+                        scalar_type,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 34);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::SaturatingIntegerAdd {
+                        scalar_type,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 35);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::SaturatingIntegerSubtract {
+                        scalar_type,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 36);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::SaturatingIntegerMultiply {
+                        scalar_type,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 37);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::SaturatingIntegerDivide {
+                        scalar_type,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 38);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::SaturatingIntegerRemainder {
+                        scalar_type,
+                        left,
+                        right,
+                    } => {
+                        mix_u8(&mut hash, 39);
+                        mix_integer_type(&mut hash, *scalar_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(left, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::WrappingIntegerShiftLeft {
+                        value_type,
+                        count_type,
+                        value,
+                        count,
+                    } => {
+                        mix_u8(&mut hash, 40);
+                        mix_integer_type(&mut hash, *value_type);
+                        mix_integer_type(&mut hash, *count_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(count, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(value, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::WrappingIntegerShiftRight {
+                        value_type,
+                        count_type,
+                        value,
+                        count,
+                    } => {
+                        mix_u8(&mut hash, 41);
+                        mix_integer_type(&mut hash, *value_type);
+                        mix_integer_type(&mut hash, *count_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(count, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(value, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::ExactIntegerShiftLeft {
+                        value_type,
+                        count_type,
+                        value,
+                        count,
+                    } => {
+                        mix_u8(&mut hash, 42);
+                        mix_integer_type(&mut hash, *value_type);
+                        mix_integer_type(&mut hash, *count_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(count, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(value, next_depth),
+                            );
+                        }
+                    }
+                    ScalarTerm::ExactIntegerShiftRight {
+                        value_type,
+                        count_type,
+                        value,
+                        count,
+                    } => {
+                        mix_u8(&mut hash, 43);
+                        mix_integer_type(&mut hash, *value_type);
+                        mix_integer_type(&mut hash, *count_type);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(count, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(value, next_depth),
+                            );
+                        }
+                    }
+                }
+            }
+            FingerprintItem::Math(term, depth) => {
+                mix_u8(&mut hash, 0x30);
+                let next_depth = depth + 1;
+                let descend = depth < FINGERPRINT_MAX_DEPTH;
+                match term {
+                    IntegerMathTerm::IntegerLiteral(literal) => {
+                        mix_u8(&mut hash, 0);
+                        mix_u8(&mut hash, u8::from(literal.negative()));
+                        mix_u64(&mut hash, literal.magnitude() as u64);
+                        mix_u64(&mut hash, (literal.magnitude() >> 64) as u64);
+                    }
+                    IntegerMathTerm::MathValue { source_type, value } => {
+                        mix_u8(&mut hash, 1);
+                        mix_integer_type(&mut hash, *source_type);
+                        mix_u64(&mut hash, value.get());
+                    }
+                    IntegerMathTerm::Embed(scalar) => {
+                        mix_u8(&mut hash, 2);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Scalar(scalar, next_depth),
+                            );
+                        }
+                    }
+                    IntegerMathTerm::Add(left, right) => {
+                        mix_u8(&mut hash, 3);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Math(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Math(left, next_depth),
+                            );
+                        }
+                    }
+                    IntegerMathTerm::Subtract(left, right) => {
+                        mix_u8(&mut hash, 4);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Math(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Math(left, next_depth),
+                            );
+                        }
+                    }
+                    IntegerMathTerm::Multiply(left, right) => {
+                        mix_u8(&mut hash, 5);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Math(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Math(left, next_depth),
+                            );
+                        }
+                    }
+                    IntegerMathTerm::ShiftLeft { value, count } => {
+                        mix_u8(&mut hash, 6);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Math(count, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Math(value, next_depth),
+                            );
+                        }
+                    }
+                    IntegerMathTerm::Quotient(left, right) => {
+                        mix_u8(&mut hash, 7);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Math(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Math(left, next_depth),
+                            );
+                        }
+                    }
+                    IntegerMathTerm::Remainder(left, right) => {
+                        mix_u8(&mut hash, 8);
+                        if descend {
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Math(right, next_depth),
+                            );
+                            push(
+                                &mut worklist,
+                                &mut top,
+                                FingerprintItem::Math(left, next_depth),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    hash
+}
+
+#[inline]
+fn fingerprint_scalar_pair(tag: u8, left: &ScalarTerm, right: &ScalarTerm) -> u64 {
+    let mut hash = FNV_OFFSET_BASIS;
+    mix_u8(&mut hash, 0x10);
+    mix_u8(&mut hash, tag);
+    mix_u64(
+        &mut hash,
+        bounded_structural_fingerprint(FingerprintItem::Scalar(left, 1)),
+    );
+    mix_u64(
+        &mut hash,
+        bounded_structural_fingerprint(FingerprintItem::Scalar(right, 1)),
+    );
+    hash
 }
 
 #[inline]
@@ -85,38 +1319,46 @@ fn exact_fact_fallback_bucket(
     hash_builder: &impl BuildHasher,
     proposition: &Proposition,
 ) -> (u8, u64) {
-    match proposition {
-        Proposition::Truth => (0, 0),
-        Proposition::Falsehood => (1, 0),
-        Proposition::Equal(left, _) => (2, scalar_head_id(left)),
-        Proposition::LessThan(left, _) => (3, scalar_head_id(left)),
-        Proposition::LessOrEqual(left, _) => (4, scalar_head_id(left)),
-        Proposition::IntegerMathEqual(left, _) => (5, math_head_id(left)),
-        Proposition::IntegerMathLessThan(left, _) => (6, math_head_id(left)),
-        Proposition::IntegerMathLessOrEqual(left, _) => (7, math_head_id(left)),
-        Proposition::Conjunction(parts) => (8, parts.len() as u64),
-        Proposition::Disjunction(parts) => (9, parts.len() as u64),
-        Proposition::Implication { premise, .. } => (
-            10,
-            ImplicationConclusions::predicate_key(hash_builder, premise),
-        ),
-        Proposition::Atom(id) => (11, id.get()),
-        Proposition::DeclarationIdentity(_) => (12, 0),
-        Proposition::StructuralCaseMembership { .. } => (13, 0),
-        Proposition::ScalarIeeeFloatComparison { .. } => (14, 0),
-        Proposition::IeeeFloatComparison { .. } => (15, 0),
-        Proposition::FloatIntegerConversion(_) => (16, 0),
-        Proposition::IntegerIeeeFloatExact { .. } => (17, 0),
-        Proposition::IeeeFloatIntegerExact { .. } => (18, 0),
-        Proposition::ContentConservation(_) => (19, 0),
-        Proposition::CpuSupports(_) => (20, 0),
-        Proposition::IsMere(_) => (21, 0),
-        Proposition::Squash(_) => (22, 0),
-        Proposition::Boxed(_) => (23, 0),
-        Proposition::Universal { .. } => (24, 0),
-        Proposition::PortWritten { .. } => (25, 0),
-        Proposition::ModelSpecificWritten { .. } => (26, 0),
-    }
+    let tag = match proposition {
+        Proposition::Truth => return (0, 0),
+        Proposition::Falsehood => return (1, 0),
+        Proposition::Equal(left, right) => return (2, fingerprint_scalar_pair(2, left, right)),
+        Proposition::LessThan(left, right) => return (3, fingerprint_scalar_pair(3, left, right)),
+        Proposition::LessOrEqual(left, right) => {
+            return (4, fingerprint_scalar_pair(4, left, right));
+        }
+        Proposition::IntegerMathEqual(..) => 5,
+        Proposition::IntegerMathLessThan(..) => 6,
+        Proposition::IntegerMathLessOrEqual(..) => 7,
+        Proposition::Conjunction(_) => 8,
+        Proposition::Disjunction(parts) => return (9, parts.len() as u64),
+        Proposition::Implication { premise, .. } => {
+            return (
+                10,
+                ImplicationConclusions::predicate_key(hash_builder, premise),
+            );
+        }
+        Proposition::Atom(id) => return (11, id.get()),
+        Proposition::DeclarationIdentity(_) => 12,
+        Proposition::StructuralCaseMembership { .. } => 13,
+        Proposition::ScalarIeeeFloatComparison { .. } => 14,
+        Proposition::IeeeFloatComparison { .. } => 15,
+        Proposition::FloatIntegerConversion(_) => 16,
+        Proposition::IntegerIeeeFloatExact { .. } => 17,
+        Proposition::IeeeFloatIntegerExact { .. } => 18,
+        Proposition::ContentConservation(_) => 19,
+        Proposition::CpuSupports(_) => 20,
+        Proposition::IsMere(_) => 21,
+        Proposition::Squash(_) => 22,
+        Proposition::Boxed(_) => 23,
+        Proposition::Universal { .. } => 24,
+        Proposition::PortWritten { .. } => 25,
+        Proposition::ModelSpecificWritten { .. } => 26,
+    };
+    (
+        tag,
+        bounded_structural_fingerprint(FingerprintItem::Prop(proposition, 0)),
+    )
 }
 
 /// Key into `ExactFacts::positions`: non-hash-eligible facts stay partitioned by
@@ -246,7 +1488,54 @@ impl ImplicationConclusions {
                 }
             }
         } else {
-            None
+            match proposition {
+                Proposition::Equal(left, right) => {
+                    let left_key = bounded_structural_fingerprint(FingerprintItem::Scalar(left, 0));
+                    let right_key =
+                        bounded_structural_fingerprint(FingerprintItem::Scalar(right, 0));
+                    Some(if left_key <= right_key {
+                        [left_key, right_key]
+                    } else {
+                        [right_key, left_key]
+                    })
+                }
+                Proposition::IntegerMathEqual(left, right) => {
+                    let left_key = bounded_structural_fingerprint(FingerprintItem::Math(left, 0));
+                    let right_key = bounded_structural_fingerprint(FingerprintItem::Math(right, 0));
+                    Some(if left_key <= right_key {
+                        [left_key, right_key]
+                    } else {
+                        [right_key, left_key]
+                    })
+                }
+                Proposition::Conjunction(_) | Proposition::Disjunction(_) => None,
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => Some([
+                    bounded_structural_fingerprint(FingerprintItem::Prop(proposition, 0)),
+                    0,
+                ]),
+            }
         };
         hash_builder.hash_one((std::mem::discriminant(proposition), endpoints))
     }
@@ -491,7 +1780,7 @@ impl<S: BuildHasher> ExactFacts<S> {
         let key = if scalar_leaf(right) && scalar_leaf(left) {
             ExactKey::Hashed(self.hash_builder.hash_one((2u8, right, left)))
         } else {
-            ExactKey::Fallback(2, scalar_head_id(right))
+            ExactKey::Fallback(2, fingerprint_scalar_pair(2, right, left))
         };
         self.find_by_key(
             facts,
@@ -511,7 +1800,7 @@ impl<S: BuildHasher> ExactFacts<S> {
         let key = if scalar_leaf(left) && scalar_leaf(right) {
             ExactKey::Hashed(self.hash_builder.hash_one((3u8, left, right)))
         } else {
-            ExactKey::Fallback(3, scalar_head_id(left))
+            ExactKey::Fallback(3, fingerprint_scalar_pair(3, left, right))
         };
         self.find_by_key(
             facts,
@@ -532,6 +1821,10 @@ impl<S: BuildHasher> ExactFacts<S> {
             .iter()
             .take_while(|(stored, _)| *stored == key)
             .any(|&(_, ordinal)| facts[ordinal].proposition() == target)
+            || self
+                .tail
+                .iter()
+                .any(|&(stored, ordinal)| stored == key && facts[ordinal].proposition() == target)
     }
 
     /// Avoid scanning every implication for every conjunct of every arm.
@@ -782,11 +2075,14 @@ pub(in crate::proofs::prove) struct BoundFacts {
     pub(in crate::proofs::prove) has_mixed_or_shifted_order: bool, // Gates `premise_order` on bare value-to-value goals.
     has_scalar_order: bool, // True if any `LessOrEqual` or `LessThan` fact exists.
     has_integer_relation: bool, // True if any computational or mathematical integer relation exists.
-    has_math_composed_order: [bool; 2], // Indexed by `Direction::index()`; true if any math order has an `Add` on that side.
-    family: crate::known::ValueFamily,  // Dense value-ID mapping shared with `Prover::definitions`.
+    math_le_facts: Vec<usize>,  // `IntegerMathLessOrEqual` fact ordinals.
+    math_composed_orders: [Vec<usize>; 2], // Indexed by `Direction::index()`; math orders with an `Add` on that side.
+    family: crate::known::ValueFamily, // Dense value-ID mapping shared with `Prover::definitions`.
     by_value: ValueFactCsr, // Order/equality facts mentioning each value, in ascending ordinal order.
+    tail_by_value: Vec<(ValueId, usize)>, // Unsorted branch-local suffix of `(value, fact_ordinal)` in increasing fact ordinal order.
     disjunctions_by_value: ValueFactCsr, // Disjunctions whose arms unanimously bound each value on the same side.
-    all_disjunctions: Vec<usize>,        // All `Proposition::Disjunction` fact ordinals.
+    tail_disjunctions_by_value: Vec<(ValueId, usize)>, // Branch-local suffix of `(value, disjunction_ordinal)` in increasing fact ordinal order.
+    all_disjunctions: Vec<usize>, // All `Proposition::Disjunction` fact ordinals.
     // Literal comparisons on compound expressions no longer mention the
     // result value after normalization. Index them separately by bound side.
     pub(in crate::proofs::prove) expression_orders: [Vec<usize>; 2],
@@ -802,9 +2098,28 @@ pub(in crate::proofs::prove) struct BoundFacts {
     pub(in crate::proofs::prove) fallback: Vec<usize>, // Facts whose `visit_value_ids` was incomplete (opaque terms); merged in ordinal order.
 }
 
+/// Watermarks saved before `BoundFacts::push_tail` and restored on `fast_branch` rewind.
+pub(in crate::proofs::prove) struct BoundFactsCheckpoint {
+    has_mixed_or_shifted_order: bool,
+    has_scalar_order: bool,
+    has_integer_relation: bool,
+    math_le_len: usize,
+    math_composed_lens: [usize; 2],
+    tail_by_value_len: usize,
+    tail_disjunctions_len: usize,
+    all_disjunctions_len: usize,
+    expression_order_lens: [usize; 2],
+    exact_cast_len: usize,
+    ieee_float_len: usize,
+    math_equalities_len: usize,
+    non_axiom_len: usize,
+    fallback_len: usize,
+}
+
 #[derive(Default)]
 pub(in crate::proofs::prove) struct BoundFactCursor {
     pub(in crate::proofs::prove) value_position: usize, // Next unread index in `by_value` slice.
+    pub(in crate::proofs::prove) tail_position: usize,  // Next unread index in `tail_by_value`.
     pub(in crate::proofs::prove) fallback_position: usize, // Next unread index in `BoundFacts::fallback`.
 }
 
@@ -818,7 +2133,8 @@ impl BoundFacts {
         let mut has_mixed_or_shifted_order = false;
         let mut has_scalar_order = false;
         let mut has_integer_relation = false;
-        let mut has_math_composed_order = [false; 2];
+        let mut math_le_facts: Vec<usize> = Vec::new();
+        let mut math_composed_orders: [Vec<usize>; 2] = [Vec::new(), Vec::new()];
         let mut by_value_pairs: Vec<(usize, usize)> = Vec::new();
         let mut by_value_overflow: Vec<(ValueId, usize)> = Vec::new();
         let mut disjunction_pairs: Vec<(usize, usize)> = Vec::new();
@@ -948,6 +2264,8 @@ impl BoundFacts {
                 exact_cast_definitions.push(index);
             } else if matches!(fact.proposition(), Proposition::IntegerMathEqual(..)) {
                 math_equalities.push(index);
+            } else if matches!(fact.proposition(), Proposition::IntegerMathLessOrEqual(..)) {
+                math_le_facts.push(index);
             }
             if let Some((_, left, right)) = order(fact.proposition()) {
                 has_scalar_order = true;
@@ -965,10 +2283,10 @@ impl BoundFacts {
                 Proposition::IntegerMathLessOrEqual(left, right)
                 | Proposition::IntegerMathLessThan(left, right) => {
                     if matches!(left, IntegerMathTerm::Add(..)) {
-                        has_math_composed_order[Direction::Upper.index()] = true;
+                        math_composed_orders[Direction::Upper.index()].push(index);
                     }
                     if matches!(right, IntegerMathTerm::Add(..)) {
-                        has_math_composed_order[Direction::Lower.index()] = true;
+                        math_composed_orders[Direction::Lower.index()].push(index);
                     }
                 }
                 Proposition::Truth
@@ -1069,17 +2387,21 @@ impl BoundFacts {
             has_mixed_or_shifted_order,
             has_scalar_order,
             has_integer_relation,
-            has_math_composed_order,
+            math_le_facts,
+            math_composed_orders,
             by_value: ValueFactCsr::from_member_pairs(
                 member_count,
                 &by_value_pairs,
                 by_value_overflow,
             ),
+            tail_by_value: Vec::new(),
             disjunctions_by_value: ValueFactCsr::from_member_pairs(
                 member_count,
                 &disjunction_pairs,
                 disjunction_overflow,
             ),
+
+            tail_disjunctions_by_value: Vec::new(),
             all_disjunctions,
             expression_orders,
             exact_cast_definitions,
@@ -1092,6 +2414,208 @@ impl BoundFacts {
         }
     }
 
+    /// Incrementally index newly appended `fast_branch` facts at `facts[start..]`
+    /// without rebuilding the parent CSR. Caller guarantees `facts[start..]`
+    /// contains no float facts (so `float_fact_masks` stays unchanged).
+    pub(in crate::proofs::prove) fn push_tail(
+        &mut self,
+        facts: &[Fact],
+        start: usize,
+    ) -> BoundFactsCheckpoint {
+        let checkpoint = BoundFactsCheckpoint {
+            has_mixed_or_shifted_order: self.has_mixed_or_shifted_order,
+            has_scalar_order: self.has_scalar_order,
+            has_integer_relation: self.has_integer_relation,
+            math_le_len: self.math_le_facts.len(),
+            math_composed_lens: [
+                self.math_composed_orders[0].len(),
+                self.math_composed_orders[1].len(),
+            ],
+            tail_by_value_len: self.tail_by_value.len(),
+            tail_disjunctions_len: self.tail_disjunctions_by_value.len(),
+            all_disjunctions_len: self.all_disjunctions.len(),
+            expression_order_lens: [
+                self.expression_orders[0].len(),
+                self.expression_orders[1].len(),
+            ],
+            exact_cast_len: self.exact_cast_definitions.len(),
+            ieee_float_len: self.ieee_float_facts.len(),
+            math_equalities_len: self.math_equalities.len(),
+            non_axiom_len: self.non_axiom_facts.len(),
+            fallback_len: self.fallback.len(),
+        };
+        let mut seen_values: Vec<ValueId> = Vec::new();
+        for (offset, fact) in facts[start..].iter().enumerate() {
+            let index = start + offset;
+            if fact.axiom.is_none() {
+                self.non_axiom_facts.push(index);
+            }
+            if let Proposition::Disjunction(arms) = fact.proposition() {
+                self.all_disjunctions.push(index);
+                if !arms.is_empty() && arms.len() <= 64 {
+                    seen_values.clear();
+                    for value in unanimous_disjunction_bound_values(arms) {
+                        if !self.family.contains_in_namespace(value) {
+                            continue;
+                        }
+                        if !seen_values.contains(&value) {
+                            seen_values.push(value);
+                            self.tail_disjunctions_by_value.push((value, index));
+                        }
+                    }
+                }
+                continue;
+            }
+            if !matches!(
+                fact.proposition(),
+                Proposition::LessOrEqual(..)
+                    | Proposition::LessThan(..)
+                    | Proposition::Equal(..)
+                    | Proposition::IntegerMathEqual(..)
+                    | Proposition::IntegerMathLessOrEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+            ) {
+                continue;
+            }
+            if matches!(
+                fact.proposition(),
+                Proposition::Equal(
+                    ScalarTerm::Value { .. },
+                    ScalarTerm::IntegerExactCast { .. }
+                )
+            ) {
+                self.exact_cast_definitions.push(index);
+            } else if matches!(fact.proposition(), Proposition::IntegerMathEqual(..)) {
+                self.math_equalities.push(index);
+            } else if matches!(fact.proposition(), Proposition::IntegerMathLessOrEqual(..)) {
+                self.math_le_facts.push(index);
+            }
+            if let Some((_, left, right)) = order(fact.proposition()) {
+                self.has_scalar_order = true;
+                if !is_bare_scalar(left) && right.integer_value().is_some() {
+                    self.expression_orders[Direction::Upper.index()].push(index);
+                }
+                if !is_bare_scalar(right) && left.integer_value().is_some() {
+                    self.expression_orders[Direction::Lower.index()].push(index);
+                }
+            }
+            if !self.has_integer_relation && is_integer_relation_proposition(fact.proposition()) {
+                self.has_integer_relation = true;
+            }
+            match fact.proposition() {
+                Proposition::IntegerMathLessOrEqual(left, right)
+                | Proposition::IntegerMathLessThan(left, right) => {
+                    if matches!(left, IntegerMathTerm::Add(..)) {
+                        self.math_composed_orders[Direction::Upper.index()].push(index);
+                    }
+                    if matches!(right, IntegerMathTerm::Add(..)) {
+                        self.math_composed_orders[Direction::Lower.index()].push(index);
+                    }
+                }
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::Equal(..)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => {}
+            }
+            if !self.has_mixed_or_shifted_order {
+                self.has_mixed_or_shifted_order = match fact.proposition() {
+                    Proposition::IntegerMathEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathLessOrEqual(..) => true,
+                    Proposition::Equal(left_term, right_term)
+                    | Proposition::LessThan(left_term, right_term)
+                    | Proposition::LessOrEqual(left_term, right_term) => {
+                        [left_term, right_term]
+                            .into_iter()
+                            .all(|term| term.scalar_type().as_integer().is_some())
+                            && [left_term, right_term]
+                                .into_iter()
+                                .any(|term| !matches!(term, ScalarTerm::Value { .. }))
+                    }
+                    Proposition::Truth
+                    | Proposition::Falsehood
+                    | Proposition::Atom(_)
+                    | Proposition::CpuSupports(_)
+                    | Proposition::IeeeFloatComparison { .. }
+                    | Proposition::ScalarIeeeFloatComparison { .. }
+                    | Proposition::StructuralCaseMembership { .. }
+                    | Proposition::Conjunction(_)
+                    | Proposition::Disjunction(_)
+                    | Proposition::Implication { .. }
+                    | Proposition::ContentConservation(_)
+                    | Proposition::FloatIntegerConversion(_)
+                    | Proposition::IeeeFloatIntegerExact { .. }
+                    | Proposition::IntegerIeeeFloatExact { .. }
+                    | Proposition::DeclarationIdentity(_)
+                    | Proposition::IsMere(_)
+                    | Proposition::Squash(_)
+                    | Proposition::Boxed(_)
+                    | Proposition::Universal { .. }
+                    | Proposition::PortWritten { .. }
+                    | Proposition::ModelSpecificWritten { .. } => false,
+                };
+            }
+            seen_values.clear();
+            let complete = fact.proposition().visit_value_ids(|value| {
+                if !self.family.contains_in_namespace(value) {
+                    return;
+                }
+                if !seen_values.contains(&value) {
+                    seen_values.push(value);
+                    self.tail_by_value.push((value, index));
+                }
+            });
+            if !complete {
+                self.fallback.push(index);
+            }
+        }
+        checkpoint
+    }
+
+    pub(in crate::proofs::prove) fn pop_tail(&mut self, checkpoint: BoundFactsCheckpoint) {
+        self.has_mixed_or_shifted_order = checkpoint.has_mixed_or_shifted_order;
+        self.has_scalar_order = checkpoint.has_scalar_order;
+        self.has_integer_relation = checkpoint.has_integer_relation;
+        self.math_le_facts.truncate(checkpoint.math_le_len);
+        self.math_composed_orders[0].truncate(checkpoint.math_composed_lens[0]);
+        self.math_composed_orders[1].truncate(checkpoint.math_composed_lens[1]);
+        self.tail_by_value.truncate(checkpoint.tail_by_value_len);
+        self.tail_disjunctions_by_value
+            .truncate(checkpoint.tail_disjunctions_len);
+        self.all_disjunctions
+            .truncate(checkpoint.all_disjunctions_len);
+        self.expression_orders[0].truncate(checkpoint.expression_order_lens[0]);
+        self.expression_orders[1].truncate(checkpoint.expression_order_lens[1]);
+        self.exact_cast_definitions
+            .truncate(checkpoint.exact_cast_len);
+        self.ieee_float_facts.truncate(checkpoint.ieee_float_len);
+        self.math_equalities
+            .truncate(checkpoint.math_equalities_len);
+        self.non_axiom_facts.truncate(checkpoint.non_axiom_len);
+        self.fallback.truncate(checkpoint.fallback_len);
+    }
+
     pub(in crate::proofs::prove) fn tracks_value(&self, value: ValueId) -> bool {
         self.family.contains_in_namespace(value)
     }
@@ -1100,8 +2624,35 @@ impl BoundFacts {
         self.family.index(value).is_some()
     }
 
-    pub(in crate::proofs::prove) fn value_facts(&self, value: ValueId) -> &[usize] {
-        self.by_value.get(&self.family, value)
+    pub(in crate::proofs::prove) fn value_facts_len(&self, value: ValueId) -> usize {
+        let base = self.by_value.get(&self.family, value).len();
+        if self.tail_by_value.is_empty() {
+            base
+        } else {
+            base + self
+                .tail_by_value
+                .iter()
+                .filter(|&&(vid, _)| vid == value)
+                .count()
+        }
+    }
+
+    pub(in crate::proofs::prove) fn for_each_value_fact(
+        &self,
+        value: ValueId,
+        mut visit: impl FnMut(usize) -> bool,
+    ) -> bool {
+        for &fact_index in self.by_value.get(&self.family, value) {
+            if !visit(fact_index) {
+                return false;
+            }
+        }
+        for &(vid, fact_index) in &self.tail_by_value {
+            if vid == value && !visit(fact_index) {
+                return false;
+            }
+        }
+        true
     }
 
     pub(in crate::proofs::prove) fn has_scalar_order(&self) -> bool {
@@ -1112,8 +2663,12 @@ impl BoundFacts {
         self.has_integer_relation
     }
 
+    pub(in crate::proofs::prove) fn math_le_facts(&self) -> &[usize] {
+        &self.math_le_facts
+    }
+
     pub(in crate::proofs::prove) fn has_math_composed_order(&self, direction: Direction) -> bool {
-        self.has_math_composed_order[direction.index()]
+        !self.math_composed_orders[direction.index()].is_empty()
     }
 
     pub(in crate::proofs::prove) fn has_any_for(&self, value: ValueId) -> bool {
@@ -1123,6 +2678,11 @@ impl BoundFacts {
                 .disjunctions_by_value
                 .get(&self.family, value)
                 .is_empty()
+            || self.tail_by_value.iter().any(|&(vid, _)| vid == value)
+            || self
+                .tail_disjunctions_by_value
+                .iter()
+                .any(|&(vid, _)| vid == value)
     }
 
     pub(in crate::proofs::prove) fn exact_cast_definitions(&self) -> &[usize] {
@@ -1156,21 +2716,68 @@ impl BoundFacts {
         &self.non_axiom_facts
     }
 
-    pub(in crate::proofs::prove) fn non_empty_member_values(
-        &self,
-    ) -> impl Iterator<Item = ValueId> + '_ {
+    pub(in crate::proofs::prove) fn non_empty_member_values(&self) -> Vec<ValueId> {
         let count = if self.by_value.offsets.is_empty() {
             0
         } else {
             self.family.len()
         };
-        (0..count)
+        let mut out: Vec<ValueId> = (0..count)
             .filter(|&slot| self.by_value.offsets[slot] < self.by_value.offsets[slot + 1])
             .map(|slot| self.family.member(slot))
+            .collect();
+        if !self.tail_by_value.is_empty() {
+            for &(vid, _) in &self.tail_by_value {
+                let already = self.family.index(vid).is_some_and(|slot| {
+                    slot < count && self.by_value.offsets[slot] < self.by_value.offsets[slot + 1]
+                });
+                if !already && !out.contains(&vid) {
+                    out.push(vid);
+                }
+            }
+        }
+        out
     }
 
-    pub(in crate::proofs::prove) fn disjunctions(&self, value: ValueId) -> &[usize] {
-        self.disjunctions_by_value.get(&self.family, value)
+    pub(in crate::proofs::prove) fn has_disjunctions_for(&self, value: ValueId) -> bool {
+        !self
+            .disjunctions_by_value
+            .get(&self.family, value)
+            .is_empty()
+            || self
+                .tail_disjunctions_by_value
+                .iter()
+                .any(|&(vid, _)| vid == value)
+    }
+
+    pub(in crate::proofs::prove) fn disjunction_count(&self, value: ValueId) -> usize {
+        let base = self.disjunctions_by_value.get(&self.family, value).len();
+        if self.tail_disjunctions_by_value.is_empty() {
+            base
+        } else {
+            base + self
+                .tail_disjunctions_by_value
+                .iter()
+                .filter(|&&(vid, _)| vid == value)
+                .count()
+        }
+    }
+
+    pub(in crate::proofs::prove) fn disjunction_at(&self, value: ValueId, ordinal: usize) -> usize {
+        let base = self.disjunctions_by_value.get(&self.family, value);
+        if ordinal < base.len() {
+            return base[ordinal];
+        }
+        let mut remaining = ordinal - base.len();
+        for &(vid, fact_index) in &self.tail_disjunctions_by_value {
+            if vid == value {
+                if remaining == 0 {
+                    return fact_index;
+                }
+                remaining -= 1;
+            }
+        }
+        unreachable!("disjunction_at ordinal out of bounds")
     }
 
     pub(in crate::proofs::prove) fn all_disjunctions(&self) -> &[usize] {
@@ -1182,16 +2789,35 @@ impl BoundFacts {
         value: ValueId,
         cursor: &mut BoundFactCursor,
     ) -> Option<usize> {
-        let local = self
-            .by_value
-            .get(&self.family, value)
-            .get(cursor.value_position)
-            .copied();
+        let base_slice = self.by_value.get(&self.family, value);
+        let (local, from_tail, next_tail_pos) = if cursor.value_position < base_slice.len() {
+            (
+                Some(base_slice[cursor.value_position]),
+                false,
+                cursor.tail_position,
+            )
+        } else {
+            let mut pos = cursor.tail_position;
+            let mut found = None;
+            while pos < self.tail_by_value.len() {
+                let (vid, fact_idx) = self.tail_by_value[pos];
+                pos += 1;
+                if vid == value {
+                    found = Some(fact_idx);
+                    break;
+                }
+            }
+            (found, true, pos)
+        };
         let fallback = self.fallback.get(cursor.fallback_position).copied();
         match (local, fallback) {
             (Some(local), Some(fallback)) => {
                 if local <= fallback {
-                    cursor.value_position += 1;
+                    if from_tail {
+                        cursor.tail_position = next_tail_pos;
+                    } else {
+                        cursor.value_position += 1;
+                    }
                 }
                 if fallback <= local {
                     cursor.fallback_position += 1;
@@ -1199,14 +2825,26 @@ impl BoundFacts {
                 Some(local.min(fallback))
             }
             (Some(index), None) => {
-                cursor.value_position += 1;
+                if from_tail {
+                    cursor.tail_position = next_tail_pos;
+                } else {
+                    cursor.value_position += 1;
+                }
                 Some(index)
             }
             (None, Some(index)) => {
+                if from_tail {
+                    cursor.tail_position = next_tail_pos;
+                }
                 cursor.fallback_position += 1;
                 Some(index)
             }
-            (None, None) => None,
+            (None, None) => {
+                if from_tail {
+                    cursor.tail_position = next_tail_pos;
+                }
+                None
+            }
         }
     }
 }
@@ -1755,59 +3393,112 @@ pub(in crate::proofs::prove) struct ActiveCut {
 pub(crate) enum PropositionSlice<'a> {
     Contiguous(&'a [Proposition]),
     Borrowed(&'a [&'a Proposition]),
+    BorrowedPlus(&'a [&'a Proposition], &'a [Proposition]),
 }
 
 impl<'a> PropositionSlice<'a> {
+    #[inline]
     pub(crate) fn len(&self) -> usize {
         match self {
             Self::Contiguous(slice) => slice.len(),
             Self::Borrowed(slice) => slice.len(),
+            Self::BorrowedPlus(base, extra) => base.len() + extra.len(),
         }
     }
 
+    #[inline]
     pub(crate) fn get(&self, index: usize) -> Option<&'a Proposition> {
         match self {
             Self::Contiguous(slice) => slice.get(index),
             Self::Borrowed(slice) => slice.get(index).copied(),
+            Self::BorrowedPlus(base, extra) => {
+                if index < base.len() {
+                    Some(base[index])
+                } else {
+                    extra.get(index - base.len())
+                }
+            }
         }
     }
 
+    #[inline]
     pub(crate) fn iter(&self) -> PropositionSliceIter<'a> {
         PropositionSliceIter {
             slice: *self,
-            index: 0,
+            front: 0,
+            back: self.len(),
+        }
+    }
+
+    pub(crate) fn to_vec(self) -> Vec<Proposition> {
+        match self {
+            Self::Contiguous(slice) => slice.to_vec(),
+            Self::Borrowed(slice) => slice.iter().map(|prop| (*prop).clone()).collect(),
+            Self::BorrowedPlus(base, extra) => {
+                let mut out = Vec::with_capacity(base.len() + extra.len());
+                out.extend(base.iter().map(|prop| (*prop).clone()));
+                out.extend(extra.iter().cloned());
+                out
+            }
         }
     }
 
     pub(crate) fn to_cow(self) -> std::borrow::Cow<'a, [Proposition]> {
         match self {
             Self::Contiguous(slice) => std::borrow::Cow::Borrowed(slice),
-            Self::Borrowed(slice) => {
-                std::borrow::Cow::Owned(slice.iter().map(|prop| (*prop).clone()).collect())
-            }
+            Self::Borrowed(_) | Self::BorrowedPlus(_, _) => std::borrow::Cow::Owned(self.to_vec()),
         }
+    }
+}
+
+impl<'a> IntoIterator for PropositionSlice<'a> {
+    type Item = &'a Proposition;
+    type IntoIter = PropositionSliceIter<'a>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
     }
 }
 
 pub(crate) struct PropositionSliceIter<'a> {
     slice: PropositionSlice<'a>,
-    index: usize,
+    front: usize,
+    back: usize,
 }
 
 impl<'a> Iterator for PropositionSliceIter<'a> {
     type Item = &'a Proposition;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        let item = self.slice.get(self.index)?;
-        self.index += 1;
+        if self.front >= self.back {
+            return None;
+        }
+        let item = self.slice.get(self.front)?;
+        self.front += 1;
         Some(item)
     }
 
+    #[inline]
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let remaining = self.slice.len().saturating_sub(self.index);
+        let remaining = self.back.saturating_sub(self.front);
         (remaining, Some(remaining))
     }
 }
+
+impl<'a> DoubleEndedIterator for PropositionSliceIter<'a> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        if self.front >= self.back {
+            return None;
+        }
+        self.back -= 1;
+        self.slice.get(self.back)
+    }
+}
+
+impl ExactSizeIterator for PropositionSliceIter<'_> {}
 
 #[derive(Clone)]
 pub(in crate::proofs::prove) struct Assumptions<'a> {
@@ -2219,5 +3910,94 @@ mod csr_tests {
             Known::prepare(&context, with_false.iter(), &[], &RangeValues(1, 2), None);
         let exact_false = ExactFacts::new(&known_false.facts);
         assert_eq!(exact_false.falsehood_fact(), Some(0));
+    }
+
+    #[test]
+    fn exact_facts_fallback_methods_match_non_leaf_keys() {
+        use super::{ExactFacts, ImplicationConclusions, ProofSearchActivity};
+        use crate::known::Known;
+        use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, PropositionContext};
+
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let v1 = ValueId::new(1).unwrap();
+        let v2 = ValueId::new(2).unwrap();
+        let t1 = ScalarTerm::value(v1, ScalarType::Integer(u64_ty));
+        let t2 = ScalarTerm::value(v2, ScalarType::Integer(u64_ty));
+        let lit5 = ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(5)).unwrap();
+        let sum = ScalarTerm::exact_integer_add(u64_ty, t1.clone(), lit5.clone()).unwrap();
+        let context = PropositionContext::from_value_types([
+            (v1, ScalarType::Integer(u64_ty)),
+            (v2, ScalarType::Integer(u64_ty)),
+        ])
+        .unwrap();
+
+        let eq_sum_t2 = Proposition::Equal(sum.clone(), t2.clone());
+        let lt_sum_t2 = Proposition::LessThan(sum.clone(), t2.clone());
+        let fact_a = Proposition::LessThan(t1.clone(), lit5.clone());
+        let fact_b = Proposition::LessThan(t2.clone(), lit5.clone());
+        let disj_two = Proposition::Disjunction(vec![fact_a.clone(), fact_b.clone()]);
+        let neg_eq = Proposition::Implication {
+            premise: Box::new(eq_sum_t2.clone()),
+            conclusion: Box::new(Proposition::Falsehood),
+        };
+        let non_neg_imp = Proposition::Implication {
+            premise: Box::new(Proposition::Truth),
+            conclusion: Box::new(Proposition::Conjunction(vec![
+                fact_a.clone(),
+                fact_b.clone(),
+            ])),
+        };
+        let assumptions = [
+            eq_sum_t2.clone(),
+            lt_sum_t2.clone(),
+            disj_two.clone(),
+            neg_eq,
+            non_neg_imp.clone(),
+        ];
+        let known = Known::prepare(&context, assumptions.iter(), &[], &RangeValues(1, 2), None);
+        let exact = ExactFacts::new(&known.facts);
+        let mut activity = ProofSearchActivity::default();
+
+        assert!(
+            exact
+                .find(&known.facts, &eq_sum_t2, &mut activity)
+                .is_some()
+        );
+        assert!(
+            exact
+                .find_reversed_equal(&known.facts, &t2, &sum, &mut activity)
+                .is_some()
+        );
+        assert!(
+            exact
+                .find_reversed_equal(&known.facts, &sum, &t2, &mut activity)
+                .is_none()
+        );
+        assert!(
+            exact
+                .find_less_than(&known.facts, &sum, &t2, &mut activity)
+                .is_some()
+        );
+        assert!(
+            exact
+                .find_less_than(&known.facts, &t2, &sum, &mut activity)
+                .is_none()
+        );
+        assert!(exact.has_disjunction_of_len(2));
+        assert!(!exact.has_disjunction_of_len(3));
+        assert!(exact.find(&known.facts, &disj_two, &mut activity).is_some());
+        assert!(exact.has_negation(&known.facts, &eq_sum_t2));
+        assert!(exact.has_negation(&known.facts, &Proposition::Equal(t2, sum)));
+        assert!(
+            exact
+                .find(&known.facts, &non_neg_imp, &mut activity)
+                .is_some()
+        );
+
+        let implications = ImplicationConclusions::new(&known.facts);
+        let permuted = Proposition::Conjunction(vec![fact_b.clone(), fact_a.clone()]);
+        let duplicated = Proposition::Conjunction(vec![fact_b, fact_a.clone(), fact_a]);
+        assert!(!implications.candidates(&permuted).is_empty());
+        assert!(!implications.candidates(&duplicated).is_empty());
     }
 }

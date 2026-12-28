@@ -388,7 +388,7 @@ struct Inputs<'a> {
     context: &'a PropositionContext,
     values: ProofValues<'a>,
     assumptions: PropositionSlice<'a>,
-    axioms: &'a [Proposition],
+    axioms: PropositionSlice<'a>,
 }
 
 impl<'a> Inputs<'a> {
@@ -4176,7 +4176,8 @@ impl FlatFacts {
                 opp_second_src,
             )?);
         }
-        let image = affine_image(inputs.context, inputs.axioms, first_term, target, parts).ok()?;
+        let axioms_cow = inputs.axioms.to_cow();
+        let image = affine_image(inputs.context, &axioms_cow, first_term, target, parts).ok()?;
         let Proposition::IntegerMathLessOrEqual(image_left, image_right) = &image.conclusion else {
             return None;
         };
@@ -4702,7 +4703,7 @@ impl FlatFacts {
             context,
             values,
             assumptions: PropositionSlice::Contiguous(&[]),
-            axioms: &[],
+            axioms: PropositionSlice::Borrowed(&[]),
         };
         if matches!(
             goal,
@@ -4849,7 +4850,7 @@ impl FlatFacts {
         values: ProofValues<'_>,
         goal: &Proposition,
         assumptions: PropositionSlice<'_>,
-        axioms: &[Proposition],
+        axioms: PropositionSlice<'_>,
     ) -> Option<ProofNode> {
         let inputs = Inputs {
             context,
@@ -4960,7 +4961,7 @@ mod tests {
                     values,
                     target,
                     PropositionSlice::Contiguous(facts),
-                    definitions,
+                    PropositionSlice::Contiguous(definitions),
                 )
             };
         let proof = prove(&goal, &assumptions, &axioms).unwrap();
@@ -5004,7 +5005,7 @@ mod tests {
                     ProofValues::ScalarTypes(&[kind]),
                     target,
                     PropositionSlice::Contiguous(&assumptions),
-                    &[],
+                    PropositionSlice::Contiguous(&[]),
                 )
             };
             let exact = goal(value);
@@ -5072,7 +5073,7 @@ mod tests {
                     values,
                     goal,
                     PropositionSlice::Contiguous(assumptions),
-                    axioms,
+                    PropositionSlice::Contiguous(axioms),
                 ) else {
                     return false;
                 };
@@ -5139,7 +5140,7 @@ mod tests {
                 values,
                 &goal,
                 PropositionSlice::Contiguous(&assumptions),
-                &axioms,
+                PropositionSlice::Contiguous(&axioms),
             )
             .unwrap();
         proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof)
@@ -5152,7 +5153,7 @@ mod tests {
                 values,
                 &goal,
                 PropositionSlice::Contiguous(&weaker),
-                &axioms
+                PropositionSlice::Contiguous(&axioms),
             )
             .is_none()
         );
@@ -5163,7 +5164,7 @@ mod tests {
                 values,
                 &goal,
                 PropositionSlice::Contiguous(&[]),
-                &[]
+                PropositionSlice::Contiguous(&[]),
             )
             .is_none()
         );
@@ -5175,7 +5176,7 @@ mod tests {
                 values,
                 &equal,
                 PropositionSlice::Borrowed(&[&fixed[0]]),
-                &axioms,
+                PropositionSlice::Contiguous(&axioms),
             )
             .unwrap();
         proof_admission::accept_proof_evidence(&context, &equal, &fixed, &axioms, &proof).unwrap();
@@ -5185,7 +5186,7 @@ mod tests {
                 values,
                 &equal,
                 PropositionSlice::Contiguous(&weaker),
-                &axioms
+                PropositionSlice::Contiguous(&axioms),
             )
             .is_none()
         );
@@ -5209,12 +5210,26 @@ mod tests {
         let mut flat = FlatFacts::default();
         let present = [&goal];
         let premises = PropositionSlice::Borrowed(&present);
-        let proof = flat.prove(&context, values, &goal, premises, &[]).unwrap();
+        let proof = flat
+            .prove(
+                &context,
+                values,
+                &goal,
+                premises,
+                PropositionSlice::Contiguous(&[]),
+            )
+            .unwrap();
         assert_eq!(proof.conclusion, goal);
         assert!(matches!(proof.rule, ProofRule::Assumption { index: 0 }));
         assert!(
-            flat.prove(&context, values, &other, premises, &[])
-                .is_none()
+            flat.prove(
+                &context,
+                values,
+                &other,
+                premises,
+                PropositionSlice::Contiguous(&[]),
+            )
+            .is_none()
         );
         assert!(
             flat.prove(
@@ -5222,7 +5237,7 @@ mod tests {
                 values,
                 &goal,
                 PropositionSlice::Borrowed(&[]),
-                &[]
+                PropositionSlice::Contiguous(&[]),
             )
             .is_none()
         );
@@ -5273,7 +5288,7 @@ mod tests {
                     values,
                     &goal,
                     PropositionSlice::Contiguous(&known),
-                    &[],
+                    PropositionSlice::Contiguous(&[]),
                 )
                 .expect("flat image");
             proof_admission::accept_proof_evidence(&context, &goal, &known, &[], &proof).unwrap();
@@ -5287,7 +5302,7 @@ mod tests {
                     values,
                     &too_small,
                     PropositionSlice::Contiguous(&known),
-                    &[],
+                    PropositionSlice::Contiguous(&[]),
                 )
                 .is_none()
             );
@@ -5366,7 +5381,7 @@ mod tests {
                 values,
                 &compound_goal,
                 PropositionSlice::Contiguous(&assumptions),
-                &[],
+                PropositionSlice::Contiguous(&[]),
             )
             .expect("compound SIMD proof");
         proof_admission::accept_proof_evidence(&context, &compound_goal, &assumptions, &[], &proof)
@@ -5398,7 +5413,7 @@ mod tests {
                 values,
                 &goal,
                 PropositionSlice::Contiguous(&assumptions),
-                &[],
+                PropositionSlice::Contiguous(&[]),
             )
             .expect("acyclic BoundStep DAG produces valid proof even on cyclic premises");
         proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();
@@ -5453,7 +5468,7 @@ mod tests {
                 values,
                 &goal,
                 PropositionSlice::Contiguous(&assumptions),
-                &axioms,
+                PropositionSlice::Contiguous(&axioms),
             )
             .expect("multi-wave ArithDef propagation proof");
         proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof)
@@ -5512,7 +5527,7 @@ mod tests {
                 values,
                 &goal,
                 PropositionSlice::Contiguous(&assumptions),
-                &[],
+                PropositionSlice::Contiguous(&[]),
             )
             .expect("equality BFS + difference transport proof");
         proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &proof).unwrap();

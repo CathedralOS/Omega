@@ -1,7 +1,7 @@
 // Collects dominating hypotheses, compacts proof-node premise indices, verifies obligations with the kernel, and derives closed contract/theorem proofs.
 
 use super::goals::concrete;
-use super::knowledge_index::{formed_observation_axioms, unproved};
+use super::knowledge_index::{extra_observation_axioms, formed_observation_axioms, unproved};
 use super::substitution::knowledge_proposition;
 use super::{Evidence, refusal};
 use crate::ProofSearchActivity;
@@ -23,19 +23,47 @@ use terminal_check_tables::{
 /// The knowledge available where an obligation sits, split as the kernel
 /// takes it: assumptions and semantic axioms, with their rows.
 #[derive(Clone)]
-pub(crate) struct Hypotheses<Assumption = Proposition> {
+pub(crate) struct Hypotheses<Assumption = Proposition, Axiom = Proposition> {
     pub(crate) assumption_rows: Vec<KnowledgeId>, // Aligned 1:1 with assumptions; source KnowledgeIds for evidence/sealing.
     pub(crate) axiom_rows: Vec<KnowledgeId>, // Aligned 1:1 with axioms; source KnowledgeIds for evidence/sealing.
     pub(crate) assumptions: Vec<Assumption>, // Ambient assumptions passed to prover/kernel.
-    pub(crate) axioms: Vec<Proposition>, // Graph semantic axioms (operation/defining-call equations); observation bounds append dynamically.
+    pub(crate) axioms: Vec<Axiom>, // Graph semantic axioms (operation/defining-call equations); observation bounds append dynamically.
 }
 
-impl<Assumption> Hypotheses<Assumption> {
-    pub(crate) fn axioms_for(
-        &self,
-        formed_goal: &Proposition,
-    ) -> std::borrow::Cow<'_, [Proposition]> {
-        formed_observation_axioms(formed_goal, self.axioms.as_slice())
+/// Zero-clone view of borrowed graph axioms plus any dynamic observation bounds
+/// appended for the goal (`extra` is empty in the common case).
+pub(crate) struct BorrowedAxioms<'a> {
+    base: &'a [&'a Proposition],
+    extra: Vec<Proposition>,
+}
+
+impl<'a> BorrowedAxioms<'a> {
+    #[inline]
+    pub(crate) fn slice(&self) -> prove::PropositionSlice<'_> {
+        if self.extra.is_empty() {
+            prove::PropositionSlice::Borrowed(self.base)
+        } else {
+            prove::PropositionSlice::BorrowedPlus(self.base, &self.extra)
+        }
+    }
+
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.base.len() + self.extra.len()
+    }
+
+    #[inline]
+    pub(crate) fn extra(&self) -> &[Proposition] {
+        &self.extra
+    }
+}
+
+impl<Assumption> Hypotheses<Assumption, &Proposition> {
+    pub(crate) fn axioms_for(&self, formed_goal: &Proposition) -> BorrowedAxioms<'_> {
+        BorrowedAxioms {
+            base: self.axioms.as_slice(),
+            extra: extra_observation_axioms(formed_goal),
+        }
     }
 }
 
@@ -96,6 +124,11 @@ impl<V> Default for PtrMap<V> {
 }
 
 impl<V> PtrMap<V> {
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.slots.fill(EMPTY_SLOT);
+    }
+
     fn hash_key(key: usize) -> usize {
         use std::hash::BuildHasher;
         let hash = arena::BuildIndexHasher.hash_one(key);
@@ -687,10 +720,10 @@ pub(super) fn compact_premise_rows<'a>(
 }
 
 /// Keep the premises cited by this proof evidence and renumber their references.
-pub(super) fn compact_premises<Assumption>(
+pub(super) fn compact_premises<Assumption, Axiom>(
     proof_evidence: &mut ProofEvidenceEnvelope,
     assumptions: &mut Vec<Assumption>,
-    axioms: &mut Vec<Proposition>,
+    axioms: &mut Vec<Axiom>,
 ) -> Option<(Vec<usize>, Vec<usize>)> {
     let old_ambient = assumptions.len();
     let old_graph_axioms = axioms.len();
@@ -710,8 +743,8 @@ pub(super) fn compact_premises<Assumption>(
     Some((kept_assumptions, kept_axioms))
 }
 
-fn compact_for_verification<Assumption>(
-    hypotheses: &mut Hypotheses<Assumption>,
+fn compact_for_verification<Assumption, Axiom>(
+    hypotheses: &mut Hypotheses<Assumption, Axiom>,
     proof_evidence: &mut ProofEvidenceEnvelope,
 ) {
     if let Some((assumptions, axioms)) = compact_premises(
@@ -737,9 +770,9 @@ const GRAFT_SENTINEL_THRESHOLD: usize = usize::MAX / 2;
 struct GraftContext<'a> {
     old_assumptions: &'a [Proposition],
     old_axioms: &'a [Proposition],
-    live_axioms: &'a [Proposition],
+    live_axioms: &'a [&'a Proposition],
     assumption_bucket: super::goals::HypothesisRows<'a, &'a Proposition>,
-    axiom_bucket: super::goals::HypothesisRows<'a, Proposition>,
+    axiom_bucket: super::goals::HypothesisRows<'a, &'a Proposition>,
     used_assumptions: Vec<usize>,
     used_axioms: Vec<usize>,
     has_bound_assumptions: bool,
@@ -930,7 +963,7 @@ impl<'a> GraftContext<'a> {
                 break;
             };
             let mut stepped = false;
-            for (axiom_position, axiom) in self.live_axioms.iter().enumerate() {
+            for (axiom_position, &axiom) in self.live_axioms.iter().enumerate() {
                 let Proposition::Equal(left, right) = axiom else {
                     continue;
                 };
@@ -966,7 +999,7 @@ impl<'a> GraftContext<'a> {
                 for axiom_position in collected_axioms {
                     let axiom_index = self.intern_axiom(axiom_position);
                     equalities.push(std::sync::Arc::new(ProofNode {
-                        conclusion: self.live_axioms[axiom_position].clone(),
+                        conclusion: (*self.live_axioms[axiom_position]).clone(),
                         rule: ProofRule::SemanticAxiom { index: axiom_index },
                     }));
                 }
@@ -1007,7 +1040,7 @@ impl<'a> GraftContext<'a> {
                 .iter()
                 .map(|eq_node| &eq_node.conclusion)
                 .chain(self.old_axioms.iter())
-                .chain(self.live_axioms.iter())
+                .chain(self.live_axioms.iter().copied())
                 .find_map(|proposition| {
                     let (term, boolean_value) = Self::extract_boolean_equality(proposition)?;
                     matches!(term, ScalarTerm::Value { id, .. } if *id == value_id)
@@ -1589,7 +1622,7 @@ pub(super) fn graft_live_subproofs(
     old_assumptions: &[Proposition],
     old_axioms: &[Proposition],
     proof_evidence: &ProofEvidenceEnvelope,
-    live: &Hypotheses<&Proposition>,
+    live: &Hypotheses<&Proposition, &Proposition>,
     shared_knowledge: Option<&super::knowledge_index::SharedKnowledgeIndex>,
     needs_rows: bool,
 ) -> Option<GraftedProof> {
@@ -1626,7 +1659,7 @@ pub(super) fn graft_live_subproofs(
     let mut assumptions: Vec<Proposition> = graft_context
         .used_assumptions
         .iter()
-        .map(|&position| live.assumptions[position].clone())
+        .map(|&position| (*live.assumptions[position]).clone())
         .collect();
     let mut assumption_rows: Vec<KnowledgeId> = if needs_rows {
         graft_context
@@ -1640,7 +1673,7 @@ pub(super) fn graft_live_subproofs(
     let mut axioms: Vec<Proposition> = graft_context
         .used_axioms
         .iter()
-        .map(|&position| live.axioms[position].clone())
+        .map(|&position| (*live.axioms[position]).clone())
         .collect();
     let mut axiom_rows: Vec<KnowledgeId> = if needs_rows {
         graft_context
@@ -1672,6 +1705,760 @@ pub(super) fn graft_live_subproofs(
     })
 }
 
+struct DirectGraftContext<'a> {
+    shared: &'a super::knowledge_index::SharedKnowledgeIndex,
+    graph: &'a Graph,
+    tables: &'a MachineTables,
+    point: ProgramPoint,
+    used_block: semantic_vocabulary::BlockId,
+    used_pos: usize,
+    used_dom: &'a terminal_semantics::control_graph::DominanceInterval,
+    old_assumptions: &'a [Proposition],
+    old_axioms: &'a [Proposition],
+    used_assumptions: Vec<u32>,
+    used_axioms: Vec<u32>,
+    has_bound_assumptions: bool,
+    has_observation_axioms: bool,
+    memo: PtrMap<std::sync::Arc<terminal_psi::ProofNode>>,
+}
+
+impl<'a> DirectGraftContext<'a> {
+    fn intern_assumption(&mut self, row_idx: u32) -> usize {
+        if let Some(existing) = self
+            .used_assumptions
+            .iter()
+            .position(|&existing_idx| existing_idx == row_idx)
+        {
+            return existing;
+        }
+        let next = self.used_assumptions.len();
+        self.used_assumptions.push(row_idx);
+        next
+    }
+
+    fn intern_axiom(&mut self, row_idx: u32) -> usize {
+        if let Some(existing) = self
+            .used_axioms
+            .iter()
+            .position(|&existing_idx| existing_idx == row_idx)
+        {
+            return existing;
+        }
+        let next = self.used_axioms.len();
+        self.used_axioms.push(row_idx);
+        next
+    }
+
+    fn find_live_assumption(&self, proposition: &Proposition) -> Checked<Option<u32>> {
+        use std::hash::BuildHasher;
+        let hash = arena::BuildIndexHasher.hash_one(proposition) | 1;
+        self.shared.find_dominating_row_for_proposition(
+            self.graph,
+            self.tables,
+            self.point,
+            self.used_block,
+            self.used_pos,
+            self.used_dom,
+            proposition,
+            hash,
+            false,
+        )
+    }
+
+    fn find_live_axiom(&self, proposition: &Proposition) -> Checked<Option<u32>> {
+        use std::hash::BuildHasher;
+        let hash = arena::BuildIndexHasher.hash_one(proposition) | 1;
+        self.shared.find_dominating_row_for_proposition(
+            self.graph,
+            self.tables,
+            self.point,
+            self.used_block,
+            self.used_pos,
+            self.used_dom,
+            proposition,
+            hash,
+            true,
+        )
+    }
+
+    fn find_live_boolean_assumption(
+        &self,
+        term: &semantic_vocabulary::ScalarTerm,
+        polarity: bool,
+    ) -> Checked<Option<(Proposition, u32)>> {
+        let direct = Proposition::Equal(
+            term.clone(),
+            semantic_vocabulary::ScalarTerm::Boolean(polarity),
+        );
+        if let Some(row_idx) = self.find_live_assumption(&direct)? {
+            return Ok(Some((direct, row_idx)));
+        }
+        if !polarity {
+            let negated = Proposition::Implication {
+                premise: Box::new(Proposition::Equal(
+                    term.clone(),
+                    semantic_vocabulary::ScalarTerm::Boolean(true),
+                )),
+                conclusion: Box::new(Proposition::Falsehood),
+            };
+            if let Some(row_idx) = self.find_live_assumption(&negated)? {
+                return Ok(Some((negated, row_idx)));
+            }
+        }
+        Ok(None)
+    }
+
+    fn find_live_const_axiom(&self, value_id: ValueId) -> Checked<Option<(bool, u32)>> {
+        use semantic_vocabulary::ScalarTerm;
+        let mut found: Option<(bool, u32)> = None;
+        self.shared.for_each_dominating_axiom_mentioning(
+            self.graph,
+            self.tables,
+            self.point,
+            self.used_block,
+            self.used_pos,
+            self.used_dom,
+            value_id,
+            |row_idx, axiom| {
+                if let Some((term, boolean_value)) = GraftContext::extract_boolean_equality(axiom)
+                    && matches!(term, ScalarTerm::Value { id, .. } if *id == value_id)
+                {
+                    found = Some((boolean_value, row_idx));
+                    return true;
+                }
+                false
+            },
+        )?;
+        Ok(found)
+    }
+
+    fn synthesize_boolean_polarity_leaf(
+        &mut self,
+        target: &Proposition,
+    ) -> Checked<Option<terminal_psi::ProofNode>> {
+        use semantic_vocabulary::ScalarTerm;
+        use terminal_psi::{ProofNode, ProofRule};
+        let Some((target_term, target_bool)) = GraftContext::extract_boolean_equality(target)
+        else {
+            return Ok(None);
+        };
+        if !matches!(target_term, ScalarTerm::Value { .. }) {
+            return Ok(None);
+        }
+        let mut current = target_term.clone();
+        let mut expected_bool = target_bool;
+        let mut collected_axioms: Vec<u32> = Vec::new();
+        for _ in 0..8 {
+            let ScalarTerm::Value {
+                id: current_value, ..
+            } = current
+            else {
+                break;
+            };
+            let mut next_step: Option<(ScalarTerm, bool, u32, Option<u32>)> = None;
+            let mut graph_err: Option<Refusal> = None;
+            self.shared.for_each_dominating_axiom_mentioning(
+                self.graph,
+                self.tables,
+                self.point,
+                self.used_block,
+                self.used_pos,
+                self.used_dom,
+                current_value,
+                |row_idx, axiom| {
+                    let Proposition::Equal(left, right) = axiom else {
+                        return false;
+                    };
+                    let rhs =
+                        if matches!(left, ScalarTerm::Value { id, .. } if *id == current_value) {
+                            right
+                        } else if matches!(right, ScalarTerm::Value { id, .. } if *id == current_value)
+                        {
+                            left
+                        } else {
+                            return false;
+                        };
+                    let unwrapped = GraftContext::unwrap_boolean_rhs(
+                        rhs,
+                        expected_bool,
+                        |const_id| match self.find_live_const_axiom(const_id) {
+                            Ok(found) => found,
+                            Err(err) => {
+                                graph_err = Some(err);
+                                None
+                            }
+                        },
+                    );
+                    if graph_err.is_some() {
+                        return true;
+                    }
+                    if let Some((inner_term, next_bool, const_row)) = unwrapped {
+                        next_step = Some((inner_term.clone(), next_bool, row_idx, const_row));
+                        return true;
+                    }
+                    false
+                },
+            )?;
+            if let Some(err) = graph_err {
+                return Err(err);
+            }
+            let Some((inner_term, next_bool, axiom_row, const_row)) = next_step else {
+                break;
+            };
+            collected_axioms.push(axiom_row);
+            if let Some(const_axiom_row) = const_row {
+                collected_axioms.push(const_axiom_row);
+            }
+            current = inner_term;
+            expected_bool = next_bool;
+            if let Some((live_premise, live_assumption_row)) =
+                self.find_live_boolean_assumption(&current, expected_bool)?
+            {
+                let premise_index = self.intern_assumption(live_assumption_row);
+                let mut equalities = Vec::with_capacity(collected_axioms.len());
+                for axiom_row_idx in collected_axioms {
+                    let axiom_index = self.intern_axiom(axiom_row_idx);
+                    equalities.push(std::sync::Arc::new(ProofNode {
+                        conclusion: self
+                            .shared
+                            .row_proposition(self.tables, axiom_row_idx)
+                            .clone(),
+                        rule: ProofRule::SemanticAxiom { index: axiom_index },
+                    }));
+                }
+                return Ok(Some(ProofNode {
+                    conclusion: target.clone(),
+                    rule: ProofRule::ValueEqualityTransport {
+                        premise: std::sync::Arc::new(ProofNode {
+                            conclusion: live_premise,
+                            rule: ProofRule::Assumption {
+                                index: premise_index,
+                            },
+                        }),
+                        equalities,
+                    },
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    fn graft_polarity_transport(
+        &mut self,
+        conclusion: &Proposition,
+        premise: &std::sync::Arc<terminal_psi::ProofNode>,
+        equalities: &[std::sync::Arc<terminal_psi::ProofNode>],
+    ) -> Checked<Option<terminal_psi::ProofNode>> {
+        use semantic_vocabulary::ScalarTerm;
+        use terminal_psi::{ProofNode, ProofRule};
+        let Some((start_term, mut polarity)) =
+            GraftContext::extract_boolean_equality(&premise.conclusion)
+        else {
+            return Ok(None);
+        };
+        let mut current = start_term.clone();
+        let mut matched_live: Option<(Proposition, u32)> = None;
+        for _ in 0..16 {
+            let mut stepped = false;
+            for eq_node in equalities {
+                let Proposition::Equal(left, right) = &eq_node.conclusion else {
+                    continue;
+                };
+                let rhs = if *left == current {
+                    right
+                } else if *right == current {
+                    left
+                } else {
+                    continue;
+                };
+                let mut graph_err: Option<Refusal> = None;
+                let unwrapped = GraftContext::unwrap_boolean_rhs(rhs, polarity, |value_id| {
+                    let local = equalities
+                        .iter()
+                        .map(|node| &node.conclusion)
+                        .chain(self.old_axioms.iter())
+                        .find_map(|proposition| {
+                            let (term, boolean_value) =
+                                GraftContext::extract_boolean_equality(proposition)?;
+                            matches!(term, ScalarTerm::Value { id, .. } if *id == value_id)
+                                .then_some((boolean_value, ()))
+                        });
+                    if local.is_some() {
+                        return local;
+                    }
+                    match self.find_live_const_axiom(value_id) {
+                        Ok(Some((boolean_value, _))) => Some((boolean_value, ())),
+                        Ok(None) => None,
+                        Err(err) => {
+                            graph_err = Some(err);
+                            None
+                        }
+                    }
+                });
+                if let Some(err) = graph_err {
+                    return Err(err);
+                }
+                if let Some((inner_term, next_polarity, _)) = unwrapped {
+                    current = inner_term.clone();
+                    polarity = next_polarity;
+                    stepped = true;
+                    break;
+                }
+            }
+            if !stepped {
+                break;
+            }
+            if let Some((live_prop, live_row)) =
+                self.find_live_boolean_assumption(&current, polarity)?
+            {
+                matched_live = Some((live_prop, live_row));
+                break;
+            }
+        }
+        let Some((live_prop, live_row)) = matched_live else {
+            return Ok(None);
+        };
+        let premise_index = self.intern_assumption(live_row);
+        let new_premise = std::sync::Arc::new(ProofNode {
+            conclusion: live_prop,
+            rule: ProofRule::Assumption {
+                index: premise_index,
+            },
+        });
+        let mut live_equalities = Vec::with_capacity(equalities.len());
+        for eq_node in equalities {
+            if let Some(grafted_eq) = self.graft_arc(eq_node)? {
+                live_equalities.push(grafted_eq);
+            }
+        }
+        if live_equalities.is_empty() {
+            if new_premise.conclusion == *conclusion {
+                return Ok(Some((*new_premise).clone()));
+            }
+            return Ok(Some(ProofNode {
+                conclusion: conclusion.clone(),
+                rule: ProofRule::PredicateDenotation {
+                    premise: new_premise,
+                },
+            }));
+        }
+        Ok(Some(ProofNode {
+            conclusion: conclusion.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: new_premise,
+                equalities: live_equalities,
+            },
+        }))
+    }
+
+    fn remap_old_assumption(&mut self, old_index: usize) -> Checked<Option<usize>> {
+        if old_index < self.old_assumptions.len() {
+            let Some(live_row) = self.find_live_assumption(&self.old_assumptions[old_index])?
+            else {
+                return Ok(None);
+            };
+            Ok(Some(self.intern_assumption(live_row)))
+        } else {
+            let offset = old_index - self.old_assumptions.len();
+            if offset >= GRAFT_SENTINEL_THRESHOLD {
+                return Ok(None);
+            }
+            self.has_bound_assumptions = true;
+            Ok(Some(usize::MAX - offset))
+        }
+    }
+
+    fn remap_old_axiom(&mut self, old_index: usize) -> Checked<Option<usize>> {
+        if old_index < self.old_axioms.len() {
+            let Some(live_row) = self.find_live_axiom(&self.old_axioms[old_index])? else {
+                return Ok(None);
+            };
+            Ok(Some(self.intern_axiom(live_row)))
+        } else {
+            let offset = old_index - self.old_axioms.len();
+            if offset >= GRAFT_SENTINEL_THRESHOLD {
+                return Ok(None);
+            }
+            self.has_observation_axioms = true;
+            Ok(Some(usize::MAX - offset))
+        }
+    }
+
+    fn graft_arc(
+        &mut self,
+        node: &std::sync::Arc<terminal_psi::ProofNode>,
+    ) -> Checked<Option<std::sync::Arc<terminal_psi::ProofNode>>> {
+        let key = std::sync::Arc::as_ptr(node) as usize;
+        if let Some(cached) = self.memo.get(&key) {
+            return Ok(Some(std::sync::Arc::clone(cached)));
+        }
+        let Some(inner) = self.graft_node(node)? else {
+            return Ok(None);
+        };
+        let rewritten = std::sync::Arc::new(inner);
+        self.memo.insert(key, std::sync::Arc::clone(&rewritten));
+        Ok(Some(rewritten))
+    }
+
+    fn graft_vec(
+        &mut self,
+        nodes: &[std::sync::Arc<terminal_psi::ProofNode>],
+    ) -> Checked<Option<Vec<std::sync::Arc<terminal_psi::ProofNode>>>> {
+        let mut out = Vec::with_capacity(nodes.len());
+        for sub_node in nodes {
+            let Some(grafted) = self.graft_arc(sub_node)? else {
+                return Ok(None);
+            };
+            out.push(grafted);
+        }
+        Ok(Some(out))
+    }
+
+    fn graft_node(
+        &mut self,
+        node: &terminal_psi::ProofNode,
+    ) -> Checked<Option<terminal_psi::ProofNode>> {
+        use terminal_psi::{ProofNode, ProofRule};
+        if let Some(live_row) = self.find_live_assumption(&node.conclusion)? {
+            let index = self.intern_assumption(live_row);
+            return Ok(Some(ProofNode {
+                conclusion: node.conclusion.clone(),
+                rule: ProofRule::Assumption { index },
+            }));
+        }
+        if let Some(live_row) = self.find_live_axiom(&node.conclusion)? {
+            let index = self.intern_axiom(live_row);
+            return Ok(Some(ProofNode {
+                conclusion: node.conclusion.clone(),
+                rule: ProofRule::SemanticAxiom { index },
+            }));
+        }
+        macro_rules! try_opt {
+            ($expr:expr) => {{
+                let Some(value) = $expr? else {
+                    return Ok(None);
+                };
+                value
+            }};
+        }
+        let rule = match &node.rule {
+            ProofRule::IntegerFloatExact => ProofRule::IntegerFloatExact,
+            ProofRule::StructuralCaseExhaustion => ProofRule::StructuralCaseExhaustion,
+            ProofRule::Primitive(judgment) => ProofRule::Primitive(*judgment),
+            ProofRule::Assumption { index } => match self.remap_old_assumption(*index)? {
+                Some(new_index) => ProofRule::Assumption { index: new_index },
+                None => return self.synthesize_boolean_polarity_leaf(&node.conclusion),
+            },
+            ProofRule::SemanticAxiom { index } => ProofRule::SemanticAxiom {
+                index: try_opt!(self.remap_old_axiom(*index)),
+            },
+            ProofRule::FloatIntegerConversion { premise, computed } => {
+                ProofRule::FloatIntegerConversion {
+                    premise: try_opt!(self.graft_arc(premise)),
+                    computed: match computed {
+                        Some(computed_node) => Some(try_opt!(self.graft_arc(computed_node))),
+                        None => None,
+                    },
+                }
+            }
+            ProofRule::ValueEqualityTransport {
+                premise,
+                equalities,
+            } => {
+                let direct_premise = self.graft_arc(premise)?;
+                let direct = if let Some(gp) = direct_premise {
+                    self.graft_vec(equalities)?
+                        .map(|ge| ProofRule::ValueEqualityTransport {
+                            premise: gp,
+                            equalities: ge,
+                        })
+                } else {
+                    None
+                };
+                match direct {
+                    Some(rule) => rule,
+                    None => {
+                        return self.graft_polarity_transport(
+                            &node.conclusion,
+                            premise,
+                            equalities,
+                        );
+                    }
+                }
+            }
+            ProofRule::PredicateDenotation { premise } => ProofRule::PredicateDenotation {
+                premise: try_opt!(self.graft_arc(premise)),
+            },
+            ProofRule::ConjunctionIntroduction(nodes) => {
+                ProofRule::ConjunctionIntroduction(try_opt!(self.graft_vec(nodes)))
+            }
+            ProofRule::ConjunctionElimination {
+                conjunction,
+                conjunct,
+            } => ProofRule::ConjunctionElimination {
+                conjunction: try_opt!(self.graft_arc(conjunction)),
+                conjunct: *conjunct,
+            },
+            ProofRule::DisjunctionIntroduction { disjunct, index } => {
+                ProofRule::DisjunctionIntroduction {
+                    disjunct: try_opt!(self.graft_arc(disjunct)),
+                    index: *index,
+                }
+            }
+            ProofRule::DisjunctionElimination {
+                disjunction,
+                branches,
+            } => ProofRule::DisjunctionElimination {
+                disjunction: try_opt!(self.graft_arc(disjunction)),
+                branches: try_opt!(self.graft_vec(branches)),
+            },
+            ProofRule::ImplicationIntroduction { body } => ProofRule::ImplicationIntroduction {
+                body: try_opt!(self.graft_arc(body)),
+            },
+            ProofRule::ImplicationElimination {
+                implication,
+                premise,
+            } => ProofRule::ImplicationElimination {
+                implication: try_opt!(self.graft_arc(implication)),
+                premise: try_opt!(self.graft_arc(premise)),
+            },
+            ProofRule::EqualityTransitivity {
+                left_equals_middle,
+                middle_equals_right,
+            } => ProofRule::EqualityTransitivity {
+                left_equals_middle: try_opt!(self.graft_arc(left_equals_middle)),
+                middle_equals_right: try_opt!(self.graft_arc(middle_equals_right)),
+            },
+            ProofRule::EqualitySymmetry { equality } => ProofRule::EqualitySymmetry {
+                equality: try_opt!(self.graft_arc(equality)),
+            },
+            ProofRule::IntegerOrderWeakening { relation } => ProofRule::IntegerOrderWeakening {
+                relation: try_opt!(self.graft_arc(relation)),
+            },
+            ProofRule::IntegerOrderDiscreteness { relation } => {
+                ProofRule::IntegerOrderDiscreteness {
+                    relation: try_opt!(self.graft_arc(relation)),
+                }
+            }
+            ProofRule::IntegerMathOrderTranslation { relation, addend } => {
+                ProofRule::IntegerMathOrderTranslation {
+                    relation: try_opt!(self.graft_arc(relation)),
+                    addend: std::sync::Arc::clone(addend),
+                }
+            }
+            ProofRule::IntegerMultiplyOrder {
+                nonnegative,
+                relation,
+            } => ProofRule::IntegerMultiplyOrder {
+                nonnegative: try_opt!(self.graft_arc(nonnegative)),
+                relation: try_opt!(self.graft_arc(relation)),
+            },
+            ProofRule::IntegerOrderAntisymmetry { forward, backward } => {
+                ProofRule::IntegerOrderAntisymmetry {
+                    forward: try_opt!(self.graft_arc(forward)),
+                    backward: try_opt!(self.graft_arc(backward)),
+                }
+            }
+            ProofRule::IntegerSubtractOrder {
+                difference,
+                positive,
+            } => ProofRule::IntegerSubtractOrder {
+                difference: try_opt!(self.graft_arc(difference)),
+                positive: try_opt!(self.graft_arc(positive)),
+            },
+            ProofRule::IntegerAddOrder { sum, positive } => ProofRule::IntegerAddOrder {
+                sum: try_opt!(self.graft_arc(sum)),
+                positive: try_opt!(self.graft_arc(positive)),
+            },
+            ProofRule::IntegerSubtractAntitone {
+                smaller,
+                larger,
+                order,
+            } => ProofRule::IntegerSubtractAntitone {
+                smaller: try_opt!(self.graft_arc(smaller)),
+                larger: try_opt!(self.graft_arc(larger)),
+                order: try_opt!(self.graft_arc(order)),
+            },
+            ProofRule::IntegerLessOrEqualTransitivity {
+                left_less_or_equal_middle,
+                middle_less_or_equal_right,
+            } => ProofRule::IntegerLessOrEqualTransitivity {
+                left_less_or_equal_middle: try_opt!(self.graft_arc(left_less_or_equal_middle)),
+                middle_less_or_equal_right: try_opt!(self.graft_arc(middle_less_or_equal_right)),
+            },
+            ProofRule::IntegerStrictOrderTransitivity {
+                left_to_middle,
+                middle_to_right,
+            } => ProofRule::IntegerStrictOrderTransitivity {
+                left_to_middle: try_opt!(self.graft_arc(left_to_middle)),
+                middle_to_right: try_opt!(self.graft_arc(middle_to_right)),
+            },
+            ProofRule::IntegerOrderSubstitution {
+                relation,
+                equality,
+                endpoint,
+            } => ProofRule::IntegerOrderSubstitution {
+                relation: try_opt!(self.graft_arc(relation)),
+                equality: try_opt!(self.graft_arc(equality)),
+                endpoint: *endpoint,
+            },
+            ProofRule::IntegerAffineBound {
+                root_bound,
+                witness,
+            } => {
+                let mut updated_witness = (**witness).clone();
+                for axiom_index in &mut updated_witness.definition_axioms {
+                    *axiom_index = try_opt!(self.remap_old_axiom(*axiom_index));
+                }
+                for axiom_index in updated_witness.literal_axioms.iter_mut().flatten() {
+                    *axiom_index = try_opt!(self.remap_old_axiom(*axiom_index));
+                }
+                ProofRule::IntegerAffineBound {
+                    root_bound: try_opt!(self.graft_arc(root_bound)),
+                    witness: std::sync::Arc::new(updated_witness),
+                }
+            }
+            ProofRule::IntegerExactAddDefinitionBound {
+                left_bound,
+                right_bound,
+                definition_axiom,
+            } => ProofRule::IntegerExactAddDefinitionBound {
+                left_bound: try_opt!(self.graft_arc(left_bound)),
+                right_bound: try_opt!(self.graft_arc(right_bound)),
+                definition_axiom: try_opt!(self.remap_old_axiom(*definition_axiom)),
+            },
+            ProofRule::IntegerExactSubtractDefinitionBound {
+                left_bound,
+                right_bound,
+                definition_axiom,
+            } => ProofRule::IntegerExactSubtractDefinitionBound {
+                left_bound: try_opt!(self.graft_arc(left_bound)),
+                right_bound: try_opt!(self.graft_arc(right_bound)),
+                definition_axiom: try_opt!(self.remap_old_axiom(*definition_axiom)),
+            },
+            ProofRule::IntegerCastBound {
+                root_bound,
+                witness,
+            } => {
+                let mut updated_witness = (**witness).clone();
+                for axiom_index in &mut updated_witness.definition_axioms {
+                    *axiom_index = try_opt!(self.remap_old_axiom(*axiom_index));
+                }
+                ProofRule::IntegerCastBound {
+                    root_bound: try_opt!(self.graft_arc(root_bound)),
+                    witness: std::sync::Arc::new(updated_witness),
+                }
+            }
+            ProofRule::IntegerPowerOfTwoOrder { order } => ProofRule::IntegerPowerOfTwoOrder {
+                order: try_opt!(self.graft_arc(order)),
+            },
+            ProofRule::IeeeFloatOrderChain(nodes) => {
+                ProofRule::IeeeFloatOrderChain(try_opt!(self.graft_vec(nodes)))
+            }
+            ProofRule::FloatMeaningNormalization(nodes) => {
+                ProofRule::FloatMeaningNormalization(try_opt!(self.graft_vec(nodes)))
+            }
+            ProofRule::IntegerMathRemainderZero(nodes) => {
+                ProofRule::IntegerMathRemainderZero(try_opt!(self.graft_vec(nodes)))
+            }
+            ProofRule::IntegerCorrelatedForbiddenRoots { .. } => return Ok(None),
+        };
+        Ok(Some(ProofNode {
+            conclusion: node.conclusion.clone(),
+            rule,
+        }))
+    }
+}
+
+/// Rewrites a Pass 1 proof certificate directly against `SharedKnowledgeIndex`
+/// without materializing cones, `full_borrowed`, or `HypothesisRows` hash tables.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn graft_live_subproofs_directly(
+    shared: &super::knowledge_index::SharedKnowledgeIndex,
+    graph: &Graph,
+    tables: &MachineTables,
+    point: ProgramPoint,
+    old_assumptions: &[Proposition],
+    old_axioms: &[Proposition],
+    proof_evidence: &ProofEvidenceEnvelope,
+    needs_rows: bool,
+) -> Checked<Option<GraftedProof>> {
+    let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
+    let mut ctx = DirectGraftContext {
+        shared,
+        graph,
+        tables,
+        point,
+        used_block,
+        used_pos,
+        used_dom,
+        old_assumptions,
+        old_axioms,
+        used_assumptions: Vec::new(),
+        used_axioms: Vec::new(),
+        has_bound_assumptions: false,
+        has_observation_axioms: false,
+        memo: PtrMap::default(),
+    };
+    let Some(mut rewritten_root) = ctx.graft_node(&proof_evidence.proof)? else {
+        return Ok(None);
+    };
+    if ctx.has_bound_assumptions || ctx.has_observation_axioms {
+        let mut remapped = RemappedProofNodes::default();
+        resolve_graft_sentinels(
+            &mut rewritten_root,
+            ctx.used_assumptions.len(),
+            ctx.used_axioms.len(),
+            &mut remapped,
+        );
+    }
+    let mut assumptions: Vec<Proposition> = ctx
+        .used_assumptions
+        .iter()
+        .map(|&row_idx| shared.row_proposition(tables, row_idx).clone())
+        .collect();
+    let mut assumption_rows: Vec<KnowledgeId> = if needs_rows {
+        ctx.used_assumptions
+            .iter()
+            .map(|&row_idx| shared.row_knowledge_id(row_idx))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut axioms: Vec<Proposition> = ctx
+        .used_axioms
+        .iter()
+        .map(|&row_idx| shared.row_proposition(tables, row_idx).clone())
+        .collect();
+    let mut axiom_rows: Vec<KnowledgeId> = if needs_rows {
+        ctx.used_axioms
+            .iter()
+            .map(|&row_idx| shared.row_knowledge_id(row_idx))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut grafted_envelope = ProofEvidenceEnvelope {
+        identity: proof_evidence.identity,
+        proof_system_marker: proof_evidence.proof_system_marker,
+        proof: rewritten_root,
+    };
+    if let Some((kept_assumptions, kept_axioms)) =
+        compact_premises(&mut grafted_envelope, &mut assumptions, &mut axioms)
+        && needs_rows
+    {
+        retain_sorted_indices(&mut assumption_rows, &kept_assumptions);
+        retain_sorted_indices(&mut axiom_rows, &kept_axioms);
+    }
+    Ok(Some(GraftedProof {
+        assumptions,
+        assumption_rows,
+        axioms,
+        axiom_rows,
+        proof_evidence: grafted_envelope,
+    }))
+}
+
 /// Keep the actual program-point dependencies beside the kernel's accepted
 /// proof evidence so a later consumer can reconstruct the same judgment.
 ///
@@ -1694,6 +2481,7 @@ pub(crate) fn verify(
         hypotheses,
         proof_evidence,
         std::convert::identity,
+        std::convert::identity,
     )
 }
 
@@ -1702,7 +2490,7 @@ pub(super) fn verify_indexed(
     id: MachineId,
     obligation: ObligationId,
     goal: Proposition,
-    hypotheses: Hypotheses<&Proposition>,
+    hypotheses: Hypotheses<&Proposition, &Proposition>,
     proof_evidence: ProofEvidenceEnvelope,
 ) -> Checked<Evidence> {
     verify_with(
@@ -1712,6 +2500,7 @@ pub(super) fn verify_indexed(
         goal,
         hypotheses,
         proof_evidence,
+        |kept| kept.into_iter().cloned().collect(),
         |kept| kept.into_iter().cloned().collect(),
     )
 }
@@ -1723,7 +2512,7 @@ pub(super) fn verify_indexed_with_premises(
     id: MachineId,
     obligation: ObligationId,
     goal: Proposition,
-    hypotheses: Hypotheses<&Proposition>,
+    hypotheses: Hypotheses<&Proposition, &Proposition>,
     proof_evidence: ProofEvidenceEnvelope,
 ) -> Checked<(
     Evidence,
@@ -1739,18 +2528,21 @@ pub(super) fn verify_indexed_with_premises(
         hypotheses,
         proof_evidence,
         |kept| kept.into_iter().cloned().collect(),
+        |kept| kept.into_iter().cloned().collect(),
     )
 }
 
-// Materialize borrowed assumptions only after the proof selects its premises.
-fn verify_with<Assumption>(
+// Materialize borrowed assumptions/axioms only after the proof selects its premises.
+#[allow(clippy::too_many_arguments)]
+fn verify_with<Assumption, Axiom>(
     context: &PropositionContext,
     id: MachineId,
     obligation: ObligationId,
     goal: Proposition,
-    hypotheses: Hypotheses<Assumption>,
+    hypotheses: Hypotheses<Assumption, Axiom>,
     proof_evidence: ProofEvidenceEnvelope,
-    materialize: impl FnOnce(Vec<Assumption>) -> Vec<Proposition>,
+    materialize_assumptions: impl FnOnce(Vec<Assumption>) -> Vec<Proposition>,
+    materialize_axioms: impl FnOnce(Vec<Axiom>) -> Vec<Proposition>,
 ) -> Checked<Evidence> {
     verify_with_premises(
         context,
@@ -1759,19 +2551,22 @@ fn verify_with<Assumption>(
         goal,
         hypotheses,
         proof_evidence,
-        materialize,
+        materialize_assumptions,
+        materialize_axioms,
     )
     .map(|(evidence, _, _, _)| evidence)
 }
 
-fn verify_with_premises<Assumption>(
+#[allow(clippy::too_many_arguments)]
+fn verify_with_premises<Assumption, Axiom>(
     context: &PropositionContext,
     id: MachineId,
     obligation: ObligationId,
     goal: Proposition,
-    mut hypotheses: Hypotheses<Assumption>,
+    mut hypotheses: Hypotheses<Assumption, Axiom>,
     proof_evidence: ProofEvidenceEnvelope,
-    materialize: impl FnOnce(Vec<Assumption>) -> Vec<Proposition>,
+    materialize_assumptions: impl FnOnce(Vec<Assumption>) -> Vec<Proposition>,
+    materialize_axioms: impl FnOnce(Vec<Axiom>) -> Vec<Proposition>,
 ) -> Checked<(
     Evidence,
     Vec<Proposition>,
@@ -1799,7 +2594,8 @@ fn verify_with_premises<Assumption>(
     } else {
         None
     };
-    let assumptions = materialize(hypotheses.assumptions);
+    let assumptions = materialize_assumptions(hypotheses.assumptions);
+    let axioms = materialize_axioms(hypotheses.axioms);
     let checked_proof = compacted.as_ref().unwrap_or(&proof_evidence);
     let fact = verify_proof_evidence(
         context,
@@ -1807,7 +2603,7 @@ fn verify_with_premises<Assumption>(
         obligation,
         &goal,
         &assumptions,
-        &formed_observation_axioms(&goal, hypotheses.axioms.as_slice()),
+        &formed_observation_axioms(&goal, axioms.as_slice()),
         checked_proof,
     )?;
     let recorded_proof = compacted.unwrap_or_else(|| proof_evidence.clone());
@@ -1818,7 +2614,7 @@ fn verify_with_premises<Assumption>(
         proof_evidence,
         fact,
     };
-    Ok((evidence, assumptions, hypotheses.axioms, recorded_proof))
+    Ok((evidence, assumptions, axioms, recorded_proof))
 }
 
 /// Like [`verify`], but retains the compacted premise rows and remapped
@@ -1830,19 +2626,20 @@ pub(super) fn verify_compacted(
     id: MachineId,
     obligation: ObligationId,
     goal: Proposition,
-    mut hypotheses: Hypotheses<&Proposition>,
+    mut hypotheses: Hypotheses<&Proposition, &Proposition>,
     mut proof_evidence: ProofEvidenceEnvelope,
 ) -> Checked<(Evidence, Vec<Proposition>, Vec<Proposition>)> {
     compact_for_verification(&mut hypotheses, &mut proof_evidence);
     // Only premises cited by the remapped proof need to outlive the wave.
     let assumptions: Vec<_> = hypotheses.assumptions.iter().copied().cloned().collect();
+    let axioms: Vec<_> = hypotheses.axioms.iter().copied().cloned().collect();
     let fact = verify_proof_evidence(
         context,
         id,
         obligation,
         &goal,
         &assumptions,
-        &hypotheses.axioms_for(&goal),
+        &formed_observation_axioms(&goal, axioms.as_slice()),
         &proof_evidence,
     )?;
     let evidence = Evidence {
@@ -1852,7 +2649,7 @@ pub(super) fn verify_compacted(
         proof_evidence,
         fact,
     };
-    Ok((evidence, assumptions, hypotheses.axioms))
+    Ok((evidence, assumptions, axioms))
 }
 
 pub(super) fn verify_compacted_only(
@@ -1860,20 +2657,54 @@ pub(super) fn verify_compacted_only(
     id: MachineId,
     obligation: ObligationId,
     goal: &Proposition,
-    mut hypotheses: Hypotheses<&Proposition>,
+    mut hypotheses: Hypotheses<&Proposition, &Proposition>,
     mut proof_evidence: ProofEvidenceEnvelope,
-) -> Checked<(Vec<Proposition>, Vec<Proposition>, ProofEvidenceEnvelope)> {
+) -> Checked<(
+    Vec<Proposition>,
+    Vec<Proposition>,
+    ProofEvidenceEnvelope,
+    Box<[KnowledgeId]>,
+)> {
     compact_for_verification(&mut hypotheses, &mut proof_evidence);
     let assumptions: Vec<_> = hypotheses.assumptions.iter().copied().cloned().collect();
+    let axioms: Vec<_> = hypotheses.axioms.iter().copied().cloned().collect();
+    let full_axioms = formed_observation_axioms(goal, axioms.as_slice());
     artifacts::compile_timings::counters::record_kernel_verification();
     #[cfg(feature = "publication-profile")]
-    let _sample =
-        crate::reports::profile::VERIFY.start(assumptions.len() + hypotheses.axioms.len());
+    let _sample = crate::reports::profile::VERIFY.start(assumptions.len() + full_axioms.len());
+    if let proof_admission::ProofRule::Primitive(judgment) = proof_evidence.proof.rule
+        && assumptions.is_empty()
+        && full_axioms.is_empty()
+        && proof_evidence.proof.conclusion == *goal
+    {
+        let obligation_record = Obligation {
+            id: obligation,
+            proposition: goal.clone(),
+            class: ObligationClass::Derivable,
+        };
+        verify_obligation(
+            context,
+            &obligation_record,
+            &[],
+            &[],
+            EvidenceRoute::KernelDerived(judgment),
+        )
+        .map_err(|error| {
+            unproved(
+                id,
+                obligation,
+                UnprovedCause::KernelRefused,
+                format!("kernel {error}"),
+            )
+        })?;
+        let used_rows = hypotheses.assumption_rows.into_boxed_slice();
+        return Ok((assumptions, axioms, proof_evidence, used_rows));
+    }
     proof_admission::verify_proof_evidence_borrowed(
         context,
         goal,
         &assumptions,
-        &hypotheses.axioms_for(goal),
+        &full_axioms,
         proof_evidence.as_ref(),
     )
     .map_err(|error| {
@@ -1884,7 +2715,2608 @@ pub(super) fn verify_compacted_only(
             format!("kernel {error}"),
         )
     })?;
-    Ok((assumptions, hypotheses.axioms, proof_evidence))
+    let used_rows = hypotheses.assumption_rows.into_boxed_slice();
+    Ok((assumptions, axioms, proof_evidence, used_rows))
+}
+
+/// One compacted proof waiting for tier-grouped batch kernel verification.
+pub(crate) struct PendingBatchProof {
+    pub(crate) obligation: ObligationId,
+    pub(crate) point: ProgramPoint,
+    pub(crate) goal: Proposition,
+    pub(crate) assumption_rows: Box<[KnowledgeId]>,
+    pub(crate) axiom_rows: Box<[KnowledgeId]>,
+    pub(crate) assumptions: Box<[Proposition]>,
+    pub(crate) axioms: Box<[Proposition]>,
+    /// Present only when observation-bound axioms were appended beyond `axioms`.
+    pub(crate) extended_axioms: Option<Box<[Proposition]>>,
+    pub(crate) proof_evidence: ProofEvidenceEnvelope,
+    pub(crate) tier: u8,
+    pub(crate) node_count: usize,
+    /// Pre-encoded seal from Pass 1 that can be reused directly on `OperationSafety`
+    /// acceptance without re-serializing the proof tree.
+    pub(crate) existing_seal: Option<terminal_codec::ObligationEvidenceSeal>,
+    /// True when this pending proof originated from a Pass 1 / stdlib certificate
+    /// so any kernel mismatch falls back to full prover search instead of failing.
+    pub(crate) from_certificate: bool,
+    /// True when this pending proof was speculatively grafted and has a non-trivial
+    /// rejection rate, so it should be batched separately in smaller chunks.
+    pub(crate) speculative_graft: bool,
+}
+
+impl PendingBatchProof {
+    #[inline]
+    pub(crate) fn full_axioms(&self) -> &[Proposition] {
+        self.extended_axioms.as_deref().unwrap_or(&self.axioms)
+    }
+}
+
+/// Fused single-pass tier classifier and syntax-node counter for a compacted
+/// `PendingBatchProof`, matching `proof_admission`'s `IntegerTheoryTier`
+/// buckets and `closed_predicates::PredicateBudget` (`NODE_LIMIT = 4096`)
+/// without per-proposition stack allocations or double tree traversals.
+fn classify_and_count_batch_item(
+    goal: &Proposition,
+    assumptions: &[Proposition],
+    full_axioms: &[Proposition],
+    proof: &terminal_psi::ProofNode,
+) -> (u8, usize) {
+    use semantic_vocabulary::{IntegerMathTerm, ScalarTerm};
+    use terminal_psi::ProofRule;
+
+    const TIER_NONE: u8 = 0;
+    const TIER_CORE: u8 = 1;
+    const TIER_ORDER: u8 = 2;
+    const TIER_STANDARD: u8 = 3;
+    const TIER_DIV: u8 = 4;
+    const TIER_BITWISE: u8 = 5;
+    const TIER_DIV_BITWISE: u8 = 6;
+    const TIER_IEEE_ARITH: u8 = 7;
+    const TIER_IEEE_DIV_SQRT: u8 = 8;
+
+    let mut base = TIER_NONE;
+    let mut div = false;
+    let mut bitwise = false;
+    let mut ieee_arith = false;
+    let mut nodes = 0usize;
+
+    let mut prop_stack: Vec<&Proposition> =
+        Vec::with_capacity(1 + assumptions.len() + full_axioms.len());
+    let mut scalar_stack: Vec<&ScalarTerm> = Vec::new();
+    let mut math_stack: Vec<&IntegerMathTerm> = Vec::new();
+
+    prop_stack.push(goal);
+    for assumption in assumptions {
+        prop_stack.push(assumption);
+    }
+    for axiom in full_axioms {
+        prop_stack.push(axiom);
+    }
+
+    fn drain_stacks<'a>(
+        prop_stack: &mut Vec<&'a Proposition>,
+        scalar_stack: &mut Vec<&'a ScalarTerm>,
+        math_stack: &mut Vec<&'a IntegerMathTerm>,
+        base: &mut u8,
+        div: &mut bool,
+        bitwise: &mut bool,
+        ieee_arith: &mut bool,
+        nodes: &mut usize,
+    ) {
+        while !prop_stack.is_empty() || !scalar_stack.is_empty() || !math_stack.is_empty() {
+            if let Some(current) = prop_stack.pop() {
+                *nodes = nodes.saturating_add(1);
+                match current {
+                    Proposition::Equal(left, right) => {
+                        scalar_stack.push(left);
+                        scalar_stack.push(right);
+                    }
+                    Proposition::LessThan(left, right) | Proposition::LessOrEqual(left, right) => {
+                        *base = (*base).max(TIER_CORE);
+                        scalar_stack.push(left);
+                        scalar_stack.push(right);
+                    }
+                    Proposition::IntegerMathEqual(left, right)
+                    | Proposition::IntegerMathLessThan(left, right)
+                    | Proposition::IntegerMathLessOrEqual(left, right) => {
+                        *base = (*base).max(TIER_CORE);
+                        math_stack.push(left);
+                        math_stack.push(right);
+                    }
+                    Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+                        for part in parts {
+                            prop_stack.push(part);
+                        }
+                    }
+                    Proposition::Implication {
+                        premise,
+                        conclusion,
+                    } => {
+                        prop_stack.push(premise);
+                        prop_stack.push(conclusion);
+                    }
+                    Proposition::IsMere(inner)
+                    | Proposition::Squash(inner)
+                    | Proposition::Boxed(inner)
+                    | Proposition::Universal { body: inner, .. } => prop_stack.push(inner),
+                    Proposition::StructuralCaseMembership { subject, .. } => {
+                        *nodes = nodes.saturating_add(subject.path().len());
+                    }
+                    Proposition::IeeeFloatComparison { left, right, .. } => {
+                        *ieee_arith = true;
+                        *nodes = nodes.saturating_add(left.path().len() + right.path().len());
+                    }
+                    Proposition::ScalarIeeeFloatComparison { left, right, .. } => {
+                        *ieee_arith = true;
+                        scalar_stack.push(left);
+                        scalar_stack.push(right);
+                    }
+                    Proposition::FloatIntegerConversion(conversion) => {
+                        *ieee_arith = true;
+                        *nodes = nodes.saturating_add(8);
+                        scalar_stack.push(&conversion.source);
+                        scalar_stack.push(&conversion.result);
+                    }
+                    Proposition::IeeeFloatIntegerExact { source, .. } => {
+                        *ieee_arith = true;
+                        *nodes = nodes.saturating_add(8);
+                        scalar_stack.push(source);
+                    }
+                    Proposition::IntegerIeeeFloatExact { source, .. } => {
+                        *base = (*base).max(TIER_STANDARD);
+                        *nodes = nodes.saturating_add(8);
+                        scalar_stack.push(source);
+                    }
+                    Proposition::PortWritten { port, byte } => {
+                        scalar_stack.push(port);
+                        scalar_stack.push(byte);
+                    }
+                    Proposition::ModelSpecificWritten { index, value } => {
+                        scalar_stack.push(index);
+                        scalar_stack.push(value);
+                    }
+                    Proposition::DeclarationIdentity(clause) => {
+                        *nodes = nodes.saturating_add(8);
+                        if clause.is_float_meaning() {
+                            *ieee_arith = true;
+                        } else {
+                            for value in &clause.values {
+                                if let semantic_vocabulary::ClauseOperand::Scalar(term) =
+                                    &value.operand
+                                {
+                                    scalar_stack.push(term);
+                                }
+                            }
+                        }
+                    }
+                    Proposition::Truth
+                    | Proposition::Falsehood
+                    | Proposition::Atom(_)
+                    | Proposition::CpuSupports(_)
+                    | Proposition::ContentConservation(_) => {
+                        *nodes = nodes.saturating_add(1);
+                    }
+                }
+            } else if let Some(term) = math_stack.pop() {
+                *nodes = nodes.saturating_add(1);
+                match term {
+                    IntegerMathTerm::IntegerLiteral(_) | IntegerMathTerm::MathValue { .. } => {
+                        *base = (*base).max(TIER_CORE);
+                    }
+                    IntegerMathTerm::Embed(scalar) => {
+                        *base = (*base).max(TIER_CORE);
+                        scalar_stack.push(scalar);
+                    }
+                    IntegerMathTerm::Add(left, right) | IntegerMathTerm::Subtract(left, right) => {
+                        *base = (*base).max(TIER_ORDER);
+                        math_stack.push(left);
+                        math_stack.push(right);
+                    }
+                    IntegerMathTerm::Multiply(left, right)
+                    | IntegerMathTerm::ShiftLeft {
+                        value: left,
+                        count: right,
+                    } => {
+                        *base = (*base).max(TIER_STANDARD);
+                        math_stack.push(left);
+                        math_stack.push(right);
+                    }
+                    IntegerMathTerm::Quotient(left, right)
+                    | IntegerMathTerm::Remainder(left, right) => {
+                        *div = true;
+                        math_stack.push(left);
+                        math_stack.push(right);
+                    }
+                }
+            } else if let Some(term) = scalar_stack.pop() {
+                *nodes = nodes.saturating_add(1);
+                match term {
+                    ScalarTerm::Value { scalar_type, .. }
+                    | ScalarTerm::Application { scalar_type, .. } => match scalar_type {
+                        ScalarType::Integer(_) => *base = (*base).max(TIER_CORE),
+                        ScalarType::IeeeFloat(_) => *ieee_arith = true,
+                        ScalarType::BooleanBits(_) | ScalarType::Callable(_) => {}
+                    },
+                    ScalarTerm::Boolean(_) => {}
+                    ScalarTerm::Integer { .. } | ScalarTerm::WideInteger { .. } => {
+                        *base = (*base).max(TIER_CORE);
+                    }
+                    ScalarTerm::IeeeFloatLiteral(_) | ScalarTerm::IeeeFloatBits { .. } => {
+                        *ieee_arith = true;
+                    }
+                    ScalarTerm::BooleanField { path, .. }
+                    | ScalarTerm::ByteSequencePredicate { path, .. } => {
+                        *nodes = nodes.saturating_add(path.len());
+                    }
+                    ScalarTerm::IntegerField { path, .. } | ScalarTerm::ViewExtent { path, .. } => {
+                        *base = (*base).max(TIER_CORE);
+                        *nodes = nodes.saturating_add(path.len());
+                    }
+                    ScalarTerm::IeeeFloatField { path, .. } => {
+                        *ieee_arith = true;
+                        *nodes = nodes.saturating_add(path.len());
+                    }
+                    ScalarTerm::BooleanNot { operand } => scalar_stack.push(operand),
+                    ScalarTerm::IntegerBitwiseNot { operand, .. } => {
+                        *bitwise = true;
+                        scalar_stack.push(operand);
+                    }
+                    ScalarTerm::IntegerWiden { operand, .. }
+                    | ScalarTerm::IntegerExactCast { operand, .. } => {
+                        *base = (*base).max(TIER_CORE);
+                        scalar_stack.push(operand);
+                    }
+                    ScalarTerm::BooleanEqual { left, right } => {
+                        scalar_stack.push(left);
+                        scalar_stack.push(right);
+                    }
+                    ScalarTerm::ExactIntegerAdd { left, right, .. }
+                    | ScalarTerm::ExactIntegerSubtract { left, right, .. } => {
+                        *base = (*base).max(TIER_ORDER);
+                        scalar_stack.push(left);
+                        scalar_stack.push(right);
+                    }
+                    ScalarTerm::IntegerEqual { left, right, .. }
+                    | ScalarTerm::IntegerLessThan { left, right, .. }
+                    | ScalarTerm::IntegerLessOrEqual { left, right, .. }
+                    | ScalarTerm::ExactIntegerMultiply { left, right, .. }
+                    | ScalarTerm::SaturatingIntegerAdd { left, right, .. }
+                    | ScalarTerm::SaturatingIntegerSubtract { left, right, .. }
+                    | ScalarTerm::SaturatingIntegerMultiply { left, right, .. } => {
+                        *base = (*base).max(TIER_STANDARD);
+                        scalar_stack.push(left);
+                        scalar_stack.push(right);
+                    }
+                    ScalarTerm::IntegerBitwiseAnd { left, right, .. }
+                    | ScalarTerm::IntegerBitwiseOr { left, right, .. }
+                    | ScalarTerm::IntegerBitwiseXor { left, right, .. } => {
+                        *bitwise = true;
+                        scalar_stack.push(left);
+                        scalar_stack.push(right);
+                    }
+                    ScalarTerm::ExactIntegerDivide { left, right, .. }
+                    | ScalarTerm::ExactIntegerRemainder { left, right, .. }
+                    | ScalarTerm::WrappingIntegerAdd { left, right, .. }
+                    | ScalarTerm::WrappingIntegerSubtract { left, right, .. }
+                    | ScalarTerm::WrappingIntegerMultiply { left, right, .. }
+                    | ScalarTerm::WrappingIntegerDivide { left, right, .. }
+                    | ScalarTerm::WrappingIntegerRemainder { left, right, .. }
+                    | ScalarTerm::SaturatingIntegerDivide { left, right, .. }
+                    | ScalarTerm::SaturatingIntegerRemainder { left, right, .. } => {
+                        *div = true;
+                        scalar_stack.push(left);
+                        scalar_stack.push(right);
+                    }
+                    ScalarTerm::WrappingIntegerShiftLeft { value, count, .. }
+                    | ScalarTerm::WrappingIntegerShiftRight { value, count, .. }
+                    | ScalarTerm::ExactIntegerShiftLeft { value, count, .. }
+                    | ScalarTerm::ExactIntegerShiftRight { value, count, .. } => {
+                        *div = true;
+                        scalar_stack.push(value);
+                        scalar_stack.push(count);
+                    }
+                    ScalarTerm::DeclarationApplication {
+                        arguments,
+                        scalar_type,
+                        ..
+                    } => {
+                        match scalar_type {
+                            ScalarType::Integer(_) => *base = (*base).max(TIER_CORE),
+                            ScalarType::IeeeFloat(_) => *ieee_arith = true,
+                            ScalarType::BooleanBits(_) | ScalarType::Callable(_) => {}
+                        }
+                        for arg in arguments {
+                            scalar_stack.push(arg);
+                        }
+                    }
+                    ScalarTerm::StructuralRead {
+                        path, scalar_type, ..
+                    } => {
+                        match scalar_type {
+                            ScalarType::Integer(_) => *base = (*base).max(TIER_CORE),
+                            ScalarType::IeeeFloat(_) => *ieee_arith = true,
+                            ScalarType::BooleanBits(_) | ScalarType::Callable(_) => {}
+                        }
+                        *nodes = nodes.saturating_add(path.len() * 2 + 4);
+                        for step in path {
+                            if let semantic_vocabulary::ScalarReadProjection::Index(index) = step {
+                                scalar_stack.push(index);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    drain_stacks(
+        &mut prop_stack,
+        &mut scalar_stack,
+        &mut math_stack,
+        &mut base,
+        &mut div,
+        &mut bitwise,
+        &mut ieee_arith,
+        &mut nodes,
+    );
+
+    let mut visited = PtrMap::<()>::default();
+    let mut node_stack = vec![proof];
+    while let Some(node) = node_stack.pop() {
+        let addr = node as *const terminal_psi::ProofNode as usize;
+        if visited.get(&addr).is_some() {
+            continue;
+        }
+        visited.insert(addr, ());
+        prop_stack.push(&node.conclusion);
+        drain_stacks(
+            &mut prop_stack,
+            &mut scalar_stack,
+            &mut math_stack,
+            &mut base,
+            &mut div,
+            &mut bitwise,
+            &mut ieee_arith,
+            &mut nodes,
+        );
+        match &node.rule {
+            ProofRule::Primitive(
+                proof_admission::PrimitiveJudgment::ClosedIntegerRelation
+                | proof_admission::PrimitiveJudgment::IntegerCarrierBound,
+            ) => {
+                base = base.max(TIER_ORDER);
+            }
+            ProofRule::IntegerFloatExact => {
+                ieee_arith = true;
+            }
+            ProofRule::FloatIntegerConversion { premise, computed } => {
+                ieee_arith = true;
+                node_stack.push(premise);
+                if let Some(comp) = computed {
+                    node_stack.push(comp);
+                }
+            }
+            ProofRule::IeeeFloatOrderChain(nodes) | ProofRule::FloatMeaningNormalization(nodes) => {
+                ieee_arith = true;
+                for sub in nodes {
+                    node_stack.push(sub);
+                }
+            }
+            ProofRule::IntegerMathRemainderZero(nodes) => {
+                div = true;
+                for sub in nodes {
+                    node_stack.push(sub);
+                }
+            }
+            ProofRule::IntegerOrderWeakening { relation }
+            | ProofRule::IntegerOrderDiscreteness { relation } => {
+                base = base.max(TIER_ORDER);
+                node_stack.push(relation);
+            }
+            ProofRule::IntegerLessOrEqualTransitivity {
+                left_less_or_equal_middle: first,
+                middle_less_or_equal_right: second,
+            }
+            | ProofRule::IntegerStrictOrderTransitivity {
+                left_to_middle: first,
+                middle_to_right: second,
+            }
+            | ProofRule::IntegerOrderAntisymmetry {
+                forward: first,
+                backward: second,
+            }
+            | ProofRule::IntegerOrderSubstitution {
+                relation: first,
+                equality: second,
+                ..
+            } => {
+                base = base.max(TIER_ORDER);
+                node_stack.push(first);
+                node_stack.push(second);
+            }
+            ProofRule::IntegerMathOrderTranslation { relation, .. } => {
+                base = base.max(TIER_STANDARD);
+                node_stack.push(relation);
+            }
+            ProofRule::IntegerPowerOfTwoOrder { order } => {
+                base = base.max(TIER_STANDARD);
+                node_stack.push(order);
+            }
+            ProofRule::IntegerMultiplyOrder {
+                nonnegative: first,
+                relation: second,
+            }
+            | ProofRule::IntegerSubtractOrder {
+                difference: first,
+                positive: second,
+            }
+            | ProofRule::IntegerAddOrder {
+                sum: first,
+                positive: second,
+            } => {
+                base = base.max(TIER_STANDARD);
+                node_stack.push(first);
+                node_stack.push(second);
+            }
+            ProofRule::IntegerSubtractAntitone {
+                smaller,
+                larger,
+                order,
+            } => {
+                base = base.max(TIER_STANDARD);
+                node_stack.push(smaller);
+                node_stack.push(larger);
+                node_stack.push(order);
+            }
+            ProofRule::IntegerAffineBound { root_bound, .. }
+            | ProofRule::IntegerCastBound { root_bound, .. } => {
+                base = base.max(TIER_STANDARD);
+                node_stack.push(root_bound);
+            }
+            ProofRule::IntegerExactAddDefinitionBound {
+                left_bound,
+                right_bound,
+                ..
+            }
+            | ProofRule::IntegerExactSubtractDefinitionBound {
+                left_bound,
+                right_bound,
+                ..
+            } => {
+                base = base.max(TIER_STANDARD);
+                node_stack.push(left_bound);
+                node_stack.push(right_bound);
+            }
+            ProofRule::IntegerCorrelatedForbiddenRoots { .. } => {
+                base = base.max(TIER_STANDARD);
+            }
+            ProofRule::StructuralCaseExhaustion
+            | ProofRule::Primitive(_)
+            | ProofRule::Assumption { .. }
+            | ProofRule::SemanticAxiom { .. } => {}
+            ProofRule::ValueEqualityTransport {
+                premise,
+                equalities,
+            } => {
+                node_stack.push(premise);
+                for eq in equalities {
+                    node_stack.push(eq);
+                }
+            }
+            ProofRule::PredicateDenotation { premise }
+            | ProofRule::ConjunctionElimination {
+                conjunction: premise,
+                ..
+            }
+            | ProofRule::DisjunctionIntroduction {
+                disjunct: premise, ..
+            }
+            | ProofRule::ImplicationIntroduction { body: premise }
+            | ProofRule::EqualitySymmetry { equality: premise } => {
+                node_stack.push(premise);
+            }
+            ProofRule::ConjunctionIntroduction(nodes) => {
+                for sub in nodes {
+                    node_stack.push(sub);
+                }
+            }
+            ProofRule::DisjunctionElimination {
+                disjunction,
+                branches,
+            } => {
+                node_stack.push(disjunction);
+                for branch in branches {
+                    node_stack.push(branch);
+                }
+            }
+            ProofRule::ImplicationElimination {
+                implication: first,
+                premise: second,
+            }
+            | ProofRule::EqualityTransitivity {
+                left_equals_middle: first,
+                middle_equals_right: second,
+            } => {
+                node_stack.push(first);
+                node_stack.push(second);
+            }
+        }
+    }
+
+    let tier = if ieee_arith && (div || bitwise) {
+        TIER_IEEE_DIV_SQRT
+    } else if ieee_arith {
+        TIER_IEEE_ARITH
+    } else if div && bitwise {
+        TIER_DIV_BITWISE
+    } else if bitwise {
+        TIER_BITWISE
+    } else if div {
+        TIER_DIV
+    } else {
+        base
+    };
+    (tier, nodes)
+}
+
+pub(super) fn prepare_pending_batch_proof(
+    obligation: ObligationId,
+    point: ProgramPoint,
+    goal: Proposition,
+    mut hypotheses: Hypotheses<&Proposition, &Proposition>,
+    mut proof_evidence: ProofEvidenceEnvelope,
+) -> PendingBatchProof {
+    compact_for_verification(&mut hypotheses, &mut proof_evidence);
+    let assumptions: Box<[Proposition]> = hypotheses
+        .assumptions
+        .iter()
+        .copied()
+        .cloned()
+        .collect::<Vec<_>>()
+        .into_boxed_slice();
+    let extra = extra_observation_axioms(&goal);
+    let axioms: Box<[Proposition]> = hypotheses
+        .axioms
+        .iter()
+        .copied()
+        .cloned()
+        .collect::<Vec<_>>()
+        .into_boxed_slice();
+    let extended_axioms: Option<Box<[Proposition]>> = if extra.is_empty() {
+        None
+    } else {
+        let mut combined = Vec::with_capacity(axioms.len() + extra.len());
+        combined.extend(axioms.iter().cloned());
+        combined.extend(extra);
+        Some(combined.into_boxed_slice())
+    };
+    let assumption_rows: Box<[KnowledgeId]> = hypotheses.assumption_rows.into_boxed_slice();
+    let axiom_rows: Box<[KnowledgeId]> = hypotheses.axiom_rows.into_boxed_slice();
+    let full_axioms = extended_axioms.as_deref().unwrap_or(&axioms);
+    let (tier, mut node_count) =
+        classify_and_count_batch_item(&goal, &assumptions, full_axioms, &proof_evidence.proof);
+    if node_count > 128 {
+        with_tls_chunk_interner(|interner| {
+            intern_proof_node(&mut proof_evidence.proof, interner);
+        });
+        let (_, interned_nodes) =
+            classify_and_count_batch_item(&goal, &assumptions, full_axioms, &proof_evidence.proof);
+        node_count = interned_nodes;
+    }
+    PendingBatchProof {
+        obligation,
+        point,
+        goal,
+        assumption_rows,
+        axiom_rows,
+        assumptions,
+        axioms,
+        extended_axioms,
+        proof_evidence,
+        tier,
+        node_count,
+        existing_seal: None,
+        from_certificate: false,
+        speculative_graft: false,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_pending_certificate_proof(
+    obligation: ObligationId,
+    point: ProgramPoint,
+    goal: Proposition,
+    assumption_rows: Vec<KnowledgeId>,
+    axiom_rows: Vec<KnowledgeId>,
+    assumptions: Vec<Proposition>,
+    axioms: Vec<Proposition>,
+    mut proof_evidence: ProofEvidenceEnvelope,
+    existing_seal: Option<terminal_codec::ObligationEvidenceSeal>,
+    from_certificate: bool,
+    speculative_graft: bool,
+) -> PendingBatchProof {
+    let extra = extra_observation_axioms(&goal);
+    let existing_seal = if extra.is_empty() {
+        existing_seal
+    } else {
+        None
+    };
+    let assumptions = assumptions.into_boxed_slice();
+    let axioms = axioms.into_boxed_slice();
+    let extended_axioms: Option<Box<[Proposition]>> = if extra.is_empty() {
+        None
+    } else {
+        let mut combined = Vec::with_capacity(axioms.len() + extra.len());
+        combined.extend(axioms.iter().cloned());
+        combined.extend(extra);
+        Some(combined.into_boxed_slice())
+    };
+    let full_axioms = extended_axioms.as_deref().unwrap_or(&axioms);
+    let (tier, mut node_count) =
+        classify_and_count_batch_item(&goal, &assumptions, full_axioms, &proof_evidence.proof);
+    if node_count > 128 {
+        with_tls_chunk_interner(|interner| {
+            intern_proof_node(&mut proof_evidence.proof, interner);
+        });
+        let (_, interned_nodes) =
+            classify_and_count_batch_item(&goal, &assumptions, full_axioms, &proof_evidence.proof);
+        node_count = interned_nodes;
+    }
+    PendingBatchProof {
+        obligation,
+        point,
+        goal,
+        assumption_rows: assumption_rows.into_boxed_slice(),
+        axiom_rows: axiom_rows.into_boxed_slice(),
+        assumptions,
+        axioms,
+        extended_axioms,
+        proof_evidence,
+        tier,
+        node_count,
+        existing_seal,
+        from_certificate,
+        speculative_graft,
+    }
+}
+
+struct ChunkProofInterner {
+    nodes: Vec<std::sync::Arc<terminal_psi::ProofNode>>,
+    hashes: Vec<u64>,
+    slots: Vec<u32>,
+}
+
+impl ChunkProofInterner {
+    fn new() -> Self {
+        Self {
+            nodes: Vec::new(),
+            hashes: Vec::new(),
+            slots: Vec::new(),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.nodes.clear();
+        self.hashes.clear();
+        self.slots.clear();
+    }
+
+    fn shallow_hash(node: &terminal_psi::ProofNode) -> u64 {
+        use std::hash::{BuildHasher as _, Hash as _, Hasher as _};
+        use terminal_psi::ProofRule;
+        let mut hasher = arena::BuildIndexHasher.build_hasher();
+        node.conclusion.hash(&mut hasher);
+        std::mem::discriminant(&node.rule).hash(&mut hasher);
+        let ptr =
+            |arc: &std::sync::Arc<terminal_psi::ProofNode>| std::sync::Arc::as_ptr(arc) as usize;
+        match &node.rule {
+            ProofRule::IntegerFloatExact | ProofRule::StructuralCaseExhaustion => {}
+            ProofRule::Primitive(judgment) => {
+                std::mem::discriminant(judgment).hash(&mut hasher);
+            }
+            ProofRule::SemanticAxiom { index } | ProofRule::Assumption { index } => {
+                index.hash(&mut hasher);
+            }
+            ProofRule::FloatIntegerConversion { premise, computed } => {
+                ptr(premise).hash(&mut hasher);
+                computed.as_ref().map(ptr).hash(&mut hasher);
+            }
+            ProofRule::ValueEqualityTransport {
+                premise,
+                equalities,
+            } => {
+                ptr(premise).hash(&mut hasher);
+                equalities.len().hash(&mut hasher);
+                for eq in equalities {
+                    ptr(eq).hash(&mut hasher);
+                }
+            }
+            ProofRule::PredicateDenotation { premise }
+            | ProofRule::ImplicationIntroduction { body: premise }
+            | ProofRule::EqualitySymmetry { equality: premise }
+            | ProofRule::IntegerOrderWeakening { relation: premise }
+            | ProofRule::IntegerOrderDiscreteness { relation: premise }
+            | ProofRule::IntegerPowerOfTwoOrder { order: premise } => {
+                ptr(premise).hash(&mut hasher);
+            }
+            ProofRule::ConjunctionElimination {
+                conjunction,
+                conjunct,
+            } => {
+                ptr(conjunction).hash(&mut hasher);
+                conjunct.hash(&mut hasher);
+            }
+            ProofRule::DisjunctionIntroduction { disjunct, index } => {
+                ptr(disjunct).hash(&mut hasher);
+                index.hash(&mut hasher);
+            }
+            ProofRule::IntegerMathOrderTranslation { relation, addend } => {
+                ptr(relation).hash(&mut hasher);
+                addend.as_ref().hash(&mut hasher);
+            }
+            ProofRule::ConjunctionIntroduction(nodes)
+            | ProofRule::IeeeFloatOrderChain(nodes)
+            | ProofRule::FloatMeaningNormalization(nodes)
+            | ProofRule::IntegerMathRemainderZero(nodes) => {
+                nodes.len().hash(&mut hasher);
+                for sub in nodes {
+                    ptr(sub).hash(&mut hasher);
+                }
+            }
+            ProofRule::DisjunctionElimination {
+                disjunction,
+                branches,
+            } => {
+                ptr(disjunction).hash(&mut hasher);
+                branches.len().hash(&mut hasher);
+                for branch in branches {
+                    ptr(branch).hash(&mut hasher);
+                }
+            }
+            ProofRule::ImplicationElimination {
+                implication: first,
+                premise: second,
+            }
+            | ProofRule::EqualityTransitivity {
+                left_equals_middle: first,
+                middle_equals_right: second,
+            }
+            | ProofRule::IntegerMultiplyOrder {
+                nonnegative: first,
+                relation: second,
+            }
+            | ProofRule::IntegerOrderAntisymmetry {
+                forward: first,
+                backward: second,
+            }
+            | ProofRule::IntegerSubtractOrder {
+                difference: first,
+                positive: second,
+            }
+            | ProofRule::IntegerAddOrder {
+                sum: first,
+                positive: second,
+            }
+            | ProofRule::IntegerLessOrEqualTransitivity {
+                left_less_or_equal_middle: first,
+                middle_less_or_equal_right: second,
+            }
+            | ProofRule::IntegerStrictOrderTransitivity {
+                left_to_middle: first,
+                middle_to_right: second,
+            } => {
+                ptr(first).hash(&mut hasher);
+                ptr(second).hash(&mut hasher);
+            }
+            ProofRule::IntegerOrderSubstitution {
+                relation,
+                equality,
+                endpoint,
+            } => {
+                ptr(relation).hash(&mut hasher);
+                ptr(equality).hash(&mut hasher);
+                endpoint.hash(&mut hasher);
+            }
+            ProofRule::IntegerSubtractAntitone {
+                smaller,
+                larger,
+                order,
+            } => {
+                ptr(smaller).hash(&mut hasher);
+                ptr(larger).hash(&mut hasher);
+                ptr(order).hash(&mut hasher);
+            }
+            ProofRule::IntegerAffineBound {
+                root_bound,
+                witness,
+            } => {
+                ptr(root_bound).hash(&mut hasher);
+                witness.root.hash(&mut hasher);
+                witness.target.hash(&mut hasher);
+                witness.definition_axioms.hash(&mut hasher);
+                witness.literal_axioms.hash(&mut hasher);
+            }
+            ProofRule::IntegerExactAddDefinitionBound {
+                left_bound,
+                right_bound,
+                definition_axiom,
+            }
+            | ProofRule::IntegerExactSubtractDefinitionBound {
+                left_bound,
+                right_bound,
+                definition_axiom,
+            } => {
+                ptr(left_bound).hash(&mut hasher);
+                ptr(right_bound).hash(&mut hasher);
+                definition_axiom.hash(&mut hasher);
+            }
+            ProofRule::IntegerCastBound {
+                root_bound,
+                witness,
+            } => {
+                ptr(root_bound).hash(&mut hasher);
+                witness.root.hash(&mut hasher);
+                witness.target.hash(&mut hasher);
+                witness.definition_axioms.hash(&mut hasher);
+            }
+            ProofRule::IntegerCorrelatedForbiddenRoots { witness } => {
+                witness.definition_axiom_count.hash(&mut hasher);
+                witness.lower_bound_axiom.hash(&mut hasher);
+                witness.upper_bound_axiom.hash(&mut hasher);
+            }
+        }
+        hasher.finish()
+    }
+
+    fn shallow_eq(left: &terminal_psi::ProofNode, right: &terminal_psi::ProofNode) -> bool {
+        use terminal_psi::ProofRule;
+        if left.conclusion != right.conclusion {
+            return false;
+        }
+        let arc_slice_eq =
+            |a: &[std::sync::Arc<terminal_psi::ProofNode>],
+             b: &[std::sync::Arc<terminal_psi::ProofNode>]| {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| std::sync::Arc::ptr_eq(x, y))
+            };
+        match (&left.rule, &right.rule) {
+            (ProofRule::IntegerFloatExact, ProofRule::IntegerFloatExact)
+            | (ProofRule::StructuralCaseExhaustion, ProofRule::StructuralCaseExhaustion) => true,
+            (ProofRule::Primitive(a), ProofRule::Primitive(b)) => a == b,
+            (ProofRule::SemanticAxiom { index: a }, ProofRule::SemanticAxiom { index: b })
+            | (ProofRule::Assumption { index: a }, ProofRule::Assumption { index: b }) => a == b,
+            (
+                ProofRule::FloatIntegerConversion {
+                    premise: pa,
+                    computed: ca,
+                },
+                ProofRule::FloatIntegerConversion {
+                    premise: pb,
+                    computed: cb,
+                },
+            ) => {
+                std::sync::Arc::ptr_eq(pa, pb)
+                    && ((ca.is_none() && cb.is_none())
+                        || ca
+                            .as_ref()
+                            .zip(cb.as_ref())
+                            .is_some_and(|(x, y)| std::sync::Arc::ptr_eq(x, y)))
+            }
+            (
+                ProofRule::ValueEqualityTransport {
+                    premise: pa,
+                    equalities: ea,
+                },
+                ProofRule::ValueEqualityTransport {
+                    premise: pb,
+                    equalities: eb,
+                },
+            ) => std::sync::Arc::ptr_eq(pa, pb) && arc_slice_eq(ea, eb),
+            (
+                ProofRule::PredicateDenotation { premise: a },
+                ProofRule::PredicateDenotation { premise: b },
+            )
+            | (
+                ProofRule::ImplicationIntroduction { body: a },
+                ProofRule::ImplicationIntroduction { body: b },
+            )
+            | (
+                ProofRule::EqualitySymmetry { equality: a },
+                ProofRule::EqualitySymmetry { equality: b },
+            )
+            | (
+                ProofRule::IntegerOrderWeakening { relation: a },
+                ProofRule::IntegerOrderWeakening { relation: b },
+            )
+            | (
+                ProofRule::IntegerOrderDiscreteness { relation: a },
+                ProofRule::IntegerOrderDiscreteness { relation: b },
+            )
+            | (
+                ProofRule::IntegerPowerOfTwoOrder { order: a },
+                ProofRule::IntegerPowerOfTwoOrder { order: b },
+            ) => std::sync::Arc::ptr_eq(a, b),
+            (
+                ProofRule::ConjunctionElimination {
+                    conjunction: a,
+                    conjunct: ia,
+                },
+                ProofRule::ConjunctionElimination {
+                    conjunction: b,
+                    conjunct: ib,
+                },
+            ) => ia == ib && std::sync::Arc::ptr_eq(a, b),
+            (
+                ProofRule::DisjunctionIntroduction {
+                    disjunct: a,
+                    index: ia,
+                },
+                ProofRule::DisjunctionIntroduction {
+                    disjunct: b,
+                    index: ib,
+                },
+            ) => ia == ib && std::sync::Arc::ptr_eq(a, b),
+            (
+                ProofRule::IntegerMathOrderTranslation {
+                    relation: ra,
+                    addend: aa,
+                },
+                ProofRule::IntegerMathOrderTranslation {
+                    relation: rb,
+                    addend: ab,
+                },
+            ) => std::sync::Arc::ptr_eq(ra, rb) && aa == ab,
+            (ProofRule::ConjunctionIntroduction(a), ProofRule::ConjunctionIntroduction(b))
+            | (ProofRule::IeeeFloatOrderChain(a), ProofRule::IeeeFloatOrderChain(b))
+            | (ProofRule::FloatMeaningNormalization(a), ProofRule::FloatMeaningNormalization(b))
+            | (ProofRule::IntegerMathRemainderZero(a), ProofRule::IntegerMathRemainderZero(b)) => {
+                arc_slice_eq(a, b)
+            }
+            (
+                ProofRule::DisjunctionElimination {
+                    disjunction: da,
+                    branches: ba,
+                },
+                ProofRule::DisjunctionElimination {
+                    disjunction: db,
+                    branches: bb,
+                },
+            ) => std::sync::Arc::ptr_eq(da, db) && arc_slice_eq(ba, bb),
+            (
+                ProofRule::ImplicationElimination {
+                    implication: a1,
+                    premise: a2,
+                },
+                ProofRule::ImplicationElimination {
+                    implication: b1,
+                    premise: b2,
+                },
+            )
+            | (
+                ProofRule::EqualityTransitivity {
+                    left_equals_middle: a1,
+                    middle_equals_right: a2,
+                },
+                ProofRule::EqualityTransitivity {
+                    left_equals_middle: b1,
+                    middle_equals_right: b2,
+                },
+            )
+            | (
+                ProofRule::IntegerMultiplyOrder {
+                    nonnegative: a1,
+                    relation: a2,
+                },
+                ProofRule::IntegerMultiplyOrder {
+                    nonnegative: b1,
+                    relation: b2,
+                },
+            )
+            | (
+                ProofRule::IntegerOrderAntisymmetry {
+                    forward: a1,
+                    backward: a2,
+                },
+                ProofRule::IntegerOrderAntisymmetry {
+                    forward: b1,
+                    backward: b2,
+                },
+            )
+            | (
+                ProofRule::IntegerSubtractOrder {
+                    difference: a1,
+                    positive: a2,
+                },
+                ProofRule::IntegerSubtractOrder {
+                    difference: b1,
+                    positive: b2,
+                },
+            )
+            | (
+                ProofRule::IntegerAddOrder {
+                    sum: a1,
+                    positive: a2,
+                },
+                ProofRule::IntegerAddOrder {
+                    sum: b1,
+                    positive: b2,
+                },
+            )
+            | (
+                ProofRule::IntegerLessOrEqualTransitivity {
+                    left_less_or_equal_middle: a1,
+                    middle_less_or_equal_right: a2,
+                },
+                ProofRule::IntegerLessOrEqualTransitivity {
+                    left_less_or_equal_middle: b1,
+                    middle_less_or_equal_right: b2,
+                },
+            )
+            | (
+                ProofRule::IntegerStrictOrderTransitivity {
+                    left_to_middle: a1,
+                    middle_to_right: a2,
+                },
+                ProofRule::IntegerStrictOrderTransitivity {
+                    left_to_middle: b1,
+                    middle_to_right: b2,
+                },
+            ) => std::sync::Arc::ptr_eq(a1, b1) && std::sync::Arc::ptr_eq(a2, b2),
+            (
+                ProofRule::IntegerOrderSubstitution {
+                    relation: a1,
+                    equality: a2,
+                    endpoint: ea,
+                },
+                ProofRule::IntegerOrderSubstitution {
+                    relation: b1,
+                    equality: b2,
+                    endpoint: eb,
+                },
+            ) => ea == eb && std::sync::Arc::ptr_eq(a1, b1) && std::sync::Arc::ptr_eq(a2, b2),
+            (
+                ProofRule::IntegerSubtractAntitone {
+                    smaller: a1,
+                    larger: a2,
+                    order: a3,
+                },
+                ProofRule::IntegerSubtractAntitone {
+                    smaller: b1,
+                    larger: b2,
+                    order: b3,
+                },
+            ) => {
+                std::sync::Arc::ptr_eq(a1, b1)
+                    && std::sync::Arc::ptr_eq(a2, b2)
+                    && std::sync::Arc::ptr_eq(a3, b3)
+            }
+            (
+                ProofRule::IntegerAffineBound {
+                    root_bound: a,
+                    witness: wa,
+                },
+                ProofRule::IntegerAffineBound {
+                    root_bound: b,
+                    witness: wb,
+                },
+            ) => std::sync::Arc::ptr_eq(a, b) && wa == wb,
+            (
+                ProofRule::IntegerExactAddDefinitionBound {
+                    left_bound: a1,
+                    right_bound: a2,
+                    definition_axiom: da,
+                },
+                ProofRule::IntegerExactAddDefinitionBound {
+                    left_bound: b1,
+                    right_bound: b2,
+                    definition_axiom: db,
+                },
+            )
+            | (
+                ProofRule::IntegerExactSubtractDefinitionBound {
+                    left_bound: a1,
+                    right_bound: a2,
+                    definition_axiom: da,
+                },
+                ProofRule::IntegerExactSubtractDefinitionBound {
+                    left_bound: b1,
+                    right_bound: b2,
+                    definition_axiom: db,
+                },
+            ) => da == db && std::sync::Arc::ptr_eq(a1, b1) && std::sync::Arc::ptr_eq(a2, b2),
+            (
+                ProofRule::IntegerCastBound {
+                    root_bound: a,
+                    witness: wa,
+                },
+                ProofRule::IntegerCastBound {
+                    root_bound: b,
+                    witness: wb,
+                },
+            ) => std::sync::Arc::ptr_eq(a, b) && wa == wb,
+            (
+                ProofRule::IntegerCorrelatedForbiddenRoots { witness: wa },
+                ProofRule::IntegerCorrelatedForbiddenRoots { witness: wb },
+            ) => wa == wb,
+            (
+                ProofRule::IntegerFloatExact
+                | ProofRule::StructuralCaseExhaustion
+                | ProofRule::Primitive(_)
+                | ProofRule::SemanticAxiom { .. }
+                | ProofRule::Assumption { .. }
+                | ProofRule::FloatIntegerConversion { .. }
+                | ProofRule::ValueEqualityTransport { .. }
+                | ProofRule::PredicateDenotation { .. }
+                | ProofRule::ConjunctionIntroduction(_)
+                | ProofRule::ConjunctionElimination { .. }
+                | ProofRule::DisjunctionIntroduction { .. }
+                | ProofRule::DisjunctionElimination { .. }
+                | ProofRule::ImplicationIntroduction { .. }
+                | ProofRule::ImplicationElimination { .. }
+                | ProofRule::EqualityTransitivity { .. }
+                | ProofRule::EqualitySymmetry { .. }
+                | ProofRule::IntegerOrderWeakening { .. }
+                | ProofRule::IntegerOrderDiscreteness { .. }
+                | ProofRule::IntegerMathOrderTranslation { .. }
+                | ProofRule::IntegerMultiplyOrder { .. }
+                | ProofRule::IntegerOrderAntisymmetry { .. }
+                | ProofRule::IntegerSubtractOrder { .. }
+                | ProofRule::IntegerAddOrder { .. }
+                | ProofRule::IntegerSubtractAntitone { .. }
+                | ProofRule::IntegerLessOrEqualTransitivity { .. }
+                | ProofRule::IntegerStrictOrderTransitivity { .. }
+                | ProofRule::IntegerOrderSubstitution { .. }
+                | ProofRule::IntegerAffineBound { .. }
+                | ProofRule::IntegerExactAddDefinitionBound { .. }
+                | ProofRule::IntegerExactSubtractDefinitionBound { .. }
+                | ProofRule::IntegerCastBound { .. }
+                | ProofRule::IntegerCorrelatedForbiddenRoots { .. }
+                | ProofRule::IntegerPowerOfTwoOrder { .. }
+                | ProofRule::IeeeFloatOrderChain(_)
+                | ProofRule::FloatMeaningNormalization(_)
+                | ProofRule::IntegerMathRemainderZero(_),
+                _,
+            ) => false,
+        }
+    }
+
+    fn intern(&mut self, node: terminal_psi::ProofNode) -> std::sync::Arc<terminal_psi::ProofNode> {
+        let hash = Self::shallow_hash(&node);
+        if !self.slots.is_empty() {
+            let mask = self.slots.len() - 1;
+            let mut probe = (hash as usize) & mask;
+            loop {
+                let entry = self.slots[probe];
+                if entry == EMPTY_SLOT {
+                    break;
+                }
+                let idx = entry as usize;
+                if self.hashes[idx] == hash && Self::shallow_eq(&self.nodes[idx], &node) {
+                    return self.nodes[idx].clone();
+                }
+                probe = (probe + 1) & mask;
+            }
+        }
+        if self.slots.is_empty() || (self.nodes.len() + 1) * 10 >= self.slots.len() * 7 {
+            let next_cap = if self.slots.is_empty() {
+                64
+            } else {
+                self.slots.len() * 2
+            };
+            let mut next = vec![EMPTY_SLOT; next_cap];
+            let mask = next_cap - 1;
+            for (idx, &existing_hash) in self.hashes.iter().enumerate() {
+                let mut probe = (existing_hash as usize) & mask;
+                while next[probe] != EMPTY_SLOT {
+                    probe = (probe + 1) & mask;
+                }
+                next[probe] = idx as u32;
+            }
+            self.slots = next;
+        }
+        let arc = std::sync::Arc::new(node);
+        let new_idx = self.nodes.len();
+        self.nodes.push(arc.clone());
+        self.hashes.push(hash);
+        let mask = self.slots.len() - 1;
+        let mut probe = (hash as usize) & mask;
+        while self.slots[probe] != EMPTY_SLOT {
+            probe = (probe + 1) & mask;
+        }
+        self.slots[probe] = new_idx as u32;
+        arc
+    }
+}
+
+fn intern_shared_proof_child(
+    child: &mut std::sync::Arc<terminal_psi::ProofNode>,
+    seen: &mut RemappedProofNodes,
+    interner: &mut ChunkProofInterner,
+) {
+    let child_address = std::sync::Arc::as_ptr(child) as usize;
+    if let Some((_, canonical)) = seen.get(&child_address) {
+        *child = canonical.clone();
+        return;
+    }
+    let original = child.clone();
+    let mut inner = (**child).clone();
+    intern_proof_children(&mut inner, seen, interner);
+    let canonical = interner.intern(inner);
+    seen.insert(child_address, (original, canonical.clone()));
+    *child = canonical;
+}
+
+fn intern_proof_children(
+    node: &mut terminal_psi::ProofNode,
+    seen: &mut RemappedProofNodes,
+    interner: &mut ChunkProofInterner,
+) {
+    use terminal_psi::ProofRule;
+    let mut intern = |child: &mut std::sync::Arc<terminal_psi::ProofNode>| {
+        intern_shared_proof_child(child, seen, interner);
+    };
+    match &mut node.rule {
+        ProofRule::IntegerFloatExact
+        | ProofRule::StructuralCaseExhaustion
+        | ProofRule::Primitive(_)
+        | ProofRule::Assumption { .. }
+        | ProofRule::SemanticAxiom { .. }
+        | ProofRule::IntegerCorrelatedForbiddenRoots { .. } => {}
+        ProofRule::FloatIntegerConversion { premise, computed } => {
+            intern(premise);
+            if let Some(computed_node) = computed {
+                intern(computed_node);
+            }
+        }
+        ProofRule::ValueEqualityTransport {
+            premise,
+            equalities,
+        } => {
+            intern(premise);
+            for equality in equalities {
+                intern(equality);
+            }
+        }
+        ProofRule::PredicateDenotation { premise }
+        | ProofRule::ConjunctionElimination {
+            conjunction: premise,
+            ..
+        }
+        | ProofRule::DisjunctionIntroduction {
+            disjunct: premise, ..
+        }
+        | ProofRule::ImplicationIntroduction { body: premise }
+        | ProofRule::EqualitySymmetry { equality: premise }
+        | ProofRule::IntegerOrderWeakening { relation: premise }
+        | ProofRule::IntegerOrderDiscreteness { relation: premise }
+        | ProofRule::IntegerMathOrderTranslation {
+            relation: premise, ..
+        }
+        | ProofRule::IntegerPowerOfTwoOrder { order: premise }
+        | ProofRule::IntegerAffineBound {
+            root_bound: premise,
+            ..
+        }
+        | ProofRule::IntegerCastBound {
+            root_bound: premise,
+            ..
+        } => intern(premise),
+        ProofRule::ConjunctionIntroduction(nodes)
+        | ProofRule::IeeeFloatOrderChain(nodes)
+        | ProofRule::FloatMeaningNormalization(nodes)
+        | ProofRule::IntegerMathRemainderZero(nodes) => {
+            for sub_node in nodes {
+                intern(sub_node);
+            }
+        }
+        ProofRule::DisjunctionElimination {
+            disjunction,
+            branches,
+        } => {
+            intern(disjunction);
+            for branch in branches {
+                intern(branch);
+            }
+        }
+        ProofRule::ImplicationElimination {
+            implication: first,
+            premise: second,
+        }
+        | ProofRule::EqualityTransitivity {
+            left_equals_middle: first,
+            middle_equals_right: second,
+        }
+        | ProofRule::IntegerMultiplyOrder {
+            nonnegative: first,
+            relation: second,
+        }
+        | ProofRule::IntegerOrderAntisymmetry {
+            forward: first,
+            backward: second,
+        }
+        | ProofRule::IntegerSubtractOrder {
+            difference: first,
+            positive: second,
+        }
+        | ProofRule::IntegerAddOrder {
+            sum: first,
+            positive: second,
+        }
+        | ProofRule::IntegerLessOrEqualTransitivity {
+            left_less_or_equal_middle: first,
+            middle_less_or_equal_right: second,
+        }
+        | ProofRule::IntegerStrictOrderTransitivity {
+            left_to_middle: first,
+            middle_to_right: second,
+        }
+        | ProofRule::IntegerOrderSubstitution {
+            relation: first,
+            equality: second,
+            ..
+        }
+        | ProofRule::IntegerExactAddDefinitionBound {
+            left_bound: first,
+            right_bound: second,
+            ..
+        }
+        | ProofRule::IntegerExactSubtractDefinitionBound {
+            left_bound: first,
+            right_bound: second,
+            ..
+        } => {
+            intern(first);
+            intern(second);
+        }
+        ProofRule::IntegerSubtractAntitone {
+            smaller,
+            larger,
+            order,
+        } => {
+            intern(smaller);
+            intern(larger);
+            intern(order);
+        }
+    }
+}
+
+fn intern_proof_node(node: &mut terminal_psi::ProofNode, interner: &mut ChunkProofInterner) {
+    let mut seen = RemappedProofNodes::default();
+    intern_proof_children(node, &mut seen, interner);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn remap_shared_proof_into_union(
+    child: &mut std::sync::Arc<terminal_psi::ProofNode>,
+    old_ambient: usize,
+    old_axioms: usize,
+    new_ambient: usize,
+    assumption_map: &[usize],
+    axiom_map: &[usize],
+    remapped: &mut RemappedProofNodes,
+    interner: Option<&mut ChunkProofInterner>,
+) -> bool {
+    let child_address = std::sync::Arc::as_ptr(child) as usize;
+    if let Some((_, replacement)) = remapped.get(&child_address) {
+        *child = replacement.clone();
+        return true;
+    }
+    let original = child.clone();
+    let mut inner = (**child).clone();
+    let replacement = match interner {
+        Some(chunk_interner) => {
+            if !remap_proof_into_union(
+                &mut inner,
+                old_ambient,
+                old_axioms,
+                new_ambient,
+                assumption_map,
+                axiom_map,
+                remapped,
+                Some(chunk_interner),
+            ) {
+                return false;
+            }
+            chunk_interner.intern(inner)
+        }
+        None => {
+            if !remap_proof_into_union(
+                &mut inner,
+                old_ambient,
+                old_axioms,
+                new_ambient,
+                assumption_map,
+                axiom_map,
+                remapped,
+                None,
+            ) {
+                return false;
+            }
+            std::sync::Arc::new(inner)
+        }
+    };
+    remapped.insert(child_address, (original, replacement.clone()));
+    *child = replacement;
+    true
+}
+
+pub(super) fn remap_proof_into_union_fresh(
+    node: &mut terminal_psi::ProofNode,
+    old_ambient: usize,
+    old_axioms: usize,
+    new_ambient: usize,
+    assumption_map: &[usize],
+    axiom_map: &[usize],
+) -> bool {
+    let mut remapped = RemappedProofNodes::default();
+    remap_proof_into_union(
+        node,
+        old_ambient,
+        old_axioms,
+        new_ambient,
+        assumption_map,
+        axiom_map,
+        &mut remapped,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn remap_proof_into_union(
+    node: &mut terminal_psi::ProofNode,
+    old_ambient: usize,
+    old_axioms: usize,
+    new_ambient: usize,
+    assumption_map: &[usize],
+    axiom_map: &[usize],
+    remapped: &mut RemappedProofNodes,
+    mut interner: Option<&mut ChunkProofInterner>,
+) -> bool {
+    use terminal_psi::ProofRule;
+    let map_assumption = |index: &mut usize| -> bool {
+        if *index < old_ambient {
+            let Some(&mapped) = assumption_map.get(*index) else {
+                return false;
+            };
+            *index = mapped;
+        } else {
+            *index = new_ambient + (*index - old_ambient);
+        }
+        true
+    };
+    let map_axiom = |index: &mut usize| -> bool {
+        if *index < old_axioms {
+            let Some(&mapped) = axiom_map.get(*index) else {
+                return false;
+            };
+            *index = mapped;
+            true
+        } else {
+            false
+        }
+    };
+    let mut remap = |child: &mut std::sync::Arc<terminal_psi::ProofNode>| -> bool {
+        remap_shared_proof_into_union(
+            child,
+            old_ambient,
+            old_axioms,
+            new_ambient,
+            assumption_map,
+            axiom_map,
+            remapped,
+            interner.as_deref_mut(),
+        )
+    };
+    match &mut node.rule {
+        ProofRule::IntegerFloatExact
+        | ProofRule::StructuralCaseExhaustion
+        | ProofRule::Primitive(_) => true,
+        ProofRule::IntegerCorrelatedForbiddenRoots { .. } => false,
+        ProofRule::Assumption { index } => map_assumption(index),
+        ProofRule::SemanticAxiom { index } => map_axiom(index),
+        ProofRule::FloatIntegerConversion { premise, computed } => {
+            remap(premise)
+                && !computed
+                    .as_mut()
+                    .is_some_and(|computed_node| !remap(computed_node))
+        }
+        ProofRule::ValueEqualityTransport {
+            premise,
+            equalities,
+        } => {
+            if !remap(premise) {
+                return false;
+            }
+            for equality in equalities {
+                if !remap(equality) {
+                    return false;
+                }
+            }
+            true
+        }
+        ProofRule::PredicateDenotation { premise }
+        | ProofRule::ConjunctionElimination {
+            conjunction: premise,
+            ..
+        }
+        | ProofRule::DisjunctionIntroduction {
+            disjunct: premise, ..
+        }
+        | ProofRule::ImplicationIntroduction { body: premise }
+        | ProofRule::EqualitySymmetry { equality: premise }
+        | ProofRule::IntegerOrderWeakening { relation: premise }
+        | ProofRule::IntegerOrderDiscreteness { relation: premise }
+        | ProofRule::IntegerMathOrderTranslation {
+            relation: premise, ..
+        }
+        | ProofRule::IntegerPowerOfTwoOrder { order: premise } => remap(premise),
+        ProofRule::ConjunctionIntroduction(nodes)
+        | ProofRule::IeeeFloatOrderChain(nodes)
+        | ProofRule::FloatMeaningNormalization(nodes)
+        | ProofRule::IntegerMathRemainderZero(nodes) => {
+            for sub_node in nodes {
+                if !remap(sub_node) {
+                    return false;
+                }
+            }
+            true
+        }
+        ProofRule::DisjunctionElimination {
+            disjunction,
+            branches,
+        } => {
+            if !remap(disjunction) {
+                return false;
+            }
+            for branch in branches {
+                if !remap(branch) {
+                    return false;
+                }
+            }
+            true
+        }
+        ProofRule::ImplicationElimination {
+            implication: first,
+            premise: second,
+        }
+        | ProofRule::EqualityTransitivity {
+            left_equals_middle: first,
+            middle_equals_right: second,
+        }
+        | ProofRule::IntegerMultiplyOrder {
+            nonnegative: first,
+            relation: second,
+        }
+        | ProofRule::IntegerOrderAntisymmetry {
+            forward: first,
+            backward: second,
+        }
+        | ProofRule::IntegerSubtractOrder {
+            difference: first,
+            positive: second,
+        }
+        | ProofRule::IntegerAddOrder {
+            sum: first,
+            positive: second,
+        }
+        | ProofRule::IntegerLessOrEqualTransitivity {
+            left_less_or_equal_middle: first,
+            middle_less_or_equal_right: second,
+        }
+        | ProofRule::IntegerStrictOrderTransitivity {
+            left_to_middle: first,
+            middle_to_right: second,
+        }
+        | ProofRule::IntegerOrderSubstitution {
+            relation: first,
+            equality: second,
+            ..
+        } => remap(first) && remap(second),
+        ProofRule::IntegerSubtractAntitone {
+            smaller,
+            larger,
+            order,
+        } => remap(smaller) && remap(larger) && remap(order),
+        ProofRule::IntegerAffineBound {
+            root_bound,
+            witness,
+        } => {
+            let witness = std::sync::Arc::make_mut(witness);
+            for axiom_index in &mut witness.definition_axioms {
+                if !map_axiom(axiom_index) {
+                    return false;
+                }
+            }
+            for axiom_index in witness.literal_axioms.iter_mut().flatten() {
+                if !map_axiom(axiom_index) {
+                    return false;
+                }
+            }
+            remap(root_bound)
+        }
+        ProofRule::IntegerExactAddDefinitionBound {
+            left_bound,
+            right_bound,
+            definition_axiom,
+        }
+        | ProofRule::IntegerExactSubtractDefinitionBound {
+            left_bound,
+            right_bound,
+            definition_axiom,
+        } => map_axiom(definition_axiom) && remap(left_bound) && remap(right_bound),
+        ProofRule::IntegerCastBound {
+            root_bound,
+            witness,
+        } => {
+            let witness = std::sync::Arc::make_mut(witness);
+            for axiom_index in &mut witness.definition_axioms {
+                if !map_axiom(axiom_index) {
+                    return false;
+                }
+            }
+            remap(root_bound)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn remap_shared_proof_ref_into_union(
+    child: &std::sync::Arc<terminal_psi::ProofNode>,
+    old_ambient: usize,
+    old_axioms: usize,
+    new_ambient: usize,
+    assumption_map: &[usize],
+    axiom_map: &[usize],
+    remapped: &mut PtrMap<std::sync::Arc<terminal_psi::ProofNode>>,
+    interner: &mut ChunkProofInterner,
+) -> Option<std::sync::Arc<terminal_psi::ProofNode>> {
+    let child_address = std::sync::Arc::as_ptr(child) as usize;
+    if let Some(existing) = remapped.get(&child_address) {
+        return Some(existing.clone());
+    }
+    let canonical = remap_proof_ref_into_union(
+        child.as_ref(),
+        old_ambient,
+        old_axioms,
+        new_ambient,
+        assumption_map,
+        axiom_map,
+        remapped,
+        interner,
+    )?;
+    remapped.insert(child_address, canonical.clone());
+    Some(canonical)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn remap_proof_ref_into_union(
+    node: &terminal_psi::ProofNode,
+    old_ambient: usize,
+    old_axioms: usize,
+    new_ambient: usize,
+    assumption_map: &[usize],
+    axiom_map: &[usize],
+    remapped: &mut PtrMap<std::sync::Arc<terminal_psi::ProofNode>>,
+    interner: &mut ChunkProofInterner,
+) -> Option<std::sync::Arc<terminal_psi::ProofNode>> {
+    use terminal_psi::ProofRule;
+    let map_assumption = |index: usize| -> Option<usize> {
+        if index < old_ambient {
+            assumption_map.get(index).copied()
+        } else {
+            Some(new_ambient + (index - old_ambient))
+        }
+    };
+    let map_axiom = |index: usize| -> Option<usize> {
+        if index < old_axioms {
+            axiom_map.get(index).copied()
+        } else {
+            None
+        }
+    };
+    let mut remap = |child: &std::sync::Arc<terminal_psi::ProofNode>| {
+        remap_shared_proof_ref_into_union(
+            child,
+            old_ambient,
+            old_axioms,
+            new_ambient,
+            assumption_map,
+            axiom_map,
+            remapped,
+            interner,
+        )
+    };
+    let rule = match &node.rule {
+        ProofRule::IntegerFloatExact => ProofRule::IntegerFloatExact,
+        ProofRule::StructuralCaseExhaustion => ProofRule::StructuralCaseExhaustion,
+        ProofRule::Primitive(judgment) => ProofRule::Primitive(*judgment),
+        ProofRule::IntegerCorrelatedForbiddenRoots { .. } => return None,
+        ProofRule::Assumption { index } => ProofRule::Assumption {
+            index: map_assumption(*index)?,
+        },
+        ProofRule::SemanticAxiom { index } => ProofRule::SemanticAxiom {
+            index: map_axiom(*index)?,
+        },
+        ProofRule::FloatIntegerConversion { premise, computed } => {
+            ProofRule::FloatIntegerConversion {
+                premise: remap(premise)?,
+                computed: match computed {
+                    Some(computed_node) => Some(remap(computed_node)?),
+                    None => None,
+                },
+            }
+        }
+        ProofRule::ValueEqualityTransport {
+            premise,
+            equalities,
+        } => {
+            let premise = remap(premise)?;
+            let mut mapped_equalities = Vec::with_capacity(equalities.len());
+            for equality in equalities {
+                mapped_equalities.push(remap(equality)?);
+            }
+            ProofRule::ValueEqualityTransport {
+                premise,
+                equalities: mapped_equalities,
+            }
+        }
+        ProofRule::PredicateDenotation { premise } => ProofRule::PredicateDenotation {
+            premise: remap(premise)?,
+        },
+        ProofRule::ConjunctionElimination {
+            conjunction,
+            conjunct,
+        } => ProofRule::ConjunctionElimination {
+            conjunction: remap(conjunction)?,
+            conjunct: *conjunct,
+        },
+        ProofRule::DisjunctionIntroduction { disjunct, index } => {
+            ProofRule::DisjunctionIntroduction {
+                disjunct: remap(disjunct)?,
+                index: *index,
+            }
+        }
+        ProofRule::ImplicationIntroduction { body } => {
+            ProofRule::ImplicationIntroduction { body: remap(body)? }
+        }
+        ProofRule::EqualitySymmetry { equality } => ProofRule::EqualitySymmetry {
+            equality: remap(equality)?,
+        },
+        ProofRule::IntegerOrderWeakening { relation } => ProofRule::IntegerOrderWeakening {
+            relation: remap(relation)?,
+        },
+        ProofRule::IntegerOrderDiscreteness { relation } => ProofRule::IntegerOrderDiscreteness {
+            relation: remap(relation)?,
+        },
+        ProofRule::IntegerMathOrderTranslation { relation, addend } => {
+            ProofRule::IntegerMathOrderTranslation {
+                relation: remap(relation)?,
+                addend: addend.clone(),
+            }
+        }
+        ProofRule::IntegerPowerOfTwoOrder { order } => ProofRule::IntegerPowerOfTwoOrder {
+            order: remap(order)?,
+        },
+        ProofRule::ConjunctionIntroduction(nodes) => {
+            let mut mapped = Vec::with_capacity(nodes.len());
+            for sub_node in nodes {
+                mapped.push(remap(sub_node)?);
+            }
+            ProofRule::ConjunctionIntroduction(mapped)
+        }
+        ProofRule::IeeeFloatOrderChain(nodes) => {
+            let mut mapped = Vec::with_capacity(nodes.len());
+            for sub_node in nodes {
+                mapped.push(remap(sub_node)?);
+            }
+            ProofRule::IeeeFloatOrderChain(mapped)
+        }
+        ProofRule::FloatMeaningNormalization(nodes) => {
+            let mut mapped = Vec::with_capacity(nodes.len());
+            for sub_node in nodes {
+                mapped.push(remap(sub_node)?);
+            }
+            ProofRule::FloatMeaningNormalization(mapped)
+        }
+        ProofRule::IntegerMathRemainderZero(nodes) => {
+            let mut mapped = Vec::with_capacity(nodes.len());
+            for sub_node in nodes {
+                mapped.push(remap(sub_node)?);
+            }
+            ProofRule::IntegerMathRemainderZero(mapped)
+        }
+        ProofRule::DisjunctionElimination {
+            disjunction,
+            branches,
+        } => {
+            let disjunction = remap(disjunction)?;
+            let mut mapped_branches = Vec::with_capacity(branches.len());
+            for branch in branches {
+                mapped_branches.push(remap(branch)?);
+            }
+            ProofRule::DisjunctionElimination {
+                disjunction,
+                branches: mapped_branches,
+            }
+        }
+        ProofRule::ImplicationElimination {
+            implication,
+            premise,
+        } => ProofRule::ImplicationElimination {
+            implication: remap(implication)?,
+            premise: remap(premise)?,
+        },
+        ProofRule::EqualityTransitivity {
+            left_equals_middle,
+            middle_equals_right,
+        } => ProofRule::EqualityTransitivity {
+            left_equals_middle: remap(left_equals_middle)?,
+            middle_equals_right: remap(middle_equals_right)?,
+        },
+        ProofRule::IntegerMultiplyOrder {
+            nonnegative,
+            relation,
+        } => ProofRule::IntegerMultiplyOrder {
+            nonnegative: remap(nonnegative)?,
+            relation: remap(relation)?,
+        },
+        ProofRule::IntegerOrderAntisymmetry { forward, backward } => {
+            ProofRule::IntegerOrderAntisymmetry {
+                forward: remap(forward)?,
+                backward: remap(backward)?,
+            }
+        }
+        ProofRule::IntegerSubtractOrder {
+            difference,
+            positive,
+        } => ProofRule::IntegerSubtractOrder {
+            difference: remap(difference)?,
+            positive: remap(positive)?,
+        },
+        ProofRule::IntegerAddOrder { sum, positive } => ProofRule::IntegerAddOrder {
+            sum: remap(sum)?,
+            positive: remap(positive)?,
+        },
+        ProofRule::IntegerLessOrEqualTransitivity {
+            left_less_or_equal_middle,
+            middle_less_or_equal_right,
+        } => ProofRule::IntegerLessOrEqualTransitivity {
+            left_less_or_equal_middle: remap(left_less_or_equal_middle)?,
+            middle_less_or_equal_right: remap(middle_less_or_equal_right)?,
+        },
+        ProofRule::IntegerStrictOrderTransitivity {
+            left_to_middle,
+            middle_to_right,
+        } => ProofRule::IntegerStrictOrderTransitivity {
+            left_to_middle: remap(left_to_middle)?,
+            middle_to_right: remap(middle_to_right)?,
+        },
+        ProofRule::IntegerOrderSubstitution {
+            relation,
+            equality,
+            endpoint,
+        } => ProofRule::IntegerOrderSubstitution {
+            relation: remap(relation)?,
+            equality: remap(equality)?,
+            endpoint: *endpoint,
+        },
+        ProofRule::IntegerSubtractAntitone {
+            smaller,
+            larger,
+            order,
+        } => ProofRule::IntegerSubtractAntitone {
+            smaller: remap(smaller)?,
+            larger: remap(larger)?,
+            order: remap(order)?,
+        },
+        ProofRule::IntegerAffineBound {
+            root_bound,
+            witness,
+        } => {
+            let mut cloned_witness = (**witness).clone();
+            for axiom_index in &mut cloned_witness.definition_axioms {
+                *axiom_index = map_axiom(*axiom_index)?;
+            }
+            for axiom_index in cloned_witness.literal_axioms.iter_mut().flatten() {
+                *axiom_index = map_axiom(*axiom_index)?;
+            }
+            ProofRule::IntegerAffineBound {
+                root_bound: remap(root_bound)?,
+                witness: std::sync::Arc::new(cloned_witness),
+            }
+        }
+        ProofRule::IntegerExactAddDefinitionBound {
+            left_bound,
+            right_bound,
+            definition_axiom,
+        } => ProofRule::IntegerExactAddDefinitionBound {
+            left_bound: remap(left_bound)?,
+            right_bound: remap(right_bound)?,
+            definition_axiom: map_axiom(*definition_axiom)?,
+        },
+        ProofRule::IntegerExactSubtractDefinitionBound {
+            left_bound,
+            right_bound,
+            definition_axiom,
+        } => ProofRule::IntegerExactSubtractDefinitionBound {
+            left_bound: remap(left_bound)?,
+            right_bound: remap(right_bound)?,
+            definition_axiom: map_axiom(*definition_axiom)?,
+        },
+        ProofRule::IntegerCastBound {
+            root_bound,
+            witness,
+        } => {
+            let mut cloned_witness = (**witness).clone();
+            for axiom_index in &mut cloned_witness.definition_axioms {
+                *axiom_index = map_axiom(*axiom_index)?;
+            }
+            ProofRule::IntegerCastBound {
+                root_bound: remap(root_bound)?,
+                witness: std::sync::Arc::new(cloned_witness),
+            }
+        }
+    };
+    Some(interner.intern(terminal_psi::ProofNode {
+        conclusion: node.conclusion.clone(),
+        rule,
+    }))
+}
+
+fn with_tls_chunk_interner<R>(f: impl FnOnce(&mut ChunkProofInterner) -> R) -> R {
+    let mut interner = ChunkProofInterner::new();
+    f(&mut interner)
+}
+
+/// Verifies a batch of compacted proofs in `pending` by grouping same-tier
+/// proofs into deduplicated `ConjunctionIntroduction` chunks with bottom-up
+/// `Arc<ProofNode>` DAG hash-consing so the proof kernel initializes its
+/// `CheckedIntegerPrefix` once per chunk and hits its node-pointer memo table
+/// across obligations. Any chunk that fails falls back to individual
+/// verification so exact per-obligation verdicts are preserved.
+pub(crate) fn verify_pending_batch(
+    context: &PropositionContext,
+    id: MachineId,
+    pending: &[PendingBatchProof],
+) -> Vec<Checked<proof_admission::AcceptedFactRoute>> {
+    let mut results: Vec<Option<Checked<proof_admission::AcceptedFactRoute>>> =
+        (0..pending.len()).map(|_| None).collect();
+    if pending.is_empty() {
+        return Vec::new();
+    }
+    let mut scratch = BatchVerifyScratch::default();
+    let mut buckets = std::mem::take(&mut scratch.buckets);
+    for (index, item) in pending.iter().enumerate() {
+        let item_full_axioms = item.full_axioms();
+        if let proof_admission::ProofRule::Primitive(_) = item.proof_evidence.proof.rule
+            && item.assumptions.is_empty()
+            && item_full_axioms.is_empty()
+            && item.proof_evidence.proof.conclusion == item.goal
+        {
+            results[index] = Some(verify_single_pending_item(context, id, item));
+            continue;
+        }
+        let tier_slot = (item.tier as usize).min(8);
+        buckets[tier_slot].push(index);
+    }
+    if let Some(target_tier) = (0..=3).rev().find(|&tier| !buckets[tier].is_empty()) {
+        for tier in 0..target_tier {
+            if !buckets[tier].is_empty() {
+                let mut moved = std::mem::take(&mut buckets[tier]);
+                buckets[target_tier].append(&mut moved);
+            }
+        }
+    }
+    for (bucket_idx, bucket) in buckets.iter().enumerate() {
+        if bucket.is_empty() {
+            continue;
+        }
+        verify_machine_bucket_into(
+            context,
+            id,
+            bucket_idx,
+            bucket,
+            |index| &pending[index],
+            &mut results,
+            &mut scratch,
+        );
+    }
+    scratch.buckets = buckets;
+    scratch.trim_after_machine();
+    results
+        .into_iter()
+        .map(|slot| slot.expect("every pending proof must receive a verdict"))
+        .collect()
+}
+
+struct BatchVerifyScratch {
+    buckets: [Vec<usize>; 9],
+    union_assumptions: Vec<Proposition>,
+    union_assumption_hashes: Vec<u64>,
+    union_assumption_slots: Vec<u32>,
+    union_axioms: Vec<Proposition>,
+    union_axiom_hashes: Vec<u64>,
+    union_axiom_slots: Vec<u32>,
+    assumption_maps: Vec<Vec<usize>>,
+    axiom_maps: Vec<Vec<usize>>,
+    chunk_interner: ChunkProofInterner,
+    unique_items: Vec<usize>,
+    unique_hashes: Vec<u64>,
+    unique_slots: Vec<u32>,
+    duplicates: Vec<(usize, usize)>,
+    seen_leaf_proofs: PtrMap<()>,
+    remapped_refs: PtrMap<std::sync::Arc<terminal_psi::ProofNode>>,
+}
+
+impl Default for BatchVerifyScratch {
+    fn default() -> Self {
+        Self {
+            buckets: Default::default(),
+            union_assumptions: Vec::new(),
+            union_assumption_hashes: Vec::new(),
+            union_assumption_slots: Vec::new(),
+            union_axioms: Vec::new(),
+            union_axiom_hashes: Vec::new(),
+            union_axiom_slots: Vec::new(),
+            assumption_maps: Vec::new(),
+            axiom_maps: Vec::new(),
+            chunk_interner: ChunkProofInterner::new(),
+            unique_items: Vec::new(),
+            unique_hashes: Vec::new(),
+            unique_slots: Vec::new(),
+            duplicates: Vec::new(),
+            seen_leaf_proofs: PtrMap::default(),
+            remapped_refs: PtrMap::default(),
+        }
+    }
+}
+
+impl BatchVerifyScratch {
+    fn trim_after_machine(&mut self) {
+        self.union_assumptions.clear();
+        self.union_axioms.clear();
+        self.chunk_interner.clear();
+        self.seen_leaf_proofs.clear();
+        self.remapped_refs.clear();
+        if self.union_assumptions.capacity() > 2048 {
+            self.union_assumptions = Vec::new();
+            self.union_assumption_hashes = Vec::new();
+            self.union_assumption_slots = Vec::new();
+        }
+        if self.union_axioms.capacity() > 2048 {
+            self.union_axioms = Vec::new();
+            self.union_axiom_hashes = Vec::new();
+            self.union_axiom_slots = Vec::new();
+        }
+        if self.chunk_interner.nodes.capacity() > 4096 {
+            self.chunk_interner = ChunkProofInterner::new();
+        }
+        if self.assumption_maps.capacity() > 512 {
+            self.assumption_maps = Vec::new();
+            self.axiom_maps = Vec::new();
+        }
+    }
+}
+
+fn verify_single_pending_item(
+    context: &PropositionContext,
+    id: MachineId,
+    item: &PendingBatchProof,
+) -> Checked<proof_admission::AcceptedFactRoute> {
+    let item_full_axioms = item.full_axioms();
+    artifacts::compile_timings::counters::record_kernel_verification();
+    #[cfg(feature = "publication-profile")]
+    let _sample =
+        crate::reports::profile::VERIFY.start(item.assumptions.len() + item_full_axioms.len());
+    let outcome = if let proof_admission::ProofRule::Primitive(judgment) =
+        item.proof_evidence.proof.rule
+        && item.assumptions.is_empty()
+        && item_full_axioms.is_empty()
+        && item.proof_evidence.proof.conclusion == item.goal
+    {
+        let obligation_record = Obligation {
+            id: item.obligation,
+            proposition: item.goal.clone(),
+            class: ObligationClass::Derivable,
+        };
+        verify_obligation(
+            context,
+            &obligation_record,
+            &[],
+            &[],
+            EvidenceRoute::KernelDerived(judgment),
+        )
+        .map(|accepted| accepted.route)
+    } else {
+        proof_admission::verify_proof_evidence_borrowed(
+            context,
+            &item.goal,
+            &item.assumptions,
+            item_full_axioms,
+            item.proof_evidence.as_ref(),
+        )
+    };
+    outcome.map_err(|error| {
+        unproved(
+            id,
+            item.obligation,
+            UnprovedCause::KernelRefused,
+            format!("kernel {error}"),
+        )
+    })
+}
+
+fn fan_out_batch_route(
+    route: &proof_admission::AcceptedFactRoute,
+    item: &PendingBatchProof,
+) -> proof_admission::AcceptedFactRoute {
+    match route {
+        proof_admission::AcceptedFactRoute::ProofEvidenceDerived {
+            proof_system_marker,
+            acceptance,
+            ..
+        } => proof_admission::AcceptedFactRoute::ProofEvidenceDerived {
+            identity: item.proof_evidence.identity,
+            proof_system_marker: *proof_system_marker,
+            acceptance: acceptance.clone(),
+        },
+        other @ (proof_admission::AcceptedFactRoute::KernelDerived(_)
+        | proof_admission::AcceptedFactRoute::Admitted(_)) => other.clone(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_machine_bucket_into<'a>(
+    context: &PropositionContext,
+    id: MachineId,
+    bucket_idx: usize,
+    bucket: &[usize],
+    item_at: impl Fn(usize) -> &'a PendingBatchProof,
+    results: &mut [Option<Checked<proof_admission::AcceptedFactRoute>>],
+    scratch: &mut BatchVerifyScratch,
+) {
+    use std::hash::{BuildHasher as _, Hash as _, Hasher as _};
+    const MAX_TRIVIAL_ITEMS: usize = 512;
+    const MAX_TRIVIAL_PREMISES: usize = 1024;
+    const MAX_TRIVIAL_NODES: usize = 32_768;
+    const MAX_ORDER_ITEMS: usize = 512;
+    const MAX_ORDER_PREMISES: usize = 1024;
+    const MAX_ORDER_NODES: usize = 24_576;
+    const MAX_STANDARD_ITEMS: usize = 256;
+    const MAX_STANDARD_PREMISES: usize = 1024;
+    const MAX_STANDARD_NODES: usize = 32_768;
+    const MAX_SPECULATIVE_ITEMS: usize = 64;
+    const MAX_SPECULATIVE_PREMISES: usize = 512;
+    const MAX_SPECULATIVE_NODES: usize = 16_384;
+
+    let caps_for_bucket = |bucket_idx: usize| -> (usize, usize, usize) {
+        let is_speculative = bucket_idx >= 9;
+        let tier = if is_speculative {
+            bucket_idx - 9
+        } else {
+            bucket_idx
+        };
+        let (items, premises, nodes) = if tier <= 1 {
+            (MAX_TRIVIAL_ITEMS, MAX_TRIVIAL_PREMISES, MAX_TRIVIAL_NODES)
+        } else if tier == 2 {
+            (MAX_ORDER_ITEMS, MAX_ORDER_PREMISES, MAX_ORDER_NODES)
+        } else {
+            (
+                MAX_STANDARD_ITEMS,
+                MAX_STANDARD_PREMISES,
+                MAX_STANDARD_NODES,
+            )
+        };
+        if is_speculative {
+            (
+                items.min(MAX_SPECULATIVE_ITEMS),
+                premises.min(MAX_SPECULATIVE_PREMISES),
+                nodes.min(MAX_SPECULATIVE_NODES),
+            )
+        } else {
+            (items, premises, nodes)
+        }
+    };
+    let verify_single = |item_idx: usize| -> Checked<proof_admission::AcceptedFactRoute> {
+        verify_single_pending_item(context, id, item_at(item_idx))
+    };
+    let fan_out_route = fan_out_batch_route;
+
+    fn intern_prop(
+        prop: &Proposition,
+        pool: &mut Vec<Proposition>,
+        hashes: &mut Vec<u64>,
+        slots: &mut Vec<u32>,
+    ) -> usize {
+        let hash = arena::BuildIndexHasher.hash_one(prop);
+        if !slots.is_empty() {
+            let mask = slots.len() - 1;
+            let mut probe = (hash as usize) & mask;
+            loop {
+                let entry = slots[probe];
+                if entry == EMPTY_SLOT {
+                    break;
+                }
+                let idx = entry as usize;
+                if hashes[idx] == hash && &pool[idx] == prop {
+                    return idx;
+                }
+                probe = (probe + 1) & mask;
+            }
+        }
+        if slots.is_empty() || (pool.len() + 1) * 10 >= slots.len() * 7 {
+            let next_cap = if slots.is_empty() {
+                32
+            } else {
+                slots.len() * 2
+            };
+            let mut next = vec![EMPTY_SLOT; next_cap];
+            let mask = next_cap - 1;
+            for (idx, &existing_hash) in hashes.iter().enumerate() {
+                let mut probe = (existing_hash as usize) & mask;
+                while next[probe] != EMPTY_SLOT {
+                    probe = (probe + 1) & mask;
+                }
+                next[probe] = idx as u32;
+            }
+            *slots = next;
+        }
+        let new_idx = pool.len();
+        pool.push(prop.clone());
+        hashes.push(hash);
+        let mask = slots.len() - 1;
+        let mut probe = (hash as usize) & mask;
+        while slots[probe] != EMPTY_SLOT {
+            probe = (probe + 1) & mask;
+        }
+        slots[probe] = new_idx as u32;
+        new_idx
+    }
+
+    let BatchVerifyScratch {
+        buckets: _,
+        union_assumptions,
+        union_assumption_hashes,
+        union_assumption_slots,
+        union_axioms,
+        union_axiom_hashes,
+        union_axiom_slots,
+        assumption_maps,
+        axiom_maps,
+        chunk_interner,
+        unique_items,
+        unique_hashes,
+        unique_slots,
+        duplicates,
+        seen_leaf_proofs,
+        remapped_refs,
+    } = scratch;
+
+    let (max_items, max_premises, max_nodes) = caps_for_bucket(bucket_idx);
+    unique_items.clear();
+    unique_hashes.clear();
+    unique_slots.clear();
+    duplicates.clear();
+    if bucket.len() == 1 {
+        let item_idx = bucket[0];
+        results[item_idx] = Some(verify_single(item_idx));
+        return;
+    }
+    let initial_slots = (bucket.len() * 2).next_power_of_two().max(16);
+    unique_slots.resize(initial_slots, EMPTY_SLOT);
+    let dedup_mask = initial_slots - 1;
+    for &item_idx in bucket {
+        let item = item_at(item_idx);
+        let item_full_axioms = item.full_axioms();
+        let mut hasher = arena::BuildIndexHasher.build_hasher();
+        item.goal.hash(&mut hasher);
+        item.assumptions.len().hash(&mut hasher);
+        item_full_axioms.len().hash(&mut hasher);
+        if let Some(first_a) = item.assumptions.first() {
+            first_a.hash(&mut hasher);
+        }
+        if let Some(first_x) = item_full_axioms.first() {
+            first_x.hash(&mut hasher);
+        }
+        let hash = hasher.finish();
+        let mut probe = (hash as usize) & dedup_mask;
+        let mut found_rep: Option<usize> = None;
+        loop {
+            let entry = unique_slots[probe];
+            if entry == EMPTY_SLOT {
+                break;
+            }
+            let unique_pos = entry as usize;
+            if unique_hashes[unique_pos] == hash {
+                let prior_idx = unique_items[unique_pos];
+                let prior = item_at(prior_idx);
+                if prior.goal == item.goal
+                    && prior.assumptions.as_ref() == item.assumptions.as_ref()
+                    && prior.full_axioms() == item_full_axioms
+                {
+                    found_rep = Some(prior_idx);
+                    break;
+                }
+            }
+            probe = (probe + 1) & dedup_mask;
+        }
+        if let Some(rep_idx) = found_rep {
+            duplicates.push((item_idx, rep_idx));
+        } else {
+            let unique_pos = unique_items.len();
+            unique_items.push(item_idx);
+            unique_hashes.push(hash);
+            unique_slots[probe] = unique_pos as u32;
+        }
+    }
+
+    let mut cursor = 0usize;
+    while cursor < unique_items.len() {
+        let first_item = item_at(unique_items[cursor]);
+        if first_item
+            .assumptions
+            .len()
+            .saturating_add(first_item.full_axioms().len())
+            > max_premises
+            || first_item.node_count > max_nodes
+        {
+            let item_idx = unique_items[cursor];
+            results[item_idx] = Some(verify_single(item_idx));
+            cursor += 1;
+            continue;
+        }
+        let remaining = unique_items.len() - cursor;
+        if remaining == 1 {
+            let item_idx = unique_items[cursor];
+            results[item_idx] = Some(verify_single(item_idx));
+            break;
+        }
+        union_assumptions.clear();
+        union_assumption_hashes.clear();
+        union_assumption_slots.clear();
+        union_axioms.clear();
+        union_axiom_hashes.clear();
+        union_axiom_slots.clear();
+        assumption_maps.clear();
+        axiom_maps.clear();
+
+        let chunk_start = cursor;
+        let mut chunk_nodes = 1usize;
+        while cursor < unique_items.len() && cursor - chunk_start < max_items {
+            let item = item_at(unique_items[cursor]);
+            let item_full_axioms = item.full_axioms();
+            if cursor > chunk_start
+                && (union_assumptions.len() + union_axioms.len() >= max_premises
+                    || chunk_nodes.saturating_add(item.node_count) > max_nodes)
+            {
+                break;
+            }
+            if cursor > chunk_start
+                && (item
+                    .assumptions
+                    .len()
+                    .saturating_add(item_full_axioms.len())
+                    > max_premises
+                    || item.node_count > max_nodes)
+            {
+                break;
+            }
+            let mut a_map = Vec::with_capacity(item.assumptions.len());
+            for prop in item.assumptions.iter() {
+                a_map.push(intern_prop(
+                    prop,
+                    union_assumptions,
+                    union_assumption_hashes,
+                    union_assumption_slots,
+                ));
+            }
+            let mut x_map = Vec::with_capacity(item_full_axioms.len());
+            for prop in item_full_axioms.iter() {
+                x_map.push(intern_prop(
+                    prop,
+                    union_axioms,
+                    union_axiom_hashes,
+                    union_axiom_slots,
+                ));
+            }
+            assumption_maps.push(a_map);
+            axiom_maps.push(x_map);
+            chunk_nodes = chunk_nodes.saturating_add(item.node_count);
+            cursor += 1;
+            if union_assumptions.len() + union_axioms.len() >= max_premises
+                || chunk_nodes >= max_nodes
+            {
+                break;
+            }
+        }
+        let chunk = &unique_items[chunk_start..cursor];
+        if chunk.len() == 1 {
+            let first_idx = chunk[0];
+            results[first_idx] = Some(verify_single(first_idx));
+            continue;
+        }
+        let new_ambient = union_assumptions.len();
+        let mut goals = Vec::with_capacity(chunk.len());
+        let mut remapped_proofs = Vec::with_capacity(chunk.len());
+        seen_leaf_proofs.clear();
+        let mut remap_ok = true;
+        chunk_interner.clear();
+        fn emit_dedup_conjunct(
+            goal: &Proposition,
+            proof: std::sync::Arc<terminal_psi::ProofNode>,
+            goals: &mut Vec<Proposition>,
+            remapped_proofs: &mut Vec<std::sync::Arc<terminal_psi::ProofNode>>,
+            seen_leaf_proofs: &mut PtrMap<()>,
+        ) {
+            if let Proposition::Conjunction(sub_goals) = goal
+                && let terminal_psi::ProofRule::ConjunctionIntroduction(sub_proofs) = &proof.rule
+                && proof.conclusion == *goal
+                && sub_goals.len() == sub_proofs.len()
+                && !sub_goals.is_empty()
+                && sub_goals
+                    .iter()
+                    .zip(sub_proofs.iter())
+                    .all(|(sub_goal, sub_proof)| sub_proof.conclusion == *sub_goal)
+            {
+                for (sub_goal, sub_proof) in sub_goals.iter().zip(sub_proofs.iter()) {
+                    emit_dedup_conjunct(
+                        sub_goal,
+                        sub_proof.clone(),
+                        goals,
+                        remapped_proofs,
+                        seen_leaf_proofs,
+                    );
+                }
+                return;
+            }
+            let ptr = std::sync::Arc::as_ptr(&proof) as usize;
+            if seen_leaf_proofs.get(&ptr).is_some() {
+                return;
+            }
+            seen_leaf_proofs.insert(ptr, ());
+            goals.push(goal.clone());
+            remapped_proofs.push(proof);
+        }
+        for (local_pos, &item_idx) in chunk.iter().enumerate() {
+            let item = item_at(item_idx);
+            remapped_refs.clear();
+            let Some(interned) = remap_proof_ref_into_union(
+                &item.proof_evidence.proof,
+                item.assumptions.len(),
+                item.full_axioms().len(),
+                new_ambient,
+                &assumption_maps[local_pos],
+                &axiom_maps[local_pos],
+                remapped_refs,
+                chunk_interner,
+            ) else {
+                remap_ok = false;
+                break;
+            };
+            emit_dedup_conjunct(
+                &item.goal,
+                interned,
+                &mut goals,
+                &mut remapped_proofs,
+                seen_leaf_proofs,
+            );
+        }
+        if remap_ok && !remapped_proofs.is_empty() {
+            let (batch_goal, batch_proof_owned);
+            let batch_proof_ref: &terminal_psi::ProofNode = if remapped_proofs.len() == 1 {
+                batch_goal = goals.pop().expect("single goal");
+                &remapped_proofs[0]
+            } else {
+                batch_goal = Proposition::Conjunction(goals);
+                batch_proof_owned = terminal_psi::ProofNode {
+                    conclusion: batch_goal.clone(),
+                    rule: terminal_psi::ProofRule::ConjunctionIntroduction(remapped_proofs),
+                };
+                &batch_proof_owned
+            };
+            let envelope = ProofEvidenceEnvelope {
+                identity: item_at(chunk[0]).proof_evidence.identity,
+                proof_system_marker: ProofSystemMarker::CURRENT,
+                proof: batch_proof_ref,
+            };
+            artifacts::compile_timings::counters::record_kernel_verification();
+            #[cfg(feature = "publication-profile")]
+            let _sample =
+                crate::reports::profile::VERIFY.start(union_assumptions.len() + union_axioms.len());
+            if let Ok(route) = proof_admission::verify_proof_evidence_borrowed(
+                context,
+                &batch_goal,
+                union_assumptions,
+                union_axioms,
+                envelope,
+            ) {
+                for &item_idx in chunk {
+                    results[item_idx] = Some(Ok(fan_out_route(&route, item_at(item_idx))));
+                }
+                continue;
+            }
+        }
+        let direct_positions: Vec<usize> = (0..chunk.len())
+            .filter(|&local_pos| !item_at(chunk[local_pos]).speculative_graft)
+            .collect();
+        let mut direct_batched_ok = false;
+        if direct_positions.len() >= 2 && direct_positions.len() < chunk.len() {
+            let mut direct_goals: Vec<Proposition> = Vec::with_capacity(direct_positions.len());
+            let mut direct_proofs: Vec<std::sync::Arc<terminal_psi::ProofNode>> =
+                Vec::with_capacity(direct_positions.len());
+            seen_leaf_proofs.clear();
+            let mut direct_remap_ok = true;
+            for &local_pos in &direct_positions {
+                let item = item_at(chunk[local_pos]);
+                remapped_refs.clear();
+                let Some(interned) = remap_proof_ref_into_union(
+                    &item.proof_evidence.proof,
+                    item.assumptions.len(),
+                    item.full_axioms().len(),
+                    new_ambient,
+                    &assumption_maps[local_pos],
+                    &axiom_maps[local_pos],
+                    remapped_refs,
+                    chunk_interner,
+                ) else {
+                    direct_remap_ok = false;
+                    break;
+                };
+                emit_dedup_conjunct(
+                    &item.goal,
+                    interned,
+                    &mut direct_goals,
+                    &mut direct_proofs,
+                    seen_leaf_proofs,
+                );
+            }
+            if direct_remap_ok && !direct_proofs.is_empty() {
+                let (batch_goal, batch_proof_owned);
+                let batch_proof_ref: &terminal_psi::ProofNode = if direct_proofs.len() == 1 {
+                    batch_goal = direct_goals.pop().expect("single goal");
+                    &direct_proofs[0]
+                } else {
+                    batch_goal = Proposition::Conjunction(direct_goals);
+                    batch_proof_owned = terminal_psi::ProofNode {
+                        conclusion: batch_goal.clone(),
+                        rule: terminal_psi::ProofRule::ConjunctionIntroduction(direct_proofs),
+                    };
+                    &batch_proof_owned
+                };
+                let envelope = ProofEvidenceEnvelope {
+                    identity: item_at(chunk[direct_positions[0]]).proof_evidence.identity,
+                    proof_system_marker: ProofSystemMarker::CURRENT,
+                    proof: batch_proof_ref,
+                };
+                artifacts::compile_timings::counters::record_kernel_verification();
+                if let Ok(route) = proof_admission::verify_proof_evidence_borrowed(
+                    context,
+                    &batch_goal,
+                    union_assumptions,
+                    union_axioms,
+                    envelope,
+                ) {
+                    for &local_pos in &direct_positions {
+                        let item_idx = chunk[local_pos];
+                        results[item_idx] = Some(Ok(fan_out_route(&route, item_at(item_idx))));
+                    }
+                    direct_batched_ok = true;
+                }
+            }
+        }
+        for &item_idx in chunk {
+            if direct_batched_ok && results[item_idx].is_some() {
+                continue;
+            }
+            results[item_idx] = Some(verify_single(item_idx));
+        }
+    }
+    for &(dup_idx, rep_idx) in duplicates.iter() {
+        let outcome = match results[rep_idx].as_ref() {
+            Some(Ok(route)) => Ok(fan_out_route(route, item_at(dup_idx))),
+            Some(Err(_)) | None => verify_single(dup_idx),
+        };
+        results[dup_idx] = Some(outcome);
+    }
 }
 
 /// The kernel checks the exact goal and independent premises before this
@@ -2171,14 +5603,14 @@ mod tests {
             assumption_rows: vec![KnowledgeId::new(1).unwrap(), KnowledgeId::new(2).unwrap()],
             axiom_rows: Vec::new(),
             assumptions: vec![unused, conj.clone()],
-            axioms: Vec::new(),
+            axioms: Vec::<Proposition>::new(),
         };
 
         let mut borrowed = Hypotheses {
             assumption_rows: hypotheses.assumption_rows.clone(),
             axiom_rows: Vec::new(),
             assumptions: hypotheses.assumptions.iter().collect::<Vec<_>>(),
-            axioms: Vec::new(),
+            axioms: Vec::<&Proposition>::new(),
         };
         let mut borrowed_proof = proof_evidence.clone();
         compact_for_verification(&mut borrowed, &mut borrowed_proof);

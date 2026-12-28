@@ -2341,7 +2341,7 @@ pub(in super::super) fn compile_product_for_extent_target(
                     // Products always read advisories after checking the bindings. Compute
                     // branch warnings while each machine's proof tables are still local so
                     // those tables can be released before checking the next machine.
-                    lowered_program_to_checked_program::judge_publication(
+                    lowered_program_to_checked_program::judge_publication_with_analyses(
                         compilation,
                         lowered_program_to_checked_program::PublicationJudgmentRequest {
                             selections: optimization,
@@ -2378,30 +2378,31 @@ pub(in super::super) fn compile_product_for_extent_target(
             "CheckedBindings",
         ),
     );
-    let (checked, accepted_advisories) = judgment.map_err(|mut diagnostics| {
-        // The shared judgment includes providers selected only by inactive rows.
-        // Report their selection context without assigning a shared error to one target.
-        for selection in &prepared_product.providers {
-            if let Some(target) = selection.target
-                && !source
-                    .product
-                    .realization_targets
-                    .contains(&target.canonical_name())
-                && source
-                    .product
-                    .calling_targets
-                    .contains(&target.canonical_name())
-            {
-                diagnostics.push(Diagnostic::note(format!(
-                    "the `{}` Build row: checking `{}` as provider of `{}`",
-                    target.canonical_name(),
-                    selection.provider.path,
-                    selection.subject.path
-                )));
+    let (checked, accepted_advisories, reusable_analyses) =
+        judgment.map_err(|mut diagnostics| {
+            // The shared judgment includes providers selected only by inactive rows.
+            // Report their selection context without assigning a shared error to one target.
+            for selection in &prepared_product.providers {
+                if let Some(target) = selection.target
+                    && !source
+                        .product
+                        .realization_targets
+                        .contains(&target.canonical_name())
+                    && source
+                        .product
+                        .calling_targets
+                        .contains(&target.canonical_name())
+                {
+                    diagnostics.push(Diagnostic::note(format!(
+                        "the `{}` Build row: checking `{}` as provider of `{}`",
+                        target.canonical_name(),
+                        selection.provider.path,
+                        selection.subject.path
+                    )));
+                }
             }
-        }
-        diagnostics
-    })?;
+            diagnostics
+        })?;
     if lowered_instructions >= 50_000 {
         worker_budget::purge_phase_memory();
     }
@@ -2556,6 +2557,7 @@ pub(in super::super) fn compile_product_for_extent_target(
                 reach_policy: &reach_policy,
                 unsafe_services,
                 targets: source.product.targets,
+                reusable_analyses: std::cell::Cell::new(reusable_analyses),
             };
             admitted_targets
                 .iter()

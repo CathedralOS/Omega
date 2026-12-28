@@ -125,6 +125,7 @@ pub fn prepare_contract_checking<'source>(
     prepare_contract_checking_collecting(
         elaboration,
         None,
+        None,
         activity,
         &mut Vec::new(),
         &crate::reports::slow_check::SlowCheckMonitor::disabled(),
@@ -135,6 +136,7 @@ pub fn prepare_contract_checking<'source>(
 pub(crate) fn prepare_contract_checking_collecting<'source>(
     elaboration: &'source mut terminal_check_tables::program::Elaboration,
     pass_one_reuse: Option<&crate::PassOneMachineReuse>,
+    retained_analyses: Option<(terminal_semantics::ReusableModuleAnalyses, Box<[usize]>)>,
     activity: &mut crate::ProofSearchActivity,
     further: &mut Vec<Refusal>,
     monitor: &crate::reports::slow_check::SlowCheckMonitor,
@@ -300,12 +302,21 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
         // Both checks read the same module and nominal calls. Run generic-shape
         // validation FIRST while consuming `memberships` (so scalar membership
         // tables drop before operation-permission closures allocate rows), then
-        // stream write-frame validation over those warm rows while evicting
-        // completed bottom-up waves. Formation and clause errors still precede
-        // write-frame refusals.
-        let mut shared_analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
-            .ok()
-            .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls));
+        // validate write frames against those warm analyses without evicting
+        // `BorrowedStorage` descriptor rows needed by `finish_discharge`.
+        let mut shared_analyses = match retained_analyses {
+            Some((reusable, dirty)) => {
+                terminal_semantics::ModuleAnalyses::from_reusable(
+                    &elaboration.module,
+                    reusable,
+                    &dirty,
+                )
+                .ok()
+                .or_else(|| terminal_semantics::ModuleAnalyses::new(&elaboration.module).ok())
+            }
+            None => terminal_semantics::ModuleAnalyses::new(&elaboration.module).ok(),
+        }
+        .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls));
         let shape_result = {
             use terminal_semantics::structural_qualifications::validate_generic_shape_consuming;
             let generic_shape_result = if skip_unchanged_non_scalar {
@@ -372,15 +383,10 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
             }
         };
         let reusable_analyses = if shape_result.is_ok() && write_frames_res.is_ok() {
-            shared_analyses.map(|mut analyses| {
-                if elaboration.module.machines.len() >= 512 {
-                    analyses.evict_descriptor_rows();
-                }
-                CarriedPreparedAnalyses {
-                    analyses: analyses.into_reusable(),
-                    provider_candidates_len: active_provider_candidates_len,
-                    closed_conformances_len: active_closed_conformances_len,
-                }
+            shared_analyses.map(|analyses| CarriedPreparedAnalyses {
+                analyses: analyses.into_reusable(),
+                provider_candidates_len: active_provider_candidates_len,
+                closed_conformances_len: active_closed_conformances_len,
             })
         } else {
             None

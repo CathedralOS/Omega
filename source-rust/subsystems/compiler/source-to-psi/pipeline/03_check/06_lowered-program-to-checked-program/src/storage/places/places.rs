@@ -111,6 +111,14 @@ use reaching::{
 pub(crate) use reaching::{Reaching, ReachingPool};
 use terminal_semantics::descriptor_results::DescriptorAnalysis;
 
+/// Machine-scoped dense table mapping interned `ExactPlaceId`s to their
+/// resolved `(Shape, root PlaceId)` so entry and returned type-premise passes
+/// avoid per-call allocations and repeated parent walks.
+#[derive(Default)]
+pub(crate) struct PlaceShapeTable<'a> {
+    pub(in crate::storage::places) entries: Vec<Option<(Shape<'a>, PlaceId)>>,
+}
+
 fn index(raw: u64) -> usize {
     usize::try_from(raw - 1).unwrap_or(usize::MAX)
 }
@@ -353,7 +361,7 @@ struct Touch<'a> {
 }
 
 /// One payload parameter a dispatch binds (`Storage::bound_payloads`).
-struct BoundPayload<'a> {
+pub(crate) struct BoundPayload<'a> {
     edge: EdgeId,
     case: StructuralCaseId,
     /// The arm's block, which declares the parameter.
@@ -603,19 +611,22 @@ impl ModuleTypeClauses {
                 }
             });
         }
-        let mut worklist: Vec<u32> = subtree
-            .iter_ones()
-            .filter_map(|slot| u32::try_from(slot).ok())
-            .collect();
-        while let Some(child_slot) = worklist.pop() {
-            let start = rev_offsets[child_slot as usize];
-            let end = rev_offsets[child_slot as usize + 1];
-            for &parent_slot in &rev_edges[start..end] {
-                if subtree.insert(parent_slot as usize) {
-                    worklist.push(parent_slot);
+        fn propagate_up(set: &mut InlineBitset, rev_offsets: &[usize], rev_edges: &[u32]) {
+            let mut worklist: Vec<u32> = set
+                .iter_ones()
+                .filter_map(|slot| u32::try_from(slot).ok())
+                .collect();
+            while let Some(child_slot) = worklist.pop() {
+                let start = rev_offsets[child_slot as usize];
+                let end = rev_offsets[child_slot as usize + 1];
+                for &parent_slot in &rev_edges[start..end] {
+                    if set.insert(parent_slot as usize) {
+                        worklist.push(parent_slot);
+                    }
                 }
             }
         }
+        propagate_up(&mut subtree, &rev_offsets, &rev_edges);
         Self {
             present,
             direct,
@@ -708,7 +719,9 @@ pub(crate) struct StoragePlan {
     /// Only the completed log can cache the last write to each logical root.
     last_root_writes: Option<std::sync::OnceLock<LastRootWrites>>,
     cleanup_writes: Vec<crate::owned_cleanup::Write>, // Sorted by `(edge, action_ordinal)` for `partition_point` slices.
-    observations: Vec<BlockObservations>,             // Indexed by `block.id - 1`.
+    /// Physical roots that appear as `backing.root` or `captured.root` in `cleanup_writes`.
+    cleanup_written_roots: InlineBitset,
+    observations: Vec<BlockObservations>, // Indexed by `block.id - 1`.
     default_operations: IdTable<
         OperationId,
         Vec<terminal_semantics::structural_qualifications::DefaultRequirement>,
@@ -717,6 +730,83 @@ pub(crate) struct StoragePlan {
     /// any structural type reachable from this machine's places has `requires`
     /// clauses (or fails type lookup, fail-closed).
     pub(crate) has_type_clauses_or_domains: bool,
+}
+
+fn machine_may_have_defaults(
+    lowered: &TerminalMachine,
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    type_clauses: &ModuleTypeClauses,
+) -> bool {
+    for block in &lowered.blocks {
+        for operation in &block.operations {
+            if matches!(
+                operation.kind,
+                OperationKind::EstablishZeroedStructural { .. }
+            ) {
+                return true;
+            }
+            for (used, _) in operation.kind.storage_uses() {
+                let segments: &[terminal_psi::StructuralPathSegment] = match used {
+                    terminal_psi::StructuralStorageUse::Projection(projection) => projection.path,
+                    terminal_psi::StructuralStorageUse::Element { descriptor, path } => {
+                        for segment in descriptor.path {
+                            if let terminal_psi::StructuralPathSegment::RepresentationView {
+                                structural_type,
+                                ..
+                            } = *segment
+                                && type_clauses.has_subtree(structural_type)
+                            {
+                                return true;
+                            }
+                        }
+                        path
+                    }
+                    terminal_psi::StructuralStorageUse::Type(target) => {
+                        if type_clauses.has_subtree(target) {
+                            return true;
+                        }
+                        continue;
+                    }
+                    terminal_psi::StructuralStorageUse::Place(_)
+                    | terminal_psi::StructuralStorageUse::Canonical { .. }
+                    | terminal_psi::StructuralStorageUse::ObservedField { .. } => continue,
+                };
+                for segment in segments {
+                    if let terminal_psi::StructuralPathSegment::RepresentationView {
+                        structural_type,
+                        ..
+                    } = *segment
+                        && type_clauses.has_subtree(structural_type)
+                    {
+                        return true;
+                    }
+                }
+            }
+            for argument in operation.kind.structural_arguments() {
+                for segment in &argument.path {
+                    if let terminal_psi::StructuralPathSegment::RepresentationView {
+                        structural_type,
+                        ..
+                    } = *segment
+                        && type_clauses.has_subtree(structural_type)
+                    {
+                        return true;
+                    }
+                }
+            }
+            if (matches!(operation.kind, OperationKind::StructuralLeafCopy { .. })
+                || operation.declared_invocation().is_some()
+                || operation.kind.callable_invocation().is_some())
+                && operation
+                    .result
+                    .as_structural()
+                    .is_some_and(|result| type_index.has_borrowed_storage(result.structural_type))
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn machine_has_type_clauses_or_domains(
@@ -916,11 +1006,13 @@ impl<'a> Storage<'a> {
             None,
             None,
             None,
+            None,
             references,
             boundaries,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_boundaries(
         machine: MachineId,
         lowered: &'a TerminalMachine,
@@ -935,17 +1027,44 @@ impl<'a> Storage<'a> {
             &'a Result<std::sync::Arc<terminal_psi::OverlappingFields>, &'static str>,
         >,
         shared_type_clauses: Option<&'a std::sync::Arc<ModuleTypeClauses>>,
+        shared_cleanup_catalog: Option<&'a Result<crate::owned_cleanup::Catalog<'a>, &'static str>>,
         references: &mut DescriptorAnalysis<'a>,
         boundaries: std::sync::Arc<StorageBoundaries>,
     ) -> Checked<Self> {
+        let field_overlaps = match shared_field_overlaps {
+            Some(Ok(overlaps)) => overlaps.clone(),
+            Some(Err(reason)) => {
+                return Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    machine,
+                    Construct::Machine,
+                    reason,
+                ));
+            }
+            None => std::sync::Arc::new(
+                terminal_psi::OverlappingFields::from_applications(
+                    &module.layouts.target_layout_applications,
+                )
+                .map_err(|reason| {
+                    refusal(
+                        RefusalReason::ForeignIdentity,
+                        machine,
+                        Construct::Machine,
+                        reason,
+                    )
+                })?,
+            ),
+        };
+        let type_clauses = match shared_type_clauses {
+            Some(clauses) => clauses.clone(),
+            None => std::sync::Arc::new(ModuleTypeClauses::new(&module.types.structural_types)),
+        };
+        let has_type_clauses_or_domains =
+            machine_has_type_clauses_or_domains(lowered, &type_clauses);
+        let may_have_defaults = has_type_clauses_or_domains
+            || machine_may_have_defaults(lowered, type_index, &type_clauses);
         let mut default_operations = IdTable::default();
-        if !lowered.structural_places.is_empty()
-            || !lowered.structural_parameters.is_empty()
-            || lowered
-                .blocks
-                .iter()
-                .any(|block| !block.structural_parameters.is_empty())
-        {
+        if may_have_defaults {
             let defaults =
                 terminal_semantics::structural_qualifications::DefaultRequirements::with_type_index(
                     type_index,
@@ -1003,36 +1122,6 @@ impl<'a> Storage<'a> {
                 }
             }
         }
-        let field_overlaps = match shared_field_overlaps {
-            Some(Ok(overlaps)) => overlaps.clone(),
-            Some(Err(reason)) => {
-                return Err(refusal(
-                    RefusalReason::ForeignIdentity,
-                    machine,
-                    Construct::Machine,
-                    reason,
-                ));
-            }
-            None => std::sync::Arc::new(
-                terminal_psi::OverlappingFields::from_applications(
-                    &module.layouts.target_layout_applications,
-                )
-                .map_err(|reason| {
-                    refusal(
-                        RefusalReason::ForeignIdentity,
-                        machine,
-                        Construct::Machine,
-                        reason,
-                    )
-                })?,
-            ),
-        };
-        let type_clauses = match shared_type_clauses {
-            Some(clauses) => clauses.clone(),
-            None => std::sync::Arc::new(ModuleTypeClauses::new(&module.types.structural_types)),
-        };
-        let has_type_clauses_or_domains =
-            machine_has_type_clauses_or_domains(lowered, &type_clauses);
         let plan = StoragePlan {
             field_overlaps,
             type_clauses,
@@ -1044,6 +1133,7 @@ impl<'a> Storage<'a> {
             block_log_ranges: Vec::new(),
             last_root_writes: None,
             cleanup_writes: Vec::new(),
+            cleanup_written_roots: InlineBitset::new(),
             observations: (0..graph.block_count())
                 .map(|_| BlockObservations::default())
                 .collect(),
@@ -1062,14 +1152,25 @@ impl<'a> Storage<'a> {
         storage.carried_referents = carried_referents;
         storage.initial_contents_are_declared(references, tables)?;
         storage.forming().log = storage.stores(references, tables, value_types)?;
-        let mut cleanup_writes =
-            crate::owned_cleanup::writes(module, lowered, type_index, references)?;
+        let mut cleanup_writes = crate::owned_cleanup::writes_with_catalog(
+            module,
+            lowered,
+            type_index,
+            shared_cleanup_catalog,
+            references,
+        )?;
         if cleanup_writes.len() > 1
             && !cleanup_writes.is_sorted_by_key(|write| (write.edge, write.action_ordinal))
         {
             cleanup_writes.sort_by_key(|write| (write.edge, write.action_ordinal));
         }
+        let mut cleanup_written_roots = InlineBitset::new();
+        for write in &cleanup_writes {
+            cleanup_written_roots.insert(index(write.backing.root.get()));
+            cleanup_written_roots.insert(index(write.captured.root.get()));
+        }
         storage.forming().cleanup_writes = cleanup_writes;
+        storage.forming().cleanup_written_roots = cleanup_written_roots;
         // All writes have been authenticated against their operations. Keep the
         // writes to original guest addresses for reaching-value queries. Provider
         // scalar cells have no captured guest address, including when lent to a

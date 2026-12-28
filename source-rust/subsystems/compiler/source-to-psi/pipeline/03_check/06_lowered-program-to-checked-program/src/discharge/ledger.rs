@@ -417,6 +417,7 @@ impl<'a> Batch<'a> {
                 Arc::new(MachineProofs {
                     position,
                     prior: prior.filter(|_| clean).cloned(),
+                    prior_from_pass_one: false,
                     prior_seals: OnceLock::new(),
                     prior_post_opt: None,
                     stdlib_prior,
@@ -469,6 +470,7 @@ impl<'a> Batch<'a> {
                 Arc::new(MachineProofs {
                     position,
                     prior: Some(Arc::clone(&pass_one)),
+                    prior_from_pass_one: true,
                     prior_seals: OnceLock::new(),
                     prior_post_opt: prior_artifact.filter(|_| clean).cloned(),
                     stdlib_prior: module.machines.get(position).and_then(|machine| {
@@ -510,6 +512,7 @@ impl<'a> Batch<'a> {
                 Arc::new(MachineProofs {
                     position,
                     prior: None,
+                    prior_from_pass_one: false,
                     prior_seals: OnceLock::new(),
                     prior_post_opt: None,
                     stdlib_prior,
@@ -615,6 +618,7 @@ impl<'a> Batch<'a> {
 pub(super) struct MachineProofs {
     position: usize,
     prior: Option<Arc<ProofLedger>>,
+    prior_from_pass_one: bool,
     prior_seals: OnceLock<Vec<ObligationEvidenceSeal>>, // Lazily decoded on first lookup from compressed prior `ProofLedger`.
     prior_post_opt: Option<Arc<ProofLedger>>,
     stdlib_prior: Option<StdlibCandidates>,
@@ -858,7 +862,7 @@ impl MachineProofs {
         obligation: ObligationId,
         goal: &Proposition,
         seal: &ObligationEvidenceSeal,
-        live: Option<&Hypotheses<&Proposition>>,
+        live: Option<&Hypotheses<&Proposition, &Proposition>>,
         shared_knowledge: Option<&super::knowledge_index::SharedKnowledgeIndex>,
         seal_mode: super::goals::EvidenceMode,
         verified: Option<&super::VerifiedGoalTable>,
@@ -900,7 +904,7 @@ impl MachineProofs {
         obligation: ObligationId,
         goal: &Proposition,
         seal: &ObligationEvidenceSeal,
-        live: Option<&Hypotheses<&Proposition>>,
+        live: Option<&Hypotheses<&Proposition, &Proposition>>,
         shared_knowledge: Option<&super::knowledge_index::SharedKnowledgeIndex>,
         seal_mode: super::goals::EvidenceMode,
         verified: Option<&super::VerifiedGoalTable>,
@@ -1069,7 +1073,7 @@ impl MachineProofs {
         obligation: ObligationId,
         goal: &Proposition,
         seal: &ObligationEvidenceSeal,
-        live: &Hypotheses<&Proposition>,
+        live: &Hypotheses<&Proposition, &Proposition>,
         shared_knowledge: Option<&super::knowledge_index::SharedKnowledgeIndex>,
         seal_mode: super::goals::EvidenceMode,
         verified: Option<&super::VerifiedGoalTable>,
@@ -1144,6 +1148,381 @@ impl MachineProofs {
         }
         self.hits.fetch_add(1, Ordering::Relaxed);
         Some(discharged)
+    }
+
+    #[inline]
+    pub fn record_hit(&self) {
+        self.hits.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Decodes a seal that `candidate` or `candidate_post_opt` already verified
+    /// against `(machine, goal)` without re-decoding the goal bitstream.
+    pub(crate) fn decode_matched_candidate_parts(
+        &self,
+        seal: &ObligationEvidenceSeal,
+    ) -> Option<(terminal_codec::ObligationEvidenceParts, bool)> {
+        let from_stdlib = self.is_stdlib_seal(seal);
+        let parts = seal.decode_parts().ok()?;
+        Some((parts, from_stdlib))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn prepare_decoded_candidate_for_batch(
+        &self,
+        machine: MachineId,
+        obligation: ObligationId,
+        point: terminal_check_tables::ProgramPoint,
+        goal: &Proposition,
+        seal: &ObligationEvidenceSeal,
+        decoded_slot: &mut Option<(terminal_codec::ObligationEvidenceParts, bool)>,
+        live: Option<&Hypotheses<&Proposition, &Proposition>>,
+        shared_knowledge: Option<&super::knowledge_index::SharedKnowledgeIndex>,
+        seal_mode: super::goals::EvidenceMode,
+    ) -> Option<super::PendingBatchProof> {
+        let (parts, from_stdlib) = decoded_slot.as_ref()?;
+        let from_stdlib = *from_stdlib;
+        let needs_rows = matches!(
+            seal_mode,
+            super::goals::EvidenceMode::CollectionRequirement
+                | super::goals::EvidenceMode::Retained
+        );
+        let (assumption_rows, axiom_rows) = match live {
+            None => {
+                if !parts.assumptions.is_empty() || !parts.axioms.is_empty() {
+                    return None;
+                }
+                (Vec::new(), Vec::new())
+            }
+            Some(live) => super::goals::resolve_hypothesis_rows_for_certificate(
+                shared_knowledge,
+                &parts.assumptions,
+                &parts.axioms,
+                live,
+                needs_rows,
+            )?,
+        };
+        let (parts, _) = decoded_slot.take()?;
+        let reuse_existing_seal = matches!(seal_mode, super::goals::EvidenceMode::OperationSafety)
+            && !(from_stdlib && (seal.machine != machine || seal.obligation != obligation));
+        let existing_seal = reuse_existing_seal.then(|| seal.clone());
+        Some(super::verification::prepare_pending_certificate_proof(
+            obligation,
+            point,
+            goal.clone(),
+            assumption_rows,
+            axiom_rows,
+            parts.assumptions,
+            parts.axioms,
+            parts.proof_evidence,
+            existing_seal,
+            true,
+            false,
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn prepare_decoded_candidate_for_batch_direct(
+        &self,
+        machine: MachineId,
+        obligation: ObligationId,
+        point: terminal_check_tables::ProgramPoint,
+        goal: &Proposition,
+        seal: &ObligationEvidenceSeal,
+        decoded_slot: &mut Option<(terminal_codec::ObligationEvidenceParts, bool)>,
+        shared_knowledge: &super::knowledge_index::SharedKnowledgeIndex,
+        graph: &crate::graph::Graph,
+        tables: &terminal_check_tables::MachineTables,
+        seal_mode: super::goals::EvidenceMode,
+    ) -> terminal_check_tables::Checked<Option<super::PendingBatchProof>> {
+        let Some((parts, from_stdlib)) = decoded_slot.as_ref() else {
+            return Ok(None);
+        };
+        let from_stdlib = *from_stdlib;
+        let needs_rows = matches!(
+            seal_mode,
+            super::goals::EvidenceMode::CollectionRequirement
+                | super::goals::EvidenceMode::Retained
+        );
+        let Some((assumption_rows, axiom_rows)) = super::goals::resolve_certificate_rows_directly(
+            shared_knowledge,
+            graph,
+            tables,
+            point,
+            &parts.assumptions,
+            &parts.axioms,
+            needs_rows,
+        )?
+        else {
+            return Ok(None);
+        };
+        let Some((parts, _)) = decoded_slot.take() else {
+            return Ok(None);
+        };
+        let reuse_existing_seal = matches!(seal_mode, super::goals::EvidenceMode::OperationSafety)
+            && !(from_stdlib && (seal.machine != machine || seal.obligation != obligation));
+        let existing_seal = reuse_existing_seal.then(|| seal.clone());
+        Ok(Some(
+            super::verification::prepare_pending_certificate_proof(
+                obligation,
+                point,
+                goal.clone(),
+                assumption_rows,
+                axiom_rows,
+                parts.assumptions,
+                parts.axioms,
+                parts.proof_evidence,
+                existing_seal,
+                true,
+                false,
+            ),
+        ))
+    }
+
+    /// True iff `seal` was produced and kernel-verified in-process by Pass 1
+    /// of this exact compilation (never an external or shipped stdlib ledger).
+    #[inline]
+    fn is_pass_one_verified_seal(&self, seal: &ObligationEvidenceSeal) -> bool {
+        self.prior_from_pass_one
+            && !self.is_stdlib_seal(seal)
+            && self
+                .prior_seals
+                .get()
+                .is_some_and(|records| records.as_ptr_range().contains(&std::ptr::from_ref(seal)))
+    }
+
+    /// Fast path for Pass 2 hypothesis-free obligations whose `(context, goal,
+    /// proof)` is bit-for-bit identical to the in-process Pass 1 seal.
+    pub(crate) fn try_reuse_pass_one_empty_candidate(
+        &self,
+        machine: MachineId,
+        obligation: ObligationId,
+        goal: &Proposition,
+        seal: &ObligationEvidenceSeal,
+        seal_mode: super::goals::EvidenceMode,
+    ) -> Option<super::Discharged> {
+        if !self.is_pass_one_verified_seal(seal)
+            || seal.machine != machine
+            || seal.obligation != obligation
+            || !matches!(
+                seal_mode,
+                super::goals::EvidenceMode::None | super::goals::EvidenceMode::OperationSafety
+            )
+            || !super::knowledge_index::extra_observation_axioms(goal).is_empty()
+        {
+            return None;
+        }
+        self.record_hit();
+        if self.record_output {
+            self.record_seal(seal.clone());
+        }
+        Some(match seal_mode {
+            super::goals::EvidenceMode::None => super::Discharged::Verified,
+            super::goals::EvidenceMode::OperationSafety => {
+                super::Discharged::OperationSeal(Arc::new(seal.clone()))
+            }
+            super::goals::EvidenceMode::CollectionRequirement
+            | super::goals::EvidenceMode::Retained => unreachable!(),
+        })
+    }
+
+    /// Fast path for Pass 2 obligations whose Pass 1 `(context, goal,
+    /// assumptions, axioms, proof)` is bit-for-bit unchanged and every cited
+    /// assumption and axiom is verified verbatim live & dominating at `point`
+    /// in Pass 2's `SharedKnowledgeIndex`. Decodes only the hypothesis lists
+    /// without reconstructing a `ProofNode` AST or re-running `proof_admission`
+    /// on identical inputs.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn try_reuse_pass_one_candidate_direct(
+        &self,
+        machine: MachineId,
+        obligation: ObligationId,
+        point: terminal_check_tables::ProgramPoint,
+        goal: &Proposition,
+        seal: &ObligationEvidenceSeal,
+        shared_knowledge: &super::knowledge_index::SharedKnowledgeIndex,
+        graph: &crate::graph::Graph,
+        tables: &terminal_check_tables::MachineTables,
+        seal_mode: super::goals::EvidenceMode,
+    ) -> terminal_check_tables::Checked<Option<super::Discharged>> {
+        if !self.is_pass_one_verified_seal(seal)
+            || seal.machine != machine
+            || seal.obligation != obligation
+            || !matches!(
+                seal_mode,
+                super::goals::EvidenceMode::None | super::goals::EvidenceMode::OperationSafety
+            )
+            || !super::knowledge_index::extra_observation_axioms(goal).is_empty()
+        {
+            return Ok(None);
+        }
+        let Ok(decoded) = seal.decode_hypotheses_and_oracle() else {
+            return Ok(None);
+        };
+        let Some(_) = super::goals::resolve_certificate_rows_directly(
+            shared_knowledge,
+            graph,
+            tables,
+            point,
+            &decoded.assumptions,
+            &decoded.axioms,
+            false,
+        )?
+        else {
+            return Ok(None);
+        };
+        self.record_hit();
+        if self.record_output {
+            self.record_seal(seal.clone());
+        }
+        Ok(Some(match seal_mode {
+            super::goals::EvidenceMode::None => super::Discharged::Verified,
+            super::goals::EvidenceMode::OperationSafety => {
+                super::Discharged::OperationSeal(Arc::new(seal.clone()))
+            }
+            super::goals::EvidenceMode::CollectionRequirement
+            | super::goals::EvidenceMode::Retained => unreachable!(),
+        }))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn prepare_decoded_grafted_candidate_for_batch_direct(
+        &self,
+        obligation: ObligationId,
+        point: terminal_check_tables::ProgramPoint,
+        goal: &Proposition,
+        parts: &terminal_codec::ObligationEvidenceParts,
+        shared_knowledge: &super::knowledge_index::SharedKnowledgeIndex,
+        graph: &crate::graph::Graph,
+        tables: &terminal_check_tables::MachineTables,
+        seal_mode: super::goals::EvidenceMode,
+    ) -> terminal_check_tables::Checked<Option<super::PendingBatchProof>> {
+        let needs_rows = matches!(
+            seal_mode,
+            super::goals::EvidenceMode::CollectionRequirement
+                | super::goals::EvidenceMode::Retained
+        );
+        let Some(grafted) = super::verification::graft_live_subproofs_directly(
+            shared_knowledge,
+            graph,
+            tables,
+            point,
+            &parts.assumptions,
+            &parts.axioms,
+            &parts.proof_evidence,
+            needs_rows,
+        )?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(
+            super::verification::prepare_pending_certificate_proof(
+                obligation,
+                point,
+                goal.clone(),
+                grafted.assumption_rows,
+                grafted.axiom_rows,
+                grafted.assumptions,
+                grafted.axioms,
+                grafted.proof_evidence,
+                None,
+                true,
+                true,
+            ),
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn prepare_decoded_grafted_candidate_for_batch(
+        &self,
+        obligation: ObligationId,
+        point: terminal_check_tables::ProgramPoint,
+        goal: &Proposition,
+        parts: &terminal_codec::ObligationEvidenceParts,
+        live: &Hypotheses<&Proposition, &Proposition>,
+        shared_knowledge: Option<&super::knowledge_index::SharedKnowledgeIndex>,
+        seal_mode: super::goals::EvidenceMode,
+    ) -> Option<super::PendingBatchProof> {
+        let needs_rows = matches!(
+            seal_mode,
+            super::goals::EvidenceMode::CollectionRequirement
+                | super::goals::EvidenceMode::Retained
+        );
+        let grafted = super::verification::graft_live_subproofs(
+            &parts.assumptions,
+            &parts.axioms,
+            &parts.proof_evidence,
+            live,
+            shared_knowledge,
+            needs_rows,
+        )?;
+        Some(super::verification::prepare_pending_certificate_proof(
+            obligation,
+            point,
+            goal.clone(),
+            grafted.assumption_rows,
+            grafted.axiom_rows,
+            grafted.assumptions,
+            grafted.axioms,
+            grafted.proof_evidence,
+            None,
+            true,
+            true,
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn prepare_candidate_for_batch(
+        &self,
+        machine: MachineId,
+        obligation: ObligationId,
+        point: terminal_check_tables::ProgramPoint,
+        goal: &Proposition,
+        seal: &ObligationEvidenceSeal,
+        live: Option<&Hypotheses<&Proposition, &Proposition>>,
+        shared_knowledge: Option<&super::knowledge_index::SharedKnowledgeIndex>,
+        seal_mode: super::goals::EvidenceMode,
+    ) -> Option<super::PendingBatchProof> {
+        let from_stdlib = self.is_stdlib_seal(seal);
+        if (seal.machine != machine && !from_stdlib) || seal.goal_matches(goal).ok() != Some(true) {
+            return None;
+        }
+        let parts = seal.decode_parts().ok()?;
+        let needs_rows = matches!(
+            seal_mode,
+            super::goals::EvidenceMode::CollectionRequirement
+                | super::goals::EvidenceMode::Retained
+        );
+        let (assumption_rows, axiom_rows) = match live {
+            None => {
+                if !parts.assumptions.is_empty() || !parts.axioms.is_empty() {
+                    return None;
+                }
+                (Vec::new(), Vec::new())
+            }
+            Some(live) => super::goals::resolve_hypothesis_rows_for_certificate(
+                shared_knowledge,
+                &parts.assumptions,
+                &parts.axioms,
+                live,
+                needs_rows,
+            )?,
+        };
+        let reuse_existing_seal = matches!(seal_mode, super::goals::EvidenceMode::OperationSafety)
+            && !(from_stdlib && (seal.machine != machine || seal.obligation != obligation));
+        let existing_seal = reuse_existing_seal.then(|| seal.clone());
+        Some(super::verification::prepare_pending_certificate_proof(
+            obligation,
+            point,
+            goal.clone(),
+            assumption_rows,
+            axiom_rows,
+            parts.assumptions,
+            parts.axioms,
+            parts.proof_evidence,
+            existing_seal,
+            true,
+            false,
+        ))
     }
 }
 
@@ -1559,7 +1938,7 @@ mod tests {
         let mut prover = crate::proofs::prove::Prover::from_slice(
             &context,
             crate::proofs::prove::PropositionSlice::Contiguous(&pass_one_assumptions),
-            &pass_one_axioms,
+            crate::proofs::prove::PropositionSlice::Contiguous(&pass_one_axioms),
             value_types.as_slice(),
             &mut activity,
         );
@@ -1588,7 +1967,7 @@ mod tests {
             assumption_rows: vec![KnowledgeId::new(1).unwrap()],
             axiom_rows: vec![KnowledgeId::new(2).unwrap()],
             assumptions: vec![&pass_two_branch_true],
-            axioms: vec![pass_one_cmp_def.clone()],
+            axioms: vec![&pass_one_cmp_def],
         };
         let grafted = super::super::verification::graft_live_subproofs(
             &pass_one_assumptions,
@@ -1618,7 +1997,7 @@ mod tests {
             assumption_rows: vec![KnowledgeId::new(1).unwrap()],
             axiom_rows: vec![KnowledgeId::new(2).unwrap()],
             assumptions: vec![&pass_two_branch_false],
-            axioms: vec![pass_one_cmp_def],
+            axioms: vec![&pass_one_cmp_def],
         };
         assert!(
             super::super::verification::graft_live_subproofs(

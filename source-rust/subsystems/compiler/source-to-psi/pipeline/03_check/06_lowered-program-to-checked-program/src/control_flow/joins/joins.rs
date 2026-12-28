@@ -52,7 +52,7 @@ use terminal_check_tables::{
 };
 use terminal_psi::TerminalMachine;
 
-pub(crate) use checking::check;
+pub(crate) use checking::{DeferredJoinBatch, check};
 pub(crate) use description::DescriptionScratch;
 pub(crate) use inference::arrival_goal;
 pub(crate) use scope::BlockPredicates;
@@ -72,7 +72,7 @@ pub(crate) struct JoinPlan {
     // Per-obligation kernel-verified arrival evidence that survives discard_checked() so
     // unchanged arrivals skip re-proving after a callee contract update.
     // A worker resolves potentially large premises under its own slot's lock.
-    pub(super) verified_arrivals: Vec<std::sync::Mutex<Option<crate::VerifiedArrivalEvidence>>>,
+    pub(crate) verified_arrivals: Vec<std::sync::Mutex<Option<crate::VerifiedArrivalEvidence>>>,
     // Immutable topology fixed at JoinPlan::form time.
     pub(super) candidates: Vec<Candidate>, // RPO-ordered candidate join headers with parameters.
     pub(super) snapshots: Vec<(ValueId, ScalarType)>, // Flat storage for Candidate::snapshots ranges.
@@ -374,4 +374,7 @@ pub(crate) struct Machine<'view, 'analysis> {
     pub(crate) unreached: &'view [ValueId],
     pub(crate) law_instances: crate::equality::LawScope<'view>,
     pub(crate) verified_goals: Option<&'view crate::discharge::VerifiedGoalTable>,
+    pub(crate) pass_one_joins: Option<&'view crate::discharge::PassOneJoinWitness>,
+    pub(crate) reused_pass_one_prepared: bool,
+    pub(crate) capture_join_witness: bool,
 }

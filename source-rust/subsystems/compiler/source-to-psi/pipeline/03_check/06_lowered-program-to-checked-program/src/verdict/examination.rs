@@ -27,6 +27,7 @@ pub(super) struct Examined {
     /// check before proof checking.
     affine_unestablished: Vec<UnestablishedUse>, // Preserved alongside early proof refusals so use-after-move errors are not masked.
     pub(super) pending_prelude: Option<crate::publication::prelude_reuse::PendingPrelude>,
+    pub(super) reusable_analyses: Option<terminal_semantics::ReusableModuleAnalyses>,
 }
 
 /// Optional retention, pass-one reuse, prelude reuse, and proof-work settings for [`examine`].
@@ -38,6 +39,8 @@ pub(super) struct ExamineOptions<'a> {
     pub(super) proof_session: Option<&'a crate::ProofSession>,
     pub(super) verified_prelude: Option<crate::publication::VerifiedPreludeRequest<'a>>,
     pub(super) policy: crate::ProofWorkPolicy,
+    pub(super) retained_analyses:
+        Option<(terminal_semantics::ReusableModuleAnalyses, Box<[usize]>)>,
 }
 
 impl Default for ExamineOptions<'_> {
@@ -49,6 +52,7 @@ impl Default for ExamineOptions<'_> {
             proof_session: None,
             verified_prelude: None,
             policy: crate::ProofWorkPolicy::default(),
+            retained_analyses: None,
         }
     }
 }
@@ -75,6 +79,7 @@ pub(super) fn examine(
         proof_session,
         verified_prelude,
         policy,
+        retained_analyses,
     } = options;
     let mut elaboration = match elaborated {
         Ok(elaboration) => elaboration,
@@ -221,6 +226,7 @@ pub(super) fn examine(
         laws,
         identities,
         reuse_for_prepare,
+        retained_analyses,
         activity,
         &mut formation_refusals,
         monitor.handle(),
@@ -267,7 +273,7 @@ pub(super) fn examine(
     // Stream affine verification and proof discharge in bounded machine waves
     // so `ModuleAnalyses`, `ModuleSummaries`, and reference-end candidate sets
     // stay bounded to one wave instead of accumulating across the whole module.
-    let (affine_unestablished, finished, pending_prelude) = elaboration
+    let (affine_unestablished, finished, pending_prelude, reusable_analyses) = elaboration
         .with_provisional_provider_candidates(
             |elaboration| -> Result<_, Checked<RouteVerdict>> {
                 let capture_prelude_affine = prelude_plan
@@ -356,6 +362,7 @@ pub(super) fn examine(
                     streamed.affine_unestablished,
                     streamed.discharge,
                     pending_prelude,
+                    streamed.reusable_analyses,
                 ))
             },
         )?;
@@ -370,6 +377,7 @@ pub(super) fn examine(
             discharged,
             affine_unestablished,
             pending_prelude,
+            reusable_analyses,
         }),
         Err(refused) => Err(discharge_refusal(
             &elaboration,
@@ -515,6 +523,7 @@ pub(super) fn conclude(
         mut discharged,
         affine_unestablished,
         pending_prelude: _,
+        reusable_analyses: _,
     } = examined;
     let mut unsupported = Unsupported::default();
     let mut unproved = Vec::new();

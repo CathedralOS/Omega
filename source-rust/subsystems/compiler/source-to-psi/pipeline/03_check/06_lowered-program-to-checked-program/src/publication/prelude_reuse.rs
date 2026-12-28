@@ -148,6 +148,7 @@ pub(crate) struct PreludeClosurePlan {
 }
 
 impl PreludeClosurePlan {
+    #[cfg(test)]
     pub(crate) fn has_any_hits(&self) -> bool {
         self.reuse.is_some()
     }

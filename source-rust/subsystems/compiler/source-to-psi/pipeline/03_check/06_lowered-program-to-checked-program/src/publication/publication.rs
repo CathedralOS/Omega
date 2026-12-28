@@ -81,6 +81,8 @@ pub struct PublicationJudgmentRequest<'a> {
     /// Borrow frozen results from matching Build preludes when available.
     pub proof_session: Option<&'a crate::ProofSession>,
     pub verified_prelude: Option<VerifiedPreludeRequest<'a>>,
+    /// Warm Stage 05 `ReusableModuleAnalyses` and dirty slots for Pass 1 reuse.
+    pub retained_analyses: Option<(terminal_semantics::ReusableModuleAnalyses, Box<[usize]>)>,
 }
 
 /// Judge the whole lowered compilation under `request`.
@@ -104,6 +106,24 @@ pub fn judge_publication<Input: CompilationForPublication>(
     input: Input,
     request: PublicationJudgmentRequest<'_>,
 ) -> Result<(CheckedPublication<Input>, AcceptedAdvisories), PublicationRejection> {
+    let (publication, advisories, _analyses) = judge_publication_with_analyses(input, request)?;
+    Ok((publication, advisories))
+}
+
+/// Like [`judge_publication`], also returning the checked root module's warm
+/// `ReusableModuleAnalyses` so downstream provider-reach admission can reuse it
+/// without rebuilding module analyses from scratch.
+pub fn judge_publication_with_analyses<Input: CompilationForPublication>(
+    input: Input,
+    request: PublicationJudgmentRequest<'_>,
+) -> Result<
+    (
+        CheckedPublication<Input>,
+        AcceptedAdvisories,
+        Option<terminal_semantics::ReusableModuleAnalyses>,
+    ),
+    PublicationRejection,
+> {
     let PublicationJudgmentRequest {
         selections,
         policy,
@@ -111,6 +131,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
         fact_accounting,
         proof_session,
         verified_prelude,
+        retained_analyses,
     } = request;
     let options = CompilationJudgmentOptions::production(
         advisories,
@@ -130,8 +151,10 @@ pub fn judge_publication<Input: CompilationForPublication>(
             retain_reuse: optimize,
             proof_session,
             verified_prelude,
+            retained_analyses,
         },
     );
+    let mut reusable_analyses = outcome.reusable_analyses;
     let AcceptedCompilation {
         mut closure,
         mut additional,
@@ -190,7 +213,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
         crate::reports::profile::boundary("optimized");
 
         drop(monitor);
-        closure = accept_compilation_judgment(rejudge_optimized_closure(
+        let (rejudged, pass_two_analyses) = rejudge_optimized_closure(
             closure,
             &mut additional,
             reuse,
@@ -198,11 +221,15 @@ pub fn judge_publication<Input: CompilationForPublication>(
             policy,
             options.fact_accounting,
             proof_session,
-        ))
-        .map_err(|rejection| {
-            PublicationRejection::non_witness(optimization_recheck_errors(rejection.diagnostics))
-        })?
-        .closure;
+        );
+        closure = accept_compilation_judgment(rejudged)
+            .map_err(|rejection| {
+                PublicationRejection::non_witness(optimization_recheck_errors(
+                    rejection.diagnostics,
+                ))
+            })?
+            .closure;
+        reusable_analyses = pass_two_analyses;
         // Withhold before any consumer observes the semantic identity.
         let (withheld, _) = checked_program::withhold_unpublishable_guarantees(
             &mut closure.elaboration.module,
@@ -269,7 +296,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
         ),
     };
     let publication = CheckedPublication::from_judgment(CHECKER, source, program, forms);
-    Ok((publication, warnings))
+    Ok((publication, warnings, reusable_analyses))
 }
 
 /// The root, generic forms and witnesses of a completely accepted compilation.
@@ -1103,6 +1130,7 @@ machine pause() suspends? {}
                 retain_reuse: true,
                 proof_session: None,
                 verified_prelude: None,
+                retained_analyses: None,
             },
         );
         let mut accepted = accept_compilation_judgment(outcome.judgment).expect("valid addition");
@@ -1136,11 +1164,11 @@ machine pause() suspends? {}
             );
         }
         assert!(changes.contains(&Recheck::ScalarInputs));
-        let judgment = rejudge_optimized_closure(
+        let (judgment, _) = rejudge_optimized_closure(
             accepted.closure,
             &mut accepted.additional,
             reuse,
-            changes,
+            crate::verdict::OptimizationChanges::from_rechecks(changes),
             policy,
             accounting,
             None,

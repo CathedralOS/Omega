@@ -1005,40 +1005,90 @@ fn replace_plain_record_field_scalars(
     true
 }
 
+struct DetailedChange {
+    recheck: Recheck,
+    storage_scalar_changed: bool,
+    ranked_scc_changed: bool,
+}
+
 /// Check the actual edits, independent of pass selection. A locally typed
 /// constant replacing a total, unqualified scalar has no operand, qualification
 /// or safety precondition of its own. Other pure scalar edits still need
 /// scalar formation and proof checking. Any unknown edit needs the full body.
+#[cfg(test)]
 pub(super) fn classify_changes(
-    mut before: TerminalMachine,
+    before: TerminalMachine,
     after: &TerminalMachine,
     tables: &MachineTables,
     qualifications: &terminal_psi::ScalarQualificationCatalog,
 ) -> Recheck {
+    classify_changes_detailed(before, &tables.obligations, after, tables, qualifications).recheck
+}
+
+fn classify_changes_detailed(
+    mut before: TerminalMachine,
+    before_obligations: &IdTable<
+        semantic_vocabulary::ObligationId,
+        terminal_check_tables::obligations::ObligationRow,
+    >,
+    after: &TerminalMachine,
+    tables: &MachineTables,
+    qualifications: &terminal_psi::ScalarQualificationCatalog,
+) -> DetailedChange {
+    let body_change = || DetailedChange {
+        recheck: Recheck::Body,
+        storage_scalar_changed: true,
+        ranked_scc_changed: true,
+    };
     if before == *after {
-        return Recheck::None;
+        if !before_obligations.iter().eq(tables.obligations.iter()) {
+            return body_change();
+        }
+        return DetailedChange {
+            recheck: Recheck::None,
+            storage_scalar_changed: false,
+            ranked_scc_changed: false,
+        };
     }
     let boolean_unwraps = build_boolean_unwraps(&before, tables);
     let value_qualifications = build_scalar_qualifications(&before, tables);
     let mut replaced = IdSet::default();
     let mut folded_operations = IdSet::default();
     let mut changed_operands = false;
+    let mut storage_scalar_changed = false;
     let mut inverted = false;
+    let mut swapped_pairs: Vec<(EdgeId, EdgeId)> = Vec::new();
     for (old_block, block) in before.blocks.iter_mut().zip(&after.blocks) {
         if old_block.terminator != block.terminator {
             if inverted_test(old_block, block, &boolean_unwraps) {
+                if let Terminator::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } = &old_block.terminator
+                {
+                    swapped_pairs.push((when_true.edge, when_false.edge));
+                }
                 inverted = true;
                 old_block.terminator.clone_from(&block.terminator);
             } else if scalar_transfers(&mut old_block.terminator, &block.terminator) {
                 changed_operands = true;
             } else {
-                return Recheck::Body;
+                return body_change();
             }
         }
         for (old, new) in old_block.operations.iter_mut().zip(&block.operations) {
             if old.kind == new.kind {
                 continue;
             }
+            let call_scalar_args_only = matches!(
+                old.kind,
+                OperationKind::Call { .. }
+                    | OperationKind::CallUnit { .. }
+                    | OperationKind::CallStructuralScalar { .. }
+                    | OperationKind::CallStructuralWithScalarArguments { .. }
+                    | OperationKind::BoundaryCall { .. }
+            );
             let Some(result) = old.result.scalar() else {
                 if plain_scalar_operand_inputs(
                     &mut old.kind,
@@ -1047,9 +1097,12 @@ pub(super) fn classify_changes(
                     &value_qualifications,
                 ) {
                     changed_operands = true;
+                    if !call_scalar_args_only {
+                        storage_scalar_changed = true;
+                    }
                     continue;
                 }
-                return Recheck::Body;
+                return body_change();
             };
             let valid_constant = matches!(
                 (&new.kind, result.scalar_type),
@@ -1062,10 +1115,11 @@ pub(super) fn classify_changes(
                 (OperationKind::IntegerConstant { value }, ScalarType::Integer(integer)) if integer.admits(*value)
             );
             if result.qualifications != ScalarQualificationSetId::ZERO {
-                return Recheck::Body;
+                return body_change();
             }
             if pure_expr_key(&old.kind, GvnOperand::Value).is_none() {
-                if !arithmetic_inputs(&mut old.kind, &new.kind)
+                let arithmetic_only = arithmetic_inputs(&mut old.kind, &new.kind);
+                if !arithmetic_only
                     && !plain_scalar_operand_inputs(
                         &mut old.kind,
                         &new.kind,
@@ -1073,7 +1127,10 @@ pub(super) fn classify_changes(
                         &value_qualifications,
                     )
                 {
-                    return Recheck::Body;
+                    return body_change();
+                }
+                if !arithmetic_only && !call_scalar_args_only {
+                    storage_scalar_changed = true;
                 }
                 changed_operands = true;
                 continue;
@@ -1084,21 +1141,113 @@ pub(super) fn classify_changes(
             } else if is_dead_eliminable_pure_scalar(&new.kind) || valid_constant {
                 changed_operands = true;
             } else {
-                return Recheck::Body;
+                return body_change();
             }
             old.kind = new.kind.clone();
+        }
+    }
+    // `cleanup_control_flow` swaps inverted conditional edge pairs inside
+    // `machine.ranked_scc` and updates the corresponding cycle-component IDs
+    // on `WellFoundedness` / `RankComparison` obligations. Recognize that exact
+    // deterministic rewrite as `Recheck::BranchPolarity` rather than escalating
+    // to `Recheck::Body` and invalidating transitive callers.
+    let mut ranked_scc_changed = false;
+    let mut cycle_remaps = Vec::new();
+    if !swapped_pairs.is_empty()
+        && before.ranked_scc != after.ranked_scc
+        && let Some(mut ranked_scc) = before.ranked_scc.take()
+    {
+        match &mut ranked_scc {
+            terminal_psi::TerminalRankedScc::Natural(cycles) => {
+                for cycle in cycles {
+                    let old_id =
+                        terminal_semantics::control_graph::control_cycle_identity(&before, cycle);
+                    let mut changed = false;
+                    for &(first, second) in &swapped_pairs {
+                        if let (Some(first_index), Some(second_index)) = (
+                            cycle.edges.iter().position(|edge| edge.edge == first),
+                            cycle.edges.iter().position(|edge| edge.edge == second),
+                        ) {
+                            cycle.edges.swap(first_index, second_index);
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        let new_id = terminal_semantics::control_graph::control_cycle_identity(
+                            &before, cycle,
+                        );
+                        cycle_remaps.push((old_id, new_id));
+                        ranked_scc_changed = true;
+                    }
+                }
+            }
+            terminal_psi::TerminalRankedScc::SynchronizationRetry(cycles) => {
+                for cycle in cycles {
+                    for &(first, second) in &swapped_pairs {
+                        if let (Some(first_index), Some(second_index)) = (
+                            cycle.edges.iter().position(|edge| edge.edge == first),
+                            cycle.edges.iter().position(|edge| edge.edge == second),
+                        ) {
+                            cycle.edges.swap(first_index, second_index);
+                            ranked_scc_changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        before.ranked_scc = Some(ranked_scc);
+    }
+    if before_obligations.len() != tables.obligations.len() {
+        return body_change();
+    }
+    for ((before_id, before_row), (after_id, after_row)) in
+        before_obligations.iter().zip(tables.obligations.iter())
+    {
+        if before_id != after_id || before_row.created_at != after_row.created_at {
+            return body_change();
+        }
+        if before_row.kind == after_row.kind {
+            continue;
+        }
+        let remapped = match (&before_row.kind, &after_row.kind) {
+            (
+                ObligationKind::WellFoundedness { component: old_id },
+                ObligationKind::WellFoundedness { component: new_id },
+            ) => cycle_remaps.contains(&(*old_id, *new_id)),
+            (
+                ObligationKind::RankComparison {
+                    component: old_id,
+                    edge: old_edge,
+                },
+                ObligationKind::RankComparison {
+                    component: new_id,
+                    edge: new_edge,
+                },
+            ) => old_edge == new_edge && cycle_remaps.contains(&(*old_id, *new_id)),
+            _ => false,
+        };
+        if !remapped {
+            return body_change();
         }
     }
     // Exact equality after accounting for the edited kinds also checks new
     // header fields, operation identities, result types and suspension flags.
     if before != *after {
-        return Recheck::Body;
+        return body_change();
     }
     if inverted {
-        return Recheck::BranchPolarity;
+        return DetailedChange {
+            recheck: Recheck::BranchPolarity,
+            storage_scalar_changed,
+            ranked_scc_changed,
+        };
     }
     if changed_operands {
-        return Recheck::ScalarInputs;
+        return DetailedChange {
+            recheck: Recheck::ScalarInputs,
+            storage_scalar_changed,
+            ranked_scc_changed,
+        };
     }
     // A definition can govern an obligation through a chain of scalar uses,
     // a branch, a call argument, a runtime index or a non-executable proof
@@ -1113,7 +1262,11 @@ pub(super) fn classify_changes(
         || !tables.record_index_equalities.is_empty()
         || !tables.erased_field_terms.is_empty()
     {
-        return Recheck::Proofs;
+        return DetailedChange {
+            recheck: Recheck::Proofs,
+            storage_scalar_changed,
+            ranked_scc_changed,
+        };
     }
     // Runtime value walkers omit erased call and edge terms. Keep the
     // checker responsible for those terms and structural projections.
@@ -1148,7 +1301,11 @@ pub(super) fn classify_changes(
         | Terminator::Crash { .. }
         | Terminator::PrivilegeExit { .. } => true,
     }) {
-        return Recheck::Proofs;
+        return DetailedChange {
+            recheck: Recheck::Proofs,
+            storage_scalar_changed,
+            ranked_scc_changed,
+        };
     }
     let protected = protected_values(after, tables, qualifications);
     for (_, row) in tables.obligations.iter() {
@@ -1160,14 +1317,22 @@ pub(super) fn classify_changes(
                 | ObligationKind::CrashCoverage { site: ExecutionSite::Operation(operation), .. }
                 | ObligationKind::DataDomain { operation, .. } if folded_operations.contains(operation))
         {
-            return Recheck::Proofs;
+            return DetailedChange {
+                recheck: Recheck::Proofs,
+                storage_scalar_changed,
+                ranked_scc_changed,
+            };
         }
         if let ObligationKind::ExecutableMembership {
             subject: terminal_check_tables::obligations::MembershipSubject::Scalar { value, .. },
         } = row.kind
             && replaced.contains(value)
         {
-            return Recheck::Proofs;
+            return DetailedChange {
+                recheck: Recheck::Proofs,
+                storage_scalar_changed,
+                ranked_scc_changed,
+            };
         }
     }
     let mut used = false;
@@ -1180,7 +1345,11 @@ pub(super) fn classify_changes(
                 && replaced.contains(result.id)
                 && protected.contains(result.id)
             {
-                return Recheck::Proofs;
+                return DetailedChange {
+                    recheck: Recheck::Proofs,
+                    storage_scalar_changed,
+                    ranked_scc_changed,
+                };
             }
             operation.kind.map_scalar_uses(&mut |operand| {
                 used |= replaced.contains(operand);
@@ -1188,14 +1357,18 @@ pub(super) fn classify_changes(
             });
         }
     }
-    if used { Recheck::Proofs } else { Recheck::None }
+    DetailedChange {
+        recheck: if used { Recheck::Proofs } else { Recheck::None },
+        storage_scalar_changed,
+        ranked_scc_changed,
+    }
 }
 
 pub(super) fn apply_closure(
     closure: &mut Elaboration,
     selections: &PsiOptimizationSelections,
     monitor: &crate::reports::slow_check::SlowCheckMonitor,
-) -> Result<Vec<Recheck>, Vec<Diagnostic>> {
+) -> Result<crate::verdict::OptimizationChanges, Vec<Diagnostic>> {
     let machine_count = closure.module.machines.len();
     let scalar_qualifications = &closure.module.types.scalar_qualifications;
     let passes = selections.as_slice();
@@ -1214,21 +1387,22 @@ pub(super) fn apply_closure(
             "checked machines and checking tables disagree on dense identities",
         ));
     }
-    let mut changes = {
+    let mut detailed = {
         let _phase = monitor.phase("apply_passes");
         let optimize = |(machine, tables): (&mut TerminalMachine, &mut MachineTables)| {
             if machine.assembly_verbatim {
-                return Recheck::None;
+                return DetailedChange {
+                    recheck: Recheck::None,
+                    storage_scalar_changed: false,
+                    ranked_scc_changed: false,
+                };
             }
             let before = machine.clone();
             let obligations = tables.obligations.clone();
             for &pass in passes {
                 apply_pass_to_machine(pass, machine, tables, scalar_qualifications);
             }
-            if !obligations.iter().eq(tables.obligations.iter()) {
-                return Recheck::Body;
-            }
-            classify_changes(before, machine, tables, scalar_qualifications)
+            classify_changes_detailed(before, &obligations, machine, tables, scalar_qualifications)
         };
         let machines = closure
             .module
@@ -1248,16 +1422,30 @@ pub(super) fn apply_closure(
     };
     let _phase = monitor.phase("refresh_suspension_frontiers");
     if refresh_suspension_frontiers(&mut closure.module)? {
-        for (machine, change) in closure.module.machines.iter().zip(&mut changes) {
+        for (machine, change) in closure.module.machines.iter().zip(&mut detailed) {
             if machine
                 .operations()
                 .any(|operation| operation.suspension_crossing.is_some())
             {
-                *change = Recheck::Body;
+                change.recheck = Recheck::Body;
+                change.storage_scalar_changed = true;
+                change.ranked_scc_changed = true;
             }
         }
     }
-    Ok(changes)
+    let mut rechecks = Vec::with_capacity(detailed.len());
+    let mut storage_scalar_changed = Vec::with_capacity(detailed.len());
+    let mut ranked_scc_changed = Vec::with_capacity(detailed.len());
+    for item in detailed {
+        rechecks.push(item.recheck);
+        storage_scalar_changed.push(item.storage_scalar_changed);
+        ranked_scc_changed.push(item.ranked_scc_changed);
+    }
+    Ok(crate::verdict::OptimizationChanges {
+        rechecks,
+        storage_scalar_changed: storage_scalar_changed.into_boxed_slice(),
+        ranked_scc_changed: ranked_scc_changed.into_boxed_slice(),
+    })
 }
 
 fn apply_pass_to_machine(

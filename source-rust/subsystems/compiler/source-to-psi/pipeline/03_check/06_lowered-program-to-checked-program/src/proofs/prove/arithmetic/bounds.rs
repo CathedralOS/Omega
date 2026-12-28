@@ -196,7 +196,7 @@ impl<'a> Prover<'a> {
             })?;
         let goal = Self::oriented(term, bound.literal.scalar(integer)?, direction);
         let equality = node(
-            self.axioms[index].clone(),
+            self.axioms.get(index)?.clone(),
             ProofRule::SemanticAxiom { index },
         );
         Some(Bound {
@@ -766,7 +766,7 @@ impl<'a> Prover<'a> {
         }
         // Neighboring arm endpoints can refer back to this value. Let them
         // reuse its established direct bounds while this search is in progress.
-        let disjunction_count = self.bound_facts().disjunctions(value).len();
+        let disjunction_count = self.bound_facts().disjunction_count(value);
         if disjunction_count != 0 {
             self.set_bound_slot(
                 value,
@@ -775,7 +775,7 @@ impl<'a> Prover<'a> {
             )?;
         }
         for index in 0..disjunction_count {
-            let fact_index = self.bound_facts().disjunctions(value)[index];
+            let fact_index = self.bound_facts().disjunction_at(value, index);
             if let Some(next) = self.disjunction_bound_from_fact(
                 fact_index,
                 &subject,

@@ -413,7 +413,7 @@ impl Prover<'_> {
                     let mut best: Option<(ValueId, usize)> = None;
                     for &candidate in [v1, v2] {
                         if self.bound_facts().tracks_value(candidate) {
-                            let len = self.bound_facts().value_facts(candidate).len();
+                            let len = self.bound_facts().value_facts_len(candidate);
                             if !best.is_some_and(|(_, best_len)| len >= best_len) {
                                 best = Some((candidate, len));
                             }
@@ -435,7 +435,7 @@ impl Prover<'_> {
                     let mut best: Option<(ValueId, usize)> = None;
                     for &candidate in [v1, v2] {
                         if self.bound_facts().tracks_value(candidate) {
-                            let len = self.bound_facts().value_facts(candidate).len();
+                            let len = self.bound_facts().value_facts_len(candidate);
                             if !best.is_some_and(|(_, best_len)| len >= best_len) {
                                 best = Some((candidate, len));
                             }
@@ -462,7 +462,7 @@ impl Prover<'_> {
             if coeff == 0 || !self.bound_facts().tracks_value(value) {
                 continue;
             }
-            let count = self.bound_facts().value_facts(value).len();
+            let count = self.bound_facts().value_facts_len(value);
             if !best.is_some_and(|(_, best_len)| count >= best_len) {
                 best = Some((value, count));
             }
@@ -496,7 +496,7 @@ impl Prover<'_> {
         }
         let best_value = self.best_bound_value(term);
         if let Some(value) = best_value
-            && self.bound_facts().value_facts(value).is_empty()
+            && self.bound_facts().value_facts_len(value) == 0
             && self.bound_facts().fallback.is_empty()
         {
             return None;

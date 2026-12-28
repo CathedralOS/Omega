@@ -109,9 +109,11 @@ pub(super) fn check_affine(
         compute_reference_ends(elaboration, analyses, pass_one_reuse, prelude_plan, monitor)?;
     // Plans are computed on the workers, then read in machine order: the
     // first deciding refusal and the noted machines are those one pass meets.
+    let claim_needs_walk = compute_claim_needs_walk(&elaboration.module);
     let plans = plan_affine_machines(
         analyses,
         &reference_ends,
+        &claim_needs_walk,
         pass_one_reuse,
         prelude_plan,
         monitor,
@@ -202,6 +204,160 @@ pub(super) fn check_affine(
     ))
 }
 
+/// Conservative static check identifying which machines can possibly produce
+/// any reference-end candidate or dependency in `candidates_for_machines_in`.
+/// Machines with no borrowed-storage parameters/results, no native-address
+/// operations, and no calls that can retain a borrowed argument are
+/// guaranteed to yield an empty `Candidates` table.
+pub(crate) fn compute_reference_ends_needs_mask(
+    module: &terminal_psi::TerminalModule,
+) -> Box<[bool]> {
+    use terminal_psi::{
+        OperationKind, StructuralAccess, StructuralTypeShape, TargetMachineCallable, Terminator,
+    };
+    let count = module.machines.len();
+    let dense_machines = module
+        .machines
+        .iter()
+        .enumerate()
+        .all(|(slot, machine)| machine.id.get() as usize == slot + 1);
+    if !dense_machines {
+        return vec![true; count].into_boxed_slice();
+    }
+    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
+    let param_may_store_refs = |parameter: &terminal_psi::StructuralParameterDeclaration| -> bool {
+        let mutable_root = matches!(
+            parameter.access,
+            StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+        );
+        let Some(decl) = type_index.find(parameter.structural_type) else {
+            return true;
+        };
+        match decl.shape {
+            StructuralTypeShape::ByteSequence(_) => false,
+            StructuralTypeShape::ElementView {
+                element,
+                access: Some(StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow),
+            } => type_index.has_borrowed_storage(element),
+            StructuralTypeShape::ElementView {
+                element,
+                access: None,
+            } => mutable_root && type_index.has_borrowed_storage(element),
+            StructuralTypeShape::ElementView {
+                access: Some(StructuralAccess::Owned | StructuralAccess::SharedBorrow),
+                ..
+            } => false,
+            StructuralTypeShape::Reference {
+                referent,
+                access: StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow,
+            } => type_index.has_borrowed_storage(referent),
+            StructuralTypeShape::Reference {
+                access: StructuralAccess::Owned | StructuralAccess::SharedBorrow,
+                ..
+            } => false,
+            StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::PrimitiveScalar { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell { .. }
+            | StructuralTypeShape::TypeParameter
+            | StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. } => {
+                mutable_root && type_index.has_borrowed_storage(parameter.structural_type)
+            }
+        }
+    };
+    let callee_may_store: Vec<bool> = module
+        .machines
+        .iter()
+        .map(|machine| {
+            machine
+                .structural_parameters
+                .iter()
+                .any(param_may_store_refs)
+        })
+        .collect();
+    let mut needs = vec![false; count];
+    for (slot, machine) in module.machines.iter().enumerate() {
+        let mut required = machine
+            .structural_parameters
+            .iter()
+            .any(|param| type_index.has_borrowed_storage(param.structural_type));
+        if !required {
+            'blocks: for block in &machine.blocks {
+                if block
+                    .structural_parameters
+                    .iter()
+                    .any(|param| type_index.has_borrowed_storage(param.structural_type))
+                {
+                    required = true;
+                    break;
+                }
+                if matches!(block.terminator, Terminator::InvokeNoNormal { .. }) {
+                    required = true;
+                    break;
+                }
+                for operation in &block.operations {
+                    if operation
+                        .result
+                        .as_structural()
+                        .is_some_and(|out| type_index.has_borrowed_storage(out.structural_type))
+                    {
+                        required = true;
+                        break 'blocks;
+                    }
+                    if matches!(
+                        operation.kind,
+                        OperationKind::BorrowAt { .. }
+                            | OperationKind::StorageAddress { .. }
+                            | OperationKind::UpgradeMutability { .. }
+                    ) {
+                        required = true;
+                        break 'blocks;
+                    }
+                    if let Some(call) = operation.kind.callable_invocation()
+                        && call
+                            .structural_arguments
+                            .iter()
+                            .any(|arg| arg.access != StructuralAccess::Owned)
+                    {
+                        required = true;
+                        break 'blocks;
+                    }
+                    if let Some(call) = operation.declared_invocation()
+                        && call
+                            .structural_arguments
+                            .iter()
+                            .any(|arg| arg.access != StructuralAccess::Owned)
+                    {
+                        let may_retain = match call.callee {
+                            TargetMachineCallable::Boundary(_) => true,
+                            TargetMachineCallable::Machine(callee) => {
+                                usize::try_from(callee.get() - 1)
+                                    .ok()
+                                    .and_then(|callee_slot| {
+                                        callee_may_store.get(callee_slot).copied()
+                                    })
+                                    != Some(false)
+                            }
+                        };
+                        if may_retain {
+                            required = true;
+                            break 'blocks;
+                        }
+                    }
+                }
+            }
+        }
+        needs[slot] = required;
+    }
+    needs.into_boxed_slice()
+}
+
 /// Compute reference-end candidates once for the subset of machines that are
 /// not satisfied by prelude reuse or Pass 1 machine reuse.
 pub(crate) fn compute_reference_ends(
@@ -214,39 +370,38 @@ pub(crate) fn compute_reference_ends(
     arena::IdTable<MachineId, terminal_semantics::reference_ends::Candidates>,
     Checked<RouteVerdict>,
 > {
-    let has_prelude_hits = prelude_plan.is_some_and(|plan| plan.has_any_hits());
-    let unverified_machines: Option<Vec<MachineId>> =
-        if has_prelude_hits || pass_one_reuse.is_some() {
-            Some(
-                elaboration
-                    .module
-                    .machines
-                    .iter()
-                    .enumerate()
-                    .filter(|(slot, _)| {
-                        if prelude_plan
-                            .and_then(|plan| plan.hit_for_slot(*slot))
-                            .is_some()
-                        {
-                            return false;
-                        }
-                        if let Some(reuse) = pass_one_reuse
-                            && reuse.can_reuse_machine(*slot)
-                        {
-                            return false;
-                        }
-                        true
-                    })
-                    .map(|(_, machine)| machine.id)
-                    .collect(),
-            )
-        } else {
-            None
-        };
+    let ref_ends_needs = compute_reference_ends_needs_mask(&elaboration.module);
+    let unverified_machines: Vec<MachineId> = elaboration
+        .module
+        .machines
+        .iter()
+        .enumerate()
+        .filter(|(slot, _)| {
+            if !ref_ends_needs[*slot] {
+                return false;
+            }
+            if prelude_plan
+                .and_then(|plan| plan.hit_for_slot(*slot))
+                .is_some()
+            {
+                return false;
+            }
+            if let Some(reuse) = pass_one_reuse
+                && reuse.can_reuse_machine(*slot)
+            {
+                return false;
+            }
+            true
+        })
+        .map(|(_, machine)| machine.id)
+        .collect();
+    if unverified_machines.is_empty() {
+        return Ok(arena::IdTable::default());
+    }
     let _sub = monitor.phase("check_affine/reference_ends");
     terminal_semantics::reference_ends::candidates_for_machines_in(
         analyses,
-        unverified_machines.as_deref(),
+        Some(unverified_machines.as_slice()),
     )
     .map_err(|error| locate_reference_end_error(elaboration, error))
 }
@@ -336,6 +491,7 @@ pub(crate) struct VerifiedMachineAffine {
     pub(crate) borrowed_header_ends:
         std::sync::Arc<[(semantic_vocabulary::EdgeId, semantic_vocabulary::PlaceId)]>,
     pub(crate) claims: crate::minted::ReceivedClaims,
+    pub(crate) has_claims: bool,
 }
 
 /// The affine plan of every machine of the bundle's module, in machine
@@ -344,9 +500,398 @@ pub(crate) struct VerifiedMachineAffine {
 /// workers. A machine after one whose refusal decides the verdict may be
 /// skipped (`None`); reading in machine order returns at that refusal before
 /// it reaches a skipped machine.
+#[inline]
+fn type_flag(flags: &[bool], ty: semantic_vocabulary::StructuralTypeId) -> bool {
+    flags.get((ty.get() as usize).wrapping_sub(1)).copied() != Some(false)
+}
+
+fn type_needs_claims(types: &[terminal_psi::StructuralTypeDeclaration]) -> Option<Box<[bool]>> {
+    use terminal_psi::{StructuralFieldType, StructuralTypeShape};
+    if types
+        .iter()
+        .enumerate()
+        .any(|(slot, decl)| decl.id.get() as usize != slot + 1)
+    {
+        return None;
+    }
+    let mut needs: Vec<bool> = types
+        .iter()
+        .map(|decl| {
+            decl.owns_linear_claim || matches!(decl.shape, StructuralTypeShape::TypeParameter)
+        })
+        .collect();
+    if !needs.iter().any(|&flag| flag) {
+        return Some(needs.into_boxed_slice());
+    }
+    let type_count = types.len();
+    let mut reverse_edges: Vec<(u32, u32)> = Vec::new();
+    for (parent_slot, decl) in types.iter().enumerate() {
+        if needs[parent_slot] {
+            continue;
+        }
+        let mut hit_missing_child = false;
+        let edge_start = reverse_edges.len();
+        for (_, field) in decl.shape.fields_with_case() {
+            if !field.relevance.is_erased()
+                && let StructuralFieldType::Structural(child) = field.field_type
+            {
+                let child_slot = (child.get() as usize).wrapping_sub(1);
+                if child_slot < type_count {
+                    reverse_edges.push((child_slot as u32, parent_slot as u32));
+                } else {
+                    hit_missing_child = true;
+                    break;
+                }
+            }
+        }
+        if !hit_missing_child {
+            let direct_child = match decl.shape {
+                StructuralTypeShape::FixedArray { element, .. }
+                | StructuralTypeShape::ElementView { element, .. } => Some(element),
+                StructuralTypeShape::Reference { referent, .. } => Some(referent),
+                StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::PrimitiveScalar { .. }
+                | StructuralTypeShape::ByteSequence { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell { .. }
+                | StructuralTypeShape::TypeParameter
+                | StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. } => None,
+            };
+            if let Some(child) = direct_child {
+                let child_slot = (child.get() as usize).wrapping_sub(1);
+                if child_slot < type_count {
+                    reverse_edges.push((child_slot as u32, parent_slot as u32));
+                } else {
+                    hit_missing_child = true;
+                }
+            }
+        }
+        if hit_missing_child {
+            reverse_edges.truncate(edge_start);
+            needs[parent_slot] = true;
+        }
+    }
+    terminal_semantics::dependents::mark_dependents(&reverse_edges, &mut needs).ok()?;
+    Some(needs.into_boxed_slice())
+}
+
+/// Conservative static check mirroring Stage 05 `claims::machine_needs_claim_walk`
+/// (plus owned-cleanup checks) so claim-free machines run `walks.verify()`
+/// instead of `walks.verify_with_claims()`.
+pub(crate) fn compute_claim_needs_walk(module: &terminal_psi::TerminalModule) -> Box<[bool]> {
+    use terminal_psi::{OperationKind, TerminalAffineCleanupAction, Terminator};
+    let count = module.machines.len();
+    let Some(type_flags) = type_needs_claims(&module.types.structural_types) else {
+        return vec![true; count].into_boxed_slice();
+    };
+    let dense_machines = module
+        .machines
+        .iter()
+        .enumerate()
+        .all(|(slot, machine)| machine.id.get() as usize == slot + 1);
+    if !dense_machines {
+        return vec![true; count].into_boxed_slice();
+    }
+    let mut stable_accessor_boundaries: Vec<semantic_vocabulary::BoundaryMachineId> = module
+        .access
+        .access_view_plans
+        .iter()
+        .flat_map(|plan| {
+            plan.fields
+                .iter()
+                .flat_map(|field| field.operations.iter().map(|operation| operation.boundary))
+        })
+        .collect();
+    if stable_accessor_boundaries.len() > 1 {
+        stable_accessor_boundaries.sort_unstable();
+        stable_accessor_boundaries.dedup();
+    }
+    let callee_has_claims: Vec<bool> = module
+        .machines
+        .iter()
+        .map(|machine| {
+            !machine.contract.entry_claims.is_empty()
+                || matches!(
+                    &machine.contract.result,
+                    terminal_psi::TerminalMachineResult::Structural(result)
+                        if type_flag(&type_flags, result.structural_type)
+                )
+        })
+        .collect();
+    let mut needs = vec![false; count];
+    for (slot, machine) in module.machines.iter().enumerate() {
+        let mut required = !machine.contract.entry_claims.is_empty()
+            || !machine.block_entry_claims.is_empty()
+            || !machine.content_entry_claims.is_empty()
+            || !machine.loan_completions.is_empty()
+            || !machine.content_identity_reshuffles.is_empty()
+            || !machine.content_partition_compositions.is_empty()
+            || machine
+                .contract
+                .structural_parameters
+                .iter()
+                .any(|param| type_flag(&type_flags, param.structural_type))
+            || matches!(
+                &machine.contract.result,
+                terminal_psi::TerminalMachineResult::Structural(result)
+                    if type_flag(&type_flags, result.structural_type)
+            );
+        if !required {
+            for place in &machine.structural_places {
+                let Some(ty) = machine.structural_place_type(place.id) else {
+                    required = true;
+                    break;
+                };
+                if type_flag(&type_flags, ty) {
+                    required = true;
+                    break;
+                }
+            }
+        }
+        let mut result_ops = Vec::new();
+        let mut return_edges = Vec::new();
+        if !required {
+            'blocks: for block in &machine.blocks {
+                if block
+                    .structural_parameters
+                    .iter()
+                    .any(|param| type_flag(&type_flags, param.structural_type))
+                {
+                    required = true;
+                    break;
+                }
+                for operation in &block.operations {
+                    if let terminal_psi::OperationResult::Structural(result) = &operation.result {
+                        if !result.claims.is_empty()
+                            || type_flag(&type_flags, result.structural_type)
+                        {
+                            required = true;
+                            break 'blocks;
+                        }
+                        result_ops.push(operation.id);
+                    }
+                    match &operation.kind {
+                        OperationKind::BoundaryCall {
+                            boundary,
+                            completion_receipts,
+                            ..
+                        } => {
+                            if !completion_receipts.is_empty()
+                                || stable_accessor_boundaries.binary_search(boundary).is_ok()
+                            {
+                                required = true;
+                                break 'blocks;
+                            }
+                        }
+                        OperationKind::ReleaseActivationClaim { .. }
+                        | OperationKind::EstablishActivationClaim { .. }
+                        | OperationKind::SplitActivationClaim { .. }
+                        | OperationKind::MergeActivationClaim { .. }
+                        | OperationKind::DecomposeStructuralValue { .. }
+                        | OperationKind::TransformContent { .. }
+                        | OperationKind::CallMachine { .. } => {
+                            required = true;
+                            break 'blocks;
+                        }
+                        OperationKind::CpuSupports { .. }
+                        | OperationKind::ActivateTaskRegister { .. }
+                        | OperationKind::PackedIntegerUnary { .. }
+                        | OperationKind::PackedIntegerBinary { .. }
+                        | OperationKind::PackedIntegerTernary { .. }
+                        | OperationKind::PackedFloatUnary { .. }
+                        | OperationKind::PackedFloatBinary { .. }
+                        | OperationKind::PackedFloatTernary { .. }
+                        | OperationKind::ReadTaskRegister { .. }
+                        | OperationKind::ReloadSegmentDescriptors { .. }
+                        | OperationKind::ReadSegmentSelector { .. }
+                        | OperationKind::ReadScalarApplication { .. }
+                        | OperationKind::EstablishNativeCodeLayout { .. }
+                        | OperationKind::MachineAddress { .. }
+                        | OperationKind::BorrowAt { .. }
+                        | OperationKind::UpgradeMutability { .. }
+                        | OperationKind::StorageAddress { .. }
+                        | OperationKind::StorageAlignment { .. }
+                        | OperationKind::FixedArrayLength { .. }
+                        | OperationKind::GlobalDescriptorTable { .. }
+                        | OperationKind::FxState { .. }
+                        | OperationKind::EstablishAccessReference { .. }
+                        | OperationKind::EstablishReference { .. }
+                        | OperationKind::ReleaseReference { .. }
+                        | OperationKind::EstablishScalarArray { .. }
+                        | OperationKind::EstablishStructuralArray { .. }
+                        | OperationKind::EstablishZeroedStructural { .. }
+                        | OperationKind::EstablishStructuralLocal { .. }
+                        | OperationKind::EstablishPrimitiveLocal { .. }
+                        | OperationKind::PrimitiveScalarRead { .. }
+                        | OperationKind::StructuralByteSequenceFieldLength { .. }
+                        | OperationKind::StructuralByteSequenceFieldByteStore { .. }
+                        | OperationKind::WriteOnlyPrimitiveStore { .. }
+                        | OperationKind::ByteSequenceStore { .. }
+                        | OperationKind::StructuralByteSequenceFieldStore { .. }
+                        | OperationKind::StructuralByteViewFieldStore { .. }
+                        | OperationKind::StructuralByteSequenceFieldRead { .. }
+                        | OperationKind::StructuralScalarFieldStore { .. }
+                        | OperationKind::MoveStructuralField { .. }
+                        | OperationKind::StoreStructuralField { .. }
+                        | OperationKind::EstablishScalarCase { .. }
+                        | OperationKind::EstablishStructuralCase { .. }
+                        | OperationKind::StructuralCaseMembership { .. }
+                        | OperationKind::MoveStructuralValue { .. }
+                        | OperationKind::StructuralLeafCopy { .. }
+                        | OperationKind::StructuralCaseLeafCopy { .. }
+                        | OperationKind::EstablishByteSequenceConcatenation { .. }
+                        | OperationKind::EstablishByteSequenceLiteral { .. }
+                        | OperationKind::ByteSequenceLength { .. }
+                        | OperationKind::ByteSequenceRead { .. }
+                        | OperationKind::ByteSequenceWrite { .. }
+                        | OperationKind::ByteSequenceSubslice { .. }
+                        | OperationKind::ByteSequencePredicate { .. }
+                        | OperationKind::ByteSequenceEqual { .. }
+                        | OperationKind::EstablishElementView { .. }
+                        | OperationKind::EstablishMutableElementView { .. }
+                        | OperationKind::ElementViewLength { .. }
+                        | OperationKind::ElementViewRead { .. }
+                        | OperationKind::ElementViewSubslice { .. }
+                        | OperationKind::ElementViewFixedArray { .. }
+                        | OperationKind::ElementViewWrite { .. }
+                        | OperationKind::EstablishTrivialAffineLocal { .. }
+                        | OperationKind::EstablishRecord { .. }
+                        | OperationKind::SelectMachine { .. }
+                        | OperationKind::Call { .. }
+                        | OperationKind::CallUnit { .. }
+                        | OperationKind::CallStructuralScalar { .. }
+                        | OperationKind::CallStructural { .. }
+                        | OperationKind::CallStructuralWithScalarArguments { .. }
+                        | OperationKind::PortWrite { .. }
+                        | OperationKind::RegisterAccess { .. }
+                        | OperationKind::IntegerConstant { .. }
+                        | OperationKind::BooleanConstant { .. }
+                        | OperationKind::IeeeFloatConstant { .. }
+                        | OperationKind::FloatResultPolicy { .. }
+                        | OperationKind::IeeeFloatCompare { .. }
+                        | OperationKind::ScalarRepresentationView { .. }
+                        | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+                        | OperationKind::BooleanStructuralField { .. }
+                        | OperationKind::ScalarStructuralField { .. }
+                        | OperationKind::BooleanNot { .. }
+                        | OperationKind::BooleanEqual { .. }
+                        | OperationKind::IntegerEqual { .. }
+                        | OperationKind::IntegerLessThan { .. }
+                        | OperationKind::IntegerLessOrEqual { .. }
+                        | OperationKind::IntegerBitwiseNot { .. }
+                        | OperationKind::IntegerBitOp { .. }
+                        | OperationKind::IntegerWiden { .. }
+                        | OperationKind::IntegerExactCast { .. }
+                        | OperationKind::IntegerBitwiseAnd { .. }
+                        | OperationKind::IntegerBitwiseOr { .. }
+                        | OperationKind::IntegerBitwiseXor { .. }
+                        | OperationKind::WrappingIntegerShiftLeft { .. }
+                        | OperationKind::WrappingIntegerShiftRight { .. }
+                        | OperationKind::ExactIntegerShiftLeft { .. }
+                        | OperationKind::ExactIntegerShiftRight { .. }
+                        | OperationKind::ExactIntegerAdd { .. }
+                        | OperationKind::ExactIntegerSubtract { .. }
+                        | OperationKind::ExactIntegerMultiply { .. }
+                        | OperationKind::ExactIntegerDivide { .. }
+                        | OperationKind::ExactIntegerRemainder { .. }
+                        | OperationKind::WrappingIntegerDivide { .. }
+                        | OperationKind::WrappingIntegerRemainder { .. }
+                        | OperationKind::SaturatingIntegerDivide { .. }
+                        | OperationKind::SaturatingIntegerRemainder { .. }
+                        | OperationKind::WrappingIntegerAdd { .. }
+                        | OperationKind::SaturatingIntegerAdd { .. }
+                        | OperationKind::WrappingIntegerSubtract { .. }
+                        | OperationKind::SaturatingIntegerSubtract { .. }
+                        | OperationKind::WrappingIntegerMultiply { .. }
+                        | OperationKind::SaturatingIntegerMultiply { .. }
+                        | OperationKind::TrappingInteger { .. }
+                        | OperationKind::AtomicAccess { .. }
+                        | OperationKind::AtomicFence { .. } => {}
+                    }
+                    if !operation.kind.claim_transfers().is_empty() {
+                        required = true;
+                        break 'blocks;
+                    }
+                    if let Some(callee) = operation.kind.direct_callee() {
+                        let callee_slot = (callee.get() as usize).wrapping_sub(1);
+                        if callee_slot >= count || callee_has_claims[callee_slot] {
+                            required = true;
+                            break 'blocks;
+                        }
+                    }
+                }
+                match &block.terminator {
+                    Terminator::ReturnStructural {
+                        edge,
+                        returned_claims,
+                        ..
+                    } => {
+                        if !returned_claims.is_empty() {
+                            required = true;
+                            break 'blocks;
+                        }
+                        return_edges.push(*edge);
+                    }
+                    Terminator::InvokeNoNormal {
+                        callee,
+                        claim_transfers,
+                        ..
+                    } => {
+                        if !claim_transfers.is_empty() {
+                            required = true;
+                            break 'blocks;
+                        }
+                        let callee_slot = (callee.get() as usize).wrapping_sub(1);
+                        if callee_slot >= count || callee_has_claims[callee_slot] {
+                            required = true;
+                            break 'blocks;
+                        }
+                    }
+                    Terminator::Jump { .. }
+                    | Terminator::Conditional { .. }
+                    | Terminator::StructuralCase { .. }
+                    | Terminator::Return { .. }
+                    | Terminator::ReturnUnit { .. }
+                    | Terminator::Crash { .. }
+                    | Terminator::EliminateEmpty { .. }
+                    | Terminator::ExternalCompletion { .. }
+                    | Terminator::PrivilegeExit { .. } => {}
+                }
+                for (_, actions) in block.terminator.cleanup_rosters() {
+                    if actions
+                        .iter()
+                        .any(|action| matches!(action, TerminalAffineCleanupAction::InvokeOwned(_)))
+                    {
+                        required = true;
+                        break 'blocks;
+                    }
+                }
+            }
+        }
+        if !required && result_ops.len() >= 2 {
+            result_ops.sort_unstable();
+            if result_ops.windows(2).any(|pair| pair[0] == pair[1]) {
+                required = true;
+            }
+        }
+        if !required && return_edges.len() >= 2 {
+            return_edges.sort_unstable();
+            if return_edges.windows(2).any(|pair| pair[0] == pair[1]) {
+                required = true;
+            }
+        }
+        needs[slot] = required;
+    }
+    needs.into_boxed_slice()
+}
+
 fn plan_affine_machines(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     reference_ends: &arena::IdTable<MachineId, terminal_semantics::reference_ends::Candidates>,
+    claim_needs_walk: &[bool],
     pass_one_reuse: Option<&crate::PassOneMachineReuse>,
     prelude_plan: Option<&crate::publication::prelude_reuse::PreludeClosurePlan>,
     monitor: &crate::reports::slow_check::SlowCheckMonitor,
@@ -354,6 +899,9 @@ fn plan_affine_machines(
     MachineId,
     Option<Result<VerifiedMachineAffine, AffineRefusal>>,
 )> {
+    static EMPTY_CANDIDATES: terminal_semantics::reference_ends::Candidates =
+        terminal_semantics::reference_ends::Candidates::new();
+    let ref_ends_needs = compute_reference_ends_needs_mask(analyses.module());
     let plan = |machine: MachineId| {
         let _guard = monitor.machine("check_affine", machine, 0, 0);
         if let Some(plan) = prelude_plan
@@ -364,11 +912,20 @@ fn plan_affine_machines(
                 unavailable: Vec::new(),
                 borrowed_header_ends: std::sync::Arc::from(entry.borrowed_header_ends),
                 claims: entry.claims.clone(),
+                has_claims: true,
             });
         }
         let _ = pass_one_reuse;
-        let candidates = reference_ends.get(machine);
-        affine_plan(analyses, machine, candidates, None)
+        let slot_opt = usize::try_from(machine.get() - 1).ok();
+        let needs_claims =
+            slot_opt.and_then(|slot| claim_needs_walk.get(slot).copied()) != Some(false);
+        let candidates =
+            if slot_opt.and_then(|slot| ref_ends_needs.get(slot).copied()) == Some(false) {
+                Some(&EMPTY_CANDIDATES)
+            } else {
+                reference_ends.get(machine)
+            };
+        affine_plan(analyses, machine, candidates, None, needs_claims)
     };
     let machines = &analyses.module().machines;
     if worker_budget::current_workers() == 1 || machines.len() < 2 {
@@ -416,7 +973,11 @@ pub(crate) fn affine_plan(
     machine: MachineId,
     candidates: Option<&terminal_semantics::reference_ends::Candidates>,
     history: Option<&terminal_semantics::reference_ends::ReferenceHistory<'_>>,
+    needs_claims: bool,
 ) -> Result<VerifiedMachineAffine, AffineRefusal> {
+    static EMPTY_CLAIMS: std::sync::OnceLock<
+        std::sync::Arc<terminal_semantics::plain_affine::ClaimsPlan>,
+    > = std::sync::OnceLock::new();
     let candidates = candidates.ok_or_else(|| {
         AffineRefusal::Decided(Err(refusal(
             RefusalReason::ForeignIdentity,
@@ -442,16 +1003,32 @@ pub(crate) fn affine_plan(
             ))));
         }
     }
-    let (plan, received) = walks
-        .verify_with_claims()
-        .map_err(|error| AffineRefusal::of(crate::minted::affine_refusal(machine, error)))?;
-    let claims = received
-        .map(std::sync::Arc::new)
-        .map_err(|error| crate::minted::affine_refusal(machine, error));
+    let (plan, claims) = if needs_claims {
+        let (plan, received) = walks
+            .verify_with_claims()
+            .map_err(|error| AffineRefusal::of(crate::minted::affine_refusal(machine, error)))?;
+        (
+            plan,
+            received
+                .map(std::sync::Arc::new)
+                .map_err(|error| crate::minted::affine_refusal(machine, error)),
+        )
+    } else {
+        let plan = walks
+            .verify()
+            .map_err(|error| AffineRefusal::of(crate::minted::affine_refusal(machine, error)))?;
+        (
+            plan,
+            Ok(std::sync::Arc::clone(EMPTY_CLAIMS.get_or_init(|| {
+                std::sync::Arc::new(terminal_semantics::plain_affine::ClaimsPlan::default())
+            }))),
+        )
+    };
     Ok(VerifiedMachineAffine {
         unavailable: plan.unavailable,
         borrowed_header_ends: std::sync::Arc::from(plan.borrowed_header_ends),
         claims,
+        has_claims: needs_claims,
     })
 }
 

@@ -665,12 +665,13 @@ impl SharedKnowledgeIndex {
         Ok(total)
     }
 
-    pub(super) fn materialize<'a, Assumption>(
+    pub(super) fn materialize<'a, Assumption, Axiom>(
         &'a self,
         tables: &MachineTables,
         rows: &[u32],
         assumption: impl Fn(&'a Proposition) -> Assumption,
-    ) -> Hypotheses<Assumption> {
+        axiom: impl Fn(&'a Proposition) -> Axiom,
+    ) -> Hypotheses<Assumption, Axiom> {
         let mut axiom_count = 0usize;
         for &row_idx in rows {
             if self.rows[row_idx as usize].is_axiom() {
@@ -687,7 +688,7 @@ impl SharedKnowledgeIndex {
             let proposition = self.expanded.resolve(tables, entry.fact);
             if entry.is_axiom() {
                 axiom_rows.push(entry.id);
-                axioms.push(proposition.clone());
+                axioms.push(axiom(proposition));
             } else {
                 assumption_rows.push(entry.id);
                 assumptions.push(assumption(proposition));
@@ -706,6 +707,6 @@ impl SharedKnowledgeIndex {
         tables: &MachineTables,
         rows: &[u32],
     ) -> BorrowedHypotheses<'_> {
-        self.materialize(tables, rows, std::convert::identity)
+        self.materialize(tables, rows, std::convert::identity, std::convert::identity)
     }
 }

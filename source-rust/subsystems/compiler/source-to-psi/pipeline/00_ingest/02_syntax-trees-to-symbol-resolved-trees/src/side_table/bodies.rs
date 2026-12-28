@@ -2116,8 +2116,7 @@ fn resolve_state_signature(
         let symbol =
             symbols.insert_symbol(kind, Some(signature_scope), name_id, source_id, false, None);
         sink.side_table
-            .parameter_symbols
-            .push((parameter.name.source_span(), symbol));
+            .bind_parameter_symbol(parameter.name.source_span(), symbol);
     }
     resolve_type_parameter_types(
         ast,

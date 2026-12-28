@@ -45,6 +45,8 @@ pub(super) fn arrival(terminator: &Terminator, edge: EdgeId) -> Option<(BlockId,
 pub(crate) struct BlockPredicates<'a> {
     blocks: Vec<BlockPredicate<'a>>, // Indexed by dense block slot (BlockId - 1).
     pub(super) truth: FactId,        // Interned Proposition::Truth in the current MachineTables.
+    edge_arm_hints: Vec<(EdgeId, BlockId, u32)>, // Sorted by EdgeId: exact disjunct index produced for an incoming edge.
+    edge_arm_hints_sorted: bool,
 }
 
 #[derive(Clone, Default)]
@@ -63,6 +65,8 @@ impl<'a> BlockPredicates<'a> {
         let mut index = Self {
             blocks: vec![BlockPredicate::default(); block_count],
             truth: tables.propositions.intern(Proposition::Truth),
+            edge_arm_hints: Vec::new(),
+            edge_arm_hints_sorted: true,
         };
         if !index.blocks.is_empty() {
             for (id, row) in tables.knowledge.iter() {
@@ -70,6 +74,45 @@ impl<'a> BlockPredicates<'a> {
             }
         }
         index
+    }
+
+    pub(super) fn record_edge_arm_hint(&mut self, edge: EdgeId, block: BlockId, arm_index: u32) {
+        if let Some(&(last_edge, _, _)) = self.edge_arm_hints.last()
+            && last_edge > edge
+        {
+            self.edge_arm_hints_sorted = false;
+        }
+        self.edge_arm_hints.push((edge, block, arm_index));
+    }
+
+    pub(super) fn clear_edge_arm_hints_for_block(&mut self, block: BlockId) {
+        self.edge_arm_hints
+            .retain(|&(_, target, _)| target != block);
+    }
+
+    pub(super) fn finalize_edge_arm_hints(&mut self) {
+        if !self.edge_arm_hints_sorted && self.edge_arm_hints.len() > 1 {
+            self.edge_arm_hints
+                .sort_unstable_by_key(|&(edge, _, _)| edge);
+        }
+        self.edge_arm_hints_sorted = true;
+    }
+
+    pub(super) fn edge_arm_hint(&self, edge: EdgeId) -> Option<usize> {
+        if self.edge_arm_hints.is_empty() {
+            return None;
+        }
+        if self.edge_arm_hints_sorted {
+            self.edge_arm_hints
+                .binary_search_by_key(&edge, |&(candidate, _, _)| candidate)
+                .ok()
+                .map(|pos| self.edge_arm_hints[pos].2 as usize)
+        } else {
+            self.edge_arm_hints
+                .iter()
+                .find(|&&(candidate, _, _)| candidate == edge)
+                .map(|&(_, _, arm)| arm as usize)
+        }
     }
 
     pub(super) fn record_authored(&mut self, invariant: &'a ScalarBlockInvariant) {
@@ -143,6 +186,21 @@ impl<'a> BlockPredicates<'a> {
                     .propositions
                     .get(entry.required?)
                     .expect("required predicate interned in this check");
+                Some((
+                    BlockId::new(position as u64 + 1).expect("dense block"),
+                    predicate,
+                ))
+            })
+            .collect()
+    }
+
+    pub(super) fn settled_predicates(&self, tables: &MachineTables) -> Vec<(BlockId, Proposition)> {
+        self.blocks
+            .iter()
+            .enumerate()
+            .filter_map(|(position, entry)| {
+                let row = tables.knowledge.get(entry.row?)?;
+                let predicate = tables.propositions.get(row.proposition)?;
                 Some((
                     BlockId::new(position as u64 + 1).expect("dense block"),
                     predicate,
@@ -544,7 +602,18 @@ fn intersect_sorted_refs<'a>(shared: &mut Vec<&'a Proposition>, leaves: &[&'a Pr
 
 /// State what every arrival proves before the alternatives. The prover can
 /// then use a common fact without splitting on how control reached the block.
+#[cfg(test)]
 pub(crate) fn joined_predicate(arrivals: Vec<Proposition>) -> Proposition {
+    joined_predicate_with_arm_map(arrivals).0
+}
+
+/// Like [`joined_predicate`], also returning for each input arrival its exact
+/// arm index in the resulting `Disjunction` (or `None` when the disjunction
+/// collapsed to a non-disjunction or the arrival expanded into multiple arms).
+pub(crate) fn joined_predicate_with_arm_map(
+    arrivals: Vec<Proposition>,
+) -> (Proposition, Vec<Option<u32>>) {
+    let raw_arrivals = arrivals.clone();
     let mut joined = connective(arrivals, false);
     let arms = match &mut joined {
         Proposition::Disjunction(arms) if arms.len() >= 2 => std::mem::take(arms),
@@ -574,7 +643,7 @@ pub(crate) fn joined_predicate(arrivals: Vec<Proposition>) -> Proposition {
         | Proposition::Boxed(_)
         | Proposition::Universal { .. }
         | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => return joined,
+        | Proposition::ModelSpecificWritten { .. } => return (joined, Vec::new()),
     };
     fn residual(mut predicate: Proposition, common: &[Proposition]) -> Proposition {
         match &mut predicate {
@@ -637,13 +706,36 @@ pub(crate) fn joined_predicate(arrivals: Vec<Proposition>) -> Proposition {
         }
         intersect_sorted_refs(&mut shared, &leaves);
         if shared.is_empty() {
-            return Proposition::Disjunction(arms);
+            let edge_arms = raw_arrivals
+                .iter()
+                .map(|raw| {
+                    arms.iter()
+                        .position(|arm| arm == raw)
+                        .and_then(|pos| u32::try_from(pos).ok())
+                })
+                .collect();
+            return (Proposition::Disjunction(arms), edge_arms);
         }
     }
     let mut common: Vec<_> = shared.into_iter().cloned().collect();
     let alternatives = arms.into_iter().map(|arm| residual(arm, &common)).collect();
-    common.push(connective(alternatives, false));
-    connective(common, true)
+    let disj = connective(alternatives, false);
+    let edge_arms = if let Proposition::Disjunction(final_arms) = &disj {
+        raw_arrivals
+            .into_iter()
+            .map(|raw| {
+                let res = residual(raw, &common);
+                final_arms
+                    .iter()
+                    .position(|arm| arm == &res)
+                    .and_then(|pos| u32::try_from(pos).ok())
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    common.push(disj);
+    (connective(common, true), edge_arms)
 }
 
 /// Forget atoms whose values cannot cross this boundary. Both connectives

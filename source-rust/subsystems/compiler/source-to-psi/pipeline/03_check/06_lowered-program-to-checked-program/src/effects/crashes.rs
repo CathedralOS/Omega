@@ -685,8 +685,9 @@ fn narrow_undeclared_machine<'module>(
     let original =
         terminal_check_tables::row(&elaboration.tables.machines, id, id, Construct::Machine)?;
     let mut scratch = original.clone();
-    let (_, narrowed) = crate::discharge::with_prepared_machine(
+    let (_, narrowed, _) = crate::discharge::with_prepared_machine(
         scope.formed(),
+        None,
         None,
         Some(analyses.get_or_init(|| {
             crate::formation::ContractCheckingScope::build_analyses(
@@ -694,6 +695,7 @@ fn narrow_undeclared_machine<'module>(
                 &elaboration.nominal_calls,
             )
         })),
+        false,
         id,
         &mut scratch,
         inhabitation,
@@ -701,7 +703,7 @@ fn narrow_undeclared_machine<'module>(
         |mut machine, scratch| {
             let beyond = unreached.values(lowered, scratch);
             let call_witnesses = unreached.call_witnesses(lowered, scratch);
-            let (_, reusable_knowledge) = machine.check_joins(
+            let (_, reusable_knowledge, _, _) = machine.check_joins(
                 scratch,
                 None,
                 None,
@@ -712,6 +714,10 @@ fn narrow_undeclared_machine<'module>(
                 },
                 true,
                 None,
+                None,
+                false,
+                false,
+                false,
                 activity,
             )?;
             let mut sites = Vec::new();

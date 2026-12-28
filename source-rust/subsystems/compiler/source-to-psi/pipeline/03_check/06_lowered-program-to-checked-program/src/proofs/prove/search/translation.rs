@@ -482,7 +482,8 @@ impl<'a> Prover<'a> {
             definition_axioms: Vec::new(),
             literal_axioms: Vec::new(),
         };
-        let form = check_integer_affine_witness(self.context, self.axioms, &witness).ok()?;
+        let form =
+            check_integer_affine_witness(self.context, self.contiguous_axioms(), &witness).ok()?;
         let evidence = Proposition::Conjunction(vec![
             left_proof.conclusion.clone(),
             right_proof.conclusion.clone(),
@@ -913,7 +914,13 @@ impl<'a> Prover<'a> {
                 self.evidence(second, opposite)?,
             ],
         };
-        affine_image(self.context, self.axioms, first.clone(), target, parts)
+        affine_image(
+            self.context,
+            self.contiguous_axioms(),
+            first.clone(),
+            target,
+            parts,
+        )
     }
 
     /// `left <= right` over mathematical integers, where one side is an

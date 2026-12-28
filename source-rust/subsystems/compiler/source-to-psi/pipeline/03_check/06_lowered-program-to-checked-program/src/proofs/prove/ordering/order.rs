@@ -1195,7 +1195,7 @@ impl<'a> Prover<'a> {
             };
             let Ok(chain) = proof_admission::check_integer_cast_chain_witness(
                 self.context,
-                self.axioms,
+                self.contiguous_axioms(),
                 &witness,
             ) else {
                 continue;
@@ -1503,62 +1503,36 @@ impl<'a> Prover<'a> {
             prover.mathematical_bound_order(low, high, false)
         };
 
-        if !self.bound_facts().has_mixed_or_shifted_order {
+        let math_le_count = self.bound_facts().math_le_facts().len();
+        if math_le_count == 0 {
             return None;
         }
-        for index in 0..self.facts.len() {
-            let (mid_l, mid_r) = match self.facts[index].proposition() {
-                Proposition::IntegerMathLessOrEqual(mid_left, mid_right) => {
-                    (mid_left.clone(), mid_right.clone())
-                }
-                Proposition::Truth
-                | Proposition::Falsehood
-                | Proposition::Atom(_)
-                | Proposition::CpuSupports(_)
-                | Proposition::Equal(..)
-                | Proposition::LessThan(..)
-                | Proposition::LessOrEqual(..)
-                | Proposition::IntegerMathEqual(..)
-                | Proposition::IntegerMathLessThan(..)
-                | Proposition::IeeeFloatComparison { .. }
-                | Proposition::ScalarIeeeFloatComparison { .. }
-                | Proposition::StructuralCaseMembership { .. }
-                | Proposition::Conjunction(_)
-                | Proposition::Disjunction(_)
-                | Proposition::Implication { .. }
-                | Proposition::ContentConservation(_)
-                | Proposition::FloatIntegerConversion(_)
-                | Proposition::IeeeFloatIntegerExact { .. }
-                | Proposition::IntegerIeeeFloatExact { .. }
-                | Proposition::DeclarationIdentity(_)
-                | Proposition::IsMere(_)
-                | Proposition::Squash(_)
-                | Proposition::Boxed(_)
-                | Proposition::Universal { .. }
-                | Proposition::PortWritten { .. }
-                | Proposition::ModelSpecificWritten { .. } => continue,
+        for slot in 0..math_le_count {
+            let index = self.bound_facts().math_le_facts()[slot];
+            let Proposition::IntegerMathLessOrEqual(mid_left, mid_right) =
+                self.facts[index].proposition()
+            else {
+                continue;
             };
-            if &mid_r == right
-                && &mid_l != right
-                && &mid_l != left
-                && let Some(first) = prove_endpoint_order(self, left, &mid_l)
-            {
-                let second = self.facts[index].proof(&self.facts);
-                if let Some(chained) = chain_math(first, second)
-                    && chained.conclusion == *goal
-                {
-                    return Some(chained);
+            if mid_right == right && mid_left != right && mid_left != left {
+                let mid_l = mid_left.clone();
+                if let Some(first) = prove_endpoint_order(self, left, &mid_l) {
+                    let second = self.facts[index].proof(&self.facts);
+                    if let Some(chained) = chain_math(first, second)
+                        && chained.conclusion == *goal
+                    {
+                        return Some(chained);
+                    }
                 }
-            } else if &mid_l == left
-                && &mid_r != left
-                && &mid_r != right
-                && let Some(second) = prove_endpoint_order(self, &mid_r, right)
-            {
-                let first = self.facts[index].proof(&self.facts);
-                if let Some(chained) = chain_math(first, second)
-                    && chained.conclusion == *goal
-                {
-                    return Some(chained);
+            } else if mid_left == left && mid_right != left && mid_right != right {
+                let mid_r = mid_right.clone();
+                if let Some(second) = prove_endpoint_order(self, &mid_r, right) {
+                    let first = self.facts[index].proof(&self.facts);
+                    if let Some(chained) = chain_math(first, second)
+                        && chained.conclusion == *goal
+                    {
+                        return Some(chained);
+                    }
                 }
             }
         }

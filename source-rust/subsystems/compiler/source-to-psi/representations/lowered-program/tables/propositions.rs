@@ -120,6 +120,10 @@ struct PropositionColumns {
 }
 
 impl MachinePropositions {
+    pub fn is_empty(&self) -> bool {
+        self.columns.rows.len() == 0
+    }
+
     pub fn share_body(&mut self) {
         if self.columns.rows.len() == 0 {
             return;

@@ -1263,53 +1263,79 @@ impl<'a> SideTableContext<'a> {
         Vec<(ScalarType, TypeReferenceHandle)>,
     ) {
         let mut generic_candidates = Vec::new();
+        let mut mutable_refs = Vec::new();
         let type_ref_dense = &self.dense_index.type_references;
         for index in start_type_ref..type_ref_dense.len() {
             let Some(handle) = type_ref_dense.handle_at(index) else {
                 continue;
             };
-            let node = self.syntax.type_references.type_reference(handle);
-            let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } = node else {
-                continue;
-            };
-            for &arg_ref in self
-                .syntax
-                .type_references
-                .type_reference_handles(*arguments)
-            {
-                let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } =
-                    *self.syntax.type_references.type_reference(arg_ref)
-                else {
-                    continue;
-                };
-                if constraints.is_empty() {
-                    continue;
+            match self.syntax.type_references.type_reference(handle) {
+                syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } => {
+                    for &arg_ref in self
+                        .syntax
+                        .type_references
+                        .type_reference_handles(*arguments)
+                    {
+                        let syntax_trees::types::TypeReferenceNode::Constrained {
+                            constraints, ..
+                        } = *self.syntax.type_references.type_reference(arg_ref)
+                        else {
+                            continue;
+                        };
+                        if constraints.is_empty() {
+                            continue;
+                        }
+                        let Some(inner_ty) = self.type_reference_type(arg_ref) else {
+                            continue;
+                        };
+                        let Some(scalar) = self.integer_or_boolean_scalar(inner_ty) else {
+                            continue;
+                        };
+                        let concrete_scalar_domain = (0..constraints.len()).all(|ordinal| {
+                            self.constraint_definition(arg_ref, ordinal)
+                                .is_some_and(|definition| {
+                                    !definition.facts.is_empty()
+                                        && definition.access_policy.is_none()
+                                        && definition.alias.is_none()
+                                        && self
+                                            .syntax
+                                            .type_references
+                                            .constraints(constraints)
+                                            .get(ordinal)
+                                            .is_some_and(|constraint| {
+                                                self.literal_arguments(constraint.arguments)
+                                                    .is_some()
+                                            })
+                                })
+                        });
+                        if concrete_scalar_domain {
+                            generic_candidates.push((scalar, arg_ref));
+                        }
+                    }
                 }
-                let Some(inner_ty) = self.type_reference_type(arg_ref) else {
-                    continue;
-                };
-                let Some(scalar) = self.integer_or_boolean_scalar(inner_ty) else {
-                    continue;
-                };
-                let concrete_scalar_domain = (0..constraints.len()).all(|ordinal| {
-                    self.constraint_definition(arg_ref, ordinal)
-                        .is_some_and(|definition| {
-                            !definition.facts.is_empty()
-                                && definition.access_policy.is_none()
-                                && definition.alias.is_none()
-                                && self
-                                    .syntax
-                                    .type_references
-                                    .constraints(constraints)
-                                    .get(ordinal)
-                                    .is_some_and(|constraint| {
-                                        self.literal_arguments(constraint.arguments).is_some()
-                                    })
-                        })
-                });
-                if concrete_scalar_domain {
-                    generic_candidates.push((scalar, arg_ref));
+                syntax_trees::types::TypeReferenceNode::Reference {
+                    access, referee, ..
+                } => {
+                    if matches!(
+                        access,
+                        language_core::ReferenceAccess::Mutable
+                            | language_core::ReferenceAccess::WriteOnly
+                    ) {
+                        mutable_refs.push(*referee);
+                    }
                 }
+                syntax_trees::types::TypeReferenceNode::FixedArray { element_type, .. }
+                | syntax_trees::types::TypeReferenceNode::Slice { element_type } => {
+                    mutable_refs.push(*element_type);
+                }
+                syntax_trees::types::TypeReferenceNode::Constrained { .. }
+                | syntax_trees::types::TypeReferenceNode::StaticSelection(_)
+                | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(_)
+                | syntax_trees::types::TypeReferenceNode::Callable { .. }
+                | syntax_trees::types::TypeReferenceNode::ConstExpression(_)
+                | syntax_trees::types::TypeReferenceNode::Named(_)
+                | syntax_trees::types::TypeReferenceNode::SomeOpening(_)
+                | syntax_trees::types::TypeReferenceNode::Unit => {}
             }
         }
         let mut data_field_candidates = Vec::new();
@@ -1367,26 +1393,6 @@ impl<'a> SideTableContext<'a> {
             });
             if concrete_scalar_domain {
                 data_field_candidates.push((scalar, arg_ref));
-            }
-        }
-        let mut mutable_refs = Vec::new();
-        for index in start_type_ref..type_ref_dense.len() {
-            let Some(handle) = type_ref_dense.handle_at(index) else {
-                continue;
-            };
-            match self.syntax.type_references.type_reference(handle) {
-                syntax_trees::types::TypeReferenceNode::Reference {
-                    access:
-                        language_core::ReferenceAccess::Mutable
-                        | language_core::ReferenceAccess::WriteOnly,
-                    referee,
-                    ..
-                } => mutable_refs.push(*referee),
-                syntax_trees::types::TypeReferenceNode::FixedArray { element_type, .. }
-                | syntax_trees::types::TypeReferenceNode::Slice { element_type } => {
-                    mutable_refs.push(*element_type);
-                }
-                _ => {}
             }
         }
         let mut stmt_worklist: Vec<syntax_trees::statement::StatementHandle> = Vec::new();
