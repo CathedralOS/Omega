@@ -15,9 +15,10 @@ use psi_callable_encoding::oracle_bitstream::{
 };
 
 use crate::obligation_evidence::codec::{
-    ParsedSealRow, PropositionBytePool, decode_proposition_pool, parse_raw_seal_parts,
-    read_hybrid_pool_index, read_hypothesis_pool_refs, validate_and_materialize_pooled_seals,
-    with_seal_decode_scratch, write_hybrid_pool_index, write_hypothesis_pool_refs,
+    ParsedSealRow, PropositionBytePool, decode_proposition_pool, read_hybrid_pool_index,
+    read_hypothesis_pool_refs, unpack_machine_psioevd_columns,
+    validate_and_materialize_pooled_seals, with_seal_decode_scratch, write_hybrid_pool_index,
+    write_hypothesis_pool_refs_from_indices,
 };
 use crate::{
     CodecError, MappedPsiFile, ObligationEvidenceSeal, Reader, TerminalPsiIdentity, Writer,
@@ -428,9 +429,33 @@ impl ProofLedger {
     /// Decodes every machine's proof seals (used by tests and inspection tools).
     pub fn decode_all_seals(&self) -> Option<Vec<Vec<ObligationEvidenceSeal>>> {
         let count = self.machine_count();
+        if !self.blobs.is_valid() {
+            return None;
+        }
+        if count < 64
+            || std::thread::available_parallelism().map_or(1, |workers| workers.get()) <= 1
+        {
+            let mut out = Vec::with_capacity(count);
+            for slot in 0..count {
+                out.push(self.decode_machine_seals(slot)?);
+            }
+            return Some(out);
+        }
+        const DECODE_CHUNK_SLOTS: usize = 64;
+        let ranges: Vec<std::ops::Range<usize>> = (0..count)
+            .step_by(DECODE_CHUNK_SLOTS)
+            .map(|start| start..(start + DECODE_CHUNK_SLOTS).min(count))
+            .collect();
+        let decoded_chunks = terminal_semantics::ordered_work::map_batches(ranges, |range| {
+            let mut chunk = Vec::with_capacity(range.len());
+            for slot in range {
+                chunk.push(self.decode_machine_seals(slot)?);
+            }
+            Some(chunk)
+        });
         let mut out = Vec::with_capacity(count);
-        for slot in 0..count {
-            out.push(self.decode_machine_seals(slot)?);
+        for chunk in decoded_chunks {
+            out.extend(chunk?);
         }
         Some(out)
     }
@@ -938,101 +963,203 @@ impl ProofLedger {
             }
         }
 
-        let evidence = self.decode_all_seals()?;
-        let total_seals: usize = evidence.iter().map(Vec::len).sum();
-        let mut pool = PropositionBytePool::new();
-        let mut next_expected_new_id = 0usize;
-        let mut prev_assumptions = Vec::new();
-        let mut prev_axioms = Vec::new();
+        if !self.blobs.is_valid() {
+            return None;
+        }
         let companion = self.build_companion.as_deref().unwrap_or(&[]);
         let mut counts_and_graphs =
             Writer::with_capacity(companion.len().saturating_add(count.saturating_mul(8)) + 8);
         write_usize(&mut counts_and_graphs, companion.len()).ok()?;
         counts_and_graphs.bytes(companion);
-        for seals in &evidence {
-            write_usize(&mut counts_and_graphs, seals.len()).ok()?;
+        let mut total_seals = 0usize;
+        for machine_slot in 0..count {
+            let (seal_count, blob_slice, _) = self.blobs.span(machine_slot)?;
+            if (seal_count == 0) != blob_slice.is_empty() {
+                return None;
+            }
+            total_seals = total_seals.checked_add(seal_count as usize)?;
+            write_usize(&mut counts_and_graphs, seal_count as usize).ok()?;
         }
         write_delta_graph(&mut counts_and_graphs, &self.index.abi_rev, count)?;
         write_delta_graph(&mut counts_and_graphs, &self.index.body_rev, count)?;
 
-        let mut obligation_deltas_col = Writer::with_capacity(total_seals);
-        let mut identities_col = Writer::with_capacity(total_seals);
-        let mut markers_col = Writer::with_capacity(total_seals);
-        let mut bit_lens_col = Writer::with_capacity(total_seals.saturating_mul(2));
-        let mut literal_lens_col = Writer::with_capacity(total_seals.saturating_mul(2));
+        let mut pool =
+            PropositionBytePool::with_capacity(total_seals, total_seals.saturating_mul(16));
+        let mut next_expected_new_id = 0usize;
+        let mut prev_assumptions = Vec::new();
+        let mut prev_axioms = Vec::new();
+        let mut local_to_global = Vec::new();
+        let mut scratch_indices = Vec::new();
+
+        let mut obligation_deltas_col = Vec::with_capacity(total_seals);
+        let mut identities_col = Vec::with_capacity(total_seals);
+        let mut markers_col = Vec::with_capacity(total_seals);
+        let mut bit_lens_col = Vec::with_capacity(total_seals.saturating_mul(2));
+        let mut literal_lens_col = Vec::with_capacity(total_seals.saturating_mul(2));
         let mut pool_refs_col = Writer::with_capacity(total_seals.saturating_mul(8));
         let mut bits_column = Vec::with_capacity(total_seals.saturating_mul(16));
         let mut literals_column = Vec::with_capacity(total_seals.saturating_mul(16));
 
-        for seals in &evidence {
-            let mut previous_obligation: Option<u64> = None;
-            for seal in seals {
-                let raw = parse_raw_seal_parts(seal).ok()?;
-                let obligation_raw = seal.obligation.get();
-                let obligation_delta = match previous_obligation {
-                    None => obligation_raw.checked_sub(1)?,
-                    Some(prev) => obligation_raw.checked_sub(prev)?.checked_sub(1)?,
-                };
-                previous_obligation = Some(obligation_raw);
-                write_uleb128(&mut obligation_deltas_col, obligation_delta);
-                write_uleb128(&mut identities_col, raw.identity.get() - 1);
-                write_uleb128(
-                    &mut markers_col,
-                    u64::from(raw.proof_system_marker.get() - 1),
-                );
-                write_usize(&mut bit_lens_col, raw.bit_bytes.len()).ok()?;
-                write_usize(&mut literal_lens_col, raw.literal_bytes.len()).ok()?;
+        const LEDGER_ENCODE_WAVE_MACHINES: usize = 512;
+        const LEDGER_UNPACK_CHUNK: usize = 16;
+        let parallel_workers =
+            std::thread::available_parallelism().map_or(1, |workers| workers.get());
 
-                let goal_idx = pool.intern(raw.goal_bytes).ok()?;
-                write_hybrid_pool_index(&mut pool_refs_col, goal_idx, &mut next_expected_new_id)
+        for wave_start in (0..count).step_by(LEDGER_ENCODE_WAVE_MACHINES) {
+            let wave_end = (wave_start + LEDGER_ENCODE_WAVE_MACHINES).min(count);
+            let mut wave_tasks = Vec::with_capacity(wave_end - wave_start);
+            for machine_slot in wave_start..wave_end {
+                let (seal_count, blob_slice, expected_module) = self.blobs.span(machine_slot)?;
+                if seal_count != 0 {
+                    wave_tasks.push((machine_slot, seal_count, blob_slice, expected_module));
+                }
+            }
+            if wave_tasks.is_empty() {
+                continue;
+            }
+            let unpacked_machines =
+                if parallel_workers > 1 && wave_tasks.len() >= LEDGER_UNPACK_CHUNK {
+                    let chunks: Vec<&[(usize, u32, &[u8], TerminalPsiIdentity)]> =
+                        wave_tasks.chunks(LEDGER_UNPACK_CHUNK).collect();
+                    let chunk_results =
+                        terminal_semantics::ordered_work::map_batches(chunks, |chunk| {
+                            let mut unpacked_chunk = Vec::with_capacity(chunk.len());
+                            for &(machine_slot, seal_count, blob_slice, expected_module) in chunk {
+                                unpacked_chunk.push(
+                                    unpack_machine_psioevd_columns(
+                                        machine_slot,
+                                        seal_count,
+                                        blob_slice,
+                                        expected_module,
+                                    )
+                                    .ok()?,
+                                );
+                            }
+                            Some(unpacked_chunk)
+                        });
+                    let mut flattened = Vec::with_capacity(wave_tasks.len());
+                    for chunk_result in chunk_results {
+                        flattened.extend(chunk_result?);
+                    }
+                    flattened
+                } else {
+                    let mut serial_unpacked = Vec::with_capacity(wave_tasks.len());
+                    for (machine_slot, seal_count, blob_slice, expected_module) in wave_tasks {
+                        serial_unpacked.push(
+                            unpack_machine_psioevd_columns(
+                                machine_slot,
+                                seal_count,
+                                blob_slice,
+                                expected_module,
+                            )
+                            .ok()?,
+                        );
+                    }
+                    serial_unpacked
+                };
+
+            for machine in unpacked_machines {
+                let unpacked_bytes = machine.unpacked.as_ref();
+                // Each machine's canonical local proposition pool is already in
+                // exact first-seen order (`next_expected_new_id == pool_len`),
+                // so interning the local pool once preserves the exact global
+                // first-seen order while avoiding per-reference rehashing.
+                local_to_global.clear();
+                local_to_global.reserve(machine.pool_spans.len());
+                for &(span_start, span_end) in machine.pool_spans.iter() {
+                    let raw_prop = &unpacked_bytes[span_start as usize..span_end as usize];
+                    local_to_global.push(pool.intern(raw_prop).ok()?);
+                }
+
+                obligation_deltas_col.extend_from_slice(&machine.obligation_deltas);
+                identities_col.extend_from_slice(&machine.identities_minus_one);
+                markers_col.extend_from_slice(
+                    &unpacked_bytes
+                        [machine.markers_span.0 as usize..machine.markers_span.1 as usize],
+                );
+                bit_lens_col.extend_from_slice(
+                    &unpacked_bytes
+                        [machine.bit_lens_span.0 as usize..machine.bit_lens_span.1 as usize],
+                );
+                literal_lens_col.extend_from_slice(
+                    &unpacked_bytes[machine.literal_lens_span.0 as usize
+                        ..machine.literal_lens_span.1 as usize],
+                );
+                bits_column.extend_from_slice(
+                    &unpacked_bytes[machine.bits_span.0 as usize..machine.bits_span.1 as usize],
+                );
+                literals_column.extend_from_slice(
+                    &unpacked_bytes
+                        [machine.literals_span.0 as usize..machine.literals_span.1 as usize],
+                );
+
+                for (seal_index, &local_goal) in machine.goal_indices.iter().enumerate() {
+                    let global_goal = local_to_global[local_goal as usize];
+                    write_hybrid_pool_index(
+                        &mut pool_refs_col,
+                        global_goal,
+                        &mut next_expected_new_id,
+                    )
                     .ok()?;
-                write_hypothesis_pool_refs(
-                    &mut pool_refs_col,
-                    &raw.assumption_slices,
-                    &mut pool,
-                    &mut next_expected_new_id,
-                    &mut prev_assumptions,
-                )
-                .ok()?;
-                write_hypothesis_pool_refs(
-                    &mut pool_refs_col,
-                    &raw.axiom_slices,
-                    &mut pool,
-                    &mut next_expected_new_id,
-                    &mut prev_axioms,
-                )
-                .ok()?;
-                bits_column.extend_from_slice(raw.bit_bytes);
-                literals_column.extend_from_slice(raw.literal_bytes);
+
+                    let assumption_start = machine.assumption_offsets[seal_index] as usize;
+                    let assumption_end = machine.assumption_offsets[seal_index + 1] as usize;
+                    scratch_indices.clear();
+                    scratch_indices.reserve(assumption_end - assumption_start);
+                    for &local_idx in &machine.assumption_indices[assumption_start..assumption_end]
+                    {
+                        scratch_indices.push(local_to_global[local_idx as usize]);
+                    }
+                    write_hypothesis_pool_refs_from_indices(
+                        &mut pool_refs_col,
+                        &scratch_indices,
+                        &mut next_expected_new_id,
+                        &mut prev_assumptions,
+                    )
+                    .ok()?;
+
+                    let axiom_start = machine.axiom_offsets[seal_index] as usize;
+                    let axiom_end = machine.axiom_offsets[seal_index + 1] as usize;
+                    scratch_indices.clear();
+                    scratch_indices.reserve(axiom_end - axiom_start);
+                    for &local_idx in &machine.axiom_indices[axiom_start..axiom_end] {
+                        scratch_indices.push(local_to_global[local_idx as usize]);
+                    }
+                    write_hypothesis_pool_refs_from_indices(
+                        &mut pool_refs_col,
+                        &scratch_indices,
+                        &mut next_expected_new_id,
+                        &mut prev_axioms,
+                    )
+                    .ok()?;
+                }
             }
         }
 
-        let pool_bytes_est: usize = pool.entries().iter().map(|entry| entry.len()).sum();
+        let pool_raw_bytes = pool.raw_bytes();
         let mut body = Writer::with_capacity(
             counts_and_graphs
                 .as_bytes()
                 .len()
-                .saturating_add(pool_bytes_est)
-                .saturating_add(obligation_deltas_col.as_bytes().len())
-                .saturating_add(identities_col.as_bytes().len())
-                .saturating_add(markers_col.as_bytes().len())
-                .saturating_add(bit_lens_col.as_bytes().len())
-                .saturating_add(literal_lens_col.as_bytes().len())
+                .saturating_add(pool_raw_bytes.len())
+                .saturating_add(obligation_deltas_col.len())
+                .saturating_add(identities_col.len())
+                .saturating_add(markers_col.len())
+                .saturating_add(bit_lens_col.len())
+                .saturating_add(literal_lens_col.len())
                 .saturating_add(pool_refs_col.as_bytes().len())
                 .saturating_add(bits_column.len())
                 .saturating_add(literals_column.len())
                 .saturating_add(16),
         );
         body.bytes(counts_and_graphs.as_bytes());
-        write_usize(&mut body, pool.entries().len()).ok()?;
-        for entry in pool.entries() {
-            body.bytes(entry);
-        }
-        body.bytes(obligation_deltas_col.as_bytes());
-        body.bytes(identities_col.as_bytes());
-        body.bytes(markers_col.as_bytes());
-        body.bytes(bit_lens_col.as_bytes());
-        body.bytes(literal_lens_col.as_bytes());
+        write_usize(&mut body, pool.len()).ok()?;
+        body.bytes(pool_raw_bytes);
+        body.bytes(&obligation_deltas_col);
+        body.bytes(&identities_col);
+        body.bytes(&markers_col);
+        body.bytes(&bit_lens_col);
+        body.bytes(&literal_lens_col);
         body.bytes(pool_refs_col.as_bytes());
         body.bytes(&bits_column);
         body.bytes(&literals_column);
@@ -1638,6 +1765,114 @@ mod tests {
                 [0; 32],
             )
             .is_none()
+        );
+    }
+
+    #[test]
+    fn modular_columnar_wave_encode_matches_decode_and_rejects_corrupt_machine_blobs() {
+        use semantic_vocabulary::{EvidenceIdentity, MachineId, ObligationId, Proposition};
+        use terminal_psi::{
+            PrimitiveJudgment, ProofEvidenceEnvelope, ProofNode, ProofRule, ProofSystemMarker,
+        };
+
+        let machine_count = 80usize;
+        let mut machines = Vec::with_capacity(machine_count);
+        let mut evidence = Vec::with_capacity(machine_count);
+        for slot in 0..machine_count {
+            machines.push(MachineKey {
+                abi_hash: [slot as u8; 32],
+                content_sha256: [(slot as u8).wrapping_add(1); 32],
+                identity_hash: [(slot as u8).wrapping_add(2); 32],
+            });
+            if slot % 5 == 0 {
+                evidence.push(Vec::new());
+                continue;
+            }
+            let machine_id = MachineId::new((slot + 1) as u64).unwrap();
+            let first_seal = ObligationEvidenceSeal::seal(
+                machine_id,
+                ObligationId::new(1).unwrap(),
+                &Proposition::Truth,
+                &[Proposition::Truth],
+                &[],
+                &ProofEvidenceEnvelope {
+                    identity: EvidenceIdentity::new(1).unwrap(),
+                    proof_system_marker: ProofSystemMarker::CURRENT,
+                    proof: ProofNode {
+                        conclusion: Proposition::Truth,
+                        rule: ProofRule::Assumption { index: 0 },
+                    },
+                },
+            )
+            .unwrap();
+            let second_seal = ObligationEvidenceSeal::seal(
+                machine_id,
+                ObligationId::new(4).unwrap(),
+                &Proposition::Truth,
+                &[Proposition::Truth],
+                &[],
+                &ProofEvidenceEnvelope {
+                    identity: EvidenceIdentity::new(2).unwrap(),
+                    proof_system_marker: ProofSystemMarker::CURRENT,
+                    proof: ProofNode {
+                        conclusion: Proposition::Truth,
+                        rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
+                    },
+                },
+            )
+            .unwrap();
+            evidence.push(vec![first_seal, second_seal]);
+        }
+        let index = ProofIndex {
+            compiler_binary_identity: [1; 32],
+            declarations_digest: [2; 32],
+            source_digest: [0; 32],
+            machines,
+            abi_rev: vec![Vec::new(); machine_count],
+            body_rev: vec![Vec::new(); machine_count],
+        };
+        let ledger = ProofLedger::new(index.clone(), evidence.clone());
+        let prefix = b"wave-stream-prefix";
+        let encoded = ledger.encode(&[prefix], module()).unwrap();
+        let combined = [prefix.as_slice(), &encoded].concat();
+        let decoded = ProofLedger::decode(&combined, prefix.len(), module()).unwrap();
+        assert_eq!(decoded.index, ledger.index);
+        assert_eq!(decoded.decode_all_seals().unwrap(), evidence);
+        assert_eq!(decoded.encode(&[prefix], module()).unwrap(), encoded);
+
+        // Fail-closed: corrupting a compressed machine blob passed to
+        // `from_compressed_blobs` must reject in `encode()`.
+        let (seal_count, mut corrupt_blob) = encode_machine_seals_blob(1, &evidence[1]).unwrap();
+        let last_index = corrupt_blob.len() - 1;
+        corrupt_blob[last_index] ^= 0xff;
+        let mut blobs = Vec::with_capacity(machine_count);
+        for (slot, machine_seals) in evidence.iter().enumerate() {
+            if slot == 1 {
+                blobs.push((seal_count, corrupt_blob.clone()));
+            } else {
+                blobs.push(encode_machine_seals_blob(slot, machine_seals).unwrap());
+            }
+        }
+        let bad_ledger = ProofLedger::from_compressed_blobs(index.clone(), blobs).unwrap();
+        assert!(
+            bad_ledger.encode(&[prefix], module()).is_none(),
+            "corrupted compressed machine blob must fail closed on encode"
+        );
+
+        // Fail-closed: swapped slot ownership (`blob` from slot 2 placed in slot 1) must fail closed.
+        let (slot2_count, slot2_blob) = encode_machine_seals_blob(2, &evidence[2]).unwrap();
+        let mut swapped_blobs = Vec::with_capacity(machine_count);
+        for (slot, machine_seals) in evidence.iter().enumerate() {
+            if slot == 1 {
+                swapped_blobs.push((slot2_count, slot2_blob.clone()));
+            } else {
+                swapped_blobs.push(encode_machine_seals_blob(slot, machine_seals).unwrap());
+            }
+        }
+        let swapped_ledger = ProofLedger::from_compressed_blobs(index, swapped_blobs).unwrap();
+        assert!(
+            swapped_ledger.encode(&[prefix], module()).is_none(),
+            "machine blob placed in mismatched slot must fail closed on encode"
         );
     }
 }

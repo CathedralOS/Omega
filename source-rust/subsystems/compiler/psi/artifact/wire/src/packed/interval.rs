@@ -65,15 +65,19 @@ impl<'model> Encoder<'model> {
     pub(super) fn byte(&mut self, context: usize, byte: u8) {
         if context == super::UNIFORM {
             self.byte_uniform(byte);
-            return;
+        } else {
+            self.byte_context(context, byte);
         }
+    }
+
+    #[inline]
+    pub(super) fn byte_context(&mut self, context: usize, byte: u8) {
         let mut low = self.interval.low;
         let mut high = self.interval.high;
         let probabilities = &mut self.interval.probabilities[context];
         self.interval.dirty[context >> 6] |= 1u64 << (context & 63);
+        let bytes = &mut *self.bytes;
         let mut node = 1usize;
-        let mut pending = [0u8; 32];
-        let mut pending_len = 0usize;
         for shift in (0..8).rev() {
             let slot = node & 255;
             let probability = probabilities[slot];
@@ -88,14 +92,10 @@ impl<'model> Encoder<'model> {
             high = if one { high } else { mid };
             node = (node << 1) | usize::from(one);
             while (low ^ high) < (1 << 24) {
-                pending[pending_len] = (low >> 24) as u8;
-                pending_len += 1;
+                bytes.push((low >> 24) as u8);
                 low <<= 8;
                 high = (high << 8) | 255;
             }
-        }
-        if pending_len != 0 {
-            self.bytes.extend_from_slice(&pending[..pending_len]);
         }
         self.interval.low = low;
         self.interval.high = high;
@@ -105,34 +105,30 @@ impl<'model> Encoder<'model> {
     fn byte_uniform(&mut self, byte: u8) {
         let mut low = self.interval.low;
         let mut high = self.interval.high;
-        let mut pending = [0u8; 32];
-        let mut pending_len = 0usize;
+        let bytes = &mut *self.bytes;
         for shift in (0..8).rev() {
             let mid = low + ((high - low) >> 1);
             let one = ((byte >> shift) & 1) != 0;
             low = if one { mid + 1 } else { low };
             high = if one { high } else { mid };
             while (low ^ high) < (1 << 24) {
-                pending[pending_len] = (low >> 24) as u8;
-                pending_len += 1;
+                bytes.push((low >> 24) as u8);
                 low <<= 8;
                 high = (high << 8) | 255;
             }
-        }
-        if pending_len != 0 {
-            self.bytes.extend_from_slice(&pending[..pending_len]);
         }
         self.interval.low = low;
         self.interval.high = high;
     }
 
+    #[inline]
     pub(super) fn number(&mut self, mut context: usize, mut value: usize) {
         while value >= 128 {
-            self.byte(context, value as u8 | 128);
+            self.byte_context(context, value as u8 | 128);
             value >>= 7;
             context += 1;
         }
-        self.byte(context, value as u8);
+        self.byte_context(context, value as u8);
     }
 
     #[inline]
@@ -174,8 +170,14 @@ impl<'bytes, 'model> Decoder<'bytes, 'model> {
     #[inline]
     pub(super) fn byte(&mut self, context: usize) -> Result<u8, CodecError> {
         if context == super::UNIFORM {
-            return self.byte_uniform();
+            self.byte_uniform()
+        } else {
+            self.byte_context(context)
         }
+    }
+
+    #[inline]
+    pub(super) fn byte_context(&mut self, context: usize) -> Result<u8, CodecError> {
         let mut low = self.interval.low;
         let mut high = self.interval.high;
         let mut code = self.code;
@@ -303,7 +305,7 @@ impl<'bytes, 'model> Decoder<'bytes, 'model> {
     pub(super) fn number(&mut self, context: usize) -> Result<usize, CodecError> {
         let mut value = 0;
         for index in 0..3 {
-            let byte = self.byte(context + index)?;
+            let byte = self.byte_context(context + index)?;
             if index > 0 && byte == 0 {
                 return Err(CodecError::NonCanonicalEncoding);
             }
