@@ -1,12 +1,11 @@
 // Isolated `codex exec` launcher (`omega-xtask codex-run`).
-// Mirrors `tools/xtask/src/codex_run.rs`.
 
-use foundation/bytes.omg;
+use foundation/bytes.omg as legacy_bytes;
 use foundation/execution.omg;
 use foundation/filesystem_helpers.omg;
-use foundation/string_list.omg;
 use foundation/platform.omg as host_platform;
 use foundation/repository.omg;
+use foundation/string_list.omg;
 use worktree/worktree.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -14,10 +13,13 @@ use {omega}/language/core/collections/byte_observation.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
+use {system}/arguments/arguments.omg as process_arguments;
 use {system}/process_list/process_list.omg;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/virtual_memory.omg;
 use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
 
 public machine default_model(
 ) -> @[u8]
@@ -33,13 +35,6 @@ public machine default_effort(
     "high"
 }
 
-machine codex_program(
-) -> @[u8]
-    reaches none
-{
-    "codex"
-}
-
 public machine usage_text(
 ) -> @[u8]
     reaches none
@@ -52,30 +47,29 @@ public machine is_valid_effort(
 ) -> bool8
     reaches none
 {
-    effort.length > 0u64 && check_chars(effort, 0u64, effort.length)
+    effort.length > 0u64 && check_effort_bytes(effort, 0u64)
 
-    machine check_chars(
-        effort: @[u8],
-        index: u64,
-        remaining: u64
+    machine check_effort_bytes(
+        text: @[u8],
+        cursor: u64
     ) -> bool8
-        requires remaining <= effort.length && index == effort.length - remaining
+        requires cursor <= text.length
+        terminates by text.length - cursor
         reaches none
-        terminates by remaining
     {
-        let outcome: bool8 = match remaining > 0u64 {
-            false -> true,
-            true -> {
-                let byte: u8 = effort[index];
-                let ok: bool8 = (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8) || (byte >= 48u8 && byte <= 57u8) || byte == 45u8
-                    || byte == 95u8;
-                match ok {
-                    true -> check_chars(effort, index + 1u64, remaining - 1u64),
-                    false -> false
-                }
+        let at_end: bool8 = cursor >= text.length;
+        let allowed: bool8 = match at_end {
+            true -> true,
+            false -> {
+                let current_byte: u8 = text[cursor];
+                (current_byte >= 65u8 && current_byte <= 90u8) || (current_byte >= 97u8 && current_byte <= 122u8) || (current_byte >= 48u8 && current_byte <= 57u8)
+                    || current_byte == 45u8 || current_byte == 95u8
             }
         };
-        outcome
+        transition at_end || !allowed {
+            true -> at_end,
+            false -> check_effort_bytes(text, cursor + 1u64)
+        }
     }
 }
 
@@ -84,7 +78,7 @@ public machine clamp_exit_code_u8(
 ) -> i32
     reaches none
 {
-    let outcome: i32 = match exit_code == 0i32 {
+    let clamped: i32 = match exit_code == 0i32 {
         true -> 0i32,
         false ->
             match exit_code >= 1i32 && exit_code <= 255i32 {
@@ -92,26 +86,108 @@ public machine clamp_exit_code_u8(
                 false -> 1i32
             }
     };
-    outcome
+    clamped
 }
 
-data CodexParseState {
+data CodexOptions [linear] {
     parse_status: i32;
     has_lane: bool8;
-    lane_buffer: |bytes|::DynamicBytes;
+    lane: |byte_buffer|::ByteBuffer;
     has_prompt: bool8;
-    prompt_inline_buffer: |bytes|::DynamicBytes;
+    prompt_inline: |byte_buffer|::ByteBuffer;
     has_prompt_file: bool8;
-    prompt_file_buffer: |bytes|::DynamicBytes;
-    model_buffer: |bytes|::DynamicBytes;
-    effort_buffer: |bytes|::DynamicBytes;
+    prompt_file: |byte_buffer|::ByteBuffer;
+    model: |byte_buffer|::ByteBuffer;
+    effort: |byte_buffer|::ByteBuffer;
     has_out_file: bool8;
-    out_file_storage: |bytes|::DynamicBytes;
+    out_file: |byte_buffer|::ByteBuffer;
+}
+
+machine release_options(
+    options: CodexOptions
+)
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    let CodexOptions {
+        parse_status as _,
+        has_lane as _,
+        lane,
+        has_prompt as _,
+        prompt_inline,
+        has_prompt_file as _,
+        prompt_file,
+        model,
+        effort,
+        has_out_file as _,
+        out_file
+    } = move options;
+    |byte_buffer|::buffer_release(move lane);
+    |byte_buffer|::buffer_release(move prompt_inline);
+    |byte_buffer|::buffer_release(move prompt_file);
+    |byte_buffer|::buffer_release(move model);
+    |byte_buffer|::buffer_release(move effort);
+    |byte_buffer|::buffer_release(move out_file);
+}
+
+machine replace_buffer_contents(
+    target: @mutable |byte_buffer|::ByteBuffer,
+    text: @[u8]
+)
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    |byte_buffer|::buffer_clear(target);
+    |byte_buffer|::buffer_append_bytes(target, text);
+}
+
+machine read_temp_directory(
+    is_windows: bool8
+) -> |byte_buffer|::ByteBuffer
+    crashes? Abort
+    reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
+{
+    let outcome: |byte_buffer|::ByteBuffer = match is_windows {
+        false -> read_env_with_fallback("TMPDIR", "/tmp"),
+        true -> {
+            let from_temp: |byte_buffer|::ByteBuffer = read_env_with_fallback("TEMP", "");
+            match |byte_buffer|::buffer_length(@from_temp) > 0u64 {
+                true -> move from_temp,
+                false -> {
+                    |byte_buffer|::buffer_release(move from_temp);
+                    read_env_with_fallback("TMP", ".")
+                }
+            }
+        }
+    };
+    move outcome
+
+    machine read_env_with_fallback(
+        variable_name: @[u8],
+        fallback: @[u8]
+    ) -> |byte_buffer|::ByteBuffer
+        crashes? Abort
+        reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
+    {
+        mutable scratch: [u8; 4096];
+        let outcome: |byte_buffer|::ByteBuffer = match |process_arguments|::ProcessEnvironmentReader::read_variable(variable_name, @mutable scratch[..]) {
+            |process_arguments|::EnvironmentRead::Ok { length } ->
+                match length > 0u64 && length <= scratch.length {
+                    true -> |byte_buffer|::buffer_from_bytes(@scratch[0..length]),
+                    false -> |byte_buffer|::buffer_from_bytes(fallback)
+                },
+            |process_arguments|::EnvironmentRead::Missing -> |byte_buffer|::buffer_from_bytes(fallback),
+            |process_arguments|::EnvironmentRead::InsufficientStorage { required as _ } -> |byte_buffer|::buffer_from_bytes(fallback),
+            |process_arguments|::EnvironmentRead::InvalidEncoding -> |byte_buffer|::buffer_from_bytes(fallback),
+            |process_arguments|::EnvironmentRead::Unsupported -> |byte_buffer|::buffer_from_bytes(fallback)
+        };
+        move outcome
+    }
 }
 
 public machine run_cli(
     arguments: @|string_list|::DynamicStringList,
-    arg_start: u64
+    argument_start: u64
 ) -> i32
     blocks?
     terminates?
@@ -119,508 +195,219 @@ public machine run_cli(
     crashes? Abort
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let outcome: i32 = match arg_start >= arguments.count {
+    let outcome: i32 = match argument_start >= arguments.count {
         true -> {
             |stderr|::ErrorConsole::write("codex-run: ");
             |stderr|::ErrorConsole::write_line(usage_text());
             2i32
         },
-        false -> blocks? parse_and_execute(arguments, arg_start)
+        false -> blocks? parse_and_execute(arguments, argument_start)
     };
     outcome
 
-    machine alloc_buffer(
-        min_cap: u64
-    ) -> |bytes|::DynamicBytes
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(min_cap) {
-            |bytes|::BufferCreateOutcome::Failed -> {
-                crash Trap;
-            },
-            |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> byte_buffer
-        };
-        outcome
-    }
-
-    machine set_buffer(
-        buffer: |bytes|::DynamicBytes,
-        text: @[u8]
-    ) -> |bytes|::DynamicBytes
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        mutable target: |bytes|::DynamicBytes = move buffer;
-        |bytes|::buffer_clear(@mutable target);
-        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(move target, text) {
-            |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> ready,
-            |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer
-        };
-        outcome
-    }
-
     machine parse_and_execute(
-        arguments: @|string_list|::DynamicStringList,
-        arg_start: u64
+        argument_list: @|string_list|::DynamicStringList,
+        start_index: u64
     ) -> i32
-        requires arg_start <= arguments.count
+        requires start_index <= argument_list.count
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
-        let init_state: CodexParseState = CodexParseState {
+        mutable options: CodexOptions = CodexOptions {
             parse_status: 0i32,
             has_lane: false,
-            lane_buffer: alloc_buffer(128u64),
+            lane: |byte_buffer|::buffer_create(64u64),
             has_prompt: false,
-            prompt_inline_buffer: alloc_buffer(256u64),
+            prompt_inline: |byte_buffer|::buffer_create(128u64),
             has_prompt_file: false,
-            prompt_file_buffer: alloc_buffer(256u64),
-            model_buffer: set_buffer(alloc_buffer(128u64), default_model()),
-            effort_buffer: set_buffer(alloc_buffer(64u64), default_effort()),
+            prompt_file: |byte_buffer|::buffer_create(128u64),
+            model: |byte_buffer|::buffer_from_bytes(default_model()),
+            effort: |byte_buffer|::buffer_from_bytes(default_effort()),
             has_out_file: false,
-            out_file_storage: alloc_buffer(256u64)
+            out_file: |byte_buffer|::buffer_create(128u64)
         };
-        let done_state: CodexParseState = parse_loop(arguments, arg_start, move init_state);
-        let CodexParseState {
-            parse_status,
-            has_lane,
-            lane_buffer,
-            has_prompt,
-            prompt_inline_buffer,
-            has_prompt_file,
-            prompt_file_buffer,
-            model_buffer,
-            effort_buffer,
-            has_out_file,
-            out_file_storage
-        } = move done_state;
-        let code: i32 = match parse_status != 0i32 {
+        parse_arguments(argument_list, start_index, @mutable options);
+        let exit_code: i32 = match options.parse_status != 0i32 {
             true ->
-                match parse_status == -1i32 {
+                match options.parse_status == -1i32 {
                     true -> 0i32,
-                    false -> parse_status
+                    false -> options.parse_status
                 },
-            false -> {
-                let lane_name_storage: @[u8] = |pages|::as_slice::<u8>(@lane_buffer.run);
-                let lane_name_bytes: @[u8] = @lane_name_storage[0..|bytes|::min_u64(lane_buffer.length, lane_name_storage.length)];
-                let inline_prompt_storage: @[u8] = |pages|::as_slice::<u8>(@prompt_inline_buffer.run);
-                let inline_prompt_bytes: @[u8] = @inline_prompt_storage[0..|bytes|::min_u64(prompt_inline_buffer.length, inline_prompt_storage.length)];
-                let prompt_path_storage: @[u8] = |pages|::as_slice::<u8>(@prompt_file_buffer.run);
-                let prompt_path_bytes: @[u8] = @prompt_path_storage[0..|bytes|::min_u64(prompt_file_buffer.length, prompt_path_storage.length)];
-                let selected_model_storage: @[u8] = |pages|::as_slice::<u8>(@model_buffer.run);
-                let selected_model_bytes: @[u8] = @selected_model_storage[0..|bytes|::min_u64(model_buffer.length, selected_model_storage.length)];
-                let selected_effort_storage: @[u8] = |pages|::as_slice::<u8>(@effort_buffer.run);
-                let selected_effort_bytes: @[u8] = @selected_effort_storage[0..|bytes|::min_u64(effort_buffer.length, selected_effort_storage.length)];
-                let output_path_storage: @[u8] = |pages|::as_slice::<u8>(@out_file_storage.run);
-                let output_path_bytes: @[u8] = @output_path_storage[0..|bytes|::min_u64(out_file_storage.length, output_path_storage.length)];
-                blocks? validate_and_run(
-                    has_lane,
-                    lane_name_bytes,
-                    has_prompt,
-                    inline_prompt_bytes,
-                    has_prompt_file,
-                    prompt_path_bytes,
-                    selected_model_bytes,
-                    selected_effort_bytes,
-                    has_out_file,
-                    output_path_bytes
-                )
-            }
+            false -> blocks? validate_and_run(@options)
         };
-        |bytes|::buffer_release(move lane_buffer);
-        |bytes|::buffer_release(move prompt_inline_buffer);
-        |bytes|::buffer_release(move prompt_file_buffer);
-        |bytes|::buffer_release(move model_buffer);
-        |bytes|::buffer_release(move effort_buffer);
-        |bytes|::buffer_release(move out_file_storage);
-        code
+        release_options(move options);
+        exit_code
     }
 
-    machine parse_loop(
-        arguments: @|string_list|::DynamicStringList,
-        index: u64,
-        state: CodexParseState
-    ) -> CodexParseState
-        requires index <= arguments.count
-        crashes? Trap
+    machine argument_slice<'view>(
+        argument_list: @'view |string_list|::DynamicStringList,
+        argument_index: u64
+    ) -> @'view [u8]
+        reaches none
+    {
+        let backing: @'view [u8] = |pages|::as_slice::<u8>(@argument_list.text.run);
+        let used_length: u64 = |byte_buffer|::min_u64(argument_list.text.length, backing.length);
+        let span: |string_list|::StringSpanRange = |string_list|::list_span(argument_list, argument_index, used_length);
+        let clamped_end: u64 = |byte_buffer|::min_u64(span.end, used_length);
+        let clamped_start: u64 = |byte_buffer|::min_u64(span.start, clamped_end);
+        @backing[clamped_start..clamped_end]
+    }
+
+    machine parse_arguments(
+        argument_list: @|string_list|::DynamicStringList,
+        argument_index: u64,
+        options: @mutable CodexOptions
+    )
+        requires argument_index <= argument_list.count
+        terminates by argument_list.count - argument_index
         crashes? Abort
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |virtual_memory|::OsPageMemory
-        terminates by arguments.count - index
     {
-        let outcome: CodexParseState = match index >= arguments.count {
-            true -> state,
+        let next_index: u64 = match argument_index >= argument_list.count || options.parse_status != 0i32 {
+            true -> argument_list.count,
+            false -> parse_one_argument(argument_list, argument_index, options)
+        };
+        let done: bool8 = next_index >= argument_list.count || options.parse_status != 0i32 || next_index <= argument_index;
+        transition done {
+            true -> {},
+            false -> parse_arguments(argument_list, next_index, options)
+        }
+    }
+
+    machine parse_one_argument(
+        argument_list: @|string_list|::DynamicStringList,
+        argument_index: u64,
+        options: @mutable CodexOptions
+    ) -> u64
+        requires argument_index < argument_list.count
+        ensures result <= argument_list.count
+        crashes? Abort
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |virtual_memory|::OsPageMemory
+    {
+        let raw_argument: @[u8] = argument_slice(argument_list, argument_index);
+        let next_index: u64 = match |byte_buffer|::bytes_equal(raw_argument, "-h") || |byte_buffer|::bytes_equal(raw_argument, "--help") || |byte_buffer|::bytes_equal(
+                raw_argument,
+                "help"
+            ) {
+            true -> {
+                |console|::Console::write_line(usage_text());
+                options.parse_status = -1i32;
+                argument_list.count
+            },
             false -> {
-                let option_argument_storage: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                let option_argument_list_bytes: @[u8] = @option_argument_storage[0..|bytes|::min_u64(arguments.text.length, option_argument_storage.length)];
-                let option_argument_bounds: |string_list|::StringSpanRange = |string_list|::list_span(arguments, index, option_argument_list_bytes.length);
-                let option_argument_view: @[u8] = @option_argument_list_bytes[option_argument_bounds.start..option_argument_bounds.end];
-                let arg: @[u8] = option_argument_view;
-                match |bytes|::slice_equal(arg, "-h") || |bytes|::slice_equal(arg, "--help") || |bytes|::slice_equal(arg, "help") {
+                let equals_offset: u64 = |byte_buffer|::find_byte(raw_argument, 61u8);
+                let has_inline: bool8 = equals_offset < raw_argument.length;
+                let flag_name: @[u8] = match has_inline {
+                    true -> @raw_argument[0..equals_offset],
+                    false -> raw_argument
+                };
+                let is_known: bool8 = |byte_buffer|::bytes_equal(flag_name, "--lane") || |byte_buffer|::bytes_equal(flag_name, "--prompt") || |byte_buffer|::bytes_equal(
+                    flag_name,
+                    "--prompt-file"
+                ) || |byte_buffer|::bytes_equal(flag_name, "--model") || |byte_buffer|::bytes_equal(flag_name, "--effort") || |byte_buffer|::bytes_equal(
+                    flag_name,
+                    "--out-file"
+                );
+                match !is_known {
                     true -> {
-                        |console|::Console::write_line(usage_text());
-                        with_status(move state, -1i32)
+                        |stderr|::ErrorConsole::write("codex-run: unknown argument `");
+                        |stderr|::ErrorConsole::write(raw_argument);
+                        |stderr|::ErrorConsole::write_line("`\n");
+                        |stderr|::ErrorConsole::write_line(usage_text());
+                        options.parse_status = 2i32;
+                        argument_list.count
                     },
-                    false -> {
-                        let eq_pos: |bytes|::FindOutcome = |bytes|::find_byte_from(arg, 61u8, 0u64);
-                        let next_index: u64 = index + 1u64;
-                        let step_index: u64 = match eq_pos {
-                            |bytes|::FindOutcome::Found { index as _ } -> next_index,
-                            |bytes|::FindOutcome::NotFound ->
-                                match next_index < arguments.count {
-                                    true -> next_index + 1u64,
-                                    false -> arguments.count
+                    false ->
+                        match !has_inline && argument_index + 1u64 >= argument_list.count {
+                            true -> {
+                                |stderr|::ErrorConsole::write("codex-run: missing value for `");
+                                |stderr|::ErrorConsole::write(flag_name);
+                                |stderr|::ErrorConsole::write_line("`");
+                                options.parse_status = 2i32;
+                                argument_list.count
+                            },
+                            false -> {
+                                match has_inline {
+                                    true -> apply_flag_value(flag_name, @raw_argument[equals_offset + 1u64..raw_argument.length], options),
+                                    false -> apply_flag_value(flag_name, argument_slice(argument_list, argument_index + 1u64), options)
+                                };
+                                match has_inline {
+                                    true -> argument_index + 1u64,
+                                    false -> argument_index + 2u64
                                 }
-                        };
-                        let updated: CodexParseState = handle_flag(arguments, index, move state);
-                        match updated.parse_status != 0i32 {
-                            true -> updated,
-                            false -> parse_loop(arguments, step_index, move updated)
+                            }
                         }
-                    }
                 }
             }
         };
-        outcome
+        next_index
+    }
 
-        machine with_status(
-            state: CodexParseState,
-            new_status: i32
-        ) -> CodexParseState
-            reaches none
-        {
-            let CodexParseState {
-                parse_status as _,
-                has_lane,
-                lane_buffer,
-                has_prompt,
-                prompt_inline_buffer,
-                has_prompt_file,
-                prompt_file_buffer,
-                model_buffer,
-                effort_buffer,
-                has_out_file,
-                out_file_storage
-            } = move state;
-            CodexParseState {
-                parse_status: new_status,
-                has_lane: has_lane,
-                lane_buffer: move lane_buffer,
-                has_prompt: has_prompt,
-                prompt_inline_buffer: move prompt_inline_buffer,
-                has_prompt_file: has_prompt_file,
-                prompt_file_buffer: move prompt_file_buffer,
-                model_buffer: move model_buffer,
-                effort_buffer: move effort_buffer,
-                has_out_file: has_out_file,
-                out_file_storage: move out_file_storage
-            }
-        }
-
-        machine handle_flag(
-            arguments: @|string_list|::DynamicStringList,
-            index: u64,
-            state: CodexParseState
-        ) -> CodexParseState
-            requires index < arguments.count
-            crashes? Trap
-            crashes? Abort
-            reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |virtual_memory|::OsPageMemory
-        {
-            let option_name_storage: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-            let option_name_list_bytes: @[u8] = @option_name_storage[0..|bytes|::min_u64(arguments.text.length, option_name_storage.length)];
-            let option_name_bounds: |string_list|::StringSpanRange = |string_list|::list_span(arguments, index, option_name_list_bytes.length);
-            let option_name_view: @[u8] = @option_name_list_bytes[option_name_bounds.start..option_name_bounds.end];
-            let raw_arg: @[u8] = option_name_view;
-            let eq_pos: |bytes|::FindOutcome = |bytes|::find_byte_from(raw_arg, 61u8, 0u64);
-            let flag_name: @[u8] = match eq_pos {
-                |bytes|::FindOutcome::Found { index as equals_index } ->
-                    match equals_index <= raw_arg.length {
-                        true -> @raw_arg[0..equals_index],
-                        false -> raw_arg
+    machine apply_flag_value(
+        flag_name: @[u8],
+        chosen_value: @[u8],
+        options: @mutable CodexOptions
+    )
+        crashes? Abort
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
+    {
+        match {
+            |byte_buffer|::bytes_equal(flag_name, "--lane") -> {
+                options.has_lane = true;
+                replace_buffer_contents(@mutable options.lane, chosen_value);
+            },
+            |byte_buffer|::bytes_equal(flag_name, "--prompt") -> {
+                options.has_prompt = true;
+                replace_buffer_contents(@mutable options.prompt_inline, chosen_value);
+            },
+            |byte_buffer|::bytes_equal(flag_name, "--prompt-file") ->
+                match chosen_value.length == 0u64 {
+                    true -> {
+                        |stderr|::ErrorConsole::write_line("codex-run: `--prompt-file` cannot be empty");
+                        options.parse_status = 2i32;
                     },
-                |bytes|::FindOutcome::NotFound -> raw_arg
-            };
-            let has_inline: bool8 = match eq_pos {
-                |bytes|::FindOutcome::Found { index as _ } -> true,
-                |bytes|::FindOutcome::NotFound -> false
-            };
-            let inline_value: @[u8] = match eq_pos {
-                |bytes|::FindOutcome::Found { index as equals_index } -> {
-                    let next_pos: u64 = equals_index +| 1u64;
-                    match equals_index < raw_arg.length && next_pos <= raw_arg.length {
-                        true -> @raw_arg[next_pos..raw_arg.length],
-                        false -> @raw_arg[0..0]
+                    false -> {
+                        options.has_prompt_file = true;
+                        replace_buffer_contents(@mutable options.prompt_file, chosen_value);
                     }
                 },
-                |bytes|::FindOutcome::NotFound -> @raw_arg[0..0]
-            };
-            let value_ok: bool8 = has_inline || (index + 1u64 < arguments.count);
-            let is_lane: bool8 = |bytes|::slice_equal(flag_name, "--lane");
-            let is_prompt: bool8 = |bytes|::slice_equal(flag_name, "--prompt");
-            let is_prompt_file: bool8 = |bytes|::slice_equal(flag_name, "--prompt-file");
-            let is_model: bool8 = |bytes|::slice_equal(flag_name, "--model");
-            let is_effort: bool8 = |bytes|::slice_equal(flag_name, "--effort");
-            let is_out_file: bool8 = |bytes|::slice_equal(flag_name, "--out-file");
-            let is_known: bool8 = is_lane || is_prompt || is_prompt_file || is_model || is_effort || is_out_file;
-            let outcome: CodexParseState = match is_known {
-                false -> {
-                    |stderr|::ErrorConsole::write("codex-run: unknown argument `");
-                    |stderr|::ErrorConsole::write(raw_arg);
-                    |stderr|::ErrorConsole::write_line("`\n");
-                    |stderr|::ErrorConsole::write_line(usage_text());
-                    with_status(move state, 2i32)
+            |byte_buffer|::bytes_equal(flag_name, "--model") ->
+                match |byte_buffer|::trim_ascii_bytes(chosen_value).length == 0u64 {
+                    true -> {
+                        |stderr|::ErrorConsole::write_line("codex-run: `--model` cannot be empty");
+                        options.parse_status = 2i32;
+                    },
+                    false -> replace_buffer_contents(@mutable options.model, chosen_value)
                 },
-                true ->
-                    match value_ok {
-                        false -> {
-                            |stderr|::ErrorConsole::write("codex-run: missing value for `");
-                            |stderr|::ErrorConsole::write(flag_name);
-                            |stderr|::ErrorConsole::write_line("`");
-                            with_status(move state, 2i32)
-                        },
-                        true ->
-                            match has_inline {
-                                true -> apply_flag_value(flag_name, inline_value, move state),
-                                false -> {
-                                    let option_value_storage: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                                    let option_value_list_bytes: @[u8] = @option_value_storage[0..|bytes|::min_u64(arguments.text.length, option_value_storage.length)];
-                                    let option_value_bounds: |string_list|::StringSpanRange = |string_list|::list_span(
-                                        arguments,
-                                        index + 1u64,
-                                        option_value_list_bytes.length
-                                    );
-                                    let option_value_view: @[u8] = @option_value_list_bytes[option_value_bounds.start..option_value_bounds.end];
-                                    apply_flag_value(flag_name, option_value_view, move state)
-                                }
-                            }
+            |byte_buffer|::bytes_equal(flag_name, "--effort") ->
+                match !is_valid_effort(chosen_value) {
+                    true -> {
+                        |stderr|::ErrorConsole::write("codex-run: invalid `--effort` `");
+                        |stderr|::ErrorConsole::write(chosen_value);
+                        |stderr|::ErrorConsole::write_line("`; use ASCII letters, digits, hyphens, or underscores");
+                        options.parse_status = 2i32;
+                    },
+                    false -> replace_buffer_contents(@mutable options.effort, chosen_value)
+                },
+            _ ->
+                match chosen_value.length == 0u64 {
+                    true -> {
+                        |stderr|::ErrorConsole::write_line("codex-run: `--out-file` cannot be empty");
+                        options.parse_status = 2i32;
+                    },
+                    false -> {
+                        options.has_out_file = true;
+                        replace_buffer_contents(@mutable options.out_file, chosen_value);
                     }
-            };
-            outcome
-
-            machine apply_flag_value(
-                flag_name: @[u8],
-                chosen_value: @[u8],
-                state: CodexParseState
-            ) -> CodexParseState
-                crashes? Trap
-                crashes? Abort
-                reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
-            {
-                let CodexParseState {
-                    parse_status,
-                    has_lane,
-                    lane_buffer,
-                    has_prompt,
-                    prompt_inline_buffer,
-                    has_prompt_file,
-                    prompt_file_buffer,
-                    model_buffer,
-                    effort_buffer,
-                    has_out_file,
-                    out_file_storage
-                } = move state;
-                let outcome: CodexParseState = match |bytes|::slice_equal(flag_name, "--lane") {
-                    true ->
-                        CodexParseState {
-                            parse_status: parse_status,
-                            has_lane: true,
-                            lane_buffer: set_buffer(move lane_buffer, chosen_value),
-                            has_prompt: has_prompt,
-                            prompt_inline_buffer: move prompt_inline_buffer,
-                            has_prompt_file: has_prompt_file,
-                            prompt_file_buffer: move prompt_file_buffer,
-                            model_buffer: move model_buffer,
-                            effort_buffer: move effort_buffer,
-                            has_out_file: has_out_file,
-                            out_file_storage: move out_file_storage
-                        },
-                    false ->
-                        match |bytes|::slice_equal(flag_name, "--prompt") {
-                            true ->
-                                CodexParseState {
-                                    parse_status: parse_status,
-                                    has_lane: has_lane,
-                                    lane_buffer: move lane_buffer,
-                                    has_prompt: true,
-                                    prompt_inline_buffer: set_buffer(move prompt_inline_buffer, chosen_value),
-                                    has_prompt_file: has_prompt_file,
-                                    prompt_file_buffer: move prompt_file_buffer,
-                                    model_buffer: move model_buffer,
-                                    effort_buffer: move effort_buffer,
-                                    has_out_file: has_out_file,
-                                    out_file_storage: move out_file_storage
-                                },
-                            false ->
-                                match |bytes|::slice_equal(flag_name, "--prompt-file") {
-                                    true ->
-                                        match chosen_value.length == 0u64 {
-                                            true -> {
-                                                |stderr|::ErrorConsole::write_line("codex-run: `--prompt-file` cannot be empty");
-                                                CodexParseState {
-                                                    parse_status: 2i32,
-                                                    has_lane: has_lane,
-                                                    lane_buffer: move lane_buffer,
-                                                    has_prompt: has_prompt,
-                                                    prompt_inline_buffer: move prompt_inline_buffer,
-                                                    has_prompt_file: has_prompt_file,
-                                                    prompt_file_buffer: move prompt_file_buffer,
-                                                    model_buffer: move model_buffer,
-                                                    effort_buffer: move effort_buffer,
-                                                    has_out_file: has_out_file,
-                                                    out_file_storage: move out_file_storage
-                                                }
-                                            },
-                                            false ->
-                                                CodexParseState {
-                                                    parse_status: parse_status,
-                                                    has_lane: has_lane,
-                                                    lane_buffer: move lane_buffer,
-                                                    has_prompt: has_prompt,
-                                                    prompt_inline_buffer: move prompt_inline_buffer,
-                                                    has_prompt_file: true,
-                                                    prompt_file_buffer: set_buffer(move prompt_file_buffer, chosen_value),
-                                                    model_buffer: move model_buffer,
-                                                    effort_buffer: move effort_buffer,
-                                                    has_out_file: has_out_file,
-                                                    out_file_storage: move out_file_storage
-                                                }
-                                        },
-                                    false ->
-                                        match |bytes|::slice_equal(flag_name, "--model") {
-                                            true -> {
-                                                let trimmed_option_source: @[u8] = chosen_value;
-                                                let trimmed_option_bounds: |bytes|::ByteSpan = |bytes|::trim_ascii_span(trimmed_option_source);
-                                                let trimmed_option_view: @[u8] = @trimmed_option_source[trimmed_option_bounds.start..trimmed_option_bounds.end];
-                                                match trimmed_option_view.length == 0u64 {
-                                                    true -> {
-                                                        |stderr|::ErrorConsole::write_line("codex-run: `--model` cannot be empty");
-                                                        CodexParseState {
-                                                            parse_status: 2i32,
-                                                            has_lane: has_lane,
-                                                            lane_buffer: move lane_buffer,
-                                                            has_prompt: has_prompt,
-                                                            prompt_inline_buffer: move prompt_inline_buffer,
-                                                            has_prompt_file: has_prompt_file,
-                                                            prompt_file_buffer: move prompt_file_buffer,
-                                                            model_buffer: move model_buffer,
-                                                            effort_buffer: move effort_buffer,
-                                                            has_out_file: has_out_file,
-                                                            out_file_storage: move out_file_storage
-                                                        }
-                                                    },
-                                                    false ->
-                                                        CodexParseState {
-                                                            parse_status: parse_status,
-                                                            has_lane: has_lane,
-                                                            lane_buffer: move lane_buffer,
-                                                            has_prompt: has_prompt,
-                                                            prompt_inline_buffer: move prompt_inline_buffer,
-                                                            has_prompt_file: has_prompt_file,
-                                                            prompt_file_buffer: move prompt_file_buffer,
-                                                            model_buffer: set_buffer(move model_buffer, chosen_value),
-                                                            effort_buffer: move effort_buffer,
-                                                            has_out_file: has_out_file,
-                                                            out_file_storage: move out_file_storage
-                                                        }
-                                                }
-                                            },
-                                            false ->
-                                                match |bytes|::slice_equal(flag_name, "--effort") {
-                                                    true ->
-                                                        match !is_valid_effort(chosen_value) {
-                                                            true -> {
-                                                                |stderr|::ErrorConsole::write("codex-run: invalid `--effort` `");
-                                                                |stderr|::ErrorConsole::write(chosen_value);
-                                                                |stderr|::ErrorConsole::write_line("`; use ASCII letters, digits, hyphens, or underscores");
-                                                                CodexParseState {
-                                                                    parse_status: 2i32,
-                                                                    has_lane: has_lane,
-                                                                    lane_buffer: move lane_buffer,
-                                                                    has_prompt: has_prompt,
-                                                                    prompt_inline_buffer: move prompt_inline_buffer,
-                                                                    has_prompt_file: has_prompt_file,
-                                                                    prompt_file_buffer: move prompt_file_buffer,
-                                                                    model_buffer: move model_buffer,
-                                                                    effort_buffer: move effort_buffer,
-                                                                    has_out_file: has_out_file,
-                                                                    out_file_storage: move out_file_storage
-                                                                }
-                                                            },
-                                                            false ->
-                                                                CodexParseState {
-                                                                    parse_status: parse_status,
-                                                                    has_lane: has_lane,
-                                                                    lane_buffer: move lane_buffer,
-                                                                    has_prompt: has_prompt,
-                                                                    prompt_inline_buffer: move prompt_inline_buffer,
-                                                                    has_prompt_file: has_prompt_file,
-                                                                    prompt_file_buffer: move prompt_file_buffer,
-                                                                    model_buffer: move model_buffer,
-                                                                    effort_buffer: set_buffer(move effort_buffer, chosen_value),
-                                                                    has_out_file: has_out_file,
-                                                                    out_file_storage: move out_file_storage
-                                                                }
-                                                        },
-                                                    false ->
-                                                        match chosen_value.length == 0u64 {
-                                                            true -> {
-                                                                |stderr|::ErrorConsole::write_line("codex-run: `--out-file` cannot be empty");
-                                                                CodexParseState {
-                                                                    parse_status: 2i32,
-                                                                    has_lane: has_lane,
-                                                                    lane_buffer: move lane_buffer,
-                                                                    has_prompt: has_prompt,
-                                                                    prompt_inline_buffer: move prompt_inline_buffer,
-                                                                    has_prompt_file: has_prompt_file,
-                                                                    prompt_file_buffer: move prompt_file_buffer,
-                                                                    model_buffer: move model_buffer,
-                                                                    effort_buffer: move effort_buffer,
-                                                                    has_out_file: has_out_file,
-                                                                    out_file_storage: move out_file_storage
-                                                                }
-                                                            },
-                                                            false ->
-                                                                CodexParseState {
-                                                                    parse_status: parse_status,
-                                                                    has_lane: has_lane,
-                                                                    lane_buffer: move lane_buffer,
-                                                                    has_prompt: has_prompt,
-                                                                    prompt_inline_buffer: move prompt_inline_buffer,
-                                                                    has_prompt_file: has_prompt_file,
-                                                                    prompt_file_buffer: move prompt_file_buffer,
-                                                                    model_buffer: move model_buffer,
-                                                                    effort_buffer: move effort_buffer,
-                                                                    has_out_file: true,
-                                                                    out_file_storage: set_buffer(move out_file_storage, chosen_value)
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
-                };
-                outcome
-            }
-        }
+                }
+        };
     }
 
     machine validate_and_run(
-        has_lane: bool8,
-        lane: @[u8],
-        has_prompt: bool8,
-        prompt_inline: @[u8],
-        has_prompt_file: bool8,
-        prompt_file: @[u8],
-        model: @[u8],
-        effort: @[u8],
-        has_out_file: bool8,
-        explicit_out_file: @[u8]
+        options: @CodexOptions
     ) -> i32
         blocks?
         terminates?
@@ -628,67 +415,40 @@ public machine run_cli(
         crashes? Abort
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
-        let outcome: i32 = match !has_lane {
-            true -> {
+        let lane: @[u8] = |byte_buffer|::buffer_as_bytes(@options.lane);
+        let prompt_inline: @[u8] = |byte_buffer|::buffer_as_bytes(@options.prompt_inline);
+        let outcome: i32 = match {
+            !options.has_lane -> {
                 |stderr|::ErrorConsole::write("codex-run: missing required `--lane`\n\n");
                 |stderr|::ErrorConsole::write_line(usage_text());
                 2i32
             },
-            false ->
-                match !|worktree|::is_valid_topic_name(lane) {
-                    true -> {
-                        |stderr|::ErrorConsole::write("codex-run: invalid `--lane` `");
-                        |stderr|::ErrorConsole::write(lane);
-                        |stderr|::ErrorConsole::write_line("`; use lowercase letters, digits, and hyphens (e.g. `tooling-codex-run`)");
-                        2i32
-                    },
-                    false ->
-                        match has_prompt && has_prompt_file {
-                            true -> {
-                                |stderr|::ErrorConsole::write_line("codex-run: specify either `--prompt` or `--prompt-file`, not both");
-                                2i32
-                            },
-                            false ->
-                                match !has_prompt && !has_prompt_file {
-                                    true -> {
-                                        |stderr|::ErrorConsole::write("codex-run: missing required `--prompt` or `--prompt-file`\n\n");
-                                        |stderr|::ErrorConsole::write_line(usage_text());
-                                        2i32
-                                    },
-                                    false ->
-                                        match has_prompt && prompt_inline.length == 0u64 {
-                                            true -> {
-                                                |stderr|::ErrorConsole::write_line("codex-run: `--prompt` cannot be empty");
-                                                2i32
-                                            },
-                                            false ->
-                                                blocks? load_prompt_and_exec(
-                                                    lane,
-                                                    has_prompt,
-                                                    prompt_inline,
-                                                    prompt_file,
-                                                    model,
-                                                    effort,
-                                                    has_out_file,
-                                                    explicit_out_file
-                                                )
-                                        }
-                                }
-                        }
-                }
+            !|worktree|::is_valid_topic_name(lane) -> {
+                |stderr|::ErrorConsole::write("codex-run: invalid `--lane` `");
+                |stderr|::ErrorConsole::write(lane);
+                |stderr|::ErrorConsole::write_line("`; use lowercase letters, digits, and hyphens (e.g. `tooling-codex-run`)");
+                2i32
+            },
+            options.has_prompt && options.has_prompt_file -> {
+                |stderr|::ErrorConsole::write_line("codex-run: specify either `--prompt` or `--prompt-file`, not both");
+                2i32
+            },
+            !options.has_prompt && !options.has_prompt_file -> {
+                |stderr|::ErrorConsole::write("codex-run: missing required `--prompt` or `--prompt-file`\n\n");
+                |stderr|::ErrorConsole::write_line(usage_text());
+                2i32
+            },
+            options.has_prompt && prompt_inline.length == 0u64 -> {
+                |stderr|::ErrorConsole::write_line("codex-run: `--prompt` cannot be empty");
+                2i32
+            },
+            _ -> blocks? load_prompt_and_execute(options)
         };
         outcome
     }
 
-    machine load_prompt_and_exec(
-        lane: @[u8],
-        has_prompt: bool8,
-        prompt_inline: @[u8],
-        prompt_file: @[u8],
-        model: @[u8],
-        effort: @[u8],
-        has_out_file: bool8,
-        explicit_out_file: @[u8]
+    machine load_prompt_and_execute(
+        options: @CodexOptions
     ) -> i32
         blocks?
         terminates?
@@ -696,195 +456,170 @@ public machine run_cli(
         crashes? Abort
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
-        mutable prompt_loaded_ok: bool8 = true;
-        let prompt_buffer: |bytes|::DynamicBytes = match has_prompt {
-            true -> set_buffer(alloc_buffer(256u64), prompt_inline),
-            false ->
-                match blocks? |filesystem_helpers|::read_entire_file_exact(prompt_file, alloc_buffer(4096u64)) {
-                    |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> loaded,
-                    |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as failed } -> {
-                        |bytes|::buffer_release(move failed);
-                        |stderr|::ErrorConsole::write("codex-run: prompt file too large: ");
-                        |stderr|::ErrorConsole::write_line(prompt_file);
-                        prompt_loaded_ok = false;
-                        alloc_buffer(64u64)
-                    },
-                    |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as failed } -> {
-                        |bytes|::buffer_release(move failed);
-                        |stderr|::ErrorConsole::write("codex-run: invalid prompt file path: ");
-                        |stderr|::ErrorConsole::write_line(prompt_file);
-                        prompt_loaded_ok = false;
-                        alloc_buffer(64u64)
-                    },
-                    |filesystem_helpers|::BytesReadOutcome::Failed { buffer as failed } -> {
-                        |bytes|::buffer_release(move failed);
+        let outcome: i32 = match options.has_prompt {
+            true -> blocks? acquire_and_launch(options, |byte_buffer|::buffer_as_bytes(@options.prompt_inline)),
+            false -> {
+                let prompt_path: @[u8] = |byte_buffer|::buffer_as_bytes(@options.prompt_file);
+                match blocks? |host_io|::read_whole_file(prompt_path) {
+                    |host_io|::FileReadOutcome::Missing -> {
                         |stderr|::ErrorConsole::write("codex-run: cannot read prompt file `");
-                        |stderr|::ErrorConsole::write(prompt_file);
+                        |stderr|::ErrorConsole::write(prompt_path);
                         |stderr|::ErrorConsole::write_line("`");
-                        prompt_loaded_ok = false;
-                        alloc_buffer(64u64)
-                    }
-                }
-        };
-        let prompt_bytes_view: @[u8] = |pages|::as_slice::<u8>(@prompt_buffer.run);
-        let prompt_slice: @[u8] = @prompt_bytes_view[0..|bytes|::min_u64(prompt_buffer.length, prompt_bytes_view.length)];
-        let code: i32 = match !prompt_loaded_ok {
-            true -> 2i32,
-            false ->
-                match prompt_slice.length == 0u64 {
-                    true -> {
-                        match !has_prompt {
-                            true -> {
-                                |stderr|::ErrorConsole::write("codex-run: prompt file `");
-                                |stderr|::ErrorConsole::write(prompt_file);
-                                |stderr|::ErrorConsole::write_line("` is empty");
-                            },
-                            false -> {}
-                        };
                         2i32
                     },
-                    false ->
-                        match blocks? |worktree|::acquire_for_topic(lane, alloc_buffer(512u64)) {
-                            |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
-                                |bytes|::buffer_release(move failed);
-                                1i32
+                    |host_io|::FileReadOutcome::Failed { kind as _ } -> {
+                        |stderr|::ErrorConsole::write("codex-run: cannot read prompt file `");
+                        |stderr|::ErrorConsole::write(prompt_path);
+                        |stderr|::ErrorConsole::write_line("`");
+                        2i32
+                    },
+                    |host_io|::FileReadOutcome::Ok { contents as loaded_prompt } -> {
+                        let code: i32 = match |byte_buffer|::buffer_length(@loaded_prompt) == 0u64 {
+                            true -> {
+                                |stderr|::ErrorConsole::write("codex-run: prompt file `");
+                                |stderr|::ErrorConsole::write(prompt_path);
+                                |stderr|::ErrorConsole::write_line("` is empty");
+                                2i32
                             },
-                            |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as worktree_buffer } -> {
-                                let worktree_bytes: @[u8] = |pages|::as_slice::<u8>(@worktree_buffer.run);
-                                let worktree_path: @[u8] = @worktree_bytes[0..|bytes|::min_u64(worktree_buffer.length, worktree_bytes.length)];
-                                let inner_code: i32 = blocks? fast_forward_and_launch(
-                                    lane,
-                                    worktree_path,
-                                    prompt_slice,
-                                    model,
-                                    effort,
-                                    has_out_file,
-                                    explicit_out_file
-                                );
-                                |bytes|::buffer_release(move worktree_buffer);
-                                inner_code
-                            }
-                        }
+                            false -> blocks? acquire_and_launch(options, |byte_buffer|::buffer_as_bytes(@loaded_prompt))
+                        };
+                        |byte_buffer|::buffer_release(move loaded_prompt);
+                        code
+                    }
                 }
+            }
         };
-        |bytes|::buffer_release(move prompt_buffer);
-        code
+        outcome
     }
 
-    machine fast_forward_and_launch(
-        lane: @[u8],
-        wt_path: @[u8],
-        prompt_bytes: @[u8],
-        model: @[u8],
-        effort: @[u8],
-        has_out_file: bool8,
-        explicit_out_file: @[u8]
+    machine acquire_and_launch(
+        options: @CodexOptions,
+        prompt_bytes: @[u8]
     ) -> i32
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
-        let fetch_args: [@[u8]; 2] = ["origin", "main"];
-        let fetch_out: |execution|::CommandOutput = blocks? |repository|::with_git_fetch(wt_path, @fetch_args[..], alloc_buffer(512u64), alloc_buffer(512u64));
-        let fetch_ok: bool8 = fetch_out.succeeded;
-        |execution|::release_command_output(move fetch_out);
+        let lane: @[u8] = |byte_buffer|::buffer_as_bytes(@options.lane);
+        let acquired: |worktree|::WorktreeAcquireOutcome = blocks? |worktree|::acquire_for_topic(lane);
+        let |worktree|::WorktreeAcquireOutcome { succeeded, worktree_path } = move acquired;
+        let outcome: i32 = match succeeded {
+            false -> {
+                |byte_buffer|::buffer_release(move worktree_path);
+                1i32
+            },
+            true -> {
+                let code: i32 = blocks? fast_forward_and_launch(options, |byte_buffer|::buffer_as_bytes(@worktree_path), prompt_bytes);
+                |byte_buffer|::buffer_release(move worktree_path);
+                code
+            }
+        };
+        outcome
+    }
+
+    machine alloc_legacy(
+        min_capacity: u64
+    ) -> |legacy_bytes|::DynamicBytes
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let allocation: |legacy_bytes|::BufferCreateOutcome = |legacy_bytes|::buffer_allocate(min_capacity);
+        transition move allocation {
+            |legacy_bytes|::BufferCreateOutcome::Failed -> {
+                crash Abort;
+            },
+            |legacy_bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer
+        }
+    }
+
+    machine fast_forward_and_launch(
+        options: @CodexOptions,
+        worktree_path: @[u8],
+        prompt_bytes: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
+        let fetch_arguments: [@[u8]; 2] = ["origin", "main"];
+        let fetch_result: |execution|::CommandOutput = blocks? |repository|::with_git_fetch(
+            worktree_path,
+            @fetch_arguments[..],
+            alloc_legacy(512u64),
+            alloc_legacy(512u64)
+        );
+        let fetch_ok: bool8 = fetch_result.succeeded;
+        |execution|::release_command_output(move fetch_result);
         let outcome: i32 = match fetch_ok {
             false -> {
                 |stderr|::ErrorConsole::write("codex-run: `git fetch origin main` failed in `");
-                |stderr|::ErrorConsole::write(wt_path);
+                |stderr|::ErrorConsole::write(worktree_path);
                 |stderr|::ErrorConsole::write_line("`");
                 1i32
             },
             true -> {
-                let co_args: [@[u8]; 3] = ["checkout", "--detach", "origin/main"];
-                let co_out: |execution|::CommandOutput = blocks? |repository|::run_git(wt_path, @co_args[..], alloc_buffer(512u64), alloc_buffer(512u64));
-                let co_ok: bool8 = co_out.succeeded;
-                |execution|::release_command_output(move co_out);
-                match co_ok {
+                let checkout_arguments: [@[u8]; 3] = ["checkout", "--detach", "origin/main"];
+                let checkout_result: |execution|::CommandOutput = blocks? |repository|::run_git(
+                    worktree_path,
+                    @checkout_arguments[..],
+                    alloc_legacy(512u64),
+                    alloc_legacy(512u64)
+                );
+                let checkout_ok: bool8 = checkout_result.succeeded;
+                |execution|::release_command_output(move checkout_result);
+                match checkout_ok {
                     false -> {
                         |stderr|::ErrorConsole::write("codex-run: `git checkout --detach origin/main` failed in `");
-                        |stderr|::ErrorConsole::write(wt_path);
+                        |stderr|::ErrorConsole::write(worktree_path);
                         |stderr|::ErrorConsole::write_line("`");
                         1i32
                     },
-                    true -> blocks? launch_codex(lane, wt_path, prompt_bytes, model, effort, has_out_file, explicit_out_file)
+                    true -> blocks? launch_codex(options, worktree_path, prompt_bytes)
                 }
             }
         };
         outcome
     }
 
-    machine resolve_out_file_buffer(
-        lane: @[u8],
-        has_out_file: bool8,
-        explicit_out_file: @[u8]
-    ) -> |bytes|::DynamicBytes
-        terminates?
-        crashes? Trap
+    machine resolve_output_file_path(
+        options: @CodexOptions
+    ) -> |byte_buffer|::ByteBuffer
         crashes? Abort
         reaches |process_authority|::ProcessArguments + |process_list|::ProcessListHost + |virtual_memory|::OsPageMemory
     {
-        let outcome: |bytes|::DynamicBytes = match has_out_file {
-            true -> set_buffer(alloc_buffer(512u64), explicit_out_file),
+        let outcome: |byte_buffer|::ByteBuffer = match options.has_out_file {
+            true -> |byte_buffer|::buffer_from_bytes(|byte_buffer|::buffer_as_bytes(@options.out_file)),
             false -> {
-                let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-                let temp_dir_buffer: |bytes|::DynamicBytes = match |filesystem_helpers|::read_temp_dir_to_buffer(is_win, alloc_buffer(512u64)) {
-                    |filesystem_helpers|::EnvReadOutcome::Ok { buffer as byte_buffer } -> byte_buffer,
-                    |filesystem_helpers|::EnvReadOutcome::Missing { buffer as byte_buffer } -> set_buffer(move byte_buffer, "."),
-                    |filesystem_helpers|::EnvReadOutcome::Failed { buffer as byte_buffer } -> set_buffer(move byte_buffer, ".")
-                };
-                let pid: u32 = |process_list|::ProcessListHost::current_id();
-                let fname: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(alloc_buffer(128u64), "xtask-codex-run-") {
-                    |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer,
-                    |bytes|::BufferAppendOutcome::Ok { buffer as with_prefix } ->
-                        match |bytes|::buffer_append_bytes(move with_prefix, lane) {
-                            |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer,
-                            |bytes|::BufferAppendOutcome::Ok { buffer as with_lane } ->
-                                match |bytes|::buffer_append_byte(move with_lane, 45u8) {
-                                    |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer,
-                                    |bytes|::BufferAppendOutcome::Ok { buffer as with_hyphen } ->
-                                        match |bytes|::buffer_append_u64(move with_hyphen, pid as u64) {
-                                            |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer,
-                                            |bytes|::BufferAppendOutcome::Ok { buffer as with_pid } ->
-                                                match |bytes|::buffer_append_bytes(move with_pid, ".last-message.txt") {
-                                                    |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer,
-                                                    |bytes|::BufferAppendOutcome::Ok { buffer as ready_buffer } -> ready_buffer
-                                                }
-                                        }
-                                }
-                        }
-                };
-                let temporary_directory_storage: @[u8] = |pages|::as_slice::<u8>(@temp_dir_buffer.run);
-                let temporary_directory_bytes: @[u8] = @temporary_directory_storage[0..|bytes|::min_u64(temp_dir_buffer.length, temporary_directory_storage.length)];
-                let output_filename_storage: @[u8] = |pages|::as_slice::<u8>(@fname.run);
-                let output_filename_bytes: @[u8] = @output_filename_storage[0..|bytes|::min_u64(fname.length, output_filename_storage.length)];
-                let out: |bytes|::DynamicBytes = match |bytes|::path_join_to_buffer(
-                        alloc_buffer(512u64),
-                        temporary_directory_bytes,
-                        output_filename_bytes,
-                        is_win
-                    ) {
-                    |bytes|::BufferAppendOutcome::Ok { buffer as ready_buffer } -> ready_buffer,
-                    |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer
-                };
-                |bytes|::buffer_release(move fname);
-                |bytes|::buffer_release(move temp_dir_buffer);
-                out
+                let temp_directory: |byte_buffer|::ByteBuffer = read_temp_directory(|host_platform|::HostPlatform::is_windows());
+                let process_id: u32 = |process_list|::ProcessListHost::current_id();
+                let filename: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+                    |byte_buffer|::buffer_push_u64(
+                        |byte_buffer|::buffer_join3("xtask-codex-run-", |byte_buffer|::buffer_as_bytes(@options.lane), "-"),
+                        process_id as u64
+                    ),
+                    ".last-message.txt"
+                );
+                let joined: |byte_buffer|::ByteBuffer = |host_io|::path_join(
+                    |byte_buffer|::buffer_as_bytes(@temp_directory),
+                    |byte_buffer|::buffer_as_bytes(@filename)
+                );
+                |byte_buffer|::buffer_release(move filename);
+                |byte_buffer|::buffer_release(move temp_directory);
+                move joined
             }
         };
-        outcome
+        move outcome
     }
 
     machine launch_codex(
-        lane: @[u8],
-        wt_path: @[u8],
-        prompt_bytes: @[u8],
-        model: @[u8],
-        effort: @[u8],
-        has_out_file: bool8,
-        explicit_out_file: @[u8]
+        options: @CodexOptions,
+        worktree_path: @[u8],
+        prompt_bytes: @[u8]
     ) -> i32
         blocks?
         terminates?
@@ -892,60 +627,51 @@ public machine run_cli(
         crashes? Abort
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
     {
-        let out_file_buffer: |bytes|::DynamicBytes = resolve_out_file_buffer(lane, has_out_file, explicit_out_file);
-        let out_file_bytes: @[u8] = |pages|::as_slice::<u8>(@out_file_buffer.run);
-        let out_file_slice: @[u8] = @out_file_bytes[0..|bytes|::min_u64(out_file_buffer.length, out_file_bytes.length)];
-        let parent_dir_ok: bool8 = match blocks? |filesystem_helpers|::ensure_parent_directory(out_file_slice) {
+        let output_file_path: |byte_buffer|::ByteBuffer = resolve_output_file_path(options);
+        let exit_code: i32 = blocks? run_codex_with_output(options, worktree_path, prompt_bytes, |byte_buffer|::buffer_as_bytes(@output_file_path));
+        |byte_buffer|::buffer_release(move output_file_path);
+        exit_code
+    }
+
+    machine run_codex_with_output(
+        options: @CodexOptions,
+        worktree_path: @[u8],
+        prompt_bytes: @[u8],
+        output_file_slice: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
+    {
+        let parent_ready: bool8 = match blocks? |filesystem_helpers|::ensure_parent_directory(output_file_slice) {
             |filesystem_helpers|::WriteOutcome::Ok -> true,
             |filesystem_helpers|::WriteOutcome::InvalidPath -> false,
             |filesystem_helpers|::WriteOutcome::Failed -> false
         };
-        let selected_outcome: i32 = match parent_dir_ok {
+        let exit_code: i32 = match parent_ready {
             false -> {
                 |stderr|::ErrorConsole::write("codex-run: cannot create output directory for `");
-                |stderr|::ErrorConsole::write(out_file_slice);
+                |stderr|::ErrorConsole::write(output_file_slice);
                 |stderr|::ErrorConsole::write_line("`");
-                |bytes|::buffer_release(move out_file_buffer);
                 1i32
             },
             true -> {
-                let effort_cfg_buffer: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(alloc_buffer(128u64), "model_reasoning_effort=\"") {
-                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> failed,
-                    |bytes|::BufferAppendOutcome::Ok { buffer as prefix_buffer } ->
-                        match |bytes|::buffer_append_bytes(move prefix_buffer, effort) {
-                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> failed,
-                            |bytes|::BufferAppendOutcome::Ok { buffer as value_buffer } ->
-                                match |bytes|::buffer_append_byte(move value_buffer, 34u8) {
-                                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> failed,
-                                    |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> ready
-                                }
-                        }
-                };
-                let effort_cfg_bytes: @[u8] = |pages|::as_slice::<u8>(@effort_cfg_buffer.run);
-                let effort_cfg_slice: @[u8] = @effort_cfg_bytes[0..|bytes|::min_u64(effort_cfg_buffer.length, effort_cfg_bytes.length)];
-                let codex_args: [@[u8]; 11] = [
-                    "exec",
-                    "-m",
-                    model,
-                    "-c",
-                    effort_cfg_slice,
-                    "--dangerously-bypass-approvals-and-sandbox",
-                    "-C",
-                    wt_path,
-                    "--output-last-message",
-                    out_file_slice,
-                    "-"
-                ];
-                let empty_env: [@[u8]; 0] = [];
-                let outcome: |execution|::InheritedStdinOutcome = blocks? |execution|::run_inherited_with_stdin(
-                    codex_program(),
-                    @codex_args[..],
-                    wt_path,
-                    @empty_env[..],
+                let effort_config: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3(
+                    "model_reasoning_effort=\"",
+                    |byte_buffer|::buffer_as_bytes(@options.effort),
+                    "\""
+                );
+                let launch_outcome: |execution|::InheritedStdinOutcome = blocks? spawn_codex(
+                    |byte_buffer|::buffer_as_bytes(@options.model),
+                    |byte_buffer|::buffer_as_bytes(@effort_config),
+                    worktree_path,
+                    output_file_slice,
                     prompt_bytes
                 );
-                |bytes|::buffer_release(move effort_cfg_buffer);
-                let code: i32 = match outcome {
+                |byte_buffer|::buffer_release(move effort_config);
+                match launch_outcome {
                     |execution|::InheritedStdinOutcome::SpawnFailed -> {
                         |stderr|::ErrorConsole::write_line("codex-run: cannot spawn `codex`");
                         1i32
@@ -958,93 +684,108 @@ public machine run_cli(
                         |stderr|::ErrorConsole::write_line("codex-run: failed writing prompt to `codex` stdin");
                         1i32
                     },
-                    |execution|::InheritedStdinOutcome::Completed { exit_code } -> {
-                        blocks? print_receipt(wt_path, out_file_slice, exit_code as i32);
-                        clamp_exit_code_u8(exit_code)
+                    |execution|::InheritedStdinOutcome::Completed { exit_code as raw_code } -> {
+                        blocks? print_receipt(worktree_path, output_file_slice, raw_code);
+                        clamp_exit_code_u8(raw_code)
                     }
-                };
-                |bytes|::buffer_release(move out_file_buffer);
-                code
+                }
             }
         };
-        selected_outcome
+        exit_code
+    }
 
-        machine print_receipt(
-            worktree_path: @[u8],
-            out_file_path: @[u8],
-            exit_code: i32
-        )
-            blocks?
-            terminates?
-            crashes? Trap
-            crashes? Abort
-            reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-        {
-            |console|::Console::write("codex-run: worktree=");
-            |console|::Console::write_line(worktree_path);
-            |console|::Console::write("codex-run: last-message=");
-            |console|::Console::write_line(out_file_path);
-            |console|::Console::write("codex-run: exit-code=");
-            mutable code_digits: [u8; 24];
-            let code_len: u64 = |bytes|::format_i64(exit_code as i64, @mutable code_digits[..]);
-            |console|::Console::write_line(@code_digits[0..code_len]);
-            match blocks? |filesystem_helpers|::read_entire_file_exact(out_file_path, alloc_buffer(4096u64)) {
-                |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
-                    let loaded_bytes: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
-                    let content: @[u8] = @loaded_bytes[0..|bytes|::min_u64(loaded.length, loaded_bytes.length)];
-                    match |byte_observation|::valid_utf8(content) {
-                        false -> {
-                            |stderr|::ErrorConsole::write("codex-run: could not read last-message file `");
-                            |stderr|::ErrorConsole::write(out_file_path);
-                            |stderr|::ErrorConsole::write_line("`: invalid UTF-8");
-                        },
-                        true -> {
-                            let trimmed_span: |bytes|::ByteSpan = |bytes|::trim_ascii_span(content);
-                            match trimmed_span.start < trimmed_span.end {
-                                true -> {
-                                    |console|::Console::write_line("--- last message ---");
-                                    |console|::Console::write(content);
-                                    match content[content.length - 1u64] == 10u8 {
-                                        true -> {},
-                                        false -> |console|::Console::write_line("")
-                                    };
-                                    |console|::Console::write_line("--- end last message ---");
-                                },
-                                false -> |console|::Console::write_line("codex-run: last-message file is empty")
-                            }
-                        }
-                    };
-                    |bytes|::buffer_release(move loaded);
-                },
-                |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as failed } -> {
-                    |bytes|::buffer_release(move failed);
-                    |stderr|::ErrorConsole::write("codex-run: could not read last-message file `");
-                    |stderr|::ErrorConsole::write(out_file_path);
-                    |stderr|::ErrorConsole::write_line("`");
-                },
-                |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as failed } -> {
-                    |bytes|::buffer_release(move failed);
-                    |stderr|::ErrorConsole::write("codex-run: could not read last-message file `");
-                    |stderr|::ErrorConsole::write(out_file_path);
-                    |stderr|::ErrorConsole::write_line("`");
-                },
-                |filesystem_helpers|::BytesReadOutcome::Failed { buffer as failed } -> {
-                    |bytes|::buffer_release(move failed);
-                    match blocks? |filesystem_helpers|::query_metadata_path(out_file_path) {
-                        |filesystem_helpers|::MetadataQueryResult::NotFound -> |console|::Console::write_line("codex-run: last-message file was not created"),
-                        |filesystem_helpers|::MetadataQueryResult::Ok { metadata as _ } -> {
-                            |stderr|::ErrorConsole::write("codex-run: could not read last-message file `");
-                            |stderr|::ErrorConsole::write(out_file_path);
-                            |stderr|::ErrorConsole::write_line("`");
-                        },
-                        |filesystem_helpers|::MetadataQueryResult::Failed -> {
-                            |stderr|::ErrorConsole::write("codex-run: could not read last-message file `");
-                            |stderr|::ErrorConsole::write(out_file_path);
-                            |stderr|::ErrorConsole::write_line("`");
-                        }
-                    };
+    machine spawn_codex(
+        model: @[u8],
+        effort_config: @[u8],
+        worktree_path: @[u8],
+        output_file_slice: @[u8],
+        prompt_bytes: @[u8]
+    ) -> |execution|::InheritedStdinOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
+    {
+        let codex_arguments: [@[u8]; 11] = [
+            "exec",
+            "-m",
+            model,
+            "-c",
+            effort_config,
+            "--dangerously-bypass-approvals-and-sandbox",
+            "-C",
+            worktree_path,
+            "--output-last-message",
+            output_file_slice,
+            "-"
+        ];
+        let empty_environment: [@[u8]; 0] = [];
+        blocks? |execution|::run_inherited_with_stdin("codex", @codex_arguments[..], worktree_path, @empty_environment[..], prompt_bytes)
+    }
+
+    machine print_receipt(
+        worktree_path: @[u8],
+        output_file_path: @[u8],
+        exit_code: i32
+    )
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let receipt_header: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_i64(
+            |byte_buffer|::buffer_push_bytes(
+                |byte_buffer|::buffer_push_bytes(
+                    |byte_buffer|::buffer_join3("codex-run: worktree=", worktree_path, "\ncodex-run: last-message="),
+                    output_file_path
+                ),
+                "\ncodex-run: exit-code="
+            ),
+            exit_code as i64
+        );
+        |console|::Console::write_line(|byte_buffer|::buffer_as_bytes(@receipt_header));
+        |byte_buffer|::buffer_release(move receipt_header);
+        match blocks? |host_io|::read_whole_file(output_file_path) {
+            |host_io|::FileReadOutcome::Missing -> |console|::Console::write_line("codex-run: last-message file was not created"),
+            |host_io|::FileReadOutcome::Failed { kind as _ } -> {
+                |stderr|::ErrorConsole::write("codex-run: could not read last-message file `");
+                |stderr|::ErrorConsole::write(output_file_path);
+                |stderr|::ErrorConsole::write_line("`");
+            },
+            |host_io|::FileReadOutcome::Ok { contents } -> {
+                emit_last_message(output_file_path, |byte_buffer|::buffer_as_bytes(@contents));
+                |byte_buffer|::buffer_release(move contents);
+            }
+        };
+    }
+
+    machine emit_last_message(
+        output_file_path: @[u8],
+        content: @[u8]
+    )
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError
+    {
+        match |byte_observation|::valid_utf8(content) {
+            false -> {
+                |stderr|::ErrorConsole::write("codex-run: could not read last-message file `");
+                |stderr|::ErrorConsole::write(output_file_path);
+                |stderr|::ErrorConsole::write_line("`: invalid UTF-8");
+            },
+            true ->
+                match content.length > 0u64 && |byte_buffer|::trim_ascii_bytes(content).length > 0u64 {
+                    true -> {
+                        |console|::Console::write_line("--- last message ---");
+                        |console|::Console::write(content);
+                        match content[content.length - 1u64] == 10u8 {
+                            true -> {},
+                            false -> |console|::Console::write_line("")
+                        };
+                        |console|::Console::write_line("--- end last message ---");
+                    },
+                    false -> |console|::Console::write_line("codex-run: last-message file is empty")
                 }
-            };
-        }
+        };
     }
 }

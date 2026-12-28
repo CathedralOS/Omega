@@ -1,191 +1,154 @@
 // Differential `--check --base <rev>` support for `fmt`.
-// Mirrors `tools/xtask/src/fmt/changed.rs`.
 
-use foundation/bytes.omg;
+use foundation/bytes.omg as legacy_bytes;
 use foundation/execution.omg;
 use foundation/filesystem_helpers.omg;
 use foundation/platform.omg as host_platform;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/collections/byte_observation.omg;
-use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/console/stderr.omg;
 use {system}/time/time_host.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
 
 public data LineRange [copy] {
     start: u64;
     end: u64;
 }
 
-public data DynamicRangeList [linear] {
-    bytes: |bytes|::DynamicBytes;
-    count: u64;
+public data LineRangeList [linear] {
+    entries: |dynamic_buffer|::DynamicBuffer<LineRange>;
 }
 
-public data RangeListCreateOutcome {
-    case Ok(list: DynamicRangeList);
-    case Failed;
+public data GitCaptureOutcome {
+    case Ok(output: |byte_buffer|::ByteBuffer);
+    case Failed(stderr: |byte_buffer|::ByteBuffer);
 }
 
-public data RangeListAppendOutcome {
-    case Ok(list: DynamicRangeList);
-    case Failed(list: DynamicRangeList);
-}
-
-public machine range_list_allocate(
-) -> RangeListCreateOutcome
-    crashes? Trap
+public machine range_list_create(
+) -> LineRangeList
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
-    let outcome: RangeListCreateOutcome = match |bytes|::buffer_allocate(1024u64) {
-        |bytes|::BufferCreateOutcome::Failed -> RangeListCreateOutcome::Failed,
-        |bytes|::BufferCreateOutcome::Ok { buffer as work_buffer } ->
-            RangeListCreateOutcome::Ok {
-                list: DynamicRangeList { bytes: move work_buffer, count: 0u64 }
-            }
-    };
-    outcome
-}
-
-public machine range_list_release(
-    list: DynamicRangeList
-)
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
-    let DynamicRangeList { bytes as work_buffer, count as _ } = move list;
-    |bytes|::buffer_release(move work_buffer);
-}
-
-public machine range_list_clear(
-    list: @mutable DynamicRangeList
-)
-    reaches none {
-    |bytes|::buffer_clear(@mutable list.bytes);
-    list.count = 0u64;
-}
-
-public machine range_list_push(
-    list: DynamicRangeList,
-    range: LineRange
-) -> RangeListAppendOutcome
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
-    let DynamicRangeList { bytes as work_buffer, count as range_count } = move list;
-    mutable encoded_range: [u8; 16];
-    encode_u64(@mutable encoded_range[0..8], range.start);
-    encode_u64(@mutable encoded_range[8..16], range.end);
-    let outcome: RangeListAppendOutcome = match |bytes|::buffer_append_bytes(move work_buffer, @encoded_range[..]) {
-        |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
-            RangeListAppendOutcome::Failed {
-                list: DynamicRangeList { bytes: move failed, count: range_count }
-            },
-        |bytes|::BufferAppendOutcome::Ok { buffer as grown } ->
-            RangeListAppendOutcome::Ok {
-                list: DynamicRangeList { bytes: move grown, count: range_count +| 1u64 }
-            }
-    };
-    outcome
-
-    machine encode_u64(
-        output_destination: @mutable [u8],
-        value: u64
-    )
-        requires output_destination.length == 8u64
-        reaches none {
-        output_destination[0] = (value & 255u64) as u8;
-        output_destination[1] = ((value >> 8u64) & 255u64) as u8;
-        output_destination[2] = ((value >> 16u64) & 255u64) as u8;
-        output_destination[3] = ((value >> 24u64) & 255u64) as u8;
-        output_destination[4] = ((value >> 32u64) & 255u64) as u8;
-        output_destination[5] = ((value >> 40u64) & 255u64) as u8;
-        output_destination[6] = ((value >> 48u64) & 255u64) as u8;
-        output_destination[7] = ((value >> 56u64) & 255u64) as u8;
+    reaches |virtual_memory|::OsPageMemory
+{
+    let allocation: |dynamic_buffer|::CreateOutcome<LineRange> = |dynamic_buffer|::allocate::<LineRange>(32u64);
+    transition move allocation {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Abort;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> LineRangeList { entries: move buffer }
     }
 }
 
-public machine range_list_get(
-    list: @DynamicRangeList,
-    index: u64
-) -> LineRange
-    reaches none {
-    let range_storage: @[u8] = |pages|::as_slice::<u8>(@list.bytes.run);
-    let available_bytes: u64 = |bytes|::min_u64(list.bytes.length, range_storage.length);
-    let start_field_offset: u64 = index *| 16u64;
-    let outcome: LineRange = match range_storage.length >= 16u64 {
-        false -> LineRange { start: 0u64, end: 0u64 },
-        true -> {
-            let end_field_offset: u64 = start_field_offset +| 8u64;
-            match index < list.count && start_field_offset <= range_storage.length - 16u64 && end_field_offset <= range_storage.length - 8u64 && start_field_offset +| 16u64 <= available_bytes {
-                false -> LineRange { start: 0u64, end: 0u64 },
-                true -> LineRange {
-                        start: |byte_observation|::load_u64_le(range_storage, start_field_offset),
-                        end: |byte_observation|::load_u64_le(range_storage, end_field_offset)
-                    }
-            }
+public machine range_list_release(
+    list: LineRangeList
+)
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    let LineRangeList { entries } = move list;
+    |dynamic_buffer|::release::<LineRange>(move entries);
+}
+
+public machine range_list_clear(
+    list: @mutable LineRangeList
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<LineRange>(@mutable list.entries);
+}
+
+public machine range_list_push(
+    list: @mutable LineRangeList,
+    range: LineRange
+)
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    let pushed: bool8 = |dynamic_buffer|::push_in_place::<LineRange>(@mutable list.entries, range);
+    transition pushed {
+        true -> {},
+        false -> {
+            crash Abort;
         }
-    };
-    outcome
+    }
 }
 
-public data TargetEditionEntry {
-    src_path: |bytes|::DynamicBytes;
-    edition: |bytes|::DynamicBytes;
+public machine range_list_count(
+    list: @LineRangeList
+) -> u64
+    reaches none
+{
+    |dynamic_buffer|::len::<LineRange>(@list.entries)
 }
 
-public data PackageMetadataEntry {
-    id: |bytes|::DynamicBytes;
-    manifest_dir: |bytes|::DynamicBytes;
-    edition: |bytes|::DynamicBytes;
-    target_start: u64;
-    target_count: u64;
+public machine range_list_at(
+    list: @LineRangeList,
+    range_index: u64
+) -> LineRange
+    reaches none
+{
+    let items: @[LineRange] = |dynamic_buffer|::as_slice::<LineRange>(@list.entries);
+    transition range_index < items.length {
+        true -> items[range_index],
+        false -> LineRange { start: 0u64, end: 0u64 }
+    }
 }
 
 public machine is_checked_omega_path(
-    relative: @[u8]
+    relative_path: @[u8]
 ) -> bool8
-    reaches none {
-    let has_source_prefix: bool8 = has_normalized_prefix(relative, "source/");
-    let has_omega_extension: bool8 = |bytes|::ends_with(relative, ".omg");
-    let has_fixtures: bool8 = contains_normalized_segment(relative, "/tests/fixtures/");
-    has_source_prefix && has_omega_extension && !has_fixtures
+    reaches none
+{
+    has_normalized_prefix(relative_path, "source/") && |byte_buffer|::bytes_ends_with(relative_path, ".omg") && !contains_normalized_segment(
+        relative_path,
+        "/tests/fixtures/"
+    )
+
+    machine normalize_separator(
+        byte: u8
+    ) -> u8
+        reaches none
+    {
+        transition byte == 92u8 {
+            true -> 47u8,
+            false -> byte
+        }
+    }
 
     machine has_normalized_prefix(
         path: @[u8],
         prefix: @[u8]
     ) -> bool8
-        reaches none {
-        transition path.length >= prefix.length {
+        reaches none
+    {
+        let fits: bool8 = path.length >= prefix.length;
+        transition fits {
             false -> false,
-            true -> match_prefix(path, prefix, 0u64, prefix.length)
+            true -> match_prefix(path, prefix, 0u64)
         }
 
         machine match_prefix(
             path: @[u8],
             prefix: @[u8],
-            index: u64,
-            remaining: u64
+            cursor: u64
         ) -> bool8
-            requires remaining <= prefix.length && index == prefix.length - remaining && prefix.length <= path.length
+            requires cursor <= prefix.length && prefix.length <= path.length
+            terminates by prefix.length - cursor
             reaches none
-            terminates by remaining {
-            let outcome: bool8 = match remaining > 0u64 {
-                false -> true,
-                true -> {
-                    let normalized_byte: u8 = match path[index] == 92u8 {
-                        true -> 47u8,
-                        false -> path[index]
-                    };
-                    match normalized_byte == prefix[index] {
-                        true -> match_prefix(path, prefix, index + 1u64, remaining - 1u64),
-                        false -> false
-                    }
-                }
+        {
+            let at_end: bool8 = cursor >= prefix.length;
+            let char_matches: bool8 = match at_end {
+                true -> true,
+                false -> normalize_separator(path[cursor]) == prefix[cursor]
             };
-            outcome
+            transition at_end || !char_matches {
+                true -> at_end,
+                false -> match_prefix(path, prefix, cursor + 1u64)
+            }
         }
     }
 
@@ -193,227 +156,188 @@ public machine is_checked_omega_path(
         path: @[u8],
         needle: @[u8]
     ) -> bool8
-        reaches none {
-        transition path.length >= needle.length {
+        reaches none
+    {
+        let fits: bool8 = path.length >= needle.length;
+        transition fits {
             false -> false,
-            true -> scan_segment(path, needle, 0u64)
+            true -> scan_segment(path, needle, 0u64, path.length - needle.length)
         }
 
         machine scan_segment(
             path: @[u8],
             needle: @[u8],
-            start: u64
+            start_offset: u64,
+            max_start: u64
         ) -> bool8
-            requires path.length >= needle.length && start <= path.length - needle.length
+            requires start_offset <= max_start && max_start <= path.length
+            terminates by max_start - start_offset
             reaches none
-            terminates by path.length - start {
-            let outcome: bool8 = match segment_matches_at(path, needle, start, 0u64, needle.length) {
-                true -> true,
-                false ->
-                    match start < path.length - needle.length {
-                        false -> false,
-                        true -> {
-                            let next_start: u64 = start + 1u64;
-                            match next_start <= path.length - needle.length {
-                                true -> scan_segment(path, needle, next_start),
-                                false -> false
-                            }
-                        }
-                    }
-            };
-            outcome
+        {
+            let matched: bool8 = segment_matches_at(path, needle, start_offset, 0u64);
+            transition {
+                matched -> true,
+                start_offset >= max_start -> false,
+                _ -> scan_segment(path, needle, start_offset + 1u64, max_start)
+            }
         }
 
         machine segment_matches_at(
             path: @[u8],
             needle: @[u8],
-            offset: u64,
-            index: u64,
-            remaining: u64
+            path_index: u64,
+            needle_index: u64
         ) -> bool8
-            requires remaining <= needle.length && index == needle.length - remaining && needle.length <= path.length && offset <= path.length - needle.length
+            requires path_index <= path.length && needle_index <= needle.length
+            terminates by needle.length - needle_index
             reaches none
-            terminates by remaining {
-            let outcome: bool8 = match remaining > 0u64 {
-                false -> true,
+        {
+            let matched_byte: bool8 = match needle_index < needle.length && path_index < path.length {
+                true -> normalize_separator(path[path_index]) == needle[needle_index],
+                false -> false
+            };
+            transition {
+                needle_index >= needle.length -> true,
+                path_index >= path.length -> false,
+                !matched_byte -> false,
+                _ -> segment_matches_at(path, needle, path_index + 1u64, needle_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine parse_hunk_range(
+    hunk_line: @[u8]
+) -> LineRange
+    reaches none
+{
+    let marker_end: u64 = skip_non_whitespace(hunk_line, |byte_buffer|::skip_ascii_whitespace(hunk_line, 0u64));
+    let old_range_end: u64 = skip_non_whitespace(hunk_line, |byte_buffer|::skip_ascii_whitespace(hunk_line, marker_end));
+    let new_range_start: u64 = |byte_buffer|::skip_ascii_whitespace(hunk_line, old_range_end);
+    let new_range_end: u64 = skip_non_whitespace(hunk_line, new_range_start);
+    let token: @[u8] = @hunk_line[new_range_start..new_range_end];
+    let outcome: LineRange = match token.length >= 2u64 && token[0] == 43u8 {
+        false -> LineRange { start: 0u64, end: 0u64 },
+        true -> {
+            let range_text: @[u8] = @token[1..token.length];
+            let comma_offset: u64 = |byte_buffer|::find_byte(range_text, 44u8);
+            match comma_offset < range_text.length {
+                false ->
+                    match |byte_buffer|::parse_u64_decimal(range_text) {
+                        |byte_buffer|::ParsedU64::Invalid -> LineRange { start: 0u64, end: 0u64 },
+                        |byte_buffer|::ParsedU64::Ok { value as start_line } -> LineRange { start: start_line, end: start_line }
+                    },
                 true -> {
-                    let position: u64 = offset +| index;
-                    match position < path.length {
-                        false -> false,
-                        true -> {
-                            let normalized_byte: u8 = match path[position] == 92u8 {
-                                true -> 47u8,
-                                false -> path[position]
-                            };
-                            match normalized_byte == needle[index] {
-                                true -> segment_matches_at(path, needle, offset, index + 1u64, remaining - 1u64),
-                                false -> false
+                    let count_start: u64 = comma_offset + 1u64;
+                    let start_parsed: |byte_buffer|::ParsedU64 = |byte_buffer|::parse_u64_decimal(@range_text[0..comma_offset]);
+                    let count_parsed: |byte_buffer|::ParsedU64 = match count_start <= range_text.length {
+                        true -> |byte_buffer|::parse_u64_decimal(@range_text[count_start..range_text.length]),
+                        false -> |byte_buffer|::ParsedU64::Invalid
+                    };
+                    match start_parsed {
+                        |byte_buffer|::ParsedU64::Invalid -> LineRange { start: 0u64, end: 0u64 },
+                        |byte_buffer|::ParsedU64::Ok { value as start_line } ->
+                            match count_parsed {
+                                |byte_buffer|::ParsedU64::Invalid -> LineRange { start: 0u64, end: 0u64 },
+                                |byte_buffer|::ParsedU64::Ok { value as line_count } ->
+                                    match line_count == 0u64 {
+                                        true -> LineRange {
+                                                start: |byte_buffer|::max_u64(start_line, 1u64),
+                                                end: start_line +| 1u64
+                                            },
+                                        false -> LineRange { start: start_line, end: (start_line +| line_count) -| 1u64 }
+                                    }
                             }
-                        }
                     }
                 }
-            };
-            outcome
+            }
+        }
+    };
+    outcome
+
+    machine skip_non_whitespace(
+        text: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= text.length
+        ensures result >= cursor && result <= text.length
+        terminates by text.length - cursor
+        reaches none
+    {
+        let keep_scanning: bool8 = cursor < text.length && !|byte_buffer|::is_ascii_whitespace(text[cursor]);
+        transition keep_scanning {
+            true -> skip_non_whitespace(text, cursor + 1u64),
+            false -> cursor
         }
     }
 }
 
 public machine parse_changed_ranges(
     diff_text: @[u8],
-    out_ranges: DynamicRangeList
-) -> RangeListAppendOutcome
-    crashes? Trap
+    out_ranges: @mutable LineRangeList
+) -> bool8
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
-    mutable clean_ranges: DynamicRangeList = move out_ranges;
-    range_list_clear(@mutable clean_ranges);
-    scan_lines(diff_text, 0u64, move clean_ranges)
+    reaches |virtual_memory|::OsPageMemory
+{
+    range_list_clear(out_ranges);
+    scan_diff_lines(diff_text, 0u64, out_ranges)
 
-    machine scan_lines(
-        diff_text: @[u8],
-        start: u64,
-        out_ranges: DynamicRangeList
-    ) -> RangeListAppendOutcome
-        requires start <= diff_text.length
-        crashes? Trap
+    machine scan_diff_lines(
+        source: @[u8],
+        cursor: u64,
+        ranges: @mutable LineRangeList
+    ) -> bool8
+        requires cursor <= source.length
+        terminates by source.length - cursor
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
-        terminates by diff_text.length - start {
-        let outcome: RangeListAppendOutcome = match start >= diff_text.length {
-            true -> RangeListAppendOutcome::Ok { list: move out_ranges },
+    {
+        mutable keep_going: bool8 = false;
+        mutable done_result: bool8 = true;
+        mutable next_offset: u64 = source.length;
+        match cursor >= source.length {
+            true -> {},
             false -> {
-                let raw_end: u64 = match |bytes|::find_byte_from(diff_text, 10u8, start) {
-                    |bytes|::FindOutcome::Found { index } -> index,
-                    |bytes|::FindOutcome::NotFound -> diff_text.length
-                };
-                let line_end: u64 = match raw_end >= start && raw_end <= diff_text.length {
-                    true -> raw_end,
-                    false -> diff_text.length
-                };
-                let raw_line: @[u8] = @diff_text[start..line_end];
-                let trimmed_line_length: u64 = |bytes|::trim_end_cr_length(raw_line);
-                let trimmed_line: @[u8] = @raw_line[0..trimmed_line_length];
-                let line: @[u8] = trimmed_line;
-                match |bytes|::starts_with(line, "@@ ") {
-                    false ->
-                        match line_end < diff_text.length {
-                            true -> scan_lines(diff_text, line_end + 1u64, move out_ranges),
-                            false -> RangeListAppendOutcome::Ok { list: move out_ranges }
-                        },
-                    true ->
-                        match parse_hunk_line(line, move out_ranges) {
-                            RangeListAppendOutcome::Failed { list as kept } -> RangeListAppendOutcome::Failed { list: move kept },
-                            RangeListAppendOutcome::Ok { list as grown } ->
-                                match line_end < diff_text.length {
-                                    true -> scan_lines(diff_text, line_end + 1u64, move grown),
-                                    false -> RangeListAppendOutcome::Ok { list: move grown }
-                                }
-                        }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine parse_hunk_line(
-        line: @[u8],
-        out_ranges: DynamicRangeList
-    ) -> RangeListAppendOutcome
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
-        let parsed: LineRange = parse_hunk_range(line);
-        transition parsed.start == 0u64 && parsed.end == 0u64 {
-            true -> RangeListAppendOutcome::Failed { list: move out_ranges },
-            false -> range_list_push(move out_ranges, parsed)
-        }
-    }
-}
-
-public machine parse_hunk_range(
-    line: @[u8]
-) -> LineRange
-    reaches none {
-    // Expect third ASCII-whitespace token starting with `+`.
-    let hunk_marker_end: u64 = skip_token(line, skip_whitespace(line, 0u64));
-    let old_range_end: u64 = skip_token(line, skip_whitespace(line, hunk_marker_end));
-    let new_range_start: u64 = skip_whitespace(line, old_range_end);
-    let new_range_end: u64 = skip_token(line, new_range_start);
-    let new_range_token: @[u8] = @line[new_range_start..new_range_end];
-    let outcome: LineRange = match new_range_token.length >= 2u64 && new_range_token[0] == 43u8 {
-        false -> LineRange { start: 0u64, end: 0u64 },
-        true -> {
-            let range_text: @[u8] = @new_range_token[1..new_range_token.length];
-            match |bytes|::find_byte_from(range_text, 44u8, 0u64) {
-                |bytes|::FindOutcome::NotFound ->
-                    match |bytes|::parse_u64_decimal(range_text) {
-                        |bytes|::U64ParseOutcome::Invalid -> LineRange { start: 0u64, end: 0u64 },
-                        |bytes|::U64ParseOutcome::Ok { value as start_value } -> LineRange { start: start_value, end: start_value }
-                    },
-                |bytes|::FindOutcome::Found { index as comma_index } ->
-                    match comma_index < range_text.length {
-                        false -> LineRange { start: 0u64, end: 0u64 },
-                        true -> {
-                            let start_slice: @[u8] = @range_text[0..comma_index];
-                            let count_start: u64 = comma_index + 1u64;
-                            match count_start <= range_text.length {
-                                false -> LineRange { start: 0u64, end: 0u64 },
-                                true -> {
-                                    let count_slice: @[u8] = @range_text[count_start..range_text.length];
-                                    match |bytes|::parse_u64_decimal(start_slice) {
-                                        |bytes|::U64ParseOutcome::Invalid -> LineRange { start: 0u64, end: 0u64 },
-                                        |bytes|::U64ParseOutcome::Ok { value as start_value } ->
-                                            match |bytes|::parse_u64_decimal(count_slice) {
-                                                |bytes|::U64ParseOutcome::Invalid -> LineRange { start: 0u64, end: 0u64 },
-                                                |bytes|::U64ParseOutcome::Ok { value as count_value } ->
-                                                    match count_value == 0u64 {
-                                                        true -> LineRange {
-                                                                start: |bytes|::max_u64(start_value, 1u64),
-                                                                end: start_value +| 1u64
-                                                            },
-                                                        false -> LineRange {
-                                                                start: start_value,
-                                                                end: (start_value +| count_value) -| 1u64
-                                                            }
-                                                    }
-                                            }
-                                    }
-                                }
+                let newline_offset: u64 = |byte_buffer|::find_byte_from(source, 10u8, cursor);
+                let line_span: |byte_buffer|::ByteSpan = |byte_buffer|::next_line_span(source, cursor);
+                let line: @[u8] = @source[line_span.start..line_span.end];
+                let line_ok: bool8 = match |byte_buffer|::bytes_starts_with(line, "@@ ") {
+                    false -> true,
+                    true -> {
+                        let parsed: LineRange = parse_hunk_range(line);
+                        match parsed.start == 0u64 && parsed.end == 0u64 {
+                            true -> false,
+                            false -> {
+                                range_list_push(ranges, parsed);
+                                true
                             }
                         }
                     }
+                };
+                let candidate_next: u64 = match newline_offset < source.length {
+                    true -> newline_offset + 1u64,
+                    false -> source.length
+                };
+                match !line_ok {
+                    true -> {
+                        done_result = false;
+                    },
+                    false ->
+                        match candidate_next > cursor && candidate_next < source.length {
+                            true -> {
+                                keep_going = true;
+                                next_offset = candidate_next;
+                            },
+                            false -> {}
+                        }
+                };
             }
-        }
-    };
-    outcome
-
-    machine skip_whitespace(
-        text: @[u8],
-        position: u64
-    ) -> u64
-        requires position <= text.length
-        ensures result >= position && result <= text.length
-        reaches none
-        terminates by text.length - position {
-        let selected_branch: bool8 = position < text.length && |bytes|::is_ascii_whitespace(text[position]);
-        transition selected_branch {
-            true -> skip_whitespace(text, position + 1u64),
-            false -> position
-        }
-    }
-
-    machine skip_token(
-        text: @[u8],
-        position: u64
-    ) -> u64
-        requires position <= text.length
-        ensures result >= position && result <= text.length
-        reaches none
-        terminates by text.length - position {
-        let selected_branch: bool8 = position < text.length && !|bytes|::is_ascii_whitespace(text[position]);
-        transition selected_branch {
-            true -> skip_token(text, position + 1u64),
-            false -> position
+        };
+        transition {
+            !keep_going -> done_result,
+            next_offset <= cursor -> done_result,
+            next_offset > source.length -> done_result,
+            _ -> scan_diff_lines(source, next_offset, ranges)
         }
     }
 }
@@ -421,248 +345,224 @@ public machine parse_hunk_range(
 public machine report_rustfmt_diff(
     formatted_output: @[u8],
     file_path: @[u8],
-    ranges: @DynamicRangeList
+    ranges: @LineRangeList
 ) -> bool8
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |process_authority|::ProcessArguments + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    let outcome: bool8 = match |bytes|::buffer_allocate(4096u64) {
-        |bytes|::BufferCreateOutcome::Failed -> false,
-        |bytes|::BufferCreateOutcome::Ok { buffer as file_buffer } ->
-            match blocks? |filesystem_helpers|::read_entire_file_exact(file_path, move file_buffer) {
-                |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as failed } -> {
-                    |bytes|::buffer_release(move failed);
-                    false
-                },
-                |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as failed } -> {
-                    |bytes|::buffer_release(move failed);
-                    false
-                },
-                |filesystem_helpers|::BytesReadOutcome::Failed { buffer as failed } -> {
-                    |bytes|::buffer_release(move failed);
-                    false
-                },
-                |filesystem_helpers|::BytesReadOutcome::Ok { buffer as original_file } -> {
-                    let original_storage: @[u8] = |pages|::as_slice::<u8>(@original_file.run);
-                    let original_bytes: @[u8] = @original_storage[0..|bytes|::min_u64(original_file.length, original_storage.length)];
-                    let unchanged: bool8 = |bytes|::slice_equal(original_bytes, formatted_output);
-                    |bytes|::buffer_release(move original_file);
-                    match unchanged {
-                        true -> true,
-                        false -> blocks? diff_against_file(formatted_output, file_path, ranges)
-                    }
-                }
+    reaches |process_authority|::ProcessArguments + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match blocks? |host_io|::read_whole_file(file_path) {
+        |host_io|::FileReadOutcome::Missing -> false,
+        |host_io|::FileReadOutcome::Failed { kind as _ } -> false,
+        |host_io|::FileReadOutcome::Ok { contents as original_file } -> {
+            let unchanged: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@original_file), formatted_output);
+            |byte_buffer|::buffer_release(move original_file);
+            match unchanged {
+                true -> true,
+                false -> blocks? diff_against_file(formatted_output, file_path, ranges)
             }
+        }
     };
     outcome
 
+    machine allocate_legacy_buffer(
+        min_capacity: u64
+    ) -> |legacy_bytes|::DynamicBytes
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let allocation: |legacy_bytes|::BufferCreateOutcome = |legacy_bytes|::buffer_allocate(min_capacity);
+        transition move allocation {
+            |legacy_bytes|::BufferCreateOutcome::Failed -> {
+                crash Abort;
+            },
+            |legacy_bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer
+        }
+    }
+
     machine diff_against_file(
-        formatted_output: @[u8],
-        file_path: @[u8],
-        ranges: @DynamicRangeList
+        formatted_bytes: @[u8],
+        target_path: @[u8],
+        changed_ranges: @LineRangeList
     ) -> bool8
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        let output_allocation: |bytes|::BufferCreateOutcome = |bytes|::buffer_allocate(16384u64);
-        let diagnostic_allocation: |bytes|::BufferCreateOutcome = |bytes|::buffer_allocate(4096u64);
-        let outcome: bool8 = match output_allocation {
-            |bytes|::BufferCreateOutcome::Failed -> {
-                match diagnostic_allocation {
-                    |bytes|::BufferCreateOutcome::Failed -> {},
-                    |bytes|::BufferCreateOutcome::Ok { buffer as discarded_buffer } -> |bytes|::buffer_release(move discarded_buffer)
-                };
-                false
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
+        let empty_environment: [@[u8]; 0] = [];
+        let diff_arguments: [@[u8]; 11] = [
+            "diff",
+            "--no-index",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--color=never",
+            "--ignore-cr-at-eol",
+            "--unified=0",
+            "--inter-hunk-context=0",
+            "--",
+            "-",
+            target_path
+        ];
+        let output: |execution|::CommandOutput = blocks? |execution|::run_command_with_stdin(
+            "git",
+            @diff_arguments[..],
+            ".",
+            @empty_environment[..],
+            formatted_bytes,
+            30000u64,
+            allocate_legacy_buffer(16384u64),
+            allocate_legacy_buffer(4096u64)
+        );
+        let exit_status: u32 = output.exit_code;
+        let |execution|::CommandOutput {
+            succeeded as _,
+            spawn_failed as _,
+            timed_out as _,
+            exit_code as _,
+            elapsed_milliseconds as _,
+            stdout_truncated as _,
+            stderr_truncated as _,
+            stdout as captured_output,
+            stderr as captured_diagnostics
+        } = move output;
+        let formatting_matches: bool8 = handle_diff_status(exit_status, @captured_output, @captured_diagnostics, target_path, changed_ranges);
+        |legacy_bytes|::buffer_release(move captured_output);
+        |legacy_bytes|::buffer_release(move captured_diagnostics);
+        formatting_matches
+    }
+
+    machine handle_diff_status(
+        exit_status: u32,
+        captured_output: @|legacy_bytes|::DynamicBytes,
+        captured_diagnostics: @|legacy_bytes|::DynamicBytes,
+        target_path: @[u8],
+        changed_ranges: @LineRangeList
+    ) -> bool8
+        crashes? Abort
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match exit_status {
+            0u32 -> true,
+            1u32 -> {
+                let output_storage: @[u8] = |pages|::as_slice::<u8>(@captured_output.run);
+                let diff_bytes: @[u8] = @output_storage[0..|byte_buffer|::min_u64(captured_output.length, output_storage.length)];
+                emit_intersected_hunks(diff_bytes, target_path, changed_ranges)
             },
-            |bytes|::BufferCreateOutcome::Ok { buffer as output_buffer } ->
-                match diagnostic_allocation {
-                    |bytes|::BufferCreateOutcome::Failed -> {
-                        |bytes|::buffer_release(move output_buffer);
-                        false
-                    },
-                    |bytes|::BufferCreateOutcome::Ok { buffer as diagnostic_buffer } -> {
-                        let empty_environment: [@[u8]; 0] = [];
-                        let diff_arguments: [@[u8]; 11] = [
-                            "diff",
-                            "--no-index",
-                            "--no-ext-diff",
-                            "--no-textconv",
-                            "--color=never",
-                            "--ignore-cr-at-eol",
-                            "--unified=0",
-                            "--inter-hunk-context=0",
-                            "--",
-                            "-",
-                            file_path
-                        ];
-                        let output: |execution|::CommandOutput = blocks? |execution|::run_command_with_stdin(
-                            "git",
-                            @diff_arguments[..],
-                            ".",
-                            @empty_environment[..],
-                            formatted_output,
-                            30000u64,
-                            move output_buffer,
-                            move diagnostic_buffer
-                        );
-                        let exit_status: u32 = output.exit_code;
-                        let |execution|::CommandOutput {
-                            succeeded as _,
-                            spawn_failed as _,
-                            timed_out as _,
-                            exit_code as _,
-                            elapsed_milliseconds as _,
-                            stdout_truncated as _,
-                            stderr_truncated as _,
-                            stdout as captured_output,
-                            stderr as captured_diagnostics
-                        } = move output;
-                        let formatting_matches: bool8 = match exit_status == 0u32 {
-                            true -> true,
-                            false ->
-                                match exit_status == 1u32 {
-                                    false -> {
-                                        |stderr|::ErrorConsole::write("fmt: ");
-                                        let diagnostic_storage: @[u8] = |pages|::as_slice::<u8>(@captured_diagnostics.run);
-                                        let diagnostic_bytes: @[u8] = @diagnostic_storage[0..|bytes|::min_u64(captured_diagnostics.length, diagnostic_storage.length)];
-                                        |stderr|::ErrorConsole::write_line(diagnostic_bytes);
-                                        false
-                                    },
-                                    true -> {
-                                        let diff_storage: @[u8] = |pages|::as_slice::<u8>(@captured_output.run);
-                                        let diff_bytes: @[u8] = @diff_storage[0..|bytes|::min_u64(captured_output.length, diff_storage.length)];
-                                        emit_intersected_hunks(diff_bytes, file_path, ranges)
-                                    }
-                                }
-                        };
-                        |bytes|::buffer_release(move captured_output);
-                        |bytes|::buffer_release(move captured_diagnostics);
-                        formatting_matches
-                    }
-                }
+            _ -> {
+                let diag_storage: @[u8] = |pages|::as_slice::<u8>(@captured_diagnostics.run);
+                let diag_bytes: @[u8] = @diag_storage[0..|byte_buffer|::min_u64(captured_diagnostics.length, diag_storage.length)];
+                |stderr|::ErrorConsole::write("fmt: ");
+                |stderr|::ErrorConsole::write_line(diag_bytes);
+                false
+            }
         };
         outcome
     }
 
     machine emit_intersected_hunks(
         diff_text: @[u8],
-        file_path: @[u8],
-        ranges: @DynamicRangeList
+        target_path: @[u8],
+        changed_ranges: @LineRangeList
     ) -> bool8
-        crashes? Trap
         crashes? Abort
-        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory {
-        let outcome: bool8 = match range_list_allocate() {
-            RangeListCreateOutcome::Failed -> false,
-            RangeListCreateOutcome::Ok { list as empty_hunks } ->
-                match parse_changed_ranges(diff_text, move empty_hunks) {
-                    RangeListAppendOutcome::Failed { list as failed_hunks } -> {
-                        range_list_release(move failed_hunks);
-                        |stderr|::ErrorConsole::write("fmt: cannot locate formatting differences in ");
-                        |stderr|::ErrorConsole::write_line(file_path);
-                        false
-                    },
-                    RangeListAppendOutcome::Ok { list as hunks } -> {
-                        let changed_lines_match: bool8 = match hunks.count == 0u64 {
-                            true -> {
-                                |stderr|::ErrorConsole::write("fmt: cannot locate formatting differences in ");
-                                |stderr|::ErrorConsole::write_line(file_path);
-                                false
-                            },
-                            false -> walk_lines(diff_text, 0u64, file_path, ranges, @hunks, 0u64, false, true)
-                        };
-                        range_list_release(move hunks);
-                        changed_lines_match
-                    }
-                }
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
+    {
+        mutable hunks: LineRangeList = range_list_create();
+        let parsed_ok: bool8 = parse_changed_ranges(diff_text, @mutable hunks);
+        let matches: bool8 = match !parsed_ok || range_list_count(@hunks) == 0u64 {
+            true -> {
+                |stderr|::ErrorConsole::write("fmt: cannot locate formatting differences in ");
+                |stderr|::ErrorConsole::write_line(target_path);
+                false
+            },
+            false -> walk_diff_lines(diff_text, 0u64, target_path, changed_ranges, @hunks, 0u64, false, true)
         };
-        outcome
+        range_list_release(move hunks);
+        matches
     }
 
     machine overlaps_any_range(
-        first: u64,
-        last: u64,
-        ranges: @DynamicRangeList
+        first_line: u64,
+        last_line: u64,
+        changed_ranges: @LineRangeList
     ) -> bool8
-        reaches none {
-        check_range_overlap(first, last, ranges, 0u64, ranges.count)
+        reaches none
+    {
+        scan_ranges(first_line, last_line, changed_ranges, 0u64, range_list_count(changed_ranges))
 
-        machine check_range_overlap(
-            first: u64,
-            last: u64,
-            ranges: @DynamicRangeList,
-            index: u64,
-            remaining: u64
+        machine scan_ranges(
+            first_line: u64,
+            last_line: u64,
+            changed_ranges: @LineRangeList,
+            range_index: u64,
+            total_ranges: u64
         ) -> bool8
-            requires remaining <= ranges.count && index == ranges.count - remaining
+            requires range_index <= total_ranges
+            terminates by total_ranges - range_index
             reaches none
-            terminates by remaining {
-            let outcome: bool8 = match remaining > 0u64 {
-                false -> false,
-                true -> {
-                    let range: LineRange = range_list_get(ranges, index);
-                    match range.start <= last && first <= range.end {
-                        true -> true,
-                        false -> check_range_overlap(first, last, ranges, index + 1u64, remaining - 1u64)
-                    }
+        {
+            let at_end: bool8 = range_index >= total_ranges;
+            let hit: bool8 = match at_end {
+                true -> false,
+                false -> {
+                    let current: LineRange = range_list_at(changed_ranges, range_index);
+                    current.start <= last_line && first_line <= current.end
                 }
             };
-            outcome
+            transition at_end || hit {
+                true -> hit,
+                false -> scan_ranges(first_line, last_line, changed_ranges, range_index + 1u64, total_ranges)
+            }
         }
     }
 
-    machine walk_lines(
+    machine walk_diff_lines(
         diff_text: @[u8],
-        start: u64,
-        file_path: @[u8],
-        ranges: @DynamicRangeList,
-        hunks: @DynamicRangeList,
+        cursor: u64,
+        target_path: @[u8],
+        changed_ranges: @LineRangeList,
+        hunks: @LineRangeList,
         hunk_index: u64,
         show_hunk: bool8,
         formatting_matches: bool8
     ) -> bool8
-        requires start <= diff_text.length
-        reaches |process_authority|::StandardError
-        terminates by diff_text.length - start {
-        let outcome: bool8 = match start >= diff_text.length {
-            true -> formatting_matches,
+        requires cursor <= diff_text.length
+        terminates by diff_text.length - cursor
+        crashes? Abort
+        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
+    {
+        mutable keep_going: bool8 = false;
+        mutable next_offset: u64 = diff_text.length;
+        mutable next_hunk_index: u64 = hunk_index;
+        mutable show_next_line: bool8 = show_hunk;
+        mutable still_matches: bool8 = formatting_matches;
+        match cursor >= diff_text.length {
+            true -> {},
             false -> {
-                let raw_end: u64 = match |bytes|::find_byte_from(diff_text, 10u8, start) {
-                    |bytes|::FindOutcome::Found { index } -> index,
-                    |bytes|::FindOutcome::NotFound -> diff_text.length
-                };
-                let line_end: u64 = match raw_end >= start && raw_end <= diff_text.length {
-                    true -> raw_end,
-                    false -> diff_text.length
-                };
-                let raw_line: @[u8] = @diff_text[start..line_end];
-                let trimmed_line_length: u64 = |bytes|::trim_end_cr_length(raw_line);
-                let trimmed_line: @[u8] = @raw_line[0..trimmed_line_length];
-                let line: @[u8] = trimmed_line;
-                mutable next_hunk_index: u64 = hunk_index;
-                mutable show_next_line: bool8 = show_hunk;
-                mutable still_matches: bool8 = formatting_matches;
-                match |bytes|::starts_with(line, "@@ ") {
+                let newline_offset: u64 = |byte_buffer|::find_byte_from(diff_text, 10u8, cursor);
+                let line_span: |byte_buffer|::ByteSpan = |byte_buffer|::next_line_span(diff_text, cursor);
+                let line: @[u8] = @diff_text[line_span.start..line_span.end];
+                match |byte_buffer|::bytes_starts_with(line, "@@ ") {
                     true ->
-                        match hunk_index < hunks.count {
+                        match hunk_index < range_list_count(hunks) {
                             true -> {
-                                let hunk: LineRange = range_list_get(hunks, hunk_index);
+                                let hunk: LineRange = range_list_at(hunks, hunk_index);
                                 next_hunk_index = hunk_index + 1u64;
-                                show_next_line = overlaps_any_range(hunk.start, hunk.end, ranges);
+                                show_next_line = overlaps_any_range(hunk.start, hunk.end, changed_ranges);
                                 match show_next_line {
                                     true -> {
                                         still_matches = false;
-                                        |stderr|::ErrorConsole::write("Diff in ");
-                                        |stderr|::ErrorConsole::write(file_path);
-                                        |stderr|::ErrorConsole::write(":");
-                                        mutable line_number_buffer: [u8; 24];
-                                        let line_number_length: u64 = |bytes|::format_u64(hunk.start, @mutable line_number_buffer[..]);
-                                        |stderr|::ErrorConsole::write(@line_number_buffer[0..line_number_length]);
-                                        |stderr|::ErrorConsole::write_line(" (- original, + formatted)");
+                                        let header: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(
+                                            |byte_buffer|::buffer_push_u64(|byte_buffer|::buffer_join3("Diff in ", target_path, ":"), hunk.start),
+                                            " (- original, + formatted)"
+                                        );
+                                        |stderr|::ErrorConsole::write_line(|byte_buffer|::buffer_as_bytes(@header));
+                                        |byte_buffer|::buffer_release(move header);
                                     },
                                     false -> {}
                                 };
@@ -689,191 +589,213 @@ public machine report_rustfmt_diff(
                                 }
                         }
                 };
-                match line_end < diff_text.length {
-                    true -> walk_lines(diff_text, line_end + 1u64, file_path, ranges, hunks, next_hunk_index, show_next_line, still_matches),
-                    false -> still_matches
-                }
+                let candidate_next: u64 = match newline_offset < diff_text.length {
+                    true -> newline_offset + 1u64,
+                    false -> diff_text.length
+                };
+                match candidate_next > cursor && candidate_next < diff_text.length {
+                    true -> {
+                        keep_going = true;
+                        next_offset = candidate_next;
+                    },
+                    false -> {}
+                };
             }
         };
-        outcome
+        transition {
+            !keep_going -> still_matches,
+            next_offset <= cursor -> still_matches,
+            next_offset > diff_text.length -> still_matches,
+            _ -> walk_diff_lines(diff_text, next_offset, target_path, changed_ranges, hunks, next_hunk_index, show_next_line, still_matches)
+        }
     }
 }
 
 public machine resolve_omega_binary(
-    repository_root: @[u8],
-    out_buffer: |bytes|::DynamicBytes
-) -> |filesystem_helpers|::CanonicalPathOutcome
+    repository_root: @[u8]
+) -> |byte_buffer|::ByteBuffer
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    let environment_result: |filesystem_helpers|::EnvReadOutcome = |filesystem_helpers|::read_env_to_buffer("OMEGA_BIN", move out_buffer);
-    let outcome: |filesystem_helpers|::CanonicalPathOutcome = match environment_result {
-        |filesystem_helpers|::EnvReadOutcome::Ok { buffer as found } ->
-            match found.length > 0u64 {
-                true -> |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move found },
-                false -> blocks? try_repository_or_search_path(repository_root, move found)
-            },
-        |filesystem_helpers|::EnvReadOutcome::Missing { buffer as missing_buffer } -> blocks? try_repository_or_search_path(repository_root, move missing_buffer),
-        |filesystem_helpers|::EnvReadOutcome::Failed { buffer as failed_buffer } -> blocks? try_repository_or_search_path(repository_root, move failed_buffer)
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
+    let env_scratch: |legacy_bytes|::DynamicBytes = match |legacy_bytes|::buffer_allocate(1024u64) {
+        |legacy_bytes|::BufferCreateOutcome::Failed -> {
+            crash Abort;
+        },
+        |legacy_bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer
     };
-    outcome
+    let outcome: |byte_buffer|::ByteBuffer = match |filesystem_helpers|::read_env_to_buffer("OMEGA_BIN", move env_scratch) {
+        |filesystem_helpers|::EnvReadOutcome::Ok { buffer as found } -> {
+            let env_copy: |byte_buffer|::ByteBuffer = copy_legacy_bytes(@found);
+            |legacy_bytes|::buffer_release(move found);
+            match |byte_buffer|::buffer_length(@env_copy) > 0u64 {
+                true -> move env_copy,
+                false -> {
+                    |byte_buffer|::buffer_release(move env_copy);
+                    blocks? resolve_repository_or_fallback(repository_root)
+                }
+            }
+        },
+        |filesystem_helpers|::EnvReadOutcome::Missing { buffer as dropped } -> {
+            |legacy_bytes|::buffer_release(move dropped);
+            blocks? resolve_repository_or_fallback(repository_root)
+        },
+        |filesystem_helpers|::EnvReadOutcome::Failed { buffer as dropped } -> {
+            |legacy_bytes|::buffer_release(move dropped);
+            blocks? resolve_repository_or_fallback(repository_root)
+        }
+    };
+    move outcome
 
-    machine try_repository_or_search_path(
-        repository_root: @[u8],
-        buffer: |bytes|::DynamicBytes
-    ) -> |filesystem_helpers|::CanonicalPathOutcome
+    machine resolve_repository_or_fallback(
+        repo_root: @[u8]
+    ) -> |byte_buffer|::ByteBuffer
         blocks?
-        crashes? Trap
         crashes? Abort
-        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let is_windows: bool8 = |host_platform|::HostPlatform::is_windows();
-        let relative_binary_path: @[u8] = match is_windows {
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let relative_binary: @[u8] = match |host_platform|::HostPlatform::is_windows() {
             true -> "target/release/omega.exe",
             false -> "target/release/omega"
         };
-        mutable binary_path_buffer: |bytes|::DynamicBytes = move buffer;
-        |bytes|::buffer_clear(@mutable binary_path_buffer);
-        let outcome: |filesystem_helpers|::CanonicalPathOutcome = match |bytes|::path_join_to_buffer(move binary_path_buffer, repository_root, relative_binary_path, is_windows) {
-            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> fallback_omega(move failed),
-            |bytes|::BufferAppendOutcome::Ok { buffer as candidate } -> {
-                let candidate_path_storage: @[u8] = |pages|::as_slice::<u8>(@candidate.run);
-                let candidate_path: @[u8] = @candidate_path_storage[0..|bytes|::min_u64(candidate.length, candidate_path_storage.length)];
-                match blocks? |filesystem_helpers|::query_metadata_path(candidate_path) {
-                    |filesystem_helpers|::MetadataQueryResult::Ok { metadata as _ } -> |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move candidate },
-                    |filesystem_helpers|::MetadataQueryResult::NotFound -> fallback_omega(move candidate),
-                    |filesystem_helpers|::MetadataQueryResult::Failed -> fallback_omega(move candidate)
-                }
+        let candidate: |byte_buffer|::ByteBuffer = |host_io|::path_join(repo_root, relative_binary);
+        let exists: bool8 = blocks? |host_io|::path_exists(|byte_buffer|::buffer_as_bytes(@candidate));
+        let outcome: |byte_buffer|::ByteBuffer = match exists {
+            true -> move candidate,
+            false -> {
+                |byte_buffer|::buffer_release(move candidate);
+                |byte_buffer|::buffer_from_bytes("omega")
             }
         };
-        outcome
-    }
-
-    machine fallback_omega(
-        buffer: |bytes|::DynamicBytes
-    ) -> |filesystem_helpers|::CanonicalPathOutcome
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
-        mutable target: |bytes|::DynamicBytes = move buffer;
-        |bytes|::buffer_clear(@mutable target);
-        let outcome: |filesystem_helpers|::CanonicalPathOutcome = match |bytes|::buffer_append_bytes(move target, "omega") {
-            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
-            |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move ready }
-        };
-        outcome
+        move outcome
     }
 }
 
-public machine git_merge_base(
-    repository_root: @[u8],
-    base_rev: @[u8],
-    out_ancestor: |bytes|::DynamicBytes
-) -> |filesystem_helpers|::CanonicalPathOutcome
-    blocks?
-    terminates?
-    crashes? Trap
+machine copy_legacy_bytes(
+    source: @|legacy_bytes|::DynamicBytes
+) -> |byte_buffer|::ByteBuffer
     crashes? Abort
-    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    let outcome: |filesystem_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(128u64) {
-        |bytes|::BufferCreateOutcome::Failed -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_ancestor },
-        |bytes|::BufferCreateOutcome::Ok { buffer as commit_expression_buffer } ->
-            match |bytes|::buffer_append_bytes(move commit_expression_buffer, base_rev) {
-                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                    |bytes|::buffer_release(move failed);
-                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_ancestor }
-                },
-                |bytes|::BufferAppendOutcome::Ok { buffer as revision_buffer } ->
-                    match |bytes|::buffer_append_bytes(move revision_buffer, "^{commit}") {
-                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                            |bytes|::buffer_release(move failed);
-                            |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_ancestor }
-                        },
-                        |bytes|::BufferAppendOutcome::Ok { buffer as commit_expression } -> {
-                            let expression_storage: @[u8] = |pages|::as_slice::<u8>(@commit_expression.run);
-                            let expression_bytes: @[u8] = @expression_storage[0..|bytes|::min_u64(commit_expression.length, expression_storage.length)];
-                            let resolve_commit_arguments: [@[u8]; 4] = ["rev-parse", "--verify", "--end-of-options", expression_bytes];
-                            let commit_result: |filesystem_helpers|::CanonicalPathOutcome = blocks? run_git_capture(repository_root, @resolve_commit_arguments[..], move out_ancestor);
-                            |bytes|::buffer_release(move commit_expression);
-                            match commit_result {
-                                |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } ->
-                                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
-                                |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as commit_buffer } -> {
-                                    let commit_storage: @[u8] = |pages|::as_slice::<u8>(@commit_buffer.run);
-                                    let commit_bytes: @[u8] = @commit_storage[0..|bytes|::min_u64(commit_buffer.length, commit_storage.length)];
-                                    let revision_output: @[u8] = commit_bytes;
-                                    let commit_bounds: |bytes|::ByteSpan = |bytes|::trim_ascii_span(revision_output);
-                                    let trimmed_revision: @[u8] = @revision_output[commit_bounds.start..commit_bounds.end];
-                                    let base_commit: @[u8] = trimmed_revision;
-                                    match |bytes|::buffer_allocate(128u64) {
-                                        |bytes|::BufferCreateOutcome::Failed -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move commit_buffer },
-                                        |bytes|::BufferCreateOutcome::Ok { buffer as merge_base_buffer } -> {
-                                            let merge_base_arguments: [@[u8]; 3] = ["merge-base", base_commit, "HEAD"];
-                                            let merge_base_result: |filesystem_helpers|::CanonicalPathOutcome = blocks? run_git_capture(
-                                                repository_root,
-                                                @merge_base_arguments[..],
-                                                move merge_base_buffer
-                                            );
-                                            |bytes|::buffer_release(move commit_buffer);
-                                            merge_base_result
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-            }
-    };
-    outcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let storage: @[u8] = |pages|::as_slice::<u8>(@source.run);
+    |byte_buffer|::buffer_from_bytes(@storage[0..|byte_buffer|::min_u64(source.length, storage.length)])
 }
 
 public machine run_git_capture(
     repository_root: @[u8],
-    arguments: @[@[u8]],
-    stdout_buffer: |bytes|::DynamicBytes
-) -> |filesystem_helpers|::CanonicalPathOutcome
+    arguments: @[@[u8]]
+) -> GitCaptureOutcome
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    let selected_outcome: |filesystem_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(1024u64) {
-        |bytes|::BufferCreateOutcome::Failed -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move stdout_buffer },
-        |bytes|::BufferCreateOutcome::Ok { buffer as diagnostic_buffer } -> {
-            let empty_environment: [@[u8]; 0] = [];
-            let outcome: |execution|::CommandOutput = blocks? |execution|::run_command_with_timeout(
-                "git",
-                arguments,
-                repository_root,
-                @empty_environment[..],
-                60000u64,
-                move stdout_buffer,
-                move diagnostic_buffer
-            );
-            let succeeded: bool8 = outcome.succeeded && !outcome.stdout_truncated;
-            let |execution|::CommandOutput {
-                succeeded as _,
-                spawn_failed as _,
-                timed_out as _,
-                exit_code as _,
-                elapsed_milliseconds as _,
-                stdout_truncated as _,
-                stderr_truncated as _,
-                stdout as captured_output,
-                stderr as captured_diagnostics
-            } = move outcome;
-            match succeeded {
-                true -> {
-                    |bytes|::buffer_release(move captured_diagnostics);
-                    |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move captured_output }
-                },
-                false -> {
-                    |bytes|::buffer_release(move captured_output);
-                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move captured_diagnostics }
-                }
-            }
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    let empty_environment: [@[u8]; 0] = [];
+    let stdout_init: |legacy_bytes|::DynamicBytes = match |legacy_bytes|::buffer_allocate(16384u64) {
+        |legacy_bytes|::BufferCreateOutcome::Failed -> {
+            crash Abort;
+        },
+        |legacy_bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer
+    };
+    let stderr_init: |legacy_bytes|::DynamicBytes = match |legacy_bytes|::buffer_allocate(4096u64) {
+        |legacy_bytes|::BufferCreateOutcome::Failed -> {
+            |legacy_bytes|::buffer_release(move stdout_init);
+            crash Abort;
+        },
+        |legacy_bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer
+    };
+    let output: |execution|::CommandOutput = blocks? |execution|::run_command_with_timeout(
+        "git",
+        arguments,
+        repository_root,
+        @empty_environment[..],
+        60000u64,
+        move stdout_init,
+        move stderr_init
+    );
+    let succeeded: bool8 = output.succeeded && !output.stdout_truncated;
+    let |execution|::CommandOutput {
+        succeeded as _,
+        spawn_failed as _,
+        timed_out as _,
+        exit_code as _,
+        elapsed_milliseconds as _,
+        stdout_truncated as _,
+        stderr_truncated as _,
+        stdout as captured_stdout,
+        stderr as captured_stderr
+    } = move output;
+    let outcome: GitCaptureOutcome = match succeeded {
+        true -> {
+            let copied: |byte_buffer|::ByteBuffer = copy_legacy_bytes(@captured_stdout);
+            |legacy_bytes|::buffer_release(move captured_stdout);
+            |legacy_bytes|::buffer_release(move captured_stderr);
+            GitCaptureOutcome::Ok { output: move copied }
+        },
+        false -> {
+            let copied: |byte_buffer|::ByteBuffer = copy_legacy_bytes(@captured_stderr);
+            |legacy_bytes|::buffer_release(move captured_stdout);
+            |legacy_bytes|::buffer_release(move captured_stderr);
+            GitCaptureOutcome::Failed { stderr: move copied }
         }
     };
-    selected_outcome
+    move outcome
+}
+
+public machine git_merge_base(
+    repository_root: @[u8],
+    base_revision: @[u8]
+) -> GitCaptureOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    let commit_spec: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join2(base_revision, "^{commit}");
+    let commit_result: GitCaptureOutcome = blocks? resolve_commit(repository_root, |byte_buffer|::buffer_as_bytes(@commit_spec));
+    |byte_buffer|::buffer_release(move commit_spec);
+    let outcome: GitCaptureOutcome = match move commit_result {
+        GitCaptureOutcome::Failed { stderr } -> GitCaptureOutcome::Failed { stderr: move stderr },
+        GitCaptureOutcome::Ok { output as commit_output } -> {
+            let merge_result: GitCaptureOutcome = blocks? run_merge_base(
+                repository_root,
+                |byte_buffer|::trim_ascii_bytes(|byte_buffer|::buffer_as_bytes(@commit_output))
+            );
+            |byte_buffer|::buffer_release(move commit_output);
+            move merge_result
+        }
+    };
+    move outcome
+
+    machine resolve_commit(
+        repo_root: @[u8],
+        spec_slice: @[u8]
+    ) -> GitCaptureOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
+        let arguments: [@[u8]; 4] = ["rev-parse", "--verify", "--end-of-options", spec_slice];
+        blocks? run_git_capture(repo_root, @arguments[..])
+    }
+
+    machine run_merge_base(
+        repo_root: @[u8],
+        base_commit: @[u8]
+    ) -> GitCaptureOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
+        let arguments: [@[u8]; 3] = ["merge-base", base_commit, "HEAD"];
+        blocks? run_git_capture(repo_root, @arguments[..])
+    }
 }

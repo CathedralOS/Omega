@@ -1,10 +1,8 @@
 // Attribution work-interval state (`<git-dir>/omega-work-interval.json`).
-// Mirrors `tools/xtask/src/work_interval.rs`.
 
-use foundation/bytes.omg;
+use foundation/bytes.omg as legacy_bytes;
 use foundation/execution.omg;
 use foundation/filesystem_helpers.omg;
-use foundation/json.omg;
 use foundation/platform.omg as host_platform;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -13,15 +11,12 @@ use {omega}/language/core/process/program_launch.omg;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as filesystem_paths;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/virtual_memory.omg;
 use {system}/virtual_memory/pages.omg;
-
-machine interval_file_name(
-) -> @[u8]
-    reaches none
-{
-    "omega-work-interval.json"
-}
+use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
+use {xtask_shared}/json_codec.omg;
+use {xtask_shared}/process.omg;
 
 public data IntervalEpochOutcome [copy] {
     case Ok(epoch_seconds: i64);
@@ -33,255 +28,265 @@ public data IntervalBoolOutcome [copy] {
     case Failed;
 }
 
+data IntervalPathOutcome {
+    case Missing;
+    case Ok(file_path: |byte_buffer|::ByteBuffer);
+}
+
+machine allocate_legacy_buffer(
+    min_capacity: u64
+) -> |legacy_bytes|::DynamicBytes
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    let allocation: |legacy_bytes|::BufferCreateOutcome = |legacy_bytes|::buffer_allocate(min_capacity);
+    transition move allocation {
+        |legacy_bytes|::BufferCreateOutcome::Failed -> {
+            crash Abort;
+        },
+        |legacy_bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer
+    }
+}
+
 machine run_git_trimmed(
     repository_root: @[u8],
-    arguments: @[@[u8]],
-    output_buffer: |bytes|::DynamicBytes
-) -> |filesystem_helpers|::CanonicalPathOutcome
+    arguments: @[@[u8]]
+) -> |process|::GitTrimmedOutcome
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let selected_outcome: |filesystem_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(1024u64) {
-        |bytes|::BufferCreateOutcome::Failed -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move output_buffer },
-        |bytes|::BufferCreateOutcome::Ok { buffer as err_buffer } -> {
-            let empty_env: [@[u8]; 0] = [];
-            let outcome: |execution|::CommandOutput = blocks? |execution|::run_command_with_timeout(
-                "git",
-                arguments,
-                repository_root,
-                @empty_env[..],
-                30000u64,
-                move output_buffer,
-                move err_buffer
-            );
-            let succeeded: bool8 = outcome.succeeded;
-            let truncated: bool8 = outcome.stdout_truncated;
-            let |execution|::CommandOutput {
-                succeeded as _,
-                spawn_failed as _,
-                timed_out as _,
-                exit_code as _,
-                elapsed_milliseconds as _,
-                stdout_truncated as _,
-                stderr_truncated as _,
-                stdout as captured_out,
-                stderr as captured_err
-            } = move outcome;
-            |bytes|::buffer_release(move captured_err);
-            match succeeded && !truncated {
-                false -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move captured_out },
-                true -> {
-                    mutable trimmed_buffer: |bytes|::DynamicBytes = move captured_out;
-                    let git_output_storage: @[u8] = |pages|::as_slice::<u8>(@trimmed_buffer.run);
-                    let git_output_bytes: @[u8] = @git_output_storage[0..|bytes|::min_u64(trimmed_buffer.length, git_output_storage.length)];
-                    let trimmed_output_source: @[u8] = git_output_bytes;
-                    let trimmed_output_bounds: |bytes|::ByteSpan = |bytes|::trim_ascii_span(trimmed_output_source);
-                    let trimmed_output_view: @[u8] = @trimmed_output_source[trimmed_output_bounds.start..trimmed_output_bounds.end];
-                    let trimmed_len: u64 = trimmed_output_view.length;
-                    let command_output_storage: @[u8] = |pages|::as_slice::<u8>(@trimmed_buffer.run);
-                    let command_output_bytes: @[u8] = @command_output_storage[0..|bytes|::min_u64(trimmed_buffer.length, command_output_storage.length)];
-                    let leading_trim: u64 = trim_leading_offset(command_output_bytes);
-                    match leading_trim > 0u64 && trimmed_len > 0u64 {
-                        true -> shift_and_trim(move trimmed_buffer, leading_trim, trimmed_len),
-                        false -> {
-                            |bytes|::buffer_set_length(@mutable trimmed_buffer, trimmed_len);
-                            |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move trimmed_buffer }
-                        }
-                    }
-                }
-            }
+    let empty_environment: [@[u8]; 0] = [];
+    let output: |execution|::CommandOutput = blocks? |execution|::run_command_with_timeout(
+        "git",
+        arguments,
+        repository_root,
+        @empty_environment[..],
+        30000u64,
+        allocate_legacy_buffer(4096u64),
+        allocate_legacy_buffer(1024u64)
+    );
+    let succeeded: bool8 = output.succeeded && !output.stdout_truncated;
+    let |execution|::CommandOutput {
+        succeeded as _,
+        spawn_failed as _,
+        timed_out as _,
+        exit_code as _,
+        elapsed_milliseconds as _,
+        stdout_truncated as _,
+        stderr_truncated as _,
+        stdout as captured_stdout,
+        stderr as captured_stderr
+    } = move output;
+    |legacy_bytes|::buffer_release(move captured_stderr);
+    let outcome: |process|::GitTrimmedOutcome = match succeeded {
+        false -> {
+            |legacy_bytes|::buffer_release(move captured_stdout);
+            |process|::GitTrimmedOutcome::Failed
+        },
+        true -> {
+            let copied: |byte_buffer|::ByteBuffer = copy_trimmed_legacy(@captured_stdout);
+            |legacy_bytes|::buffer_release(move captured_stdout);
+            |process|::GitTrimmedOutcome::Ok { output: move copied }
         }
     };
-    selected_outcome
+    move outcome
 
-    machine trim_leading_offset(
-        text: @[u8]
-    ) -> u64
-        reaches none
-    {
-        step(text, 0u64, text.length)
-
-        machine step(
-            text: @[u8],
-            index: u64,
-            remaining: u64
-        ) -> u64
-            requires remaining <= text.length && index == text.length - remaining
-            reaches none
-            terminates by remaining
-        {
-            let outcome: u64 = match remaining > 0u64 {
-                false -> text.length,
-                true ->
-                    match |bytes|::is_ascii_whitespace(text[index]) {
-                        true -> step(text, index + 1u64, remaining - 1u64),
-                        false -> index
-                    }
-            };
-            outcome
-        }
-    }
-
-    machine shift_and_trim(
-        source: |bytes|::DynamicBytes,
-        offset: u64,
-        trimmed_length: u64
-    ) -> |filesystem_helpers|::CanonicalPathOutcome
-        crashes? Trap
+    machine copy_trimmed_legacy(
+        source: @|legacy_bytes|::DynamicBytes
+    ) -> |byte_buffer|::ByteBuffer
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |filesystem_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(trimmed_length +| 1u64) {
-            |bytes|::BufferCreateOutcome::Failed -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move source },
-            |bytes|::BufferCreateOutcome::Ok { buffer as clean_buffer } -> {
-                let source_content_storage: @[u8] = |pages|::as_slice::<u8>(@source.run);
-                let source_content_bytes: @[u8] = @source_content_storage[0..|bytes|::min_u64(source.length, source_content_storage.length)];
-                let raw_slice: @[u8] = source_content_bytes;
-                let end_offset: u64 = |bytes|::min_u64(offset +| trimmed_length, raw_slice.length);
-                let safe_start: u64 = |bytes|::min_u64(offset, end_offset);
-                let copied: |bytes|::BufferAppendOutcome = |bytes|::buffer_append_bytes(move clean_buffer, @raw_slice[safe_start..end_offset]);
-                |bytes|::buffer_release(move source);
-                match copied {
-                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
-                    |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move ready }
-                }
-            }
-        };
-        outcome
+        let storage: @[u8] = |pages|::as_slice::<u8>(@source.run);
+        let used: @[u8] = @storage[0..|byte_buffer|::min_u64(source.length, storage.length)];
+        |byte_buffer|::buffer_from_bytes(|byte_buffer|::trim_ascii_bytes(used))
     }
 }
 
 machine resolve_interval_file_path(
-    repository_root: @[u8],
-    path_buffer: |bytes|::DynamicBytes
-) -> |filesystem_helpers|::CanonicalPathOutcome
+    repository_root: @[u8]
+) -> IntervalPathOutcome
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let args: [@[u8]; 2] = ["rev-parse", "--absolute-git-dir"];
-    let outcome: |filesystem_helpers|::CanonicalPathOutcome = match blocks? run_git_trimmed(repository_root, @args[..], move path_buffer) {
-        |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
-        |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as dir_buffer } -> {
-            let state_directory_storage: @[u8] = |pages|::as_slice::<u8>(@dir_buffer.run);
-            let state_directory_bytes: @[u8] = @state_directory_storage[0..|bytes|::min_u64(dir_buffer.length, state_directory_storage.length)];
-            let dir_slice: @[u8] = state_directory_bytes;
-            let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-            let is_absolute: bool8 = is_absolute_path(dir_slice, is_win);
-            match is_absolute {
-                false -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move dir_buffer },
-                true ->
-                    match |bytes|::buffer_allocate(4096u64) {
-                        |bytes|::BufferCreateOutcome::Failed -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move dir_buffer },
-                        |bytes|::BufferCreateOutcome::Ok { buffer as out_buffer } -> {
-                            let joined_directory_storage: @[u8] = |pages|::as_slice::<u8>(@dir_buffer.run);
-                            let joined_directory_bytes: @[u8] = @joined_directory_storage[0..|bytes|::min_u64(dir_buffer.length, joined_directory_storage.length)];
-                            let joined: |bytes|::BufferAppendOutcome = |bytes|::path_join_to_buffer(
-                                move out_buffer,
-                                joined_directory_bytes,
-                                interval_file_name(),
-                                is_win
-                            );
-                            |bytes|::buffer_release(move dir_buffer);
-                            match joined {
-                                |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
-                                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
-                                |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move ready }
-                            }
-                        }
-                    }
-            }
+    let git_arguments: [@[u8]; 2] = ["rev-parse", "--absolute-git-dir"];
+    let outcome: IntervalPathOutcome = match blocks? run_git_trimmed(repository_root, @git_arguments[..]) {
+        |process|::GitTrimmedOutcome::Failed -> IntervalPathOutcome::Missing,
+        |process|::GitTrimmedOutcome::Ok { output as git_dir_buffer } -> {
+            let is_windows: bool8 = |host_platform|::HostPlatform::is_windows();
+            let result: IntervalPathOutcome = build_joined_path(|byte_buffer|::buffer_as_bytes(@git_dir_buffer), is_windows);
+            |byte_buffer|::buffer_release(move git_dir_buffer);
+            move result
         }
     };
-    outcome
+    move outcome
+
+    machine build_joined_path(
+        git_directory: @[u8],
+        is_windows: bool8
+    ) -> IntervalPathOutcome
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: IntervalPathOutcome = match is_absolute_path(git_directory, is_windows) {
+            false -> IntervalPathOutcome::Missing,
+            true -> IntervalPathOutcome::Ok {
+                    file_path: |host_io|::path_join(git_directory, "omega-work-interval.json")
+                }
+        };
+        move outcome
+    }
 
     machine is_absolute_path(
-        path: @[u8],
+        candidate_path: @[u8],
         is_windows: bool8
     ) -> bool8
         reaches none
     {
         transition is_windows {
-            false -> path.length > 0u64 && path[0] == 47u8,
+            false -> candidate_path.length > 0u64 && candidate_path[0] == 47u8,
             true ->
-                (path.length >= 2u64 && ((path[0] >= 65u8 && path[0] <= 90u8) || (path[0] >= 97u8 && path[0] <= 122u8)) && path[1] == 58u8) || (path.length >= 2u64
-                    && (path[0] == 92u8 || path[0] == 47u8) && (path[1] == 92u8 || path[1] == 47u8))
+                (candidate_path.length >= 2u64 && ((candidate_path[0] >= 65u8 && candidate_path[0] <= 90u8) || (candidate_path[0] >= 97u8 && candidate_path[0] <= 122u8))
+                    && candidate_path[1] == 58u8) || (candidate_path.length >= 2u64 && (candidate_path[0] == 92u8 || candidate_path[0] == 47u8)
+                    && (candidate_path[1] == 92u8 || candidate_path[1] == 47u8))
         }
     }
 }
 
-machine is_ascii_hex_string(
-    bytes: @[u8]
+machine is_ascii_hex_commit(
+    commit_bytes: @[u8]
 ) -> bool8
     reaches none
 {
-    step(bytes, 0u64, bytes.length)
+    (commit_bytes.length == 40u64 || commit_bytes.length == 64u64) && check_hex_digits(commit_bytes, 0u64)
 
-    machine step(
+    machine check_hex_digits(
         bytes: @[u8],
-        index: u64,
-        remaining: u64
+        cursor: u64
     ) -> bool8
-        requires remaining <= bytes.length && index == bytes.length - remaining
+        requires cursor <= bytes.length
+        terminates by bytes.length - cursor
         reaches none
-        terminates by remaining
     {
-        let outcome: bool8 = match remaining > 0u64 {
-            false -> true,
-            true -> {
-                let nibble: i8 = |bytes|::hex_nibble_value(bytes[index]);
-                match nibble >= 0i8 && nibble < 16i8 {
-                    true -> step(bytes, index + 1u64, remaining - 1u64),
-                    false -> false
-                }
-            }
+        let at_end: bool8 = cursor >= bytes.length;
+        let digit_ok: bool8 = match at_end {
+            true -> true,
+            false -> |byte_buffer|::is_ascii_hex_digit(bytes[cursor])
         };
-        outcome
+        transition at_end || !digit_ok {
+            true -> at_end,
+            false -> check_hex_digits(bytes, cursor + 1u64)
+        }
     }
 }
 
 machine has_only_allowed_interval_keys(
-    object_json: @[u8]
+    json_bytes: @[u8]
 ) -> bool8
-    reaches none
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
 {
-    let first: |json|::JsonObjectEntryStep = |json|::json_object_first_entry(object_json);
-    step(object_json, first, 0u64)
+    let root_span: |json_codec|::JsonSpan = |json_codec|::json_value_span(json_bytes, 0u64);
+    let json_ok: bool8 = |json_codec|::json_validate(json_bytes);
+    let is_object_start: bool8 = match root_span.found && root_span.start < root_span.end && root_span.end <= json_bytes.length {
+        true -> json_bytes[root_span.start] == 123u8,
+        false -> false
+    };
+    transition {
+        !root_span.found -> false,
+        !json_ok -> false,
+        !is_object_start -> false,
+        _ -> scan_object_keys(json_bytes, root_span.start + 1u64, root_span.end, 0u64)
+    }
 
-    machine step(
-        object_json: @[u8],
-        entry: |json|::JsonObjectEntryStep,
-        seen_count: u64
+    machine scan_object_keys(
+        source: @[u8],
+        cursor: u64,
+        object_end: u64,
+        key_count: u64
     ) -> bool8
-        requires seen_count <= 16u64
-        reaches none
-        terminates by 16u64 - seen_count
+        requires cursor <= object_end && object_end <= source.length
+        terminates by object_end - cursor
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: bool8 = match !entry.found || seen_count >= 16u64 {
-            true -> seen_count == 3u64,
-            false ->
-                match entry.key_start <= entry.key_end && entry.key_end <= object_json.length {
+        let start_offset: u64 = |json_codec|::json_skip_whitespace(source, cursor);
+        mutable keep_going: bool8 = false;
+        mutable done_result: bool8 = false;
+        mutable next_cursor: u64 = object_end;
+        mutable next_count: u64 = key_count;
+        match start_offset >= object_end || source[start_offset] == 125u8 {
+            true -> {
+                done_result = key_count == 3u64;
+            },
+            false -> {
+                let key_span: |json_codec|::JsonSpan = |json_codec|::json_value_span(source, start_offset);
+                let key_allowed: bool8 = match key_span.found && key_span.end <= object_end && source[key_span.start] == 34u8 {
                     false -> false,
-                    true -> {
-                        let key_slice: @[u8] = @object_json[entry.key_start..entry.key_end];
-                        let known: bool8 = |json|::is_json_string_equal(key_slice, "version") || |json|::is_json_string_equal(key_slice, "source")
-                            || |json|::is_json_string_equal(key_slice, "started_epoch");
-                        match known {
-                            false -> false,
-                            true -> {
-                                let next_entry: |json|::JsonObjectEntryStep = |json|::json_object_entry_at(object_json, entry.next_position);
-                                step(object_json, next_entry, seen_count + 1u64)
+                    true ->
+                        match |json_codec|::json_decode_string(source, key_span) {
+                            |json_codec|::JsonStringOutcome::Invalid -> false,
+                            |json_codec|::JsonStringOutcome::Ok { decoded } -> {
+                                let known: bool8 = is_allowed_interval_key(|byte_buffer|::buffer_as_bytes(@decoded));
+                                |byte_buffer|::buffer_release(move decoded);
+                                known
                             }
                         }
+                };
+                match !key_allowed || key_count >= 16u64 {
+                    true -> {},
+                    false -> {
+                        let colon_offset: u64 = |json_codec|::json_skip_whitespace(source, key_span.end);
+                        match colon_offset >= object_end || source[colon_offset] != 58u8 {
+                            true -> {},
+                            false -> {
+                                let value_span: |json_codec|::JsonSpan = |json_codec|::json_value_span(source, colon_offset + 1u64);
+                                match !value_span.found || value_span.end > object_end {
+                                    true -> {},
+                                    false -> {
+                                        let sep_offset: u64 = |json_codec|::json_skip_whitespace(source, value_span.end);
+                                        match sep_offset < object_end && source[sep_offset] == 44u8 {
+                                            true -> {
+                                                keep_going = true;
+                                                next_cursor = sep_offset + 1u64;
+                                                next_count = key_count +| 1u64;
+                                            },
+                                            false -> {
+                                                done_result = sep_offset < object_end && source[sep_offset] == 125u8 && (key_count +| 1u64) == 3u64;
+                                            }
+                                        };
+                                    }
+                                };
+                            }
+                        };
                     }
-                }
+                };
+            }
         };
-        outcome
+        transition {
+            !keep_going -> done_result,
+            next_cursor <= cursor -> done_result,
+            next_cursor > object_end -> done_result,
+            _ -> scan_object_keys(source, next_cursor, object_end, next_count)
+        }
+    }
+
+    machine is_allowed_interval_key(
+        key_name: @[u8]
+    ) -> bool8
+        reaches none
+    {
+        |byte_buffer|::bytes_equal(key_name, "version") || |byte_buffer|::bytes_equal(key_name, "source") || |byte_buffer|::bytes_equal(
+            key_name,
+            "started_epoch"
+        )
     }
 }
 
@@ -297,53 +302,174 @@ machine validate_source_commit(
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match version == 1u64 && started_epoch > 0i64 && (source_commit.length == 40u64 || source_commit.length == 64u64) && is_ascii_hex_string(source_commit) {
+    let shape_valid: bool8 = version == 1u64 && started_epoch > 0i64 && is_ascii_hex_commit(source_commit);
+    let verified: bool8 = match shape_valid {
         false -> false,
-        true ->
-            match |bytes|::buffer_allocate(128u64) {
-                |bytes|::BufferCreateOutcome::Failed -> false,
-                |bytes|::BufferCreateOutcome::Ok { buffer as spec_buffer } ->
-                    match |bytes|::buffer_append_bytes(move spec_buffer, source_commit) {
-                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                            |bytes|::buffer_release(move failed);
-                            false
-                        },
-                        |bytes|::BufferAppendOutcome::Ok { buffer as with_oid } ->
-                            match |bytes|::buffer_append_bytes(move with_oid, "^{commit}") {
-                                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                                    |bytes|::buffer_release(move failed);
-                                    false
-                                },
-                                |bytes|::BufferAppendOutcome::Ok { buffer as spec_ready } -> {
-                                    let revision_spec_storage: @[u8] = |pages|::as_slice::<u8>(@spec_ready.run);
-                                    let revision_spec_bytes: @[u8] = @revision_spec_storage[0..|bytes|::min_u64(spec_ready.length, revision_spec_storage.length)];
-                                    let spec_slice: @[u8] = revision_spec_bytes;
-                                    let args: [@[u8]; 3] = ["rev-parse", "--verify", spec_slice];
-                                    let verified: bool8 = match |bytes|::buffer_allocate(128u64) {
-                                        |bytes|::BufferCreateOutcome::Failed -> false,
-                                        |bytes|::BufferCreateOutcome::Ok { buffer as out_buffer } ->
-                                            match blocks? run_git_trimmed(repository_root, @args[..], move out_buffer) {
-                                                |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
-                                                    |bytes|::buffer_release(move failed);
-                                                    false
-                                                },
-                                                |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as resolved_buffer } -> {
-                                                    let resolved_revision_storage: @[u8] = |pages|::as_slice::<u8>(@resolved_buffer.run);
-                                                    let resolved_revision_bytes: @[u8] = @resolved_revision_storage[0..|bytes|::min_u64(resolved_buffer.length, resolved_revision_storage.length)];
-                                                    let matches: bool8 = |bytes|::slice_equal(resolved_revision_bytes, source_commit);
-                                                    |bytes|::buffer_release(move resolved_buffer);
-                                                    matches
-                                                }
-                                            }
-                                    };
-                                    |bytes|::buffer_release(move spec_ready);
-                                    verified
-                                }
-                            }
-                    }
-            }
+        true -> {
+            let revision_spec: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join2(source_commit, "^{commit}");
+            let matches: bool8 = blocks? check_commit_spec(repository_root, |byte_buffer|::buffer_as_bytes(@revision_spec), source_commit);
+            |byte_buffer|::buffer_release(move revision_spec);
+            matches
+        }
     };
-    outcome
+    verified
+
+    machine check_commit_spec(
+        repo_root: @[u8],
+        spec_slice: @[u8],
+        expected_commit: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
+        let git_arguments: [@[u8]; 3] = ["rev-parse", "--verify", spec_slice];
+        let outcome: bool8 = match blocks? run_git_trimmed(repo_root, @git_arguments[..]) {
+            |process|::GitTrimmedOutcome::Failed -> false,
+            |process|::GitTrimmedOutcome::Ok { output as resolved_commit } -> {
+                let equal: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@resolved_commit), expected_commit);
+                |byte_buffer|::buffer_release(move resolved_commit);
+                equal
+            }
+        };
+        outcome
+    }
+}
+
+machine remove_file_if_present(
+    file_path: @[u8]
+) -> IntervalBoolOutcome
+    blocks?
+    reaches |filesystem_authority|::FilesystemNamespaceMutation
+{
+    let valid_path: bool8 = |byte_observation|::no_nul(file_path);
+    transition valid_path {
+        false -> IntervalBoolOutcome::Failed,
+        true -> blocks? remove_valid_path(file_path as + |filesystem_paths|::Path)
+    }
+
+    machine remove_valid_path(
+        target_path: @[u8] in |filesystem_paths|::Path
+    ) -> IntervalBoolOutcome
+        blocks?
+        reaches |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        let outcome: IntervalBoolOutcome = match blocks? |filesystem|::Filesystem::remove(target_path) {
+            |filesystem|::UnitResult::Ok -> IntervalBoolOutcome::Ok,
+            |filesystem|::UnitResult::Error { kind } ->
+                match kind {
+                    |filesystem|::ErrorKind::NotFound -> IntervalBoolOutcome::Ok,
+                    _ -> IntervalBoolOutcome::Failed
+                }
+        };
+        outcome
+    }
+}
+
+machine rename_into_place(
+    temporary_path: @[u8],
+    destination_path: @[u8]
+) -> bool8
+    blocks?
+    reaches |filesystem_authority|::FilesystemNamespaceMutation
+{
+    let paths_valid: bool8 = |byte_observation|::no_nul(temporary_path) && |byte_observation|::no_nul(destination_path);
+    transition paths_valid {
+        false -> false,
+        true -> blocks? rename_valid_paths(temporary_path as + |filesystem_paths|::Path, destination_path as + |filesystem_paths|::Path)
+    }
+
+    machine rename_valid_paths(
+        source_path: @[u8] in |filesystem_paths|::Path,
+        target_path: @[u8] in |filesystem_paths|::Path
+    ) -> bool8
+        blocks?
+        reaches |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        let succeeded: bool8 = match blocks? |filesystem|::Filesystem::rename(source_path, target_path) {
+            |filesystem|::UnitResult::Ok -> true,
+            |filesystem|::UnitResult::Error { kind as _ } -> false
+        };
+        succeeded
+    }
+}
+
+machine atomic_write_interval_file(
+    destination_path: @[u8],
+    contents: @[u8]
+) -> IntervalBoolOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    let ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+    blocks? try_write_attempt(destination_path, contents, ticks, 0u64)
+
+    machine try_write_attempt(
+        target_path: @[u8],
+        payload: @[u8],
+        seed_ticks: u64,
+        attempt: u64
+    ) -> IntervalBoolOutcome
+        requires attempt <= 16u64
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    {
+        let try_result: u8 = match attempt >= 16u64 {
+            true -> 2u8,
+            false -> {
+                let temp_path: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_u64(
+                    |byte_buffer|::buffer_push_byte(|byte_buffer|::buffer_push_u64(|byte_buffer|::buffer_join2(target_path, ".tmp-"), seed_ticks), 45u8),
+                    attempt
+                );
+                let step_code: u8 = blocks? write_and_rename(|byte_buffer|::buffer_as_bytes(@temp_path), target_path, payload);
+                |byte_buffer|::buffer_release(move temp_path);
+                step_code
+            }
+        };
+        transition {
+            try_result == 0u8 -> IntervalBoolOutcome::Ok,
+            try_result == 1u8 && attempt < 16u64 -> blocks? try_write_attempt(target_path, payload, seed_ticks, attempt + 1u64),
+            _ -> IntervalBoolOutcome::Failed
+        }
+    }
+
+    machine write_and_rename(
+        temp_path_slice: @[u8],
+        target_path: @[u8],
+        payload: @[u8]
+    ) -> u8
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        let exists: bool8 = blocks? |host_io|::path_exists(temp_path_slice);
+        let status: u8 = match exists {
+            true -> 1u8,
+            false ->
+                match blocks? |host_io|::write_whole_file(temp_path_slice, payload) {
+                    |host_io|::FileWriteOutcome::Failed { kind as _ } -> 2u8,
+                    |host_io|::FileWriteOutcome::Ok ->
+                        match blocks? rename_into_place(temp_path_slice, target_path) {
+                            true -> 0u8,
+                            false -> {
+                                _ = blocks? remove_file_if_present(temp_path_slice);
+                                2u8
+                            }
+                        }
+                }
+        };
+        status
+    }
 }
 
 public machine begin(
@@ -358,36 +484,22 @@ public machine begin(
     let epoch_now: i64 = |filesystem_helpers|::unix_now_seconds();
     let outcome: IntervalBoolOutcome = match epoch_now <= 0i64 {
         true -> IntervalBoolOutcome::Failed,
-        false ->
-            match |bytes|::buffer_allocate(128u64) {
-                |bytes|::BufferCreateOutcome::Failed -> IntervalBoolOutcome::Failed,
-                |bytes|::BufferCreateOutcome::Ok { buffer as head_buffer } -> {
-                    let args: [@[u8]; 3] = ["rev-parse", "--verify", "HEAD^{commit}"];
-                    match blocks? run_git_trimmed(repository_root, @args[..], move head_buffer) {
-                        |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
-                            |bytes|::buffer_release(move failed);
-                            IntervalBoolOutcome::Failed
-                        },
-                        |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as commit_buffer } -> {
-                            let start_commit_storage: @[u8] = |pages|::as_slice::<u8>(@commit_buffer.run);
-                            let start_commit_bytes: @[u8] = @start_commit_storage[0..|bytes|::min_u64(commit_buffer.length, start_commit_storage.length)];
-                            let commit_slice: @[u8] = start_commit_bytes;
-                            let valid: bool8 = (commit_slice.length == 40u64 || commit_slice.length == 64u64) && is_ascii_hex_string(commit_slice);
-                            let begin_outcome: IntervalBoolOutcome = match valid {
-                                false -> IntervalBoolOutcome::Failed,
-                                true -> blocks? write_interval_json(repository_root, commit_slice, epoch_now)
-                            };
-                            |bytes|::buffer_release(move commit_buffer);
-                            begin_outcome
-                        }
-                    }
+        false -> {
+            let head_arguments: [@[u8]; 3] = ["rev-parse", "--verify", "HEAD^{commit}"];
+            match blocks? run_git_trimmed(repository_root, @head_arguments[..]) {
+                |process|::GitTrimmedOutcome::Failed -> IntervalBoolOutcome::Failed,
+                |process|::GitTrimmedOutcome::Ok { output as head_commit } -> {
+                    let result: IntervalBoolOutcome = blocks? write_interval_record(repository_root, |byte_buffer|::buffer_as_bytes(@head_commit), epoch_now);
+                    |byte_buffer|::buffer_release(move head_commit);
+                    result
                 }
             }
+        }
     };
     outcome
 
-    machine write_interval_json(
-        repository_root: @[u8],
+    machine write_interval_record(
+        repo_root: @[u8],
         source_commit: @[u8],
         started_epoch: i64
     ) -> IntervalBoolOutcome
@@ -395,90 +507,36 @@ public machine begin(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
-        let selected_outcome: IntervalBoolOutcome = match |bytes|::buffer_allocate(4096u64) {
-            |bytes|::BufferCreateOutcome::Failed -> IntervalBoolOutcome::Failed,
-            |bytes|::BufferCreateOutcome::Ok { buffer as path_storage } ->
-                match blocks? resolve_interval_file_path(repository_root, move path_storage) {
-                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
-                        |bytes|::buffer_release(move failed);
-                        IntervalBoolOutcome::Failed
-                    },
-                    |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as target_path_buffer } -> {
-                        let write_outcome: IntervalBoolOutcome = match |bytes|::buffer_allocate(512u64) {
-                            |bytes|::BufferCreateOutcome::Failed -> IntervalBoolOutcome::Failed,
-                            |bytes|::BufferCreateOutcome::Ok { buffer as json_buffer } -> {
-                                let encoded: |bytes|::BufferAppendOutcome = encode_interval(move json_buffer, source_commit, started_epoch);
-                                match encoded {
-                                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                                        |bytes|::buffer_release(move failed);
-                                        IntervalBoolOutcome::Failed
-                                    },
-                                    |bytes|::BufferAppendOutcome::Ok { buffer as ready_json } -> {
-                                        let outcome: IntervalBoolOutcome = match |bytes|::buffer_allocate(4096u64) {
-                                            |bytes|::BufferCreateOutcome::Failed -> IntervalBoolOutcome::Failed,
-                                            |bytes|::BufferCreateOutcome::Ok { buffer as scratch_buffer } -> {
-                                                let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-                                                let target_path_storage: @[u8] = |pages|::as_slice::<u8>(@target_path_buffer.run);
-                                                let target_path_bytes: @[u8] = @target_path_storage[0..|bytes|::min_u64(target_path_buffer.length, target_path_storage.length)];
-                                                let interval_json_storage: @[u8] = |pages|::as_slice::<u8>(@ready_json.run);
-                                                let interval_json_bytes: @[u8] = @interval_json_storage[0..|bytes|::min_u64(ready_json.length, interval_json_storage.length)];
-                                                match blocks? |filesystem_helpers|::atomic_write_bytes(
-                                                        target_path_bytes,
-                                                        interval_json_bytes,
-                                                        is_win,
-                                                        ".tmp-",
-                                                        move scratch_buffer
-                                                    ) {
-                                                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
-                                                        |bytes|::buffer_release(move failed);
-                                                        IntervalBoolOutcome::Failed
-                                                    },
-                                                    |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as done_buffer } -> {
-                                                        |bytes|::buffer_release(move done_buffer);
-                                                        IntervalBoolOutcome::Ok
-                                                    }
-                                                }
-                                            }
-                                        };
-                                        |bytes|::buffer_release(move ready_json);
-                                        outcome
-                                    }
-                                }
-                            }
-                        };
-                        |bytes|::buffer_release(move target_path_buffer);
-                        write_outcome
+        let outcome: IntervalBoolOutcome = match is_ascii_hex_commit(source_commit) {
+            false -> IntervalBoolOutcome::Failed,
+            true ->
+                match blocks? resolve_interval_file_path(repo_root) {
+                    IntervalPathOutcome::Missing -> IntervalBoolOutcome::Failed,
+                    IntervalPathOutcome::Ok { file_path } -> {
+                        let json_payload: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_byte(
+                            |json_codec|::json_push_i64_field(
+                                |json_codec|::json_push_string_field(
+                                    |json_codec|::json_push_u64_field(|byte_buffer|::buffer_from_bytes("{"), "version", 1u64, false),
+                                    "source",
+                                    source_commit,
+                                    true
+                                ),
+                                "started_epoch",
+                                started_epoch,
+                                true
+                            ),
+                            125u8
+                        );
+                        let write_result: IntervalBoolOutcome = blocks? atomic_write_interval_file(
+                            |byte_buffer|::buffer_as_bytes(@file_path),
+                            |byte_buffer|::buffer_as_bytes(@json_payload)
+                        );
+                        |byte_buffer|::buffer_release(move json_payload);
+                        |byte_buffer|::buffer_release(move file_path);
+                        write_result
                     }
-                }
-        };
-        selected_outcome
-    }
-
-    machine encode_interval(
-        buffer: |bytes|::DynamicBytes,
-        source_commit: @[u8],
-        started_epoch: i64
-    ) -> |bytes|::BufferAppendOutcome
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move buffer, "{\"version\":1,\"source\":") {
-            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-            |bytes|::BufferAppendOutcome::Ok { buffer as with_prefix } ->
-                match |json|::append_json_string(move with_prefix, source_commit) {
-                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                    |bytes|::BufferAppendOutcome::Ok { buffer as with_source } ->
-                        match |bytes|::buffer_append_bytes(move with_source, ",\"started_epoch\":") {
-                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                            |bytes|::BufferAppendOutcome::Ok { buffer as with_epoch_key } ->
-                                match |bytes|::buffer_append_i64(move with_epoch_key, started_epoch) {
-                                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
-                                    |bytes|::BufferAppendOutcome::Ok { buffer as with_epoch_value } -> |bytes|::buffer_append_byte(move with_epoch_value, 125u8)
-                                }
-                        }
                 }
         };
         outcome
@@ -494,45 +552,15 @@ public machine clear(
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let outcome: IntervalBoolOutcome = match |bytes|::buffer_allocate(4096u64) {
-        |bytes|::BufferCreateOutcome::Failed -> IntervalBoolOutcome::Failed,
-        |bytes|::BufferCreateOutcome::Ok { buffer as path_storage } ->
-            match blocks? resolve_interval_file_path(repository_root, move path_storage) {
-                |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
-                    |bytes|::buffer_release(move failed);
-                    IntervalBoolOutcome::Failed
-                },
-                |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as ready_path } -> {
-                    let clear_path_storage: @[u8] = |pages|::as_slice::<u8>(@ready_path.run);
-                    let clear_path_bytes: @[u8] = @clear_path_storage[0..|bytes|::min_u64(ready_path.length, clear_path_storage.length)];
-                    let clear_outcome: IntervalBoolOutcome = blocks? remove_path_checked(clear_path_bytes);
-                    |bytes|::buffer_release(move ready_path);
-                    clear_outcome
-                }
-            }
+    let outcome: IntervalBoolOutcome = match blocks? resolve_interval_file_path(repository_root) {
+        IntervalPathOutcome::Missing -> IntervalBoolOutcome::Failed,
+        IntervalPathOutcome::Ok { file_path } -> {
+            let cleared: IntervalBoolOutcome = blocks? remove_file_if_present(|byte_buffer|::buffer_as_bytes(@file_path));
+            |byte_buffer|::buffer_release(move file_path);
+            cleared
+        }
     };
     outcome
-
-    machine remove_path_checked(
-        path: @[u8]
-    ) -> IntervalBoolOutcome
-        blocks?
-        reaches |filesystem_authority|::FilesystemNamespaceMutation
-    {
-        let outcome: IntervalBoolOutcome = match |byte_observation|::no_nul(path) {
-            false -> IntervalBoolOutcome::Failed,
-            true ->
-                match blocks? |filesystem|::Filesystem::remove(path as + |filesystem_paths|::Path) {
-                    |filesystem|::UnitResult::Ok -> IntervalBoolOutcome::Ok,
-                    |filesystem|::UnitResult::Error { kind } ->
-                        match kind {
-                            |filesystem|::ErrorKind::NotFound -> IntervalBoolOutcome::Ok,
-                            _ -> IntervalBoolOutcome::Failed
-                        }
-                }
-        };
-        outcome
-    }
 }
 
 public machine since_epoch(
@@ -544,54 +572,41 @@ public machine since_epoch(
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let outcome: IntervalEpochOutcome = match |bytes|::buffer_allocate(4096u64) {
-        |bytes|::BufferCreateOutcome::Failed -> IntervalEpochOutcome::Failed,
-        |bytes|::BufferCreateOutcome::Ok { buffer as path_storage } ->
-            match blocks? resolve_interval_file_path(repository_root, move path_storage) {
-                |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
-                    |bytes|::buffer_release(move failed);
-                    IntervalEpochOutcome::Failed
-                },
-                |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as ready_path } -> {
-                    let read_outcome: IntervalEpochOutcome = match |bytes|::buffer_allocate(1024u64) {
-                        |bytes|::BufferCreateOutcome::Failed -> IntervalEpochOutcome::Failed,
-                        |bytes|::BufferCreateOutcome::Ok { buffer as content_buffer } -> {
-                            let interval_path_storage: @[u8] = |pages|::as_slice::<u8>(@ready_path.run);
-                            let interval_path_bytes: @[u8] = @interval_path_storage[0..|bytes|::min_u64(ready_path.length, interval_path_storage.length)];
-                            match blocks? |filesystem_helpers|::read_entire_file_exact(interval_path_bytes, move content_buffer) {
-                                |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as failed } -> {
-                                    |bytes|::buffer_release(move failed);
-                                    IntervalEpochOutcome::Failed
-                                },
-                                |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as failed } -> {
-                                    |bytes|::buffer_release(move failed);
-                                    IntervalEpochOutcome::Failed
-                                },
-                                |filesystem_helpers|::BytesReadOutcome::Failed { buffer as failed } -> {
-                                    |bytes|::buffer_release(move failed);
-                                    IntervalEpochOutcome::Failed
-                                },
-                                |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
-                                    let interval_data_storage: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
-                                    let interval_data_bytes: @[u8] = @interval_data_storage[0..|bytes|::min_u64(loaded.length, interval_data_storage.length)];
-                                    let text: @[u8] = interval_data_bytes;
-                                    let parsed: IntervalEpochOutcome = blocks? parse_and_validate(repository_root, text);
-                                    |bytes|::buffer_release(move loaded);
-                                    parsed
-                                }
-                            }
-                        }
-                    };
-                    |bytes|::buffer_release(move ready_path);
-                    read_outcome
-                }
-            }
+    let outcome: IntervalEpochOutcome = match blocks? resolve_interval_file_path(repository_root) {
+        IntervalPathOutcome::Missing -> IntervalEpochOutcome::Failed,
+        IntervalPathOutcome::Ok { file_path } -> {
+            let read_result: IntervalEpochOutcome = blocks? load_and_parse(repository_root, |byte_buffer|::buffer_as_bytes(@file_path));
+            |byte_buffer|::buffer_release(move file_path);
+            read_result
+        }
     };
     outcome
 
+    machine load_and_parse(
+        repo_root: @[u8],
+        interval_path: @[u8]
+    ) -> IntervalEpochOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
+        let outcome: IntervalEpochOutcome = match blocks? |host_io|::read_whole_file(interval_path) {
+            |host_io|::FileReadOutcome::Missing -> IntervalEpochOutcome::Failed,
+            |host_io|::FileReadOutcome::Failed { kind as _ } -> IntervalEpochOutcome::Failed,
+            |host_io|::FileReadOutcome::Ok { contents } -> {
+                let parsed: IntervalEpochOutcome = blocks? parse_and_validate(repo_root, |byte_buffer|::buffer_as_bytes(@contents));
+                |byte_buffer|::buffer_release(move contents);
+                parsed
+            }
+        };
+        outcome
+    }
+
     machine parse_and_validate(
-        repository_root: @[u8],
-        text: @[u8]
+        repo_root: @[u8],
+        json_text: @[u8]
     ) -> IntervalEpochOutcome
         blocks?
         terminates?
@@ -599,38 +614,37 @@ public machine since_epoch(
         crashes? Abort
         reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
-        let outcome: IntervalEpochOutcome = match has_only_allowed_interval_keys(text) {
+        let root_span: |json_codec|::JsonSpan = |json_codec|::json_value_span(json_text, 0u64);
+        let outcome: IntervalEpochOutcome = match root_span.found && has_only_allowed_interval_keys(json_text) {
             false -> IntervalEpochOutcome::Failed,
             true -> {
-                let version_opt: |json|::JsonOptionalU64 = |json|::parse_object_u64_field(text, "version");
-                let epoch_opt: |json|::JsonOptionalI64 = |json|::parse_object_i64_field(text, "started_epoch");
-                match version_opt.found && epoch_opt.found {
-                    false -> IntervalEpochOutcome::Failed,
-                    true ->
-                        match |bytes|::buffer_allocate(128u64) {
-                            |bytes|::BufferCreateOutcome::Failed -> IntervalEpochOutcome::Failed,
-                            |bytes|::BufferCreateOutcome::Ok { buffer as source_buffer } ->
-                                match |json|::parse_object_string_field_to_buffer(text, "source", move source_buffer) {
-                                    |json|::JsonStringFieldOutcome::Missing { buffer as dropped } -> {
-                                        |bytes|::buffer_release(move dropped);
-                                        IntervalEpochOutcome::Failed
-                                    },
-                                    |json|::JsonStringFieldOutcome::Failed { buffer as dropped } -> {
-                                        |bytes|::buffer_release(move dropped);
-                                        IntervalEpochOutcome::Failed
-                                    },
-                                    |json|::JsonStringFieldOutcome::Found { buffer as loaded_source } -> {
-                                        let stored_source_storage: @[u8] = |pages|::as_slice::<u8>(@loaded_source.run);
-                                        let stored_source_bytes: @[u8] = @stored_source_storage[0..|bytes|::min_u64(loaded_source.length, stored_source_storage.length)];
+                let version_parsed: |byte_buffer|::ParsedU64 = |json_codec|::json_parse_u64(
+                    json_text,
+                    |json_codec|::json_find_object_field(json_text, root_span, "version")
+                );
+                let epoch_parsed: |byte_buffer|::ParsedI64 = |json_codec|::json_parse_i64(
+                    json_text,
+                    |json_codec|::json_find_object_field(json_text, root_span, "started_epoch")
+                );
+                let source_span: |json_codec|::JsonSpan = |json_codec|::json_find_object_field(json_text, root_span, "source");
+                match version_parsed {
+                    |byte_buffer|::ParsedU64::Invalid -> IntervalEpochOutcome::Failed,
+                    |byte_buffer|::ParsedU64::Ok { value as version_value } ->
+                        match epoch_parsed {
+                            |byte_buffer|::ParsedI64::Invalid -> IntervalEpochOutcome::Failed,
+                            |byte_buffer|::ParsedI64::Ok { value as epoch_value } ->
+                                match |json_codec|::json_decode_string(json_text, source_span) {
+                                    |json_codec|::JsonStringOutcome::Invalid -> IntervalEpochOutcome::Failed,
+                                    |json_codec|::JsonStringOutcome::Ok { decoded as source_commit } -> {
                                         let valid: bool8 = blocks? validate_source_commit(
-                                            repository_root,
-                                            stored_source_bytes,
-                                            epoch_opt.value,
-                                            version_opt.value
+                                            repo_root,
+                                            |byte_buffer|::buffer_as_bytes(@source_commit),
+                                            epoch_value,
+                                            version_value
                                         );
-                                        |bytes|::buffer_release(move loaded_source);
+                                        |byte_buffer|::buffer_release(move source_commit);
                                         match valid {
-                                            true -> IntervalEpochOutcome::Ok { epoch_seconds: epoch_opt.value },
+                                            true -> IntervalEpochOutcome::Ok { epoch_seconds: epoch_value },
                                             false -> IntervalEpochOutcome::Failed
                                         }
                                     }
