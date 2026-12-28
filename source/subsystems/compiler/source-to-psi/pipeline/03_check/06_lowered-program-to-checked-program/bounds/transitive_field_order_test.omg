@@ -1391,3 +1391,187 @@ public machine test_subtracted_field_index_twins()
     expect_refused(@neg3, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |lpir|::lowered_program_release(move neg3);
 }
+
+public trait BoundaryPreconditionExtTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+// Boundary call `OP_BOUNDARY_CALL` with `BOUNDARY_REQ_SCALAR_CONST_SET` (`flags == 16 || flags == 18`).
+// `mode`: 0 = pass 18 (pos), 1 = pass 16 (pos), 2 = pass 17 (neg), 3 = pass unknown param (neg).
+machine run_boundary_const_set_case(
+    mode: u32
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    |fixture_types|::seed(@mutable program.types);
+    _ = |lowered_types|::set_pool_arg_at(@mutable program.types.pool, 0u64, |lowered_types|::TYPE_I32);
+    program.types.pool.args_count = 1u32;
+    let sig_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_MACHINE, 0u32, 1u32, |lowered_types|::TYPE_I32);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 1u64, sig_ty);
+    _ = |lowered_types|::set_boundary_owner(@mutable program.types, 1u64, 1u32);
+    |fixture_types|::boundary(@mutable program.types, 2u32, sig_ty);
+
+    |lpir|::init_lowered_program(@mutable program);
+    let p_local: u32 = |lpir|::append_local(@mutable program, 1u32, |lowered_types|::TYPE_I32, true, false);
+    let b0: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b0);
+    let p_val: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, |lowered_types|::TYPE_I32, p_local, 0u32, 0u64);
+    let arg_val: u32 = match {
+        mode == 0u32 -> |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CONST_INT, |lowered_types|::TYPE_I32, 0u32, 0u32, 18u64),
+        mode == 1u32 -> |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CONST_INT, |lowered_types|::TYPE_I32, 0u32, 0u32, 16u64),
+        mode == 2u32 -> |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CONST_INT, |lowered_types|::TYPE_I32, 0u32, 0u32, 17u64),
+        _ -> p_val
+    };
+    _ = |lpir|::set_args_at(@mutable program, 0u64, arg_val);
+    program.arg_count = 1u32;
+    let call_res: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_BOUNDARY_CALL, |lowered_types|::TYPE_I32, 1u32, 0u32, 1u64);
+    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, call_res, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(
+        @mutable program,
+        |fixture|::row(961u32, |lowered_types|::TYPE_I32, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b0, 1u32))
+    );
+
+    mutable req: |lpir|::BoundaryRequirementPrecondition = |lpir|::BoundaryRequirementPrecondition {
+        member: 2u32,
+        kind: |lpir|::BOUNDARY_REQ_SCALAR_CONST_SET,
+        param_index: 0u32,
+        const_count: 2u8,
+        ..
+    };
+    req.const_values[0] = 16i128;
+    req.const_values[1] = 18i128;
+    _ = |lpir|::set_boundary_requires_at(@mutable program, 0u64, req);
+    program.boundary_requires_count = 1u64;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    let kind: u8 = verdict.refusal.kind;
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+    kind
+}
+
+// Boundary call `OP_BOUNDARY_CALL` with `BOUNDARY_REQ_LENGTH_BOUND` (`dst.length > 0`)
+// guarded by dominating branch:
+// `mode`: 0 = `dst.length == 0 -> return; else call(dst)` (pos),
+//         1 = `dst.length != 0 && flag -> call(dst)` (pos),
+//         2 = `dst.length == 1 -> return; else call(dst)` (neg: allows 0),
+//         3 = `other.length == 0 -> return; else call(dst)` (neg: wrong slice),
+//         4 = unguarded `call(dst)` (neg).
+machine run_boundary_dom_length_case(
+    mode: u32
+) -> u8
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    |fixture_types|::seed(@mutable program.types);
+    let byte_slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
+    let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, byte_slice_ty);
+    _ = |lowered_types|::set_pool_arg_at(@mutable program.types.pool, 0u64, mut_slice_ty);
+    program.types.pool.args_count = 1u32;
+    let sig_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_MACHINE, 0u32, 1u32, |lowered_types|::TYPE_BOOL);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 1u64, sig_ty);
+    _ = |lowered_types|::set_boundary_owner(@mutable program.types, 1u64, 1u32);
+    |fixture_types|::boundary(@mutable program.types, 2u32, sig_ty);
+
+    |lpir|::init_lowered_program(@mutable program);
+    let dst_local: u32 = |lpir|::append_local(@mutable program, 1u32, mut_slice_ty, true, false);
+    let other_local: u32 = |lpir|::append_local(@mutable program, 2u32, mut_slice_ty, true, false);
+    let flag_local: u32 = |lpir|::append_local(@mutable program, 3u32, |lowered_types|::TYPE_BOOL, true, false);
+
+    let b_entry: u32 = |lpir|::append_block(@mutable program);
+    let b_call: u32 = |lpir|::append_block(@mutable program);
+    let b_early: u32 = |lpir|::append_block(@mutable program);
+
+    |lpir|::begin_block_insts(@mutable program, b_entry);
+    _ = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_PARAM, mut_slice_ty, dst_local, 0u32, 0u64);
+    _ = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_PARAM, mut_slice_ty, other_local, 0u32, 0u64);
+    let flag_val: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_PARAM, |lowered_types|::TYPE_BOOL, flag_local, 0u32, 0u64);
+
+    match mode == 4u32 {
+        true -> {
+            |lpir|::set_block_terminator(@mutable program, b_entry, |lpir|::TERM_JUMP, 0u32, 0u32, b_call, 0u32);
+        },
+        false -> {
+            let checked_local: u32 = match mode == 3u32 {
+                true -> other_local,
+                false -> dst_local
+            };
+            let s_val: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_LOAD_LOCAL, mut_slice_ty, checked_local, 0u32, 0u64);
+            let s_len: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_COLLECTION_LENGTH, |lowered_types|::TYPE_U64, s_val, 0u32, 0u64);
+            let cmp_val: u64 = match mode == 2u32 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let c_val: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, cmp_val);
+            match mode == 1u32 {
+                true -> {
+                    let ne_cond: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_NE, |lowered_types|::TYPE_BOOL, s_len, c_val, 0u64);
+                    let and_cond: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_LOG_AND, |lowered_types|::TYPE_BOOL, ne_cond, flag_val, 0u64);
+                    |lpir|::set_block_terminator(@mutable program, b_entry, |lpir|::TERM_BRANCH, and_cond, 0u32, b_call, b_early);
+                },
+                false -> {
+                    let eq_cond: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_EQ, |lowered_types|::TYPE_BOOL, s_len, c_val, 0u64);
+                    |lpir|::set_block_terminator(@mutable program, b_entry, |lpir|::TERM_BRANCH, eq_cond, 0u32, b_early, b_call);
+                }
+            };
+        }
+    };
+
+    |lpir|::begin_block_insts(@mutable program, b_call);
+    let dst_arg: u32 = |lpir|::append_inst(@mutable program, b_call, |lpir|::OP_LOAD_LOCAL, mut_slice_ty, dst_local, 0u32, 0u64);
+    _ = |lpir|::set_args_at(@mutable program, 0u64, dst_arg);
+    program.arg_count = 1u32;
+    let call_res: u32 = |lpir|::append_inst(@mutable program, b_call, |lpir|::OP_BOUNDARY_CALL, |lowered_types|::TYPE_BOOL, 1u32, 0u32, 1u64);
+    |lpir|::set_block_terminator(@mutable program, b_call, |lpir|::TERM_RETURN, call_res, 0u32, 0u32, 0u32);
+
+    |lpir|::begin_block_insts(@mutable program, b_early);
+    let t_const: u32 = |lpir|::append_inst(@mutable program, b_early, |lpir|::OP_CONST_BOOL, |lowered_types|::TYPE_BOOL, 0u32, 0u32, 1u64);
+    |lpir|::set_block_terminator(@mutable program, b_early, |lpir|::TERM_RETURN, t_const, 0u32, 0u32, 0u32);
+
+    _ = |lpir|::append_machine(
+        @mutable program,
+        |fixture|::row(962u32, |lowered_types|::TYPE_BOOL, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, b_entry, 3u32))
+    );
+
+    let req: |lpir|::BoundaryRequirementPrecondition = |lpir|::BoundaryRequirementPrecondition {
+        member: 2u32,
+        kind: |lpir|::BOUNDARY_REQ_LENGTH_BOUND,
+        param_index: 0u32,
+        lower: true,
+        strict: true,
+        endpoint: 0i128,
+        ..
+    };
+    _ = |lpir|::set_boundary_requires_at(@mutable program, 0u64, req);
+    program.boundary_requires_count = 1u64;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    let kind: u8 = verdict.refusal.kind;
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+    kind
+}
+
+public machine test_boundary_precondition_ext_twins()
+    satisfies BoundaryPreconditionExtTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    require_ok(run_boundary_const_set_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_boundary_const_set_case(1u32) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_boundary_const_set_case(2u32) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    require_ok(run_boundary_const_set_case(3u32) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    require_ok(run_boundary_dom_length_case(0u32) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_boundary_dom_length_case(1u32) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_boundary_dom_length_case(2u32) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    require_ok(run_boundary_dom_length_case(3u32) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    require_ok(run_boundary_dom_length_case(4u32) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+}

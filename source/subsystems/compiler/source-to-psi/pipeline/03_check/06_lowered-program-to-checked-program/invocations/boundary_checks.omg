@@ -6,6 +6,8 @@ use {checked_program}/checked_program_verdict.omg as cverdict;
 use engine/check_workspace.omg;
 use engine/instruction_shapes.omg;
 use bounds/field_bounds.omg;
+use proofs/bounds/arithmetic/branch_bounds.omg;
+use proofs/bounds/arithmetic/guard_facts.omg;
 use invocations/crash_contracts.omg;
 
 // Feed Build-selected boundary provider edges into the inter-procedural call
@@ -288,8 +290,31 @@ machine check_boundary_preconditions(
                             false -> false,
                             true -> {
                                 let iv: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, slot);
-                                iv.known && (!row.lower || iv.minimum > row.endpoint || (!row.strict && iv.minimum == row.endpoint)) && (!row.upper
-                                    || iv.maximum < row.endpoint || (!row.strict && iv.maximum == row.endpoint))
+                                (iv.known && (!row.lower || iv.minimum > row.endpoint || (!row.strict && iv.minimum == row.endpoint)) && (!row.upper
+                                    || iv.maximum < row.endpoint || (!row.strict && iv.maximum == row.endpoint))) || dominating_branch_proves_length_bound(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    verdict,
+                                    machine_idx,
+                                    block_idx,
+                                    actual,
+                                    row
+                                )
+                            }
+                        }
+                    },
+                    row.kind == |lowered_program|::BOUNDARY_REQ_SCALAR_CONST_SET -> {
+                        let actual: u32 = |lowered_program|::args_at(program, argument_index);
+                        let slot: u64 = match actual == 0u32 {
+                            true -> |cverdict|::MAX_CHECKED_VALUES,
+                            false -> (actual - 1u32) as u64
+                        };
+                        match slot < |cverdict|::MAX_CHECKED_VALUES && row.const_count > 0u8 && row.const_count <= 8u8 {
+                            false -> false,
+                            true -> {
+                                let iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, slot);
+                                iv.known && iv.minimum == iv.maximum && (!row.require_nonneg || iv.minimum >= 0i128) && value_in_const_set(row, iv.minimum, 0u8)
                             }
                         }
                     },
@@ -431,6 +456,228 @@ machine check_boundary_preconditions(
                 scan(program, facts, workspace, inst, inst_id, machine_idx, block_idx, member, remaining - 1u64, verdict)
             }
         };
+    }
+
+    machine value_in_const_set(
+        row: |lowered_program|::BoundaryRequirementPrecondition,
+        target: i128,
+        index: u8
+    ) -> bool8
+        requires row.const_count <= 8u8 && index <= 8u8
+        terminates by 8u8 - index
+    {
+        let outcome: bool8 = match index >= row.const_count {
+            true -> false,
+            false ->
+                match row.const_values[index as u64] == target {
+                    true -> true,
+                    false -> value_in_const_set(row, target, index + 1u8)
+                }
+        };
+        outcome
+    }
+
+    machine is_target_collection_length(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        value_id: u32,
+        target_local: u32
+    ) -> bool8 {
+        let peeled: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
+        let peeled_id: u64 = peeled as u64;
+        let outcome: bool8 = match peeled_id == 0u64 || peeled_id > program.insts.length {
+            true -> false,
+            false -> {
+                let inst_row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, peeled_id - 1u64);
+                inst_row.op == |lowered_program|::OP_COLLECTION_LENGTH && |branch_bounds|::stable_collection_local(program, facts, inst_row.arg_a) == target_local
+            }
+        };
+        outcome
+    }
+
+    machine read_nonneg_singleton(
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        value_id: u32
+    ) -> |cverdict|::Interval {
+        let slot: u64 = (value_id as u64) -| 1u64;
+        let outcome: |cverdict|::Interval = match value_id == 0u32 || slot >= |cverdict|::MAX_CHECKED_VALUES {
+            true -> |cverdict|::Interval { .. },
+            false -> {
+                let iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, slot);
+                match iv.known && iv.minimum == iv.maximum && iv.minimum >= 0i128 && iv.minimum <= 18446744073709551615i128 {
+                    true -> iv,
+                    false -> |cverdict|::Interval { .. }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine atom_proves_length_bound(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        operation: u8,
+        lhs: u32,
+        rhs: u32,
+        positive: bool8,
+        target_local: u32,
+        row: |lowered_program|::BoundaryRequirementPrecondition
+    ) -> bool8 {
+        let lhs_is_len: bool8 = is_target_collection_length(program, facts, lhs, target_local);
+        let rhs_is_len: bool8 = !lhs_is_len && is_target_collection_length(program, facts, rhs, target_local);
+        let outcome: bool8 = match !lhs_is_len && !rhs_is_len {
+            true -> false,
+            false -> {
+                let c_iv: |cverdict|::Interval = match lhs_is_len {
+                    true -> read_nonneg_singleton(verdict, rhs),
+                    false -> read_nonneg_singleton(verdict, lhs)
+                };
+                match !c_iv.known || c_iv.minimum < 0i128 || c_iv.minimum > 18446744073709551615i128 {
+                    true -> false,
+                    false -> {
+                        let c: i128 = c_iv.minimum;
+                        let oriented: u8 = match lhs_is_len {
+                            true -> operation,
+                            false ->
+                                match {
+                                    operation == |lowered_program|::OP_LT -> |lowered_program|::OP_GT,
+                                    operation == |lowered_program|::OP_LE -> |lowered_program|::OP_GE,
+                                    operation == |lowered_program|::OP_GT -> |lowered_program|::OP_LT,
+                                    operation == |lowered_program|::OP_GE -> |lowered_program|::OP_LE,
+                                    _ -> operation
+                                }
+                        };
+                        let eff: u8 = match positive {
+                            true -> oriented,
+                            false ->
+                                match {
+                                    oriented == |lowered_program|::OP_EQ -> |lowered_program|::OP_NE,
+                                    oriented == |lowered_program|::OP_NE -> |lowered_program|::OP_EQ,
+                                    oriented == |lowered_program|::OP_LT -> |lowered_program|::OP_GE,
+                                    oriented == |lowered_program|::OP_LE -> |lowered_program|::OP_GT,
+                                    oriented == |lowered_program|::OP_GT -> |lowered_program|::OP_LE,
+                                    oriented == |lowered_program|::OP_GE -> |lowered_program|::OP_LT,
+                                    _ -> 0u8
+                                }
+                        };
+                        let has_lo: bool8 = eff == |lowered_program|::OP_EQ || eff == |lowered_program|::OP_GT || eff == |lowered_program|::OP_GE
+                            || (eff == |lowered_program|::OP_NE && c == 0i128);
+                        let lo: i128 = match {
+                            eff == |lowered_program|::OP_GT -> c + 1i128,
+                            eff == |lowered_program|::OP_NE && c == 0i128 -> 1i128,
+                            _ -> c
+                        };
+                        let has_hi: bool8 = eff == |lowered_program|::OP_EQ || eff == |lowered_program|::OP_LE || (eff == |lowered_program|::OP_LT
+                            && c >= 1i128);
+                        let hi: i128 = match eff == |lowered_program|::OP_LT && c >= 1i128 {
+                            true -> c - 1i128,
+                            false -> c
+                        };
+                        (!row.lower || (has_lo && (lo > row.endpoint || (!row.strict && lo == row.endpoint)))) && (!row.upper || (has_hi && (hi < row.endpoint
+                            || (!row.strict && hi == row.endpoint))))
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine any_length_atom(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        evidence: @[|guard_facts|::Fact],
+        target_local: u32,
+        row: |lowered_program|::BoundaryRequirementPrecondition
+    ) -> bool8
+        terminates by evidence.length
+    {
+        let outcome: bool8 = match evidence.length == 0u64 {
+            true -> false,
+            false -> {
+                let fact: |guard_facts|::Fact = evidence[0];
+                match atom_proves_length_bound(program, facts, verdict, fact.op, fact.arg_a, fact.arg_b, fact.positive, target_local, row) {
+                    true -> true,
+                    false -> any_length_atom(program, facts, verdict, @evidence[1..], target_local, row)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_length_branches(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        block_slot: u64,
+        target_local: u32,
+        row: |lowered_program|::BoundaryRequirementPrecondition,
+        slot: u64
+    ) -> bool8
+        requires block_slot < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        terminates by workspace.branches.length - slot
+    {
+        let outcome: bool8 = match slot >= workspace.branches.length || (slot >= |check_workspace|::dominators_at(workspace, block_slot).positive.limit
+                && slot >= |check_workspace|::dominators_at(workspace, block_slot).negative.limit) {
+            true -> false,
+            false -> {
+                let positive_dominates: bool8 = |check_workspace|::dominator_positive_has(workspace, block_slot, slot);
+                let negative_dominates: bool8 = |check_workspace|::dominator_negative_has(workspace, block_slot, slot);
+                let matched: bool8 = match positive_dominates != negative_dominates {
+                    false -> false,
+                    true -> {
+                        let br: |branch_bounds|::Branch = |check_workspace|::branches_at(workspace, slot);
+                        match |guard_facts|::splits(br.op, positive_dominates, negative_dominates) {
+                            true -> {
+                                mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                                let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                                    program,
+                                    |guard_facts|::Root::Pair { left: br.left_value, right: br.right_value },
+                                    positive_dominates,
+                                    @mutable evidence[..]
+                                );
+                                any_length_atom(program, facts, verdict, @evidence[..collected.count], target_local, row)
+                            },
+                            false ->
+                                atom_proves_length_bound(program, facts, verdict, br.op, br.left_value, br.right_value, positive_dominates, target_local, row)
+                        }
+                    }
+                };
+                match matched {
+                    true -> true,
+                    false -> scan_length_branches(program, facts, workspace, verdict, block_slot, target_local, row, slot + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine dominating_branch_proves_length_bound(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        machine_idx: u32,
+        block_idx: u32,
+        actual: u32,
+        row: |lowered_program|::BoundaryRequirementPrecondition
+    ) -> bool8 {
+        let m_slot: u64 = (machine_idx as u64) -| 1u64;
+        let target_local: u32 = |branch_bounds|::stable_collection_local(program, facts, actual);
+        let outcome: bool8 = match machine_idx == 0u32 || m_slot >= program.machines.length || target_local == 0u32 {
+            true -> false,
+            false -> {
+                let b_start: u64 = |lowered_program|::machines_at(program, m_slot).block_start as u64;
+                let b_idx: u64 = block_idx as u64;
+                match b_idx >= b_start && (b_idx - b_start) < |check_workspace|::MAX_MACHINE_BLOCKS && (b_idx - b_start) < workspace.dominators.length {
+                    false -> false,
+                    true -> scan_length_branches(program, facts, workspace, verdict, b_idx - b_start, target_local, row, 0u64)
+                }
+            }
+        };
+        outcome
     }
 
     machine zeroed_origin_holds(
