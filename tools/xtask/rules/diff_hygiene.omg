@@ -3,15 +3,19 @@
 // `#[cfg(test)] mod` line ranges, and scans added Rust `+` lines for test- and
 // lint-weakening attributes.
 
-use bytes_core.omg as byte_helpers;
 use bootstrap_subset.omg as subset;
 use dynamic_storage.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg;
-use {system}/time/time_host.omg as clock_api;
+use {system}/time/time_host.omg as clock_host;
 use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
+use {xtask_shared}/process.omg;
+use {xtask_shared}/text_list.omg;
+
+const MEASUREMENT_LINE_LIMIT: u64 = 300u64;
 
 machine retired_corpus_root(
 ) -> @[u8]
@@ -27,173 +31,122 @@ machine measurements_root(
     "wiki/drafts/measurements/"
 }
 
-const MEASUREMENT_LINE_LIMIT: u64 = 300;
-
-data MeasurementListHolder [linear] {
-    list: |dynamic_storage|::StringList;
-}
-
-data ScanState [linear] {
-    has_file: bool8;
-    current_file: |byte_helpers|::DynamicBytes;
-    current_line: u64;
-    range_cache: |dynamic_storage|::StringMap;
-    all_ranges: |dynamic_storage|::U64List;
-    file_spans: |dynamic_storage|::U64List;
-    violations: |dynamic_storage|::StringList;
-}
-
-data CheckAddedOutcome [linear] {
-    range_cache: |dynamic_storage|::StringMap;
-    all_ranges: |dynamic_storage|::U64List;
-    file_spans: |dynamic_storage|::U64List;
-    violations: |dynamic_storage|::StringList;
-}
-
 machine is_test_filename(
-    name: @[u8]
+    file_name: @[u8]
 ) -> bool8
     reaches none
 {
-    |byte_helpers|::slice_equal(name, "test.rs") || |byte_helpers|::slice_equal(name, "tests.rs") || |byte_helpers|::slice_equal(name, "test.omg")
-        || |byte_helpers|::slice_equal(name, "tests.omg") || |byte_helpers|::ends_with(name, "_test.rs") || |byte_helpers|::ends_with(name, "_tests.rs")
-        || |byte_helpers|::ends_with(name, "_test.omg") || |byte_helpers|::ends_with(name, "_tests.omg")
+    |byte_buffer|::bytes_equal(file_name, "test.rs") || |byte_buffer|::bytes_equal(file_name, "tests.rs") || |byte_buffer|::bytes_equal(file_name, "test.omg")
+        || |byte_buffer|::bytes_equal(file_name, "tests.omg") || |byte_buffer|::bytes_ends_with(file_name, "_test.rs") || |byte_buffer|::bytes_ends_with(
+        file_name,
+        "_tests.rs"
+    ) || |byte_buffer|::bytes_ends_with(file_name, "_test.omg") || |byte_buffer|::bytes_ends_with(file_name, "_tests.omg")
 }
 
 public machine is_product_rel_path(
-    rel: @[u8]
+    relative_path: @[u8]
 ) -> bool8
     reaches none
 {
-    let has_test_dir: bool8 = check_dirs(rel, 0);
-    let name: @[u8] = last_slash_component(rel);
-    !has_test_dir && !is_test_filename(name)
+    let has_test_directory: bool8 = check_directories(relative_path, 0u64);
+    let slash_index: u64 = |byte_buffer|::rfind_byte(relative_path, 47u8);
+    let file_name: @[u8] = match slash_index < relative_path.length {
+        true -> @relative_path[(slash_index + 1u64)..relative_path.length],
+        false -> relative_path
+    };
+    !has_test_directory && !is_test_filename(file_name)
 
-    machine check_dirs(
+    machine check_directories(
         path: @[u8],
         scan_position: u64
     ) -> bool8
         requires scan_position <= path.length
-        reaches none
         terminates by path.length - scan_position
+        reaches none
     {
-        let slash: u64 = match |byte_helpers|::find_byte_from(path, 47, scan_position) {
-            |byte_helpers|::FindOutcome::Found { index } -> index,
-            |byte_helpers|::FindOutcome::NotFound -> path.length
-        };
-        let comp: @[u8] = @path[scan_position..slash];
-        let outcome: bool8 = match |byte_helpers|::slice_equal(comp, "tests") || |byte_helpers|::slice_equal(comp, "benches") {
+        let slash_offset: u64 = |byte_buffer|::find_byte_from(path, 47u8, scan_position);
+        let segment: @[u8] = @path[scan_position..slash_offset];
+        let outcome: bool8 = match |byte_buffer|::bytes_equal(segment, "tests") || |byte_buffer|::bytes_equal(segment, "benches") {
             true -> true,
             false ->
-                match slash < path.length {
-                    true -> check_dirs(path, slash + 1),
+                match slash_offset < path.length {
+                    true -> check_directories(path, slash_offset + 1u64),
                     false -> false
                 }
-        };
-        outcome
-    }
-
-    machine last_slash_component<'a>(
-        path: @'a [u8]
-    ) -> @'a [u8]
-        reaches none
-    {
-        let outcome: @'a [u8] = match |byte_helpers|::rfind_byte(path, 47) {
-            |byte_helpers|::FindOutcome::NotFound -> path,
-            |byte_helpers|::FindOutcome::Found { index } -> @path[(index + 1)..path.length]
         };
         outcome
     }
 }
 
 machine is_rust_identifier_prefix_byte(
-    byte: u8
+    byte_value: u8
 ) -> bool8
     reaches none
 {
-    (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 95 || byte >= 128
+    |byte_buffer|::is_ascii_ident_continue(byte_value) || byte_value >= 128u8
 }
 
-machine is_hex_digit(
-    byte: u8
-) -> bool8
-    reaches none
-{
-    (byte >= 48 && byte <= 57) || (byte >= 97 && byte <= 102) || (byte >= 65 && byte <= 70)
-}
-
-machine utf8_char_len_at(
+machine utf8_character_width_at(
     bytes: @[u8],
-    scan_position: u64
+    offset: u64
 ) -> u64
-    requires scan_position < bytes.length
-    ensures result >= 1
+    requires offset < bytes.length
+    ensures result >= 1u64
     reaches none
 {
-    let lead: u8 = bytes[scan_position];
-    let width: u64 = match lead < 128 {
-        true -> 1,
+    let lead_byte: u8 = bytes[offset];
+    let raw_width: u64 = match lead_byte < 128u8 {
+        true -> 1u64,
         false ->
-            match (lead & 224) == 192 {
-                true -> 2,
+            match (lead_byte & 224u8) == 192u8 {
+                true -> 2u64,
                 false ->
-                    match (lead & 240) == 224 {
-                        true -> 3,
+                    match (lead_byte & 240u8) == 224u8 {
+                        true -> 3u64,
                         false ->
-                            match (lead & 248) == 240 {
-                                true -> 4,
-                                false -> 1
+                            match (lead_byte & 248u8) == 240u8 {
+                                true -> 4u64,
+                                false -> 1u64
                             }
                     }
             }
     };
-    |byte_helpers|::max_u64(|byte_helpers|::min_u64(width, bytes.length -| scan_position), 1)
+    |byte_buffer|::max_u64(|byte_buffer|::min_u64(raw_width, bytes.length -| offset), 1u64)
 }
 
-machine push_masked_slice(
-    output: |byte_helpers|::DynamicBytes,
-    slice: @[u8]
-) -> |byte_helpers|::DynamicBytes
-    crashes? Trap
+machine append_masked_slice(
+    destination: @mutable |byte_buffer|::ByteBuffer,
+    source_slice: @[u8]
+)
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |byte_helpers|::DynamicBytes = match slice.length == 0 {
-        true -> move output,
-        false -> {
-            let needed_length: u64 = output.length +| slice.length;
-            match |byte_helpers|::buffer_reserve(move output, needed_length) {
-                |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item,
-                |byte_helpers|::BufferAppendOutcome::Ok { buffer as ready } -> step(move ready, slice, 0, slice.length)
-            }
-        }
-    };
-    outcome
+    step(destination, source_slice, 0u64);
 
     machine step(
-        output: |byte_helpers|::DynamicBytes,
+        target: @mutable |byte_buffer|::ByteBuffer,
         slice: @[u8],
-        index: u64,
-        remaining: u64
-    ) -> |byte_helpers|::DynamicBytes
-        requires remaining <= slice.length && index == slice.length - remaining
-        crashes? Trap
+        byte_index: u64
+    )
+        requires byte_index <= slice.length
+        terminates by slice.length - byte_index
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
-        terminates by remaining
     {
-        let outcome: |byte_helpers|::DynamicBytes = match remaining > 0 {
-            false -> move output,
-            true -> {
-                let masked_byte: u8 = match slice[index] == 10 {
-                    true -> 10,
-                    false -> 32
+        match byte_index >= slice.length {
+            true -> {},
+            false -> {
+                let masked_byte: u8 = match slice[byte_index] == 10u8 {
+                    true -> 10u8,
+                    false -> 32u8
                 };
-                let next_out: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_byte_keep(move output, masked_byte);
-                step(move next_out, slice, index + 1, remaining - 1)
+                |byte_buffer|::buffer_append_byte(target, masked_byte);
             }
         };
-        outcome
+        transition byte_index >= slice.length {
+            true -> {},
+            false -> step(target, slice, byte_index + 1u64)
+        }
     }
 }
 
@@ -202,34 +155,34 @@ machine match_char_or_byte_literal_body(
     body_start: u64,
     is_byte_literal: bool8
 ) -> u64
-    ensures result == 0 || (result > body_start && result <= source.length)
+    ensures result == 0u64 || (result > body_start && result <= source.length)
     terminates?
     reaches none
 {
     let outcome: u64 = match body_start < source.length {
-        false -> 0,
+        false -> 0u64,
         true -> {
-            let first: u8 = source[body_start];
-            match first == 92 {
+            let first_byte: u8 = source[body_start];
+            match first_byte == 92u8 {
                 true -> match_escaped(source, body_start, is_byte_literal),
                 false ->
-                    match first == 39 || first == 10 || first == 13 {
-                        true -> 0,
+                    match first_byte == 39u8 || first_byte == 10u8 || first_byte == 13u8 {
+                        true -> 0u64,
                         false ->
                             match is_byte_literal {
                                 true ->
-                                    match first < 128 && source.length >= 2 && body_start <= source.length - 2 && source[body_start + 1] == 39 {
-                                        true -> body_start + 2,
-                                        false -> 0
+                                    match first_byte < 128u8 && source.length >= 2u64 && body_start <= source.length - 2u64 && source[body_start + 1u64] == 39u8 {
+                                        true -> body_start + 2u64,
+                                        false -> 0u64
                                     },
                                 false -> {
-                                    let width: u64 = utf8_char_len_at(source, body_start);
+                                    let width: u64 = utf8_character_width_at(source, body_start);
                                     let close_index: u64 = body_start +| width;
-                                    let after_close: u64 = close_index +| 1;
+                                    let after_close: u64 = close_index +| 1u64;
                                     match close_index > body_start && after_close > body_start && close_index < source.length && after_close <= source.length
-                                            && source[close_index] == 39 {
+                                            && source[close_index] == 39u8 {
                                         true -> after_close,
-                                        false -> 0
+                                        false -> 0u64
                                     }
                                 }
                             }
@@ -245,29 +198,30 @@ machine match_char_or_byte_literal_body(
         is_byte_literal: bool8
     ) -> u64
         requires body_start < source.length
-        ensures result == 0 || (result > body_start && result <= source.length)
+        ensures result == 0u64 || (result > body_start && result <= source.length)
         terminates?
         reaches none
     {
-        let outcome: u64 = match source.length >= 2 && body_start <= source.length - 2 {
-            false -> 0,
+        let outcome: u64 = match source.length >= 2u64 && body_start <= source.length - 2u64 {
+            false -> 0u64,
             true -> {
-                let esc: u8 = source[body_start + 1];
-                match !is_byte_literal && esc == 117 && source.length >= 3 && body_start <= source.length - 3 && source[body_start + 2] == 123 {
-                    true -> scan_unicode_escape(source, body_start + 3, false),
+                let escape_byte: u8 = source[body_start + 1u64];
+                match !is_byte_literal && escape_byte == 117u8 && source.length >= 3u64 && body_start <= source.length - 3u64 && source[body_start + 2u64] == 123u8 {
+                    true -> scan_unicode_escape(source, body_start + 3u64, false),
                     false ->
-                        match esc == 120 {
+                        match escape_byte == 120u8 {
                             true ->
-                                match source.length >= 5 && body_start <= source.length - 5 && is_hex_digit(source[body_start + 2]) && is_hex_digit(source[body_start + 3])
-                                        && source[body_start + 4] == 39 {
-                                    true -> body_start + 5,
-                                    false -> 0
+                                match source.length >= 5u64 && body_start <= source.length - 5u64 && |byte_buffer|::is_ascii_hex_digit(source[body_start + 2u64])
+                                        && |byte_buffer|::is_ascii_hex_digit(source[body_start + 3u64]) && source[body_start + 4u64] == 39u8 {
+                                    true -> body_start + 5u64,
+                                    false -> 0u64
                                 },
                             false -> {
-                                let simple_ok: bool8 = esc == 39 || esc == 34 || esc == 92 || esc == 110 || esc == 114 || esc == 116 || esc == 48;
-                                match simple_ok && source.length >= 3 && body_start <= source.length - 3 && source[body_start + 2] == 39 {
-                                    true -> body_start + 3,
-                                    false -> 0
+                                let simple_ok: bool8 = escape_byte == 39u8 || escape_byte == 34u8 || escape_byte == 92u8 || escape_byte == 110u8
+                                    || escape_byte == 114u8 || escape_byte == 116u8 || escape_byte == 48u8;
+                                match simple_ok && source.length >= 3u64 && body_start <= source.length - 3u64 && source[body_start + 2u64] == 39u8 {
+                                    true -> body_start + 3u64,
+                                    false -> 0u64
                                 }
                             }
                         }
@@ -280,19 +234,19 @@ machine match_char_or_byte_literal_body(
     machine scan_unicode_escape(
         source: @[u8],
         scan_position: u64,
-        has_hex: bool8
+        has_hex_digit: bool8
     ) -> u64
         requires scan_position <= source.length
-        ensures result == 0 || (result > scan_position && result <= source.length)
-        reaches none
+        ensures result == 0u64 || (result > scan_position && result <= source.length)
         terminates?
+        reaches none
     {
-        let outcome: u64 = match scan_position < source.length && (is_hex_digit(source[scan_position]) || source[scan_position] == 95) {
-            true -> scan_unicode_escape(source, scan_position + 1, has_hex || is_hex_digit(source[scan_position])),
+        let outcome: u64 = match scan_position < source.length && (|byte_buffer|::is_ascii_hex_digit(source[scan_position]) || source[scan_position] == 95u8) {
+            true -> scan_unicode_escape(source, scan_position + 1u64, has_hex_digit || |byte_buffer|::is_ascii_hex_digit(source[scan_position])),
             false ->
-                match source.length >= 2 && scan_position <= source.length - 2 && has_hex && source[scan_position] == 125 && source[scan_position + 1] == 39 {
-                    true -> scan_position + 2,
-                    false -> 0
+                match source.length >= 2u64 && scan_position <= source.length - 2u64 && has_hex_digit && source[scan_position] == 125u8 && source[scan_position + 1u64] == 39u8 {
+                    true -> scan_position + 2u64,
+                    false -> 0u64
                 }
         };
         outcome
@@ -304,17 +258,17 @@ machine match_char_or_byte_literal(
     start_index: u64
 ) -> u64
     requires start_index < source.length
-    ensures result == 0 || (result >= start_index && result <= source.length)
+    ensures result == 0u64 || (result >= start_index && result <= source.length)
     terminates?
     reaches none
 {
-    let valid_prefix: bool8 = start_index == 0 || !is_rust_identifier_prefix_byte(source[start_index - 1]);
-    let outcome: u64 = match source[start_index] == 98 && valid_prefix && source.length >= 2 && start_index <= source.length - 2 && source[start_index + 1] == 39 {
-        true -> match_char_or_byte_literal_body(source, start_index + 2, true),
+    let valid_prefix: bool8 = start_index == 0u64 || !is_rust_identifier_prefix_byte(source[start_index - 1u64]);
+    let outcome: u64 = match source[start_index] == 98u8 && valid_prefix && source.length >= 2u64 && start_index <= source.length - 2u64 && source[start_index + 1u64] == 39u8 {
+        true -> match_char_or_byte_literal_body(source, start_index + 2u64, true),
         false ->
-            match source[start_index] == 39 {
-                true -> match_char_or_byte_literal_body(source, start_index + 1, false),
-                false -> 0
+            match source[start_index] == 39u8 {
+                true -> match_char_or_byte_literal_body(source, start_index + 1u64, false),
+                false -> 0u64
             }
     };
     outcome
@@ -325,77 +279,140 @@ machine match_char_or_byte_literal(
 // exact byte offsets.
 public machine mask_rust_comments_and_literals(
     source: @[u8],
-    output: |byte_helpers|::DynamicBytes
-) -> |byte_helpers|::DynamicBytes
-    crashes? Trap
+    output: @mutable |byte_buffer|::ByteBuffer
+)
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory
 {
-    mutable prepared: |byte_helpers|::DynamicBytes = move output;
-    |byte_helpers|::buffer_clear(@mutable prepared);
-    let reserved: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_reserve(move prepared, source.length +| 1) {
-        |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-        |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-    };
-    scan(source, 0, move reserved)
+    |byte_buffer|::buffer_clear(output);
+    scan(source, 0u64, output);
 
     machine scan(
         source: @[u8],
         byte_index: u64,
-        output_buffer_storage: |byte_helpers|::DynamicBytes
-    ) -> |byte_helpers|::DynamicBytes
-        crashes? Trap
+        destination: @mutable |byte_buffer|::ByteBuffer
+    )
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |byte_helpers|::DynamicBytes = match byte_index < source.length {
-            false -> move output_buffer_storage,
+        let finished: bool8 = byte_index >= source.length;
+        let next_index: u64 = match finished {
+            true -> source.length,
+            false -> advance_token(source, byte_index, destination)
+        };
+        transition finished {
+            true -> {},
+            false -> scan(source, next_index, destination)
+        }
+    }
+
+    machine advance_token(
+        source: @[u8],
+        byte_index: u64,
+        destination: @mutable |byte_buffer|::ByteBuffer
+    ) -> u64
+        requires byte_index < source.length
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let current_byte: u8 = source[byte_index];
+        let next_position: u64 = match current_byte == 47u8 && (byte_index + 1u64) < source.length && source[byte_index + 1u64] == 47u8 {
             true -> {
-                let buffer_step_zero: u8 = source[byte_index];
-                match buffer_step_zero == 47 && (byte_index + 1) < source.length && source[byte_index + 1] == 47 {
+                let line_end: u64 = |byte_buffer|::find_byte_from(source, 10u8, byte_index + 2u64);
+                append_masked_slice(destination, @source[byte_index..line_end]);
+                line_end
+            },
+            false ->
+                match current_byte == 47u8 && (byte_index + 1u64) < source.length && source[byte_index + 1u64] == 42u8 {
                     true -> {
-                        let end_index: u64 = find_eol_index(source, byte_index + 2);
-                        let next_out: |byte_helpers|::DynamicBytes = push_masked_slice(move output_buffer_storage, @source[byte_index..end_index]);
-                        scan(source, end_index, move next_out)
+                        let block_end: u64 = |byte_buffer|::min_u64(
+                            |byte_buffer|::max_u64(find_block_comment_end(source, byte_index +| 2u64, 1u64), byte_index),
+                            source.length
+                        );
+                        match byte_index <= block_end && block_end <= source.length {
+                            true -> append_masked_slice(destination, @source[byte_index..block_end]),
+                            false -> {}
+                        };
+                        block_end
                     },
-                    false ->
-                        match buffer_step_zero == 47 && (byte_index + 1) < source.length && source[byte_index + 1] == 42 {
+                    false -> advance_literal_or_code(source, byte_index, destination)
+                }
+        };
+        next_position
+    }
+
+    machine advance_literal_or_code(
+        source: @[u8],
+        byte_index: u64,
+        destination: @mutable |byte_buffer|::ByteBuffer
+    ) -> u64
+        requires byte_index < source.length
+        crashes? Abort
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let valid_prefix: bool8 = byte_index == 0u64 || !is_rust_identifier_prefix_byte(source[byte_index - 1u64]);
+        let current_byte: u8 = source[byte_index];
+        let has_raw_prefix: bool8 = (valid_prefix && current_byte == 114u8) || (valid_prefix && (current_byte == 98u8 || current_byte == 99u8)
+            && (byte_index +| 1u64) < source.length && source[byte_index +| 1u64] == 114u8);
+        let raw_letter_index: u64 = match current_byte == 114u8 {
+            true -> byte_index,
+            false -> byte_index +| 1u64
+        };
+        let raw_end: u64 = |byte_buffer|::min_u64(
+            match has_raw_prefix {
+                true -> try_raw_string_end(source, raw_letter_index),
+                false -> 0u64
+            },
+            source.length
+        );
+        let next_position: u64 = match raw_end > byte_index {
+            true -> {
+                append_masked_slice(destination, @source[byte_index..raw_end]);
+                raw_end
+            },
+            false -> {
+                let has_string_prefix: bool8 = current_byte == 34u8 || (valid_prefix && (current_byte == 98u8 || current_byte == 99u8) && (byte_index +| 1u64) < source.length
+                    && source[byte_index +| 1u64] == 34u8);
+                let quote_index: u64 = match current_byte == 34u8 {
+                    true -> byte_index,
+                    false -> byte_index +| 1u64
+                };
+                match has_string_prefix {
+                    true -> {
+                        let string_end: u64 = |byte_buffer|::min_u64(
+                            |byte_buffer|::max_u64(scan_normal_string_end(source, quote_index +| 1u64), byte_index),
+                            source.length
+                        );
+                        match byte_index <= string_end && string_end <= source.length {
+                            true -> append_masked_slice(destination, @source[byte_index..string_end]),
+                            false -> {}
+                        };
+                        string_end
+                    },
+                    false -> {
+                        let char_end: u64 = |byte_buffer|::min_u64(match_char_or_byte_literal(source, byte_index), source.length);
+                        match char_end > byte_index {
                             true -> {
-                                let end_index: u64 = |byte_helpers|::min_u64(
-                                    |byte_helpers|::max_u64(find_block_comment_end(source, byte_index +| 2, 1), byte_index),
-                                    source.length
-                                );
-                                let next_out: |byte_helpers|::DynamicBytes = push_masked_slice(move output_buffer_storage, @source[byte_index..end_index]);
-                                scan(source, end_index, move next_out)
+                                append_masked_slice(destination, @source[byte_index..char_end]);
+                                char_end
                             },
-                            false -> scan_literals(source, byte_index, move output_buffer_storage)
+                            false -> {
+                                let width: u64 = utf8_character_width_at(source, byte_index);
+                                let end_index: u64 = |byte_buffer|::min_u64(byte_index +| width, source.length);
+                                let safe_start: u64 = |byte_buffer|::min_u64(byte_index, end_index);
+                                |byte_buffer|::buffer_append_bytes(destination, @source[safe_start..end_index]);
+                                end_index
+                            }
                         }
+                    }
                 }
             }
         };
-        outcome
-    }
-
-    machine find_eol_index(
-        source: @[u8],
-        scan_position: u64
-    ) -> u64
-        requires scan_position <= source.length
-        ensures result >= scan_position && result <= source.length
-        reaches none
-        terminates by source.length - scan_position
-    {
-        let outcome: u64 = match scan_position < source.length {
-            false -> scan_position,
-            true ->
-                match source[scan_position] == 10 {
-                    true -> scan_position,
-                    false -> find_eol_index(source, scan_position + 1)
-                }
-        };
-        outcome
+        next_position
     }
 
     machine find_block_comment_end(
@@ -406,106 +423,33 @@ public machine mask_rust_comments_and_literals(
         terminates?
         reaches none
     {
-        let outcome: u64 = match scan_position < source.length && depth > 0 {
+        let outcome: u64 = match scan_position < source.length && depth > 0u64 {
             false -> scan_position,
             true ->
-                match source[scan_position] == 47 && (scan_position + 1) < source.length && source[scan_position + 1] == 42 {
-                    true -> find_block_comment_end(source, scan_position + 2, depth +| 1),
+                match source[scan_position] == 47u8 && (scan_position + 1u64) < source.length && source[scan_position + 1u64] == 42u8 {
+                    true -> find_block_comment_end(source, scan_position + 2u64, depth +| 1u64),
                     false ->
-                        match source[scan_position] == 42 && (scan_position + 1) < source.length && source[scan_position + 1] == 47 {
-                            true -> find_block_comment_end(source, scan_position + 2, depth - 1),
-                            false -> find_block_comment_end(source, scan_position + 1, depth)
+                        match source[scan_position] == 42u8 && (scan_position + 1u64) < source.length && source[scan_position + 1u64] == 47u8 {
+                            true -> find_block_comment_end(source, scan_position + 2u64, depth - 1u64),
+                            false -> find_block_comment_end(source, scan_position + 1u64, depth)
                         }
                 }
-        };
-        outcome
-    }
-
-    machine scan_literals(
-        source: @[u8],
-        byte_index: u64,
-        output_buffer_storage: |byte_helpers|::DynamicBytes
-    ) -> |byte_helpers|::DynamicBytes
-        requires byte_index < source.length
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let valid_prefix: bool8 = byte_index == 0 || !is_rust_identifier_prefix_byte(source[byte_index - 1]);
-        let buffer_step_zero: u8 = source[byte_index];
-        let has_raw_prefix: bool8 = (valid_prefix && buffer_step_zero == 114) || (valid_prefix && (buffer_step_zero == 98 || buffer_step_zero == 99)
-            && (byte_index +| 1) < source.length && source[byte_index +| 1] == 114);
-        let r_index_view: u64 = match buffer_step_zero == 114 {
-            true -> byte_index,
-            false -> byte_index +| 1
-        };
-        let end_raw_view: u64 = match has_raw_prefix {
-            true -> try_raw_string_end(source, r_index_view),
-            false -> 0
-        };
-        let end_view: u64 = |byte_helpers|::min_u64(end_raw_view, source.length);
-        let outcome: |byte_helpers|::DynamicBytes = match end_view > byte_index {
-            true -> {
-                let next_out: |byte_helpers|::DynamicBytes = push_masked_slice(move output_buffer_storage, @source[byte_index..end_view]);
-                scan(source, end_view, move next_out)
-            },
-            false -> {
-                let has_str_prefix: bool8 = (buffer_step_zero == 34) || (valid_prefix && (buffer_step_zero == 98 || buffer_step_zero == 99) && (byte_index +| 1) < source.length
-                    && source[byte_index +| 1] == 34);
-                let quote_index: u64 = match buffer_step_zero == 34 {
-                    true -> byte_index,
-                    false -> byte_index +| 1
-                };
-                match has_str_prefix {
-                    true -> {
-                        let str_end: u64 = |byte_helpers|::min_u64(
-                            |byte_helpers|::max_u64(scan_normal_string_end(source, quote_index +| 1), byte_index),
-                            source.length
-                        );
-                        let next_out: |byte_helpers|::DynamicBytes = push_masked_slice(move output_buffer_storage, @source[byte_index..str_end]);
-                        scan(source, str_end, move next_out)
-                    },
-                    false -> {
-                        let char_end: u64 = |byte_helpers|::min_u64(match_char_or_byte_literal(source, byte_index), source.length);
-                        match char_end > byte_index {
-                            true -> {
-                                let next_out: |byte_helpers|::DynamicBytes = push_masked_slice(move output_buffer_storage, @source[byte_index..char_end]);
-                                scan(source, char_end, move next_out)
-                            },
-                            false -> {
-                                let width: u64 = utf8_char_len_at(source, byte_index);
-                                let end_index: u64 = |byte_helpers|::min_u64(byte_index +| width, source.length);
-                                let safe_start: u64 = |byte_helpers|::min_u64(byte_index, end_index);
-                                let next_out: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(
-                                        move output_buffer_storage,
-                                        @source[safe_start..end_index]
-                                    ) {
-                                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                                };
-                                scan(source, end_index, move next_out)
-                            }
-                        }
-                    }
-                }
-            }
         };
         outcome
     }
 
     machine try_raw_string_end(
         source: @[u8],
-        r_index_view: u64
+        raw_letter_index: u64
     ) -> u64
-        reaches none
         terminates?
+        reaches none
     {
-        let hashes: u64 = count_hashes(source, r_index_view +| 1, 0);
-        let quote_position: u64 = r_index_view +| 1 +| hashes;
-        transition quote_position < source.length && source[quote_position] == 34 {
-            false -> 0,
-            true -> find_raw_close(source, quote_position +| 1, hashes)
+        let hash_count: u64 = count_hashes(source, raw_letter_index +| 1u64, 0u64);
+        let quote_position: u64 = raw_letter_index +| 1u64 +| hash_count;
+        transition quote_position < source.length && source[quote_position] == 34u8 {
+            false -> 0u64,
+            true -> find_raw_close(source, quote_position +| 1u64, hash_count)
         }
     }
 
@@ -514,11 +458,11 @@ public machine mask_rust_comments_and_literals(
         scan_position: u64,
         accumulator: u64
     ) -> u64
-        reaches none
         terminates?
+        reaches none
     {
-        transition scan_position < source.length && source[scan_position] == 35 {
-            true -> count_hashes(source, scan_position + 1, accumulator +| 1),
+        transition scan_position < source.length && source[scan_position] == 35u8 {
+            true -> count_hashes(source, scan_position + 1u64, accumulator +| 1u64),
             false -> accumulator
         }
     }
@@ -528,15 +472,15 @@ public machine mask_rust_comments_and_literals(
         scan_position: u64,
         needed_hashes: u64
     ) -> u64
-        reaches none
         terminates?
+        reaches none
     {
         let outcome: u64 = match scan_position < source.length {
             false -> scan_position,
             true ->
-                match source[scan_position] == 34 && check_hashes(source, scan_position + 1, needed_hashes) {
-                    true -> scan_position +| 1 +| needed_hashes,
-                    false -> find_raw_close(source, scan_position + 1, needed_hashes)
+                match source[scan_position] == 34u8 && check_hashes(source, scan_position + 1u64, needed_hashes) {
+                    true -> scan_position +| 1u64 +| needed_hashes,
+                    false -> find_raw_close(source, scan_position + 1u64, needed_hashes)
                 }
         };
         outcome
@@ -547,14 +491,14 @@ public machine mask_rust_comments_and_literals(
         scan_position: u64,
         needed: u64
     ) -> bool8
-        reaches none
         terminates by needed
+        reaches none
     {
-        let outcome: bool8 = match needed > 0 {
+        let outcome: bool8 = match needed > 0u64 {
             false -> true,
             true ->
-                match scan_position < source.length && source[scan_position] == 35 {
-                    true -> check_hashes(source, scan_position + 1, needed - 1),
+                match scan_position < source.length && source[scan_position] == 35u8 {
+                    true -> check_hashes(source, scan_position + 1u64, needed - 1u64),
                     false -> false
                 }
         };
@@ -565,24 +509,24 @@ public machine mask_rust_comments_and_literals(
         source: @[u8],
         scan_position: u64
     ) -> u64
-        reaches none
         terminates?
+        reaches none
     {
         let outcome: u64 = match scan_position < source.length {
             false -> scan_position,
             true ->
-                match source[scan_position] == 92 {
+                match source[scan_position] == 92u8 {
                     true -> {
-                        let next_position: u64 = match (scan_position + 1) < source.length {
-                            true -> (scan_position + 1) +| utf8_char_len_at(source, scan_position + 1),
-                            false -> scan_position + 1
+                        let next_position: u64 = match (scan_position + 1u64) < source.length {
+                            true -> (scan_position + 1u64) +| utf8_character_width_at(source, scan_position + 1u64),
+                            false -> scan_position + 1u64
                         };
                         scan_normal_string_end(source, next_position)
                     },
                     false ->
-                        match source[scan_position] == 34 {
-                            true -> scan_position + 1,
-                            false -> scan_normal_string_end(source, scan_position + 1)
+                        match source[scan_position] == 34u8 {
+                            true -> scan_position + 1u64,
+                            false -> scan_normal_string_end(source, scan_position + 1u64)
                         }
                 }
         };
@@ -590,30 +534,36 @@ public machine mask_rust_comments_and_literals(
     }
 }
 
+// Returns the byte offset of the next `#[cfg(test)] mod ... {` header, or
+// `text.length` when none exists at or after `search_offset`.
 public machine find_test_module(
     text: @[u8],
     search_offset: u64
-) -> |byte_helpers|::FindOutcome
-    reaches none
+) -> u64
+    requires search_offset <= text.length
+    ensures result <= text.length
     terminates?
+    reaches none
 {
-    // Returns Found { index: start_offset } if found; caller finds `{` via find_test_module_open_after.
     scan(text, search_offset)
 
     machine scan(
-        text: @[u8],
+        source: @[u8],
         offset: u64
-    ) -> |byte_helpers|::FindOutcome
-        reaches none
+    ) -> u64
+        requires offset <= source.length
+        ensures result <= source.length
         terminates?
+        reaches none
     {
-        let outcome: |byte_helpers|::FindOutcome = match |byte_helpers|::find_subslice_from(text, "#[cfg(", offset) {
-            |byte_helpers|::FindOutcome::NotFound -> |byte_helpers|::FindOutcome::NotFound,
-            |byte_helpers|::FindOutcome::Found { index as start } -> {
-                let open_after: u64 = match_test_module_at(text, start);
-                match open_after > 0 {
-                    true -> |byte_helpers|::FindOutcome::Found { index: start },
-                    false -> scan(text, start + 6)
+        let start_offset: u64 = |byte_buffer|::find_bytes_from(source, "#[cfg(", offset);
+        let outcome: u64 = match start_offset >= source.length {
+            true -> source.length,
+            false -> {
+                let open_after: u64 = match_test_module_at(source, start_offset);
+                match open_after > 0u64 {
+                    true -> start_offset,
+                    false -> scan(source, |byte_buffer|::min_u64(start_offset +| 6u64, source.length))
                 }
             }
         };
@@ -623,96 +573,84 @@ public machine find_test_module(
 
 public machine find_test_module_open_after(
     text: @[u8],
-    start: u64
+    start_offset: u64
 ) -> u64
-    reaches none
     terminates?
+    reaches none
 {
-    match_test_module_at(text, start)
+    match_test_module_at(text, start_offset)
 }
 
 machine match_test_module_at(
     text: @[u8],
-    start: u64
+    start_offset: u64
 ) -> u64
-    reaches none
     terminates?
+    reaches none
 {
-    let after_cfg: u64 = start +| 6;
+    let after_cfg: u64 = start_offset +| 6u64;
     let outcome: u64 = match after_cfg <= text.length {
-        false -> 0,
+        false -> 0u64,
         true -> {
-            let after_prefix: u64 = match |byte_helpers|::starts_with(@text[after_cfg..text.length], "all(") {
-                true -> after_cfg +| 4,
+            let after_prefix: u64 = match |byte_buffer|::bytes_starts_with(@text[after_cfg..text.length], "all(") {
+                true -> after_cfg +| 4u64,
                 false -> after_cfg
             };
-            let has_test: bool8 = after_prefix <= text.length && |byte_helpers|::starts_with(@text[after_prefix..text.length], "test");
-            let next_after_test: u64 = after_prefix +| 4;
-            let boundary_ok: bool8 = next_after_test >= text.length || !|subset|::is_ident_byte(text[next_after_test]);
+            let has_test: bool8 = after_prefix <= text.length && |byte_buffer|::bytes_starts_with(@text[after_prefix..text.length], "test");
+            let after_test: u64 = after_prefix +| 4u64;
+            let boundary_ok: bool8 = after_test >= text.length || !|subset|::is_ident_byte(text[after_test]);
             match has_test && boundary_ok {
-                false -> 0,
-                true ->
-                    match |byte_helpers|::find_byte_from(text, 93, after_cfg) {
-                        |byte_helpers|::FindOutcome::NotFound -> 0,
-                        |byte_helpers|::FindOutcome::Found { index as close_bracket } -> match_after_cfg(text, close_bracket +| 1)
+                false -> 0u64,
+                true -> {
+                    let close_bracket: u64 = |byte_buffer|::find_byte_from(text, 93u8, after_cfg);
+                    match close_bracket < text.length {
+                        false -> 0u64,
+                        true -> match_after_cfg(text, close_bracket + 1u64)
                     }
+                }
             }
         }
     };
     outcome
 
-    machine skip_ws_and_attrs(
-        text: @[u8],
+    machine skip_whitespace_and_attributes(
+        source: @[u8],
         scan_position: u64
     ) -> u64
-        ensures result <= text.length
-        reaches none
+        requires scan_position <= source.length
+        ensures result <= source.length
         terminates?
+        reaches none
     {
-        let part_one: u64 = skip_ws(text, scan_position);
-        let outcome: u64 = match |byte_helpers|::starts_with(@text[part_one..text.length], "#[") {
-            false -> part_one,
-            true ->
-                match |byte_helpers|::find_byte_from(text, 93, part_one +| 2) {
-                    |byte_helpers|::FindOutcome::NotFound -> part_one,
-                    |byte_helpers|::FindOutcome::Found { index as attr_end } -> skip_ws_and_attrs(text, attr_end +| 1)
+        let after_whitespace: u64 = |byte_buffer|::skip_ascii_whitespace(source, scan_position);
+        let outcome: u64 = match |byte_buffer|::bytes_starts_with(@source[after_whitespace..source.length], "#[") {
+            false -> after_whitespace,
+            true -> {
+                let search_start: u64 = |byte_buffer|::min_u64(after_whitespace +| 2u64, source.length);
+                let attribute_end: u64 = |byte_buffer|::find_byte_from(source, 93u8, search_start);
+                match attribute_end < source.length {
+                    false -> after_whitespace,
+                    true -> skip_whitespace_and_attributes(source, attribute_end + 1u64)
                 }
+            }
         };
         outcome
     }
 
-    machine skip_ws(
-        text: @[u8],
+    machine skip_identifier(
+        source: @[u8],
         scan_position: u64
     ) -> u64
-        ensures result <= text.length
+        requires scan_position <= source.length
+        ensures result >= scan_position && result <= source.length
+        terminates by source.length - scan_position
         reaches none
-        terminates?
     {
-        let outcome: u64 = match scan_position < text.length {
-            false -> text.length,
+        let outcome: u64 = match scan_position < source.length {
+            false -> source.length,
             true ->
-                match |byte_helpers|::is_ascii_whitespace(text[scan_position]) {
-                    true -> skip_ws(text, scan_position +| 1),
-                    false -> scan_position
-                }
-        };
-        outcome
-    }
-
-    machine skip_ident(
-        text: @[u8],
-        scan_position: u64
-    ) -> u64
-        ensures result <= text.length
-        reaches none
-        terminates?
-    {
-        let outcome: u64 = match scan_position < text.length {
-            false -> text.length,
-            true ->
-                match |subset|::is_ident_byte(text[scan_position]) {
-                    true -> skip_ident(text, scan_position +| 1),
+                match |subset|::is_ident_byte(source[scan_position]) {
+                    true -> skip_identifier(source, scan_position + 1u64),
                     false -> scan_position
                 }
         };
@@ -720,45 +658,50 @@ machine match_test_module_at(
     }
 
     machine match_after_cfg(
-        text: @[u8],
+        source: @[u8],
         scan_position: u64
     ) -> u64
-        reaches none
+        requires scan_position <= source.length
         terminates?
+        reaches none
     {
-        let part_one: u64 = skip_ws_and_attrs(text, scan_position);
-        let part_two: u64 = match |byte_helpers|::starts_with(@text[part_one..text.length], "pub") {
-            false -> part_one,
+        let after_attributes: u64 = skip_whitespace_and_attributes(source, scan_position);
+        let after_visibility: u64 = match |byte_buffer|::bytes_starts_with(@source[after_attributes..source.length], "pub") {
+            false -> after_attributes,
             true -> {
-                let vis_end: u64 = part_one +| 3;
-                let p_vis: u64 = match vis_end < text.length && text[vis_end] == 40 {
-                    true ->
-                        match |byte_helpers|::find_byte_from(text, 41, vis_end) {
-                            |byte_helpers|::FindOutcome::Found { index as close_p } -> close_p +| 1,
-                            |byte_helpers|::FindOutcome::NotFound -> part_one
-                        },
+                let visibility_end: u64 = |byte_buffer|::min_u64(after_attributes +| 3u64, source.length);
+                let past_visibility: u64 = match visibility_end < source.length && source[visibility_end] == 40u8 {
+                    true -> {
+                        let close_paren: u64 = |byte_buffer|::find_byte_from(source, 41u8, visibility_end);
+                        match close_paren < source.length {
+                            true -> close_paren + 1u64,
+                            false -> after_attributes
+                        }
+                    },
                     false ->
-                        match vis_end < text.length && |byte_helpers|::is_ascii_whitespace(text[vis_end]) {
-                            true -> vis_end,
-                            false -> part_one
+                        match visibility_end < source.length && |byte_buffer|::is_ascii_whitespace(source[visibility_end]) {
+                            true -> visibility_end,
+                            false -> after_attributes
                         }
                 };
-                skip_ws(text, p_vis)
+                |byte_buffer|::skip_ascii_whitespace(source, |byte_buffer|::min_u64(past_visibility, source.length))
             }
         };
-        let outcome: u64 = match text.length >= 4 && part_two <= text.length - 4 && |byte_helpers|::starts_with(@text[part_two..text.length], "mod")
-                && |byte_helpers|::is_ascii_whitespace(text[part_two + 3]) {
-            false -> 0,
+        let outcome: u64 = match source.length >= 4u64 && after_visibility <= source.length - 4u64 && |byte_buffer|::bytes_starts_with(
+                @source[after_visibility..source.length],
+                "mod"
+            ) && |byte_buffer|::is_ascii_whitespace(source[after_visibility + 3u64]) {
+            false -> 0u64,
             true -> {
-                let name_start: u64 = skip_ws(text, part_two + 3);
-                let name_end: u64 = skip_ident(text, name_start);
+                let name_start: u64 = |byte_buffer|::skip_ascii_whitespace(source, after_visibility + 3u64);
+                let name_end: u64 = skip_identifier(source, name_start);
                 match name_end > name_start {
-                    false -> 0,
+                    false -> 0u64,
                     true -> {
-                        let brace_position: u64 = skip_ws(text, name_end);
-                        match brace_position < text.length && text[brace_position] == 123 {
-                            true -> brace_position + 1,
-                            false -> 0
+                        let brace_position: u64 = |byte_buffer|::skip_ascii_whitespace(source, name_end);
+                        match brace_position < source.length && source[brace_position] == 123u8 {
+                            true -> brace_position + 1u64,
+                            false -> 0u64
                         }
                     }
                 }
@@ -768,67 +711,51 @@ machine match_test_module_at(
     }
 }
 
-// Appends `(start_line, end_line)` pairs (1-based inclusive) into `out_ranges`.
+// Appends `(start_line, end_line)` pairs (1-based inclusive) into `output_ranges`.
 public machine test_module_line_ranges(
     text: @[u8],
-    out_ranges: |dynamic_storage|::U64List
-) -> |dynamic_storage|::U64List
-    crashes? Trap
+    output_ranges: @mutable |dynamic_storage|::U64List
+)
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |dynamic_storage|::U64List = match |byte_helpers|::buffer_allocate(text.length +| 1) {
-        |byte_helpers|::BufferCreateOutcome::Failed -> move out_ranges,
-        |byte_helpers|::BufferCreateOutcome::Ok { buffer as mask_storage } -> {
-            let masked_storage: |byte_helpers|::DynamicBytes = mask_rust_comments_and_literals(text, move mask_storage);
-            let masked_view: @[u8] = |pages|::as_slice::<u8>(@masked_storage.run);
-            let next_ranges: |dynamic_storage|::U64List = collect_ranges(
-                @masked_view[0..|byte_helpers|::min_u64(masked_storage.length, masked_view.length)],
-                0,
-                move out_ranges
-            );
-            |byte_helpers|::buffer_release(move masked_storage);
-            move next_ranges
-        }
-    };
-    outcome
+    mutable masked_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(text.length +| 1u64);
+    mask_rust_comments_and_literals(text, @mutable masked_buffer);
+    collect_ranges(|byte_buffer|::buffer_as_bytes(@masked_buffer), 0u64, output_ranges);
+    |byte_buffer|::buffer_release(move masked_buffer);
 
     machine collect_ranges(
         masked: @[u8],
         offset: u64,
-        ranges: |dynamic_storage|::U64List
-    ) -> |dynamic_storage|::U64List
-        crashes? Trap
+        ranges: @mutable |dynamic_storage|::U64List
+    )
+        requires offset <= masked.length
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::U64List = match find_test_module(masked, offset) {
-            |byte_helpers|::FindOutcome::NotFound -> move ranges,
-            |byte_helpers|::FindOutcome::Found { index as start } -> {
-                let open_after: u64 = find_test_module_open_after(masked, start);
-                match open_after > start && open_after <= masked.length {
-                    false -> move ranges,
-                    true -> {
-                        let close_position: u64 = |byte_helpers|::min_u64(find_matching_brace(masked, open_after, 1), masked.length);
-                        let start_safe: u64 = |byte_helpers|::min_u64(start, masked.length);
-                        let start_line: u64 = count_newlines(@masked[0..start_safe]) +| 1;
-                        let end_line: u64 = count_newlines(@masked[0..close_position]) +| 1;
-                        let reusable_read_step_one: |dynamic_storage|::U64List = match |dynamic_storage|::u64_list_push(move ranges, start_line) {
-                            |dynamic_storage|::U64ListPushOutcome::Ok { list as ok } -> move ok,
-                            |dynamic_storage|::U64ListPushOutcome::Failed { list as failed_item } -> move failed_item
-                        };
-                        let reusable_read_step_two: |dynamic_storage|::U64List = match |dynamic_storage|::u64_list_push(move reusable_read_step_one, end_line) {
-                            |dynamic_storage|::U64ListPushOutcome::Ok { list as ok } -> move ok,
-                            |dynamic_storage|::U64ListPushOutcome::Failed { list as failed_item } -> move failed_item
-                        };
-                        collect_ranges(masked, close_position, move reusable_read_step_two)
-                    }
-                }
+        let start_offset: u64 = find_test_module(masked, offset);
+        let open_after: u64 = match start_offset < masked.length {
+            true -> find_test_module_open_after(masked, start_offset),
+            false -> 0u64
+        };
+        let has_range: bool8 = start_offset < masked.length && open_after > start_offset && open_after <= masked.length;
+        let close_position: u64 = match has_range {
+            false -> masked.length,
+            true -> {
+                let matched_close: u64 = |byte_buffer|::min_u64(find_matching_brace(masked, open_after, 1u64), masked.length);
+                let start_line: u64 = count_newlines(@masked[0..start_offset]) +| 1u64;
+                let end_line: u64 = count_newlines(@masked[0..matched_close]) +| 1u64;
+                |dynamic_storage|::u64_list_append(ranges, start_line);
+                |dynamic_storage|::u64_list_append(ranges, end_line);
+                matched_close
             }
         };
-        outcome
+        transition !has_range {
+            true -> {},
+            false -> collect_ranges(masked, close_position, ranges)
+        }
     }
 
     machine find_matching_brace(
@@ -836,21 +763,21 @@ public machine test_module_line_ranges(
         scan_position: u64,
         depth: u64
     ) -> u64
-        reaches none
         terminates?
+        reaches none
     {
-        let outcome: u64 = match depth > 0 && scan_position < masked.length {
+        let outcome: u64 = match depth > 0u64 && scan_position < masked.length {
             false -> scan_position,
             true -> {
-                let next_depth: u64 = match masked[scan_position] == 123 {
-                    true -> depth +| 1,
+                let next_depth: u64 = match masked[scan_position] == 123u8 {
+                    true -> depth +| 1u64,
                     false ->
-                        match masked[scan_position] == 125 {
-                            true -> depth - 1,
+                        match masked[scan_position] == 125u8 {
+                            true -> depth - 1u64,
                             false -> depth
                         }
                 };
-                find_matching_brace(masked, scan_position + 1, next_depth)
+                find_matching_brace(masked, scan_position + 1u64, next_depth)
             }
         };
         outcome
@@ -861,26 +788,25 @@ public machine test_module_line_ranges(
     ) -> u64
         reaches none
     {
-        step(slice, 0, slice.length, 0)
+        step(slice, 0u64, 0u64)
 
         machine step(
-            slice: @[u8],
-            entry_slot_index: u64,
-            rem_count: u64,
+            source: @[u8],
+            byte_index: u64,
             accumulator: u64
         ) -> u64
-            requires rem_count <= slice.length && entry_slot_index == slice.length - rem_count
+            requires byte_index <= source.length
+            terminates by source.length - byte_index
             reaches none
-            terminates by rem_count
         {
-            let outcome: u64 = match rem_count > 0 {
-                false -> accumulator,
-                true -> {
-                    let inc: u64 = match slice[entry_slot_index] == 10 {
-                        true -> 1,
-                        false -> 0
+            let outcome: u64 = match byte_index >= source.length {
+                true -> accumulator,
+                false -> {
+                    let increment: u64 = match source[byte_index] == 10u8 {
+                        true -> 1u64,
+                        false -> 0u64
                     };
-                    step(slice, entry_slot_index + 1, rem_count - 1, accumulator +| inc)
+                    step(source, byte_index + 1u64, accumulator +| increment)
                 }
             };
             outcome
@@ -890,30 +816,31 @@ public machine test_module_line_ranges(
 
 public machine line_in_test_ranges(
     ranges: @|dynamic_storage|::U64List,
-    line_no: u64
+    line_number: u64
 ) -> bool8
     terminates?
     reaches none
 {
-    step(ranges, 0, line_no)
+    let total_entries: u64 = |dynamic_storage|::u64_list_count(ranges);
+    step(ranges, 0u64, total_entries, line_number)
 
     machine step(
-        ranges: @|dynamic_storage|::U64List,
-        pair_index: u64,
-        line_no: u64
+        range_list: @|dynamic_storage|::U64List,
+        cursor: u64,
+        total_entries: u64,
+        target_line: u64
     ) -> bool8
-        reaches none
         terminates?
+        reaches none
     {
-        let base: u64 = pair_index *| 2;
-        let outcome: bool8 = match (base +| 1) < ranges.count {
+        let outcome: bool8 = match (cursor +| 1u64) < total_entries {
             false -> false,
             true -> {
-                let lo: u64 = |dynamic_storage|::u64_list_get(ranges, base);
-                let hi: u64 = |dynamic_storage|::u64_list_get(ranges, base +| 1);
-                match line_no >= lo && line_no <= hi {
+                let start_line: u64 = |dynamic_storage|::u64_list_get(range_list, cursor);
+                let end_line: u64 = |dynamic_storage|::u64_list_get(range_list, cursor +| 1u64);
+                match target_line >= start_line && target_line <= end_line {
                     true -> true,
-                    false -> step(ranges, pair_index +| 1, line_no)
+                    false -> step(range_list, cursor +| 2u64, total_entries, target_line)
                 }
             }
         };
@@ -923,273 +850,217 @@ public machine line_in_test_ranges(
 
 public machine diff_hygiene_violations(
     statuses: @[u8],
-    paths: @|dynamic_storage|::StringList,
-    violations: |dynamic_storage|::StringList
-) -> |dynamic_storage|::StringList
-    crashes? Trap
+    paths: @|text_list|::TextList,
+    violations: @mutable |text_list|::TextList
+)
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |dynamic_storage|::StringList = match |dynamic_storage|::string_map_new() {
-        |dynamic_storage|::StringMapOutcome::Failed -> move violations,
-        |dynamic_storage|::StringMapOutcome::Ok { map as deleted_py } -> {
-            let filled_deleted: |dynamic_storage|::StringMap = collect_deleted_py(statuses, paths, 0, move deleted_py);
-            let next_v: |dynamic_storage|::StringList = check_added(statuses, paths, 0, @filled_deleted, move violations);
-            |dynamic_storage|::string_map_release(move filled_deleted);
-            move next_v
-        }
-    };
-    outcome
+    let total_paths: u64 = |text_list|::text_list_count(paths);
+    let entry_limit: u64 = |byte_buffer|::min_u64(statuses.length, total_paths);
+    mutable deleted_python: |text_list|::StringSet = |text_list|::string_set_create();
+    collect_deleted_python(statuses, paths, 0u64, entry_limit, @mutable deleted_python);
+    check_added_paths(statuses, paths, 0u64, entry_limit, @deleted_python, violations);
+    |text_list|::string_set_release(move deleted_python);
 
-    machine collect_deleted_py(
-        statuses: @[u8],
-        paths: @|dynamic_storage|::StringList,
-        scan_position: u64,
-        map: |dynamic_storage|::StringMap
-    ) -> |dynamic_storage|::StringMap
-        crashes? Trap
+    machine collect_deleted_python(
+        status_bytes: @[u8],
+        path_list: @|text_list|::TextList,
+        entry_index: u64,
+        entry_limit: u64,
+        deleted_set: @mutable |text_list|::StringSet
+    )
+        requires entry_index <= entry_limit && entry_limit <= status_bytes.length
+        terminates by entry_limit - entry_index
         crashes? Abort
-        terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringMap = match scan_position < statuses.length && scan_position < paths.count {
-            false -> move map,
-            true -> {
-                let path: @[u8] = |dynamic_storage|::string_list_item(paths, scan_position);
-                let next_map: |dynamic_storage|::StringMap = match statuses[scan_position] == 68 && |byte_helpers|::ends_with(path, ".py") {
-                    false -> move map,
-                    true -> |dynamic_storage|::string_map_set_keep(move map, path, 1)
+        match entry_index >= entry_limit {
+            true -> {},
+            false -> {
+                let path: @[u8] = |text_list|::text_list_at(path_list, entry_index);
+                match status_bytes[entry_index] == 68u8 && |byte_buffer|::bytes_ends_with(path, ".py") {
+                    true -> {
+                        _ = |text_list|::string_set_insert(deleted_set, path);
+                    },
+                    false -> {}
                 };
-                collect_deleted_py(statuses, paths, scan_position + 1, move next_map)
             }
         };
-        outcome
+        transition entry_index >= entry_limit {
+            true -> {},
+            false -> collect_deleted_python(status_bytes, path_list, entry_index + 1u64, entry_limit, deleted_set)
+        }
     }
 
-    machine check_added(
-        statuses: @[u8],
-        paths: @|dynamic_storage|::StringList,
-        scan_position: u64,
-        deleted_py: @|dynamic_storage|::StringMap,
-        violations: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
+    machine check_added_paths(
+        status_bytes: @[u8],
+        path_list: @|text_list|::TextList,
+        entry_index: u64,
+        entry_limit: u64,
+        deleted_set: @|text_list|::StringSet,
+        output_violations: @mutable |text_list|::TextList
+    )
+        requires entry_index <= entry_limit && entry_limit <= status_bytes.length
+        terminates by entry_limit - entry_index
         crashes? Abort
-        terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringList = match scan_position < statuses.length && scan_position < paths.count {
-            false -> move violations,
-            true -> {
-                let next_v: |dynamic_storage|::StringList = match statuses[scan_position] == 65 {
-                    false -> move violations,
-                    true -> {
-                        check_one_added(|dynamic_storage|::string_list_item(paths, scan_position), deleted_py, move violations)
-                    }
-                };
-                check_added(statuses, paths, scan_position + 1, deleted_py, move next_v)
-            }
+        match entry_index >= entry_limit {
+            true -> {},
+            false ->
+                match status_bytes[entry_index] == 65u8 {
+                    false -> {},
+                    true -> check_one_added(|text_list|::text_list_at(path_list, entry_index), deleted_set, output_violations)
+                }
         };
-        outcome
+        transition entry_index >= entry_limit {
+            true -> {},
+            false -> check_added_paths(status_bytes, path_list, entry_index + 1u64, entry_limit, deleted_set, output_violations)
+        }
     }
 
     machine check_one_added(
         path: @[u8],
-        deleted_py: @|dynamic_storage|::StringMap,
-        violations: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
+        deleted_set: @|text_list|::StringSet,
+        output_violations: @mutable |text_list|::TextList
+    )
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::starts_with(path, retired_corpus_root()) {
+        match |byte_buffer|::bytes_starts_with(path, retired_corpus_root()) {
             true ->
-                emit_message(
+                |dynamic_storage|::append_path_violation(
+                    output_violations,
                     path,
-                    ": tests/omega/ is retired and nothing runs it (tests/README.md); keep a program a test needs beside that test, under its crate’s tests/fixtures/",
-                    move violations
+                    "tests/omega/ is retired and nothing runs it (tests/README.md); keep a program a test needs beside that test, under its crate’s tests/fixtures/"
                 ),
             false ->
-                match |byte_helpers|::starts_with(path, "tools/swarm/waves/") {
-                    true -> emit_message(path, ": swarm wave state belongs in ignored build/swarm/<wave>/, not tools/swarm/waves/", move violations),
+                match |byte_buffer|::bytes_starts_with(path, "tools/swarm/waves/") {
+                    true ->
+                        |dynamic_storage|::append_path_violation(
+                            output_violations,
+                            path,
+                            "swarm wave state belongs in ignored build/swarm/<wave>/, not tools/swarm/waves/"
+                        ),
                     false ->
-                        match |byte_helpers|::starts_with(path, "tools/") && |byte_helpers|::ends_with(path, ".py") {
-                            false -> move violations,
+                        match path.length >= 6u64 && |byte_buffer|::bytes_starts_with(path, "tools/") && |byte_buffer|::bytes_ends_with(path, ".py") {
+                            false -> {},
                             true -> {
-                                let original: @[u8] = @path[6..path.length];
-                                match |dynamic_storage|::string_map_lookup(deleted_py, original) {
-                                    |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as _ } -> move violations,
-                                    |dynamic_storage|::MapLookupOutcome::NotFound ->
-                                        emit_message(
+                                let original_path: @[u8] = @path[6..path.length];
+                                match |text_list|::string_set_contains(deleted_set, original_path) {
+                                    true -> {},
+                                    false ->
+                                        |dynamic_storage|::append_path_violation(
+                                            output_violations,
                                             path,
-                                            ": Python repository tooling is retired; implement developer and CI tooling in Omega under `tools/xtask/`",
-                                            move violations
+                                            "Python repository tooling is retired; implement developer and CI tooling in Omega under `tools/xtask/`"
                                         )
                                 }
                             }
                         }
                 }
         };
-        outcome
-    }
-
-    machine emit_message(
-        path: @[u8],
-        suffix: @[u8],
-        violations: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(path.length +| suffix.length +| 4) {
-            |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
-            |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
-                let message_step_zero: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move output_storage, path);
-                let message_step_one: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_zero, suffix);
-                let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_one) {
-                    |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
-                };
-                |byte_helpers|::buffer_release(move message_step_one);
-                move next_v
-            }
-        };
-        outcome
     }
 }
 
 public machine measurement_violations(
-    repo_root: @[u8],
+    repository_root: @[u8],
     statuses: @[u8],
-    paths: @|dynamic_storage|::StringList,
-    violations: |dynamic_storage|::StringList
-) -> |dynamic_storage|::StringList
+    paths: @|text_list|::TextList,
+    violations: @mutable |text_list|::TextList
+)
     blocks?
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    blocks? scan(repo_root, statuses, paths, 0, move violations)
+    let entry_limit: u64 = |byte_buffer|::min_u64(statuses.length, |text_list|::text_list_count(paths));
+    blocks? scan(repository_root, statuses, paths, 0u64, entry_limit, violations);
 
     machine scan(
         repo_root: @[u8],
-        statuses: @[u8],
-        paths: @|dynamic_storage|::StringList,
-        scan_position: u64,
-        violations: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
+        status_bytes: @[u8],
+        path_list: @|text_list|::TextList,
+        entry_index: u64,
+        entry_limit: u64,
+        output_violations: @mutable |text_list|::TextList
+    )
+        requires entry_index <= entry_limit && entry_limit <= status_bytes.length
         blocks?
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringList = match scan_position < statuses.length && scan_position < paths.count {
-            false -> move violations,
-            true -> {
-                let path: @[u8] = |dynamic_storage|::string_list_item(paths, scan_position);
-                let next_v: |dynamic_storage|::StringList = match statuses[scan_position] == 65 && |byte_helpers|::starts_with(path, measurements_root()) {
-                    false -> move violations,
+        match entry_index >= entry_limit {
+            true -> {},
+            false -> {
+                let path: @[u8] = |text_list|::text_list_at(path_list, entry_index);
+                match status_bytes[entry_index] == 65u8 && |byte_buffer|::bytes_starts_with(path, measurements_root()) {
+                    false -> {},
                     true ->
-                        match !|byte_helpers|::ends_with(path, ".md") {
+                        match !|byte_buffer|::bytes_ends_with(path, ".md") {
                             true ->
-                                emit_plain(
+                                |dynamic_storage|::append_path_violation(
+                                    output_violations,
                                     path,
-                                    ": raw run data stays out of git. Commit a .md summary and link the data by a pinned commit, or keep it in the claim note",
-                                    move violations
+                                    "raw run data stays out of git. Commit a .md summary and link the data by a pinned commit, or keep it in the claim note"
                                 ),
-                            false -> blocks? check_md_lines(repo_root, path, move violations)
+                            false -> blocks? check_markdown_lines(repo_root, path, output_violations)
                         }
                 };
-                blocks? scan(repo_root, statuses, paths, scan_position + 1, move next_v)
             }
         };
-        outcome
+        transition entry_index >= entry_limit {
+            true -> {},
+            false -> blocks? scan(repo_root, status_bytes, path_list, entry_index + 1u64, entry_limit, output_violations)
+        }
     }
 
-    machine check_md_lines(
+    machine check_markdown_lines(
         repo_root: @[u8],
         path: @[u8],
-        violations: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
+        output_violations: @mutable |text_list|::TextList
+    )
         blocks?
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(path.length +| 8) {
-            |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
-            |byte_helpers|::BufferCreateOutcome::Ok { buffer as spec_storage } -> {
-                let spec0: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move spec_storage, "HEAD:");
-                let mut_spec: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move spec0, path);
-                let git_outcome: MeasurementListHolder = match |byte_helpers|::buffer_allocate(4096) {
-                    |byte_helpers|::BufferCreateOutcome::Failed -> {
-                        |byte_helpers|::buffer_release(move mut_spec);
-                        return_empty_fail(move violations)
-                    },
-                    |byte_helpers|::BufferCreateOutcome::Ok { buffer as out_b } ->
-                        match |byte_helpers|::buffer_allocate(4096) {
-                            |byte_helpers|::BufferCreateOutcome::Failed -> {
-                                |byte_helpers|::buffer_release(move mut_spec);
-                                |byte_helpers|::buffer_release(move out_b);
-                                return_empty_fail(move violations)
-                            },
-                            |byte_helpers|::BufferCreateOutcome::Ok { buffer as error_buffer } -> {
-                                let args: [@[u8]; 2] = ["show", |dynamic_storage|::buffer_view(@mut_spec)];
-                                let call_outcome: |dynamic_storage|::UnlimitedCommandResult = blocks? |dynamic_storage|::run_git_unlimited(
-                                    repo_root,
-                                    @args[..],
-                                    move out_b,
-                                    move error_buffer
-                                );
-                                |byte_helpers|::buffer_release(move mut_spec);
-                                match call_outcome.succeeded {
-                                    false -> {
-                                        let error_text: @[u8] = |dynamic_storage|::buffer_view(@call_outcome.stderr);
-                                        let next_v: |dynamic_storage|::StringList = match error_text.length > 0 {
-                                            true -> emit_line_slice(error_text, move violations),
-                                            false -> emit_plain(path, ": git show failed", move violations)
-                                        };
-                                        |dynamic_storage|::release_unlimited_command_result(move call_outcome);
-                                        return_ok_list(move next_v)
-                                    },
-                                    true -> {
-                                        let line_count: u64 = count_lines(|dynamic_storage|::buffer_view(@call_outcome.stdout), 0, 0);
-                                        |dynamic_storage|::release_unlimited_command_result(move call_outcome);
-                                        let next_v: |dynamic_storage|::StringList = match line_count > MEASUREMENT_LINE_LIMIT {
-                                            true -> emit_too_many_lines(path, line_count, move violations),
-                                            false -> move violations
-                                        };
-                                        return_ok_list(move next_v)
-                                    }
-                                }
-                            }
-                        }
+        let revision_spec: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join2("HEAD:", path);
+        let git_arguments: [@[u8]; 2] = ["show", |byte_buffer|::buffer_as_bytes(@revision_spec)];
+        let captured: |process|::CommandResult = blocks? |dynamic_storage|::run_git_captured(repo_root, @git_arguments[..]);
+        |byte_buffer|::buffer_release(move revision_spec);
+        match |process|::command_result_succeeded(@captured) {
+            false -> {
+                let trimmed_error: @[u8] = |byte_buffer|::trim_ascii_bytes(|process|::command_result_stderr(@captured));
+                match trimmed_error.length > 0u64 {
+                    true -> |text_list|::text_list_append(output_violations, trimmed_error),
+                    false -> |dynamic_storage|::append_path_violation(output_violations, path, "git show failed")
                 };
-                move git_outcome.list
+            },
+            true -> {
+                let line_count: u64 = count_lines(|process|::command_result_stdout(@captured), 0u64, 0u64);
+                match line_count > MEASUREMENT_LINE_LIMIT {
+                    false -> {},
+                    true -> {
+                        mutable message: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join2(path, ": ");
+                        |byte_buffer|::buffer_append_u64(@mutable message, line_count);
+                        |byte_buffer|::buffer_append_bytes(
+                            @mutable message,
+                            " lines; a measurement summary is at most 300. Keep the numbers that decide something and link the raw data by a pinned commit"
+                        );
+                        |text_list|::text_list_append(output_violations, |byte_buffer|::buffer_as_bytes(@message));
+                        |byte_buffer|::buffer_release(move message);
+                    }
+                };
             }
         };
-        outcome
-    }
-
-    machine return_empty_fail(
-        violations: |dynamic_storage|::StringList
-    ) -> MeasurementListHolder
-        reaches none
-    {
-        MeasurementListHolder { list: move violations }
-    }
-
-    machine return_ok_list(
-        violations: |dynamic_storage|::StringList
-    ) -> MeasurementListHolder
-        reaches none
-    {
-        MeasurementListHolder { list: move violations }
+        |process|::command_result_release(move captured);
     }
 
     machine count_lines(
@@ -1197,6 +1068,7 @@ public machine measurement_violations(
         offset: u64,
         accumulator: u64
     ) -> u64
+        requires offset <= text.length
         terminates?
         reaches none
     {
@@ -1206,84 +1078,8 @@ public machine measurement_violations(
                 let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(text, offset);
                 match split.has_line {
                     false -> accumulator,
-                    true -> count_lines(text, split.next_offset, accumulator +| 1)
+                    true -> count_lines(text, split.next_offset, accumulator +| 1u64)
                 }
-            }
-        };
-        outcome
-    }
-
-    machine emit_line_slice(
-        message_buffer: @[u8],
-        violations: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push(
-                move violations,
-                |byte_helpers|::trim_ascii_whitespace(message_buffer)
-            ) {
-            |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
-            |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
-        };
-        outcome
-    }
-
-    machine emit_plain(
-        path: @[u8],
-        suffix: @[u8],
-        violations: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(path.length +| suffix.length +| 4) {
-            |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
-            |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
-                let message_step_zero: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move output_storage, path);
-                let message_step_one: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_zero, suffix);
-                let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_one) {
-                    |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
-                };
-                |byte_helpers|::buffer_release(move message_step_one);
-                move next_v
-            }
-        };
-        outcome
-    }
-
-    machine emit_too_many_lines(
-        path: @[u8],
-        lines: u64,
-        violations: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(4096) {
-            |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
-            |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
-                let message_step_zero: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move output_storage, path);
-                let message_step_one: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_zero, ": ");
-                let message_step_two: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_u64_keep(move message_step_one, lines);
-                let message_step_three: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(
-                        move message_step_two,
-                        " lines; a measurement summary is at most 300. Keep the numbers that decide something and link the raw data by a pinned commit"
-                    ) {
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                };
-                let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_three) {
-                    |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
-                };
-                |byte_helpers|::buffer_release(move message_step_three);
-                move next_v
             }
         };
         outcome
@@ -1295,17 +1091,18 @@ public machine parse_hunk_new_start(
 ) -> u64
     reaches none
 {
-    let outcome: u64 = match |byte_helpers|::find_byte_from(header, 43, 0) {
-        |byte_helpers|::FindOutcome::NotFound -> 0,
-        |byte_helpers|::FindOutcome::Found { index as plus } -> {
-            let start: u64 = plus + 1;
+    let plus_offset: u64 = |byte_buffer|::find_byte(header, 43u8);
+    let outcome: u64 = match plus_offset < header.length {
+        false -> 0u64,
+        true -> {
+            let start: u64 = plus_offset + 1u64;
             let end: u64 = scan_digits(header, start);
             match end > start {
-                false -> 0,
+                false -> 0u64,
                 true ->
-                    match |byte_helpers|::parse_u64_decimal(@header[start..end]) {
-                        |byte_helpers|::U64ParseOutcome::Ok { value } -> value,
-                        |byte_helpers|::U64ParseOutcome::Invalid -> 0
+                    match |byte_buffer|::parse_u64_decimal(@header[start..end]) {
+                        |byte_buffer|::ParsedU64::Ok { value } -> value,
+                        |byte_buffer|::ParsedU64::Invalid -> 0u64
                     }
             }
         }
@@ -1313,17 +1110,17 @@ public machine parse_hunk_new_start(
     outcome
 
     machine scan_digits(
-        header: @[u8],
+        source: @[u8],
         scan_position: u64
     ) -> u64
-        requires scan_position <= header.length
-        ensures result >= scan_position && result <= header.length
+        requires scan_position <= source.length
+        ensures result >= scan_position && result <= source.length
+        terminates by source.length - scan_position
         reaches none
-        terminates by header.length - scan_position
     {
-        let selected_branch: bool8 = scan_position < header.length && |byte_helpers|::is_ascii_digit(header[scan_position]);
-        transition selected_branch {
-            true -> scan_digits(header, scan_position + 1),
+        let has_digit: bool8 = scan_position < source.length && |byte_buffer|::is_ascii_digit(source[scan_position]);
+        transition has_digit {
+            true -> scan_digits(source, scan_position + 1u64),
             false -> scan_position
         }
     }
@@ -1331,514 +1128,322 @@ public machine parse_hunk_new_start(
 
 public machine diff_anticheat_violations(
     has_root: bool8,
-    repo_root: @[u8],
+    repository_root: @[u8],
     unified_diff: @[u8],
-    violations: |dynamic_storage|::StringList
-) -> |dynamic_storage|::StringList
+    violations: @mutable |text_list|::TextList
+)
     blocks?
-    crashes? Trap
     crashes? Abort
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
 {
-    // Cache test module ranges per file: `range_map` maps `file -> range_list_idx + 1`,
-    // and we concatenate `(start_line, end_line)` pairs in `all_ranges` with `(start_pair, pair_count)` in `file_spans`.
-    let outcome: |dynamic_storage|::StringList = match |dynamic_storage|::string_map_new() {
-        |dynamic_storage|::StringMapOutcome::Failed -> move violations,
-        |dynamic_storage|::StringMapOutcome::Ok { map as range_cache } ->
-            match |dynamic_storage|::u64_list_new(64) {
-                |dynamic_storage|::U64ListOutcome::Failed -> {
-                    |dynamic_storage|::string_map_release(move range_cache);
-                    move violations
-                },
-                |dynamic_storage|::U64ListOutcome::Ok { list as all_ranges } ->
-                    match |dynamic_storage|::u64_list_new(32) {
-                        |dynamic_storage|::U64ListOutcome::Failed -> {
-                            |dynamic_storage|::string_map_release(move range_cache);
-                            |dynamic_storage|::u64_list_release(move all_ranges);
-                            move violations
-                        },
-                        |dynamic_storage|::U64ListOutcome::Ok { list as file_spans } ->
-                            match |byte_helpers|::buffer_allocate(4096) {
-                                |byte_helpers|::BufferCreateOutcome::Failed -> {
-                                    |dynamic_storage|::string_map_release(move range_cache);
-                                    |dynamic_storage|::u64_list_release(move all_ranges);
-                                    |dynamic_storage|::u64_list_release(move file_spans);
-                                    move violations
-                                },
-                                |byte_helpers|::BufferCreateOutcome::Ok { buffer as current_file_storage } -> {
-                                    let done: ScanState = blocks? scan_diff_lines(
-                                        has_root,
-                                        repo_root,
-                                        unified_diff,
-                                        0,
-                                        false,
-                                        move current_file_storage,
-                                        0,
-                                        move range_cache,
-                                        move all_ranges,
-                                        move file_spans,
-                                        move violations
-                                    );
-                                    |byte_helpers|::buffer_release(move done.current_file);
-                                    |dynamic_storage|::string_map_release(move done.range_cache);
-                                    |dynamic_storage|::u64_list_release(move done.all_ranges);
-                                    |dynamic_storage|::u64_list_release(move done.file_spans);
-                                    move done.violations
-                                }
-                            }
-                    }
-            }
-    };
-    outcome
+    // Cache test module ranges per file: `range_cache` maps `file -> span_index`,
+    // `all_ranges` stores `(start_line, end_line)` pairs, and `file_spans` stores
+    // `(start_offset, end_offset)` into `all_ranges`.
+    mutable range_cache: |dynamic_storage|::CountMap = |dynamic_storage|::count_map_create();
+    mutable all_ranges: |dynamic_storage|::U64List = |dynamic_storage|::u64_list_create(64u64);
+    mutable file_spans: |dynamic_storage|::U64List = |dynamic_storage|::u64_list_create(32u64);
+    mutable current_file: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(256u64);
+    blocks? scan_diff_lines(
+        has_root,
+        repository_root,
+        unified_diff,
+        0u64,
+        false,
+        @mutable current_file,
+        0u64,
+        @mutable range_cache,
+        @mutable all_ranges,
+        @mutable file_spans,
+        violations
+    );
+    |byte_buffer|::buffer_release(move current_file);
+    |dynamic_storage|::count_map_release(move range_cache);
+    |dynamic_storage|::u64_list_release(move all_ranges);
+    |dynamic_storage|::u64_list_release(move file_spans);
 
     machine scan_diff_lines(
         has_root: bool8,
         repo_root: @[u8],
-        diff: @[u8],
+        diff_text: @[u8],
         offset: u64,
         has_file: bool8,
-        current_file: |byte_helpers|::DynamicBytes,
+        current_file: @mutable |byte_buffer|::ByteBuffer,
         current_line: u64,
-        range_cache: |dynamic_storage|::StringMap,
-        all_ranges: |dynamic_storage|::U64List,
-        file_spans: |dynamic_storage|::U64List,
-        violations: |dynamic_storage|::StringList
-    ) -> ScanState
+        range_cache: @mutable |dynamic_storage|::CountMap,
+        all_ranges: @mutable |dynamic_storage|::U64List,
+        file_spans: @mutable |dynamic_storage|::U64List,
+        output_violations: @mutable |text_list|::TextList
+    )
+        requires offset <= diff_text.length
         blocks?
-        crashes? Trap
         crashes? Abort
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     {
-        let outcome: ScanState = match offset < diff.length {
-            false ->
-                ScanState {
-                    has_file: has_file,
-                    current_file: move current_file,
-                    current_line: current_line,
-                    range_cache: move range_cache,
-                    all_ranges: move all_ranges,
-                    file_spans: move file_spans,
-                    violations: move violations
-                },
+        let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(diff_text, offset);
+        let next_has_file: bool8 = match split.has_line {
+            false -> has_file,
             true -> {
-                let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(diff, offset);
-                match split.has_line {
-                    false ->
-                        ScanState {
-                            has_file: has_file,
-                            current_file: move current_file,
-                            current_line: current_line,
-                            range_cache: move range_cache,
-                            all_ranges: move all_ranges,
-                            file_spans: move file_spans,
-                            violations: move violations
-                        },
+                let line: @[u8] = @diff_text[split.line_start..split.line_end];
+                match line.length >= 6u64 && |byte_buffer|::bytes_starts_with(line, "+++ b/") {
                     true -> {
-                        let source_bytes: @[u8] = @diff[split.line_start..split.line_end];
-                        match |byte_helpers|::starts_with(source_bytes, "+++ b/") {
-                            true -> {
-                                mutable next_file: |byte_helpers|::DynamicBytes = move current_file;
-                                |byte_helpers|::buffer_clear(@mutable next_file);
-                                let next_file_ready: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(
-                                        move next_file,
-                                        @source_bytes[6..source_bytes.length]
-                                    ) {
-                                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
-                                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-                                };
-                                blocks? scan_diff_lines(
-                                    has_root,
-                                    repo_root,
-                                    diff,
-                                    split.next_offset,
-                                    true,
-                                    move next_file_ready,
-                                    current_line,
-                                    move range_cache,
-                                    move all_ranges,
-                                    move file_spans,
-                                    move violations
-                                )
-                            },
-                            false ->
-                                match |byte_helpers|::starts_with(source_bytes, "+++ ") || |byte_helpers|::starts_with(source_bytes, "--- ") {
-                                    true ->
-                                        blocks? scan_diff_lines(
-                                            has_root,
-                                            repo_root,
-                                            diff,
-                                            split.next_offset,
-                                            has_file,
-                                            move current_file,
-                                            current_line,
-                                            move range_cache,
-                                            move all_ranges,
-                                            move file_spans,
-                                            move violations
-                                        ),
-                                    false ->
-                                        match |byte_helpers|::starts_with(source_bytes, "@@ ") {
-                                            true -> {
-                                                let parsed_start: u64 = parse_hunk_new_start(source_bytes);
-                                                let next_line: u64 = match parsed_start > 0 {
-                                                    true -> parsed_start,
-                                                    false -> current_line
-                                                };
-                                                blocks? scan_diff_lines(
-                                                    has_root,
-                                                    repo_root,
-                                                    diff,
-                                                    split.next_offset,
-                                                    has_file,
-                                                    move current_file,
-                                                    next_line,
-                                                    move range_cache,
-                                                    move all_ranges,
-                                                    move file_spans,
-                                                    move violations
-                                                )
-                                            },
-                                            false ->
-                                                match source_bytes.length > 0 && source_bytes[0] == 43 {
-                                                    false -> {
-                                                        let next_line: u64 = match source_bytes.length > 0 && source_bytes[0] == 32 {
-                                                            true -> current_line +| 1,
-                                                            false -> current_line
-                                                        };
-                                                        blocks? scan_diff_lines(
-                                                            has_root,
-                                                            repo_root,
-                                                            diff,
-                                                            split.next_offset,
-                                                            has_file,
-                                                            move current_file,
-                                                            next_line,
-                                                            move range_cache,
-                                                            move all_ranges,
-                                                            move file_spans,
-                                                            move violations
-                                                        )
-                                                    },
-                                                    true -> {
-                                                        let added: @[u8] = @source_bytes[1..source_bytes.length];
-                                                        let line_no: u64 = current_line;
-                                                        let next_line: u64 = current_line +| 1;
-                                                        let file_slice: @[u8] = |dynamic_storage|::buffer_view(@current_file);
-                                                        match has_file && |byte_helpers|::ends_with(file_slice, ".rs") {
-                                                            false ->
-                                                                blocks? scan_diff_lines(
-                                                                    has_root,
-                                                                    repo_root,
-                                                                    diff,
-                                                                    split.next_offset,
-                                                                    has_file,
-                                                                    move current_file,
-                                                                    next_line,
-                                                                    move range_cache,
-                                                                    move all_ranges,
-                                                                    move file_spans,
-                                                                    move violations
-                                                                ),
-                                                            true -> {
-                                                                let checked: CheckAddedOutcome = blocks? check_added_rust_line(
-                                                                    has_root,
-                                                                    repo_root,
-                                                                    file_slice,
-                                                                    line_no,
-                                                                    added,
-                                                                    move range_cache,
-                                                                    move all_ranges,
-                                                                    move file_spans,
-                                                                    move violations
-                                                                );
-                                                                blocks? scan_diff_lines(
-                                                                    has_root,
-                                                                    repo_root,
-                                                                    diff,
-                                                                    split.next_offset,
-                                                                    has_file,
-                                                                    move current_file,
-                                                                    next_line,
-                                                                    move checked.range_cache,
-                                                                    move checked.all_ranges,
-                                                                    move checked.file_spans,
-                                                                    move checked.violations
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                        }
-                                }
-                        }
-                    }
+                        |byte_buffer|::buffer_clear(current_file);
+                        |byte_buffer|::buffer_append_bytes(current_file, @line[6..line.length]);
+                        true
+                    },
+                    false -> has_file
                 }
             }
         };
-        outcome
+        let next_line: u64 = match split.has_line {
+            false -> current_line,
+            true -> {
+                let line: @[u8] = @diff_text[split.line_start..split.line_end];
+                match |byte_buffer|::bytes_starts_with(line, "+++ ") || |byte_buffer|::bytes_starts_with(line, "--- ") {
+                    true -> current_line,
+                    false ->
+                        match |byte_buffer|::bytes_starts_with(line, "@@ ") {
+                            true -> {
+                                let parsed_start: u64 = parse_hunk_new_start(line);
+                                match parsed_start > 0u64 {
+                                    true -> parsed_start,
+                                    false -> current_line
+                                }
+                            },
+                            false ->
+                                match line.length > 0u64 && line[0] == 43u8 {
+                                    true -> {
+                                        let file_slice: @[u8] = |byte_buffer|::buffer_as_bytes(current_file);
+                                        match next_has_file && |byte_buffer|::bytes_ends_with(file_slice, ".rs") {
+                                            true ->
+                                                blocks? check_added_rust_line(
+                                                    has_root,
+                                                    repo_root,
+                                                    file_slice,
+                                                    current_line,
+                                                    @line[1..line.length],
+                                                    range_cache,
+                                                    all_ranges,
+                                                    file_spans,
+                                                    output_violations
+                                                ),
+                                            false -> {}
+                                        };
+                                        current_line +| 1u64
+                                    },
+                                    false ->
+                                        match line.length > 0u64 && line[0] == 32u8 {
+                                            true -> current_line +| 1u64,
+                                            false -> current_line
+                                        }
+                                }
+                        }
+                }
+            }
+        };
+        transition !split.has_line {
+            true -> {},
+            false ->
+                blocks? scan_diff_lines(
+                    has_root,
+                    repo_root,
+                    diff_text,
+                    split.next_offset,
+                    next_has_file,
+                    current_file,
+                    next_line,
+                    range_cache,
+                    all_ranges,
+                    file_spans,
+                    output_violations
+                )
+        }
     }
 
     machine check_added_rust_line(
         has_root: bool8,
         repo_root: @[u8],
         file_path: @[u8],
-        line_no: u64,
-        added: @[u8],
-        range_cache: |dynamic_storage|::StringMap,
-        all_ranges: |dynamic_storage|::U64List,
-        file_spans: |dynamic_storage|::U64List,
-        violations: |dynamic_storage|::StringList
-    ) -> CheckAddedOutcome
+        line_number: u64,
+        added_line: @[u8],
+        range_cache: @mutable |dynamic_storage|::CountMap,
+        all_ranges: @mutable |dynamic_storage|::U64List,
+        file_spans: @mutable |dynamic_storage|::U64List,
+        output_violations: @mutable |text_list|::TextList
+    )
         blocks?
-        crashes? Trap
         crashes? Abort
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     {
-        let outcome: CheckAddedOutcome = match |byte_helpers|::buffer_allocate(added.length +| 1) {
-            |byte_helpers|::BufferCreateOutcome::Failed ->
-                CheckAddedOutcome {
-                    range_cache: move range_cache,
-                    all_ranges: move all_ranges,
-                    file_spans: move file_spans,
-                    violations: move violations
-                },
-            |byte_helpers|::BufferCreateOutcome::Ok { buffer as mask_storage } -> {
-                let clean_storage: |byte_helpers|::DynamicBytes = mask_rust_comments_and_literals(added, move mask_storage);
-                let clean: @[u8] = |dynamic_storage|::buffer_view(@clean_storage);
-                let call_outcome: CheckAddedOutcome = blocks? scan_attributes_on_line(
-                    has_root,
-                    repo_root,
-                    file_path,
-                    line_no,
-                    clean,
-                    0,
-                    move range_cache,
-                    move all_ranges,
-                    move file_spans,
-                    move violations
-                );
-                |byte_helpers|::buffer_release(move clean_storage);
-                move call_outcome
-            }
-        };
-        outcome
+        mutable masked: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(added_line.length +| 1u64);
+        mask_rust_comments_and_literals(added_line, @mutable masked);
+        blocks? scan_attributes_on_line(
+            has_root,
+            repo_root,
+            file_path,
+            line_number,
+            |byte_buffer|::buffer_as_bytes(@masked),
+            0u64,
+            range_cache,
+            all_ranges,
+            file_spans,
+            output_violations
+        );
+        |byte_buffer|::buffer_release(move masked);
     }
 
     machine scan_attributes_on_line(
         has_root: bool8,
         repo_root: @[u8],
         file_path: @[u8],
-        line_no: u64,
-        clean: @[u8],
-        scan_cursor_position: u64,
-        range_cache: |dynamic_storage|::StringMap,
-        all_ranges: |dynamic_storage|::U64List,
-        file_spans: |dynamic_storage|::U64List,
-        violations: |dynamic_storage|::StringList
-    ) -> CheckAddedOutcome
+        line_number: u64,
+        clean_line: @[u8],
+        cursor: u64,
+        range_cache: @mutable |dynamic_storage|::CountMap,
+        all_ranges: @mutable |dynamic_storage|::U64List,
+        file_spans: @mutable |dynamic_storage|::U64List,
+        output_violations: @mutable |text_list|::TextList
+    )
         blocks?
-        crashes? Trap
         crashes? Abort
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     {
-        let outcome: CheckAddedOutcome = match scan_cursor_position < clean.length {
-            false -> CheckAddedOutcome {
-                    range_cache: move range_cache,
-                    all_ranges: move all_ranges,
-                    file_spans: move file_spans,
-                    violations: move violations
-                },
-            true -> {
-                let payload_start: u64 = match clean[scan_cursor_position] == 35 {
-                    false -> 0,
-                    true -> find_attr_open(clean, scan_cursor_position + 1)
+        let finished: bool8 = cursor >= clean_line.length;
+        let next_cursor: u64 = match finished {
+            true -> clean_line.length,
+            false -> {
+                let payload_start: u64 = match clean_line[cursor] == 35u8 {
+                    false -> 0u64,
+                    true -> find_attribute_open(clean_line, cursor + 1u64)
                 };
-                match payload_start == 0 {
-                    true ->
-                        blocks? scan_attributes_on_line(
-                            has_root,
-                            repo_root,
-                            file_path,
-                            line_no,
-                            clean,
-                            scan_cursor_position + 1,
-                            move range_cache,
-                            move all_ranges,
-                            move file_spans,
-                            move violations
-                        ),
+                match payload_start == 0u64 {
+                    true -> cursor + 1u64,
                     false -> {
-                        let attr_end: u64 = find_attr_close(clean, payload_start, 1);
-                        match attr_end == 0 {
-                            true ->
-                                blocks? scan_attributes_on_line(
+                        let attribute_end: u64 = find_attribute_close(clean_line, payload_start, 1u64);
+                        let payload_end: u64 = attribute_end -| 1u64;
+                        match attribute_end > 0u64 && payload_start <= payload_end && payload_end <= clean_line.length {
+                            false -> cursor + 1u64,
+                            true -> {
+                                blocks? inspect_attribute_payload(
                                     has_root,
                                     repo_root,
                                     file_path,
-                                    line_no,
-                                    clean,
-                                    scan_cursor_position + 1,
-                                    move range_cache,
-                                    move all_ranges,
-                                    move file_spans,
-                                    move violations
-                                ),
-                            false -> {
-                                let payload_end: u64 = attr_end -| 1;
-                                match payload_start <= payload_end && payload_end <= clean.length {
-                                    false ->
-                                        blocks? scan_attributes_on_line(
-                                            has_root,
-                                            repo_root,
-                                            file_path,
-                                            line_no,
-                                            clean,
-                                            scan_cursor_position +| 1,
-                                            move range_cache,
-                                            move all_ranges,
-                                            move file_spans,
-                                            move violations
-                                        ),
-                                    true -> {
-                                        let payload_view: @[u8] = @clean[payload_start..payload_end];
-                                        let next_state: CheckAddedOutcome = blocks? inspect_attribute_payload(
-                                            has_root,
-                                            repo_root,
-                                            file_path,
-                                            line_no,
-                                            payload_view,
-                                            move range_cache,
-                                            move all_ranges,
-                                            move file_spans,
-                                            move violations
-                                        );
-                                        blocks? scan_attributes_on_line(
-                                            has_root,
-                                            repo_root,
-                                            file_path,
-                                            line_no,
-                                            clean,
-                                            attr_end,
-                                            move next_state.range_cache,
-                                            move next_state.all_ranges,
-                                            move next_state.file_spans,
-                                            move next_state.violations
-                                        )
-                                    }
-                                }
+                                    line_number,
+                                    @clean_line[payload_start..payload_end],
+                                    range_cache,
+                                    all_ranges,
+                                    file_spans,
+                                    output_violations
+                                );
+                                attribute_end
                             }
                         }
                     }
                 }
             }
         };
-        outcome
-    }
-
-    machine find_attr_open(
-        clean: @[u8],
-        scan_position: u64
-    ) -> u64
-        reaches none
-        terminates?
-    {
-        let part_one: u64 = skip_ws_only(clean, scan_position);
-        let part_two: u64 = match part_one < clean.length && clean[part_one] == 33 {
-            true -> skip_ws_only(clean, part_one +| 1),
-            false -> part_one
-        };
-        transition part_two < clean.length && clean[part_two] == 91 {
-            true -> part_two +| 1,
-            false -> 0
+        transition finished {
+            true -> {},
+            false ->
+                blocks? scan_attributes_on_line(
+                    has_root,
+                    repo_root,
+                    file_path,
+                    line_number,
+                    clean_line,
+                    next_cursor,
+                    range_cache,
+                    all_ranges,
+                    file_spans,
+                    output_violations
+                )
         }
     }
 
-    machine skip_ws_only(
-        clean: @[u8],
+    machine find_attribute_open(
+        clean_line: @[u8],
         scan_position: u64
     ) -> u64
-        ensures result <= clean.length
+        requires scan_position <= clean_line.length
         reaches none
-        terminates?
     {
-        let outcome: u64 = match scan_position < clean.length {
-            false -> clean.length,
-            true ->
-                match |byte_helpers|::is_ascii_whitespace(clean[scan_position]) {
-                    true -> skip_ws_only(clean, scan_position +| 1),
-                    false -> scan_position
-                }
+        let after_first_whitespace: u64 = |byte_buffer|::skip_ascii_whitespace(clean_line, scan_position);
+        let after_bang: u64 = match after_first_whitespace < clean_line.length && clean_line[after_first_whitespace] == 33u8 {
+            true -> |byte_buffer|::skip_ascii_whitespace(clean_line, after_first_whitespace + 1u64),
+            false -> after_first_whitespace
         };
-        outcome
+        transition after_bang < clean_line.length && clean_line[after_bang] == 91u8 {
+            true -> after_bang + 1u64,
+            false -> 0u64
+        }
     }
 
-    machine find_attr_close(
-        clean: @[u8],
+    machine find_attribute_close(
+        clean_line: @[u8],
         scan_position: u64,
         depth: u64
     ) -> u64
-        reaches none
         terminates?
+        reaches none
     {
-        let outcome: u64 = match depth > 0 && scan_position < clean.length {
+        let outcome: u64 = match depth > 0u64 && scan_position < clean_line.length {
             false ->
-                match depth == 0 {
+                match depth == 0u64 {
                     true -> scan_position,
-                    false -> 0
+                    false -> 0u64
                 },
             true -> {
-                let next_depth: u64 = match clean[scan_position] == 91 {
-                    true -> depth +| 1,
+                let next_depth: u64 = match clean_line[scan_position] == 91u8 {
+                    true -> depth +| 1u64,
                     false ->
-                        match clean[scan_position] == 93 {
-                            true -> depth - 1,
+                        match clean_line[scan_position] == 93u8 {
+                            true -> depth - 1u64,
                             false -> depth
                         }
                 };
-                find_attr_close(clean, scan_position + 1, next_depth)
+                find_attribute_close(clean_line, scan_position + 1u64, next_depth)
             }
         };
         outcome
     }
 
-    machine strip_all_ascii_ws(
-        source_bytes: @[u8],
-        output_buffer_storage: |byte_helpers|::DynamicBytes
-    ) -> |byte_helpers|::DynamicBytes
-        crashes? Trap
+    machine strip_ascii_whitespace(
+        source_bytes: @[u8]
+    ) -> |byte_buffer|::ByteBuffer
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
     {
-        step(source_bytes, 0, source_bytes.length, move output_buffer_storage)
+        mutable cleaned: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(source_bytes.length +| 1u64);
+        copy_non_whitespace(source_bytes, 0u64, @mutable cleaned);
+        move cleaned
 
-        machine step(
-            source_bytes: @[u8],
-            entry_slot_index: u64,
-            rem_count: u64,
-            output_buffer_storage: |byte_helpers|::DynamicBytes
-        ) -> |byte_helpers|::DynamicBytes
-            requires rem_count <= source_bytes.length && entry_slot_index == source_bytes.length - rem_count
-            crashes? Trap
+        machine copy_non_whitespace(
+            source: @[u8],
+            byte_index: u64,
+            destination: @mutable |byte_buffer|::ByteBuffer
+        )
+            requires byte_index <= source.length
+            terminates by source.length - byte_index
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
-            terminates by rem_count
         {
-            let outcome: |byte_helpers|::DynamicBytes = match rem_count > 0 {
-                false -> move output_buffer_storage,
-                true -> {
-                    let current_byte: u8 = source_bytes[entry_slot_index];
-                    let next_out: |byte_helpers|::DynamicBytes = match |byte_helpers|::is_ascii_whitespace(current_byte) {
-                        true -> move output_buffer_storage,
-                        false -> |dynamic_storage|::append_byte_keep(move output_buffer_storage, current_byte)
+            match byte_index >= source.length {
+                true -> {},
+                false -> {
+                    let current_byte: u8 = source[byte_index];
+                    match |byte_buffer|::is_ascii_whitespace(current_byte) {
+                        true -> {},
+                        false -> |byte_buffer|::buffer_append_byte(destination, current_byte)
                     };
-                    step(source_bytes, entry_slot_index + 1, rem_count - 1, move next_out)
                 }
             };
-            outcome
+            transition byte_index >= source.length {
+                true -> {},
+                false -> copy_non_whitespace(source, byte_index + 1u64, destination)
+            }
         }
     }
 
@@ -1846,273 +1451,194 @@ public machine diff_anticheat_violations(
         has_root: bool8,
         repo_root: @[u8],
         file_path: @[u8],
-        line_no: u64,
+        line_number: u64,
         payload_view: @[u8],
-        range_cache: |dynamic_storage|::StringMap,
-        all_ranges: |dynamic_storage|::U64List,
-        file_spans: |dynamic_storage|::U64List,
-        violations: |dynamic_storage|::StringList
-    ) -> CheckAddedOutcome
+        range_cache: @mutable |dynamic_storage|::CountMap,
+        all_ranges: @mutable |dynamic_storage|::U64List,
+        file_spans: @mutable |dynamic_storage|::U64List,
+        output_violations: @mutable |text_list|::TextList
+    )
         blocks?
-        crashes? Trap
         crashes? Abort
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     {
-        let outcome: CheckAddedOutcome = match |byte_helpers|::buffer_allocate(payload_view.length +| 1) {
-            |byte_helpers|::BufferCreateOutcome::Failed ->
-                CheckAddedOutcome {
-                    range_cache: move range_cache,
-                    all_ranges: move all_ranges,
-                    file_spans: move file_spans,
-                    violations: move violations
-                },
-            |byte_helpers|::BufferCreateOutcome::Ok { buffer as normalized_buffer } -> {
-                let cleaned_storage: |byte_helpers|::DynamicBytes = strip_all_ascii_ws(payload_view, move normalized_buffer);
-                let attr: @[u8] = |dynamic_storage|::buffer_view(@cleaned_storage);
-                let call_outcome: CheckAddedOutcome = match |byte_helpers|::slice_equal(attr, "ignore") || |byte_helpers|::starts_with(attr, "ignore=") {
-                    true -> {
-                        let next_v: |dynamic_storage|::StringList = emit_line_violation(
+        let normalized: |byte_buffer|::ByteBuffer = strip_ascii_whitespace(payload_view);
+        let attribute: @[u8] = |byte_buffer|::buffer_as_bytes(@normalized);
+        match |byte_buffer|::bytes_equal(attribute, "ignore") || |byte_buffer|::bytes_starts_with(attribute, "ignore=") {
+            true ->
+                |dynamic_storage|::append_path_line_violation(
+                    output_violations,
+                    file_path,
+                    line_number,
+                    "newly added `#[ignore]` skips a test; fix or delete the test instead of ignoring it"
+                ),
+            false ->
+                match |byte_buffer|::bytes_starts_with(attribute, "allow(") && |byte_buffer|::bytes_ends_with(attribute, ")") && attribute.length >= 7u64 {
+                    false -> {},
+                    true ->
+                        blocks? check_allow_items(
+                            has_root,
+                            repo_root,
                             file_path,
-                            line_no,
-                            "newly added `#[ignore]` skips a test; fix or delete the test instead of ignoring it",
-                            move violations
-                        );
-                        CheckAddedOutcome {
-                            range_cache: move range_cache,
-                            all_ranges: move all_ranges,
-                            file_spans: move file_spans,
-                            violations: move next_v
-                        }
-                    },
-                    false ->
-                        match |byte_helpers|::starts_with(attr, "allow(") && |byte_helpers|::ends_with(attr, ")") && attr.length >= 7 {
-                            false ->
-                                CheckAddedOutcome {
-                                    range_cache: move range_cache,
-                                    all_ranges: move all_ranges,
-                                    file_spans: move file_spans,
-                                    violations: move violations
-                                },
-                            true -> {
-                                let args: @[u8] = @attr[6..(attr.length - 1)];
-                                blocks? check_allow_items(
-                                    has_root,
-                                    repo_root,
-                                    file_path,
-                                    line_no,
-                                    args,
-                                    0,
-                                    move range_cache,
-                                    move all_ranges,
-                                    move file_spans,
-                                    move violations
-                                )
-                            }
-                        }
-                };
-                |byte_helpers|::buffer_release(move cleaned_storage);
-                move call_outcome
-            }
+                            line_number,
+                            @attribute[6..(attribute.length - 1u64)],
+                            0u64,
+                            range_cache,
+                            all_ranges,
+                            file_spans,
+                            output_violations
+                        )
+                }
         };
-        outcome
+        |byte_buffer|::buffer_release(move normalized);
     }
 
     machine check_allow_items(
         has_root: bool8,
         repo_root: @[u8],
         file_path: @[u8],
-        line_no: u64,
-        args: @[u8],
+        line_number: u64,
+        allow_arguments: @[u8],
         scan_position: u64,
-        range_cache: |dynamic_storage|::StringMap,
-        all_ranges: |dynamic_storage|::U64List,
-        file_spans: |dynamic_storage|::U64List,
-        violations: |dynamic_storage|::StringList
-    ) -> CheckAddedOutcome
-        requires scan_position <= args.length
+        range_cache: @mutable |dynamic_storage|::CountMap,
+        all_ranges: @mutable |dynamic_storage|::U64List,
+        file_spans: @mutable |dynamic_storage|::U64List,
+        output_violations: @mutable |text_list|::TextList
+    )
+        requires scan_position <= allow_arguments.length
         blocks?
-        crashes? Trap
         crashes? Abort
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     {
-        let comma: u64 = match |byte_helpers|::find_byte_from(args, 44, scan_position) {
-            |byte_helpers|::FindOutcome::Found { index } -> index,
-            |byte_helpers|::FindOutcome::NotFound -> args.length
-        };
-        let item: @[u8] = @args[scan_position..comma];
-        let step_outcome: CheckAddedOutcome = match |byte_helpers|::slice_equal(item, "warnings") {
-            true -> {
-                let next_v: |dynamic_storage|::StringList = emit_line_violation(
+        let comma_offset: u64 = |byte_buffer|::find_byte_from(allow_arguments, 44u8, scan_position);
+        let item: @[u8] = @allow_arguments[scan_position..comma_offset];
+        match |byte_buffer|::bytes_equal(item, "warnings") {
+            true ->
+                |dynamic_storage|::append_path_line_violation(
+                    output_violations,
                     file_path,
-                    line_no,
-                    "newly added `allow(warnings)` hides compiler warnings; fix the underlying warning",
-                    move violations
-                );
-                CheckAddedOutcome {
-                    range_cache: move range_cache,
-                    all_ranges: move all_ranges,
-                    file_spans: move file_spans,
-                    violations: move next_v
-                }
-            },
+                    line_number,
+                    "newly added `allow(warnings)` hides compiler warnings; fix the underlying warning"
+                ),
             false ->
-                match |byte_helpers|::slice_equal(item, "clippy::all") {
-                    true -> {
-                        let next_v: |dynamic_storage|::StringList = emit_line_violation(
+                match |byte_buffer|::bytes_equal(item, "clippy::all") {
+                    true ->
+                        |dynamic_storage|::append_path_line_violation(
+                            output_violations,
                             file_path,
-                            line_no,
-                            "newly added `allow(clippy::all)` silences all lint checks; fix the lint or narrow it",
-                            move violations
-                        );
-                        CheckAddedOutcome {
-                            range_cache: move range_cache,
-                            all_ranges: move all_ranges,
-                            file_spans: move file_spans,
-                            violations: move next_v
-                        }
-                    },
+                            line_number,
+                            "newly added `allow(clippy::all)` silences all lint checks; fix the lint or narrow it"
+                        ),
                     false ->
-                        match |byte_helpers|::slice_equal(item, "dead_code") && is_product_rel_path(file_path) {
+                        match |byte_buffer|::bytes_equal(item, "dead_code") && is_product_rel_path(file_path) {
                             true ->
-                                blocks? check_dead_code_in_prod(
+                                blocks? check_dead_code_in_production(
                                     has_root,
                                     repo_root,
                                     file_path,
-                                    line_no,
-                                    move range_cache,
-                                    move all_ranges,
-                                    move file_spans,
-                                    move violations
+                                    line_number,
+                                    range_cache,
+                                    all_ranges,
+                                    file_spans,
+                                    output_violations
                                 ),
-                            false ->
-                                CheckAddedOutcome {
-                                    range_cache: move range_cache,
-                                    all_ranges: move all_ranges,
-                                    file_spans: move file_spans,
-                                    violations: move violations
-                                }
+                            false -> {}
                         }
                 }
         };
-        transition comma < args.length {
+        transition comma_offset < allow_arguments.length {
             true ->
                 blocks? check_allow_items(
                     has_root,
                     repo_root,
                     file_path,
-                    line_no,
-                    args,
-                    comma + 1,
-                    move step_outcome.range_cache,
-                    move step_outcome.all_ranges,
-                    move step_outcome.file_spans,
-                    move step_outcome.violations
+                    line_number,
+                    allow_arguments,
+                    comma_offset + 1u64,
+                    range_cache,
+                    all_ranges,
+                    file_spans,
+                    output_violations
                 ),
-            false -> move step_outcome
+            false -> {}
         }
     }
 
-    machine check_dead_code_in_prod(
+    machine check_dead_code_in_production(
         has_root: bool8,
         repo_root: @[u8],
         file_path: @[u8],
-        line_no: u64,
-        range_cache: |dynamic_storage|::StringMap,
-        all_ranges: |dynamic_storage|::U64List,
-        file_spans: |dynamic_storage|::U64List,
-        violations: |dynamic_storage|::StringList
-    ) -> CheckAddedOutcome
+        line_number: u64,
+        range_cache: @mutable |dynamic_storage|::CountMap,
+        all_ranges: @mutable |dynamic_storage|::U64List,
+        file_spans: @mutable |dynamic_storage|::U64List,
+        output_violations: @mutable |text_list|::TextList
+    )
         blocks?
-        crashes? Trap
         crashes? Abort
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     {
-        let outcome: CheckAddedOutcome = match has_root {
-            false -> {
-                let next_v: |dynamic_storage|::StringList = emit_line_violation(
-                    file_path,
-                    line_no,
-                    "newly added `allow(dead_code)` in production code; delete unused code instead of silencing the warning",
-                    move violations
-                );
-                CheckAddedOutcome {
-                    range_cache: move range_cache,
-                    all_ranges: move all_ranges,
-                    file_spans: move file_spans,
-                    violations: move next_v
-                }
-            },
+        let inside_test_module: bool8 = match has_root {
+            false -> false,
             true -> {
-                let loaded: CheckAddedOutcome = blocks? ensure_file_ranges_cached(
-                    repo_root,
-                    file_path,
-                    move range_cache,
-                    move all_ranges,
-                    move file_spans,
-                    move violations
-                );
-                let in_test: bool8 = check_cached_line(@loaded.range_cache, @loaded.all_ranges, @loaded.file_spans, file_path, line_no);
-                let next_v: |dynamic_storage|::StringList = match in_test {
-                    true -> move loaded.violations,
-                    false ->
-                        emit_line_violation(
-                            file_path,
-                            line_no,
-                            "newly added `allow(dead_code)` in production code; delete unused code instead of silencing the warning",
-                            move loaded.violations
-                        )
-                };
-                CheckAddedOutcome {
-                    range_cache: move loaded.range_cache,
-                    all_ranges: move loaded.all_ranges,
-                    file_spans: move loaded.file_spans,
-                    violations: move next_v
-                }
+                blocks? ensure_file_ranges_cached(repo_root, file_path, range_cache, all_ranges, file_spans);
+                check_cached_line(range_cache, all_ranges, file_spans, file_path, line_number)
             }
         };
-        outcome
+        match inside_test_module {
+            true -> {},
+            false ->
+                |dynamic_storage|::append_path_line_violation(
+                    output_violations,
+                    file_path,
+                    line_number,
+                    "newly added `allow(dead_code)` in production code; delete unused code instead of silencing the warning"
+                )
+        };
     }
 
     machine check_cached_line(
-        range_cache: @|dynamic_storage|::StringMap,
+        range_cache: @|dynamic_storage|::CountMap,
         all_ranges: @|dynamic_storage|::U64List,
         file_spans: @|dynamic_storage|::U64List,
         file_path: @[u8],
-        line_no: u64
+        line_number: u64
     ) -> bool8
         terminates?
         reaches none
     {
-        let outcome: bool8 = match |dynamic_storage|::string_map_lookup(range_cache, file_path) {
-            |dynamic_storage|::MapLookupOutcome::NotFound -> false,
-            |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as span_index } -> {
-                let base_u64: u64 = |dynamic_storage|::u64_list_get(file_spans, span_index *| 2);
-                let end_u64: u64 = |dynamic_storage|::u64_list_get(file_spans, (span_index *| 2) +| 1);
-                check_range_slice(all_ranges, base_u64, end_u64, line_no)
+        let total_ranges: u64 = |dynamic_storage|::u64_list_count(all_ranges);
+        let outcome: bool8 = match |dynamic_storage|::count_map_lookup(range_cache, file_path) {
+            |dynamic_storage|::CountLookup::Missing -> false,
+            |dynamic_storage|::CountLookup::Found { value as span_index } -> {
+                let start_cursor: u64 = |dynamic_storage|::u64_list_get(file_spans, span_index *| 2u64);
+                let end_cursor: u64 = |dynamic_storage|::u64_list_get(file_spans, (span_index *| 2u64) +| 1u64);
+                check_range_slice(all_ranges, start_cursor, end_cursor, total_ranges, line_number)
             }
         };
         outcome
 
         machine check_range_slice(
-            all_ranges: @|dynamic_storage|::U64List,
+            ranges: @|dynamic_storage|::U64List,
             cursor: u64,
-            end_u64: u64,
-            line_no: u64
+            end_cursor: u64,
+            total_ranges: u64,
+            target_line: u64
         ) -> bool8
-            reaches none
             terminates?
+            reaches none
         {
-            let outcome: bool8 = match (cursor +| 1) < end_u64 && (cursor +| 1) < all_ranges.count {
+            let outcome: bool8 = match (cursor +| 1u64) < end_cursor && (cursor +| 1u64) < total_ranges {
                 false -> false,
                 true -> {
-                    let lo: u64 = |dynamic_storage|::u64_list_get(all_ranges, cursor);
-                    let hi: u64 = |dynamic_storage|::u64_list_get(all_ranges, cursor +| 1);
-                    match line_no >= lo && line_no <= hi {
+                    let start_line: u64 = |dynamic_storage|::u64_list_get(ranges, cursor);
+                    let end_line: u64 = |dynamic_storage|::u64_list_get(ranges, cursor +| 1u64);
+                    match target_line >= start_line && target_line <= end_line {
                         true -> true,
-                        false -> check_range_slice(all_ranges, cursor +| 2, end_u64, line_no)
+                        false -> check_range_slice(ranges, cursor +| 2u64, end_cursor, total_ranges, target_line)
                     }
                 }
             };
@@ -2123,113 +1649,35 @@ public machine diff_anticheat_violations(
     machine ensure_file_ranges_cached(
         repo_root: @[u8],
         file_path: @[u8],
-        range_cache: |dynamic_storage|::StringMap,
-        all_ranges: |dynamic_storage|::U64List,
-        file_spans: |dynamic_storage|::U64List,
-        violations: |dynamic_storage|::StringList
-    ) -> CheckAddedOutcome
+        range_cache: @mutable |dynamic_storage|::CountMap,
+        all_ranges: @mutable |dynamic_storage|::U64List,
+        file_spans: @mutable |dynamic_storage|::U64List
+    )
         blocks?
-        crashes? Trap
         crashes? Abort
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     {
-        let outcome: CheckAddedOutcome = match |dynamic_storage|::string_map_lookup(@range_cache, file_path) {
-            |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as _ } ->
-                CheckAddedOutcome {
-                    range_cache: move range_cache,
-                    all_ranges: move all_ranges,
-                    file_spans: move file_spans,
-                    violations: move violations
-                },
-            |dynamic_storage|::MapLookupOutcome::NotFound -> {
-                let start_position: u64 = all_ranges.count;
-                let updated_ranges: |dynamic_storage|::U64List = match |byte_helpers|::buffer_allocate(repo_root.length +| file_path.length +| 4) {
-                    |byte_helpers|::BufferCreateOutcome::Failed -> move all_ranges,
-                    |byte_helpers|::BufferCreateOutcome::Ok { buffer as path_storage } ->
-                        match |dynamic_storage|::path_join_posix(move path_storage, repo_root, file_path) {
-                            |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> {
-                                |byte_helpers|::buffer_release(move failed_item);
-                                move all_ranges
-                            },
-                            |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } ->
-                                match |byte_helpers|::buffer_allocate(4096) {
-                                    |byte_helpers|::BufferCreateOutcome::Failed -> {
-                                        |byte_helpers|::buffer_release(move joined);
-                                        move all_ranges
-                                    },
-                                    |byte_helpers|::BufferCreateOutcome::Ok { buffer as text_storage } -> {
-                                        let read_outcome: |dynamic_storage|::FileReadOutcome = blocks? |dynamic_storage|::read_entire_file_exact(
-                                            |dynamic_storage|::buffer_view(@joined),
-                                            move text_storage
-                                        );
-                                        |byte_helpers|::buffer_release(move joined);
-                                        match read_outcome {
-                                            |dynamic_storage|::FileReadOutcome::Failed { buffer as failed_item } -> {
-                                                |byte_helpers|::buffer_release(move failed_item);
-                                                move all_ranges
-                                            },
-                                            |dynamic_storage|::FileReadOutcome::Ok { buffer as ready } -> {
-                                                let next_ranges: |dynamic_storage|::U64List = test_module_line_ranges(
-                                                    |dynamic_storage|::buffer_view(@ready),
-                                                    move all_ranges
-                                                );
-                                                |byte_helpers|::buffer_release(move ready);
-                                                move next_ranges
-                                            }
-                                        }
-                                    }
-                                }
-                        }
+        match |dynamic_storage|::count_map_contains(range_cache, file_path) {
+            true -> {},
+            false -> {
+                let start_offset: u64 = |dynamic_storage|::u64_list_count(all_ranges);
+                let joined_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(repo_root, file_path);
+                match blocks? |dynamic_storage|::read_file_bytes(|byte_buffer|::buffer_as_bytes(@joined_path)) {
+                    |host_io|::FileReadOutcome::Missing -> {},
+                    |host_io|::FileReadOutcome::Failed { kind as _ } -> {},
+                    |host_io|::FileReadOutcome::Ok { contents } -> {
+                        test_module_line_ranges(|byte_buffer|::buffer_as_bytes(@contents), all_ranges);
+                        |byte_buffer|::buffer_release(move contents);
+                    }
                 };
-                let end_position: u64 = updated_ranges.count;
-                let span_index: u64 = file_spans.count / 2;
-                let segment_one: |dynamic_storage|::U64List = match |dynamic_storage|::u64_list_push(move file_spans, start_position) {
-                    |dynamic_storage|::U64ListPushOutcome::Ok { list as ok } -> move ok,
-                    |dynamic_storage|::U64ListPushOutcome::Failed { list as failed_item } -> move failed_item
-                };
-                let segment_two: |dynamic_storage|::U64List = match |dynamic_storage|::u64_list_push(move segment_one, end_position) {
-                    |dynamic_storage|::U64ListPushOutcome::Ok { list as ok } -> move ok,
-                    |dynamic_storage|::U64ListPushOutcome::Failed { list as failed_item } -> move failed_item
-                };
-                let next_cache: |dynamic_storage|::StringMap = |dynamic_storage|::string_map_set_keep(move range_cache, file_path, span_index);
-                CheckAddedOutcome {
-                    range_cache: move next_cache,
-                    all_ranges: move updated_ranges,
-                    file_spans: move segment_two,
-                    violations: move violations
-                }
+                |byte_buffer|::buffer_release(move joined_path);
+                let end_offset: u64 = |dynamic_storage|::u64_list_count(all_ranges);
+                let span_index: u64 = |dynamic_storage|::u64_list_count(file_spans) / 2u64;
+                |dynamic_storage|::u64_list_append(file_spans, start_offset);
+                |dynamic_storage|::u64_list_append(file_spans, end_offset);
+                |dynamic_storage|::count_map_set(range_cache, file_path, span_index);
             }
         };
-        outcome
-    }
-
-    machine emit_line_violation(
-        file_path: @[u8],
-        line_no: u64,
-        detail: @[u8],
-        violations: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::buffer_allocate(file_path.length +| detail.length +| 32) {
-            |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
-            |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
-                let message_step_zero: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move output_storage, file_path);
-                let message_step_one: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_byte_keep(move message_step_zero, 58);
-                let message_step_two: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_u64_keep(move message_step_one, line_no);
-                let message_step_three: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_two, ": ");
-                let message_step_four: |byte_helpers|::DynamicBytes = |dynamic_storage|::append_bytes_keep(move message_step_three, detail);
-                let next_v: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move violations, @message_step_four) {
-                    |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
-                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
-                };
-                |byte_helpers|::buffer_release(move message_step_four);
-                move next_v
-            }
-        };
-        outcome
     }
 }

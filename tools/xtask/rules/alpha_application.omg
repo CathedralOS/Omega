@@ -1,639 +1,469 @@
 // Follow application imports from the Alpha program entry. Paths without a
 // package qualifier start at the importing package's Build root. Qualified
 // paths use the package names declared by nested application Builds.
+
 use bootstrap_subset.omg as subset;
-use {omega}/language/core/authority/filesystem_authority.omg;
-use bytes_core.omg as bytes;
 use dynamic_storage.omg;
-use {system}/virtual_memory/pages.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
+use {xtask_shared}/text_list.omg;
 
-public machine text(
-    list: @|dynamic_storage|::StringList,
-    index: u64
-) -> @[u8] {
-    let pool: @[u8] = |pages|::as_slice::<u8>(@list.text.run);
-    let span: |bytes|::ByteSpan = |dynamic_storage|::string_list_span(list, index, pool.length);
-    @pool[span.start..span.end_offset]
-}
-
-machine token(
-    tokens: @|dynamic_storage|::StringList,
-    index: u64,
+machine token_matches(
+    tokens: @|text_list|::TextList,
+    token_index: u64,
     expected: @[u8]
-) -> bool8 {
-    index < tokens.count && |dynamic_storage|::string_list_item_equal(tokens, index, expected)
-}
-
-// The lexer retains quotes on string literals. A string containing a use
-// declaration can never become an import.
-public machine register_package(
-    tokens: @|dynamic_storage|::StringList,
-    index: u64,
-    file_index: u64,
-    packages: |dynamic_storage|::StringMap
-) -> |dynamic_storage|::StringMap
-    terminates?
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
+) -> bool8
+    reaches none
 {
-    let outcome: |dynamic_storage|::StringMap = match {
-        index >= tokens.count -> move packages,
-        token(tokens, index, "BuildProduct") && token(tokens, index +| 1, "::") && token(tokens, index +| 2, "Package") && token(tokens, index +| 3, "{") && token(tokens, index +| 4, "name") && token(tokens, index +| 5, ":") && index +| 6 < tokens.count -> {
-            let literal: @[u8] = text(tokens, index +| 6);
-            match literal.length > 2 && literal[0] == 34 && literal[literal.length - 1] == 34 {
-                true -> add(move packages, @literal[1..literal.length - 1], file_index),
-                false -> {
-                    |dynamic_storage|::string_map_release(move packages);
-                    crash Abort;
-                }
-            }
-        },
-        _ -> register_package(tokens, index + 1, file_index, move packages)
-    };
-    outcome
+    token_index < |text_list|::text_list_count(tokens) && |byte_buffer|::bytes_equal(|text_list|::text_list_at(tokens, token_index), expected)
 }
 
-public machine new_map(
-) -> |dynamic_storage|::StringMap
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |dynamic_storage|::StringMap = match |dynamic_storage|::string_map_new() {
-        |dynamic_storage|::StringMapOutcome::Failed -> {
-            crash Abort;
-        },
-        |dynamic_storage|::StringMapOutcome::Ok { map } -> move map
-    };
-    outcome
-}
-
-public machine add(
-    entries: |dynamic_storage|::StringMap,
-    name: @[u8],
+machine insert_unique_index(
+    entries: @mutable |dynamic_storage|::CountMap,
+    entry_name: @[u8],
     file_index: u64
-) -> |dynamic_storage|::StringMap
-    crashes? Trap
+)
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |dynamic_storage|::StringMap = match |dynamic_storage|::string_map_insert_or_set(move entries, name, file_index) {
-        |dynamic_storage|::MapInsertOutcome::Inserted { map,.. } -> move map,
-        |dynamic_storage|::MapInsertOutcome::Updated { map, previous,.. } -> {
+    match |dynamic_storage|::count_map_lookup(entries, entry_name) {
+        |dynamic_storage|::CountLookup::Missing -> |dynamic_storage|::count_map_set(entries, entry_name, file_index),
+        |dynamic_storage|::CountLookup::Found { value as previous } ->
             match previous != file_index {
                 true -> {
                     crash Abort;
                 },
                 false -> {}
-            };
-            move map
-        },
-        |dynamic_storage|::MapInsertOutcome::Failed { map } -> {
-            |dynamic_storage|::string_map_release(move map);
-            crash Abort;
-        }
+            }
     };
-    outcome
 }
 
-machine append(
-    buffer: |bytes|::DynamicBytes,
-    value: @[u8]
-) -> |bytes|::DynamicBytes
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(move buffer, value) {
-        |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> move ready,
-        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-            |bytes|::buffer_release(move failed);
-            crash Abort;
-        }
-    };
-    outcome
-}
-
-public machine empty(
-) -> |bytes|::DynamicBytes
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(256) {
-        |bytes|::BufferCreateOutcome::Failed -> {
-            crash Abort;
-        },
-        |bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer
-    };
-    outcome
-}
-
-public machine view(
-    buffer: @|bytes|::DynamicBytes
-) -> @[u8] {
-    let storage: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
-    @storage[..|bytes|::min_u64(buffer.length, storage.length)]
-}
-
-public machine locate(
-    files: @|dynamic_storage|::StringList,
-    path: @[u8],
-    index: u64
-) -> u64
+// The lexer retains quotes on string literals. A string containing a use
+// declaration can never become an import.
+public machine register_package(
+    tokens: @|text_list|::TextList,
+    token_index: u64,
+    file_index: u64,
+    packages: @mutable |dynamic_storage|::CountMap
+)
     terminates?
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u64 = match {
-        index >= files.count -> files.count,
-        |dynamic_storage|::string_list_item_equal(files, index, path) -> index,
-        _ -> locate(files, path, index + 1)
+    let total_tokens: u64 = |text_list|::text_list_count(tokens);
+    let is_package_product: bool8 = token_matches(tokens, token_index, "BuildProduct") && token_matches(tokens, token_index +| 1u64, "::") && token_matches(
+        tokens,
+        token_index +| 2u64,
+        "Package"
+    ) && token_matches(tokens, token_index +| 3u64, "{") && token_matches(tokens, token_index +| 4u64, "name") && token_matches(
+        tokens,
+        token_index +| 5u64,
+        ":"
+    ) && (token_index +| 6u64) < total_tokens;
+    match {
+        token_index >= total_tokens -> {},
+        is_package_product -> {
+            let literal: @[u8] = |text_list|::text_list_at(tokens, token_index +| 6u64);
+            match literal.length > 2u64 && literal[0] == 34u8 && literal[literal.length - 1u64] == 34u8 {
+                true -> insert_unique_index(packages, @literal[1..(literal.length - 1u64)], file_index),
+                false -> {
+                    crash Abort;
+                }
+            };
+        },
+        _ -> {}
     };
-    outcome
+    let finished: bool8 = token_index >= total_tokens || is_package_product;
+    transition finished {
+        true -> {},
+        false -> register_package(tokens, token_index + 1u64, file_index, packages)
+    }
 }
 
 machine package_root(
-    files: @|dynamic_storage|::StringList,
-    source: @[u8],
-    index: u64,
-    best: u64
+    build_files: @|text_list|::TextList,
+    source_path: @[u8],
+    entry_index: u64,
+    best_length: u64
 ) -> u64
     terminates?
+    reaches none
 {
-    let outcome: u64 = match index >= files.count {
-        true -> best,
+    let total_entries: u64 = |text_list|::text_list_count(build_files);
+    let outcome: u64 = match entry_index >= total_entries {
+        true -> best_length,
         false -> {
-            let path: @[u8] = text(files, index);
-            let parent: @[u8] = |bytes|::path_parent(path);
-            let length: u64 = parent.length;
-            let owns: bool8 = length > best && length < source.length && |bytes|::is_path_separator(source[length]) && |bytes|::ends_with(path, "/build.omg")
-                && |bytes|::starts_with(source, parent);
-            package_root(
-                files,
-                source,
-                index + 1,
-                match owns {
-                    true -> length,
-                    false -> best
-                }
-            )
+            let build_path: @[u8] = |text_list|::text_list_at(build_files, entry_index);
+            let parent: @[u8] = |dynamic_storage|::path_parent(build_path);
+            let owns: bool8 = parent.length > best_length && parent.length < source_path.length && |dynamic_storage|::is_path_separator(source_path[parent.length])
+                && |byte_buffer|::bytes_ends_with(build_path, "/build.omg") && |byte_buffer|::bytes_starts_with(source_path, parent);
+            let next_best: u64 = match owns {
+                true -> parent.length,
+                false -> best_length
+            };
+            package_root(build_files, source_path, entry_index + 1u64, next_best)
         }
     };
     outcome
 }
 
-machine path_tokens(
-    tokens: @|dynamic_storage|::StringList,
-    index: u64,
-    buffer: |bytes|::DynamicBytes
-) -> |bytes|::DynamicBytes
+machine append_path_tokens(
+    tokens: @|text_list|::TextList,
+    token_index: u64,
+    destination: @mutable |byte_buffer|::ByteBuffer
+)
     terminates?
-    crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |bytes|::DynamicBytes = match {
-        index >= tokens.count || token(tokens, index, ";") -> move buffer,
-        token(tokens, index, ".") && token(tokens, index +| 1, "omg") -> append(move buffer, ".omg"),
-        _ -> path_tokens(tokens, index + 1, append(move buffer, text(tokens, index)))
+    let total_tokens: u64 = |text_list|::text_list_count(tokens);
+    let done: bool8 = token_index >= total_tokens || token_matches(tokens, token_index, ";");
+    let at_extension: bool8 = !done && token_matches(tokens, token_index, ".") && token_matches(tokens, token_index +| 1u64, "omg");
+    match done {
+        true -> {},
+        false ->
+            match at_extension {
+                true -> |byte_buffer|::buffer_append_bytes(destination, ".omg"),
+                false -> |byte_buffer|::buffer_append_bytes(destination, |text_list|::text_list_at(tokens, token_index))
+            }
     };
-    outcome
+    transition done || at_extension {
+        true -> {},
+        false -> append_path_tokens(tokens, token_index + 1u64, destination)
+    }
 }
 
 // The map's insertion order is the work queue. Repeated use declarations
 // and cycles keep their original position.
-public machine imports(
-    files: @|dynamic_storage|::StringList,
-    packages: @|dynamic_storage|::StringMap,
-    source: @[u8],
-    tokens: @|dynamic_storage|::StringList,
-    queue: |dynamic_storage|::StringMap
-) -> |dynamic_storage|::StringMap
+public machine imports_indexed(
+    files: @|text_list|::TextList,
+    file_index: @|dynamic_storage|::CountMap,
+    build_files: @|text_list|::TextList,
+    packages: @|dynamic_storage|::CountMap,
+    source_path: @[u8],
+    tokens: @|text_list|::TextList,
+    queue: @mutable |dynamic_storage|::CountMap
+)
     terminates?
-    crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let end: u64 = package_root(files, source, 0, 0);
-    transition end == 0 || end > source.length {
-        true -> add(move queue, source, files.count),
-        false -> follow(files, packages, @source[..end], tokens, 0, move queue)
+    let root_end: u64 = package_root(build_files, source_path, 0u64, 0u64);
+    let file_count: u64 = |text_list|::text_list_count(files);
+    transition root_end == 0u64 || root_end > source_path.length {
+        true -> insert_unique_index(queue, source_path, file_count),
+        false -> follow_imports(files, file_index, packages, @source_path[0..root_end], tokens, 0u64, queue)
     }
 
-    machine follow(
-        files: @|dynamic_storage|::StringList,
-        packages: @|dynamic_storage|::StringMap,
+    machine follow_imports(
+        files: @|text_list|::TextList,
+        file_index: @|dynamic_storage|::CountMap,
+        packages: @|dynamic_storage|::CountMap,
         local_root: @[u8],
-        tokens: @|dynamic_storage|::StringList,
-        index: u64,
-        queue: |dynamic_storage|::StringMap
-    ) -> |dynamic_storage|::StringMap
+        tokens: @|text_list|::TextList,
+        token_index: u64,
+        queue: @mutable |dynamic_storage|::CountMap
+    )
         terminates?
-        crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringMap = match {
-            index >= tokens.count -> move queue,
-            !token(tokens, index, "use") -> follow(files, packages, local_root, tokens, index + 1, move queue),
-            _ -> {
-                let qualified: bool8 = token(tokens, index +| 1, "{") && token(tokens, index +| 3, "}") && token(tokens, index +| 4, "/");
-                let next: u64 = match qualified {
-                    true -> index +| 5,
-                    false -> index + 1
-                };
-                let pending: |dynamic_storage|::StringMap = match qualified {
-                    false -> enqueue(files, local_root, tokens, next, move queue),
-                    true ->
-                        match |dynamic_storage|::string_map_lookup(packages, text(tokens, index +| 2)) {
-                            |dynamic_storage|::MapLookupOutcome::Found { value,.. } ->
-                                enqueue(files, |bytes|::path_parent(text(files, value)), tokens, next, move queue),
-                            |dynamic_storage|::MapLookupOutcome::NotFound -> move queue
-                        }
-                };
-                follow(files, packages, local_root, tokens, next, move pending)
-            }
+        let total_tokens: u64 = |text_list|::text_list_count(tokens);
+        let next_index: u64 = match token_index >= total_tokens {
+            true -> total_tokens,
+            false ->
+                match !token_matches(tokens, token_index, "use") {
+                    true -> token_index + 1u64,
+                    false -> {
+                        let qualified: bool8 = token_matches(tokens, token_index +| 1u64, "{") && token_matches(tokens, token_index +| 3u64, "}")
+                            && token_matches(tokens, token_index +| 4u64, "/");
+                        let path_start: u64 = match qualified {
+                            true -> token_index +| 5u64,
+                            false -> token_index + 1u64
+                        };
+                        match qualified {
+                            false -> enqueue_import(files, file_index, local_root, tokens, path_start, queue),
+                            true ->
+                                match |dynamic_storage|::count_map_lookup(packages, |text_list|::text_list_at(tokens, token_index +| 2u64)) {
+                                    |dynamic_storage|::CountLookup::Missing -> {},
+                                    |dynamic_storage|::CountLookup::Found { value as build_file_index } ->
+                                        enqueue_import(
+                                            files,
+                                            file_index,
+                                            |dynamic_storage|::path_parent(|text_list|::text_list_at(files, build_file_index)),
+                                            tokens,
+                                            path_start,
+                                            queue
+                                        )
+                                }
+                        };
+                        path_start
+                    }
+                }
         };
-        outcome
+        transition token_index >= total_tokens || next_index <= token_index {
+            true -> {},
+            false -> follow_imports(files, file_index, packages, local_root, tokens, next_index, queue)
+        }
+    }
+
+    machine enqueue_import(
+        files: @|text_list|::TextList,
+        file_index: @|dynamic_storage|::CountMap,
+        package_directory: @[u8],
+        tokens: @|text_list|::TextList,
+        path_start: u64,
+        queue: @mutable |dynamic_storage|::CountMap
+    )
+        terminates?
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable full_path: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join2(package_directory, "/");
+        append_path_tokens(tokens, path_start, @mutable full_path);
+        let path_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@full_path);
+        let target_index: u64 = match |dynamic_storage|::count_map_lookup(file_index, path_slice) {
+            |dynamic_storage|::CountLookup::Found { value } -> value,
+            |dynamic_storage|::CountLookup::Missing -> |text_list|::text_list_count(files)
+        };
+        insert_unique_index(queue, path_slice, target_index);
+        |byte_buffer|::buffer_release(move full_path);
     }
 }
 
-machine enqueue(
-    files: @|dynamic_storage|::StringList,
-    root: @[u8],
-    tokens: @|dynamic_storage|::StringList,
-    next: u64,
-    queue: |dynamic_storage|::StringMap
-) -> |dynamic_storage|::StringMap
+public machine imports(
+    files: @|text_list|::TextList,
+    packages: @|dynamic_storage|::CountMap,
+    source_path: @[u8],
+    tokens: @|text_list|::TextList,
+    queue: @mutable |dynamic_storage|::CountMap
+)
     terminates?
-    crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let prefix: |bytes|::DynamicBytes = append(append(empty(), root), "/");
-    let path: |bytes|::DynamicBytes = path_tokens(tokens, next, move prefix);
-    let target: u64 = locate(files, view(@path), 0);
-    let updated: |dynamic_storage|::StringMap = add(move queue, view(@path), target);
-    |bytes|::buffer_release(move path);
-    move updated
+    mutable file_index: |dynamic_storage|::CountMap = |dynamic_storage|::count_map_create();
+    build_file_index(files, 0u64, @mutable file_index);
+    imports_indexed(files, @file_index, files, packages, source_path, tokens, queue);
+    |dynamic_storage|::count_map_release(move file_index);
 }
 
-machine push(
-    errors: |dynamic_storage|::StringList,
-    message: @[u8]
-) -> |dynamic_storage|::StringList
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push(move errors, message) {
-        |dynamic_storage|::StringListPushOutcome::Ok { list } -> move list,
-        |dynamic_storage|::StringListPushOutcome::Failed { list } -> {
-            |dynamic_storage|::string_list_release(move list);
-            crash Abort;
-        }
-    };
-    outcome
-}
-
-machine read(
-    path: @[u8]
-) -> |bytes|::DynamicBytes
+machine read_required_file(
+    file_path: @[u8]
+) -> |byte_buffer|::ByteBuffer
     blocks?
     terminates?
-    crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
 {
-    let outcome: |bytes|::DynamicBytes = match blocks? |dynamic_storage|::read_entire_file_exact(path, empty()) {
-        |dynamic_storage|::FileReadOutcome::Ok { buffer } -> move buffer,
-        |dynamic_storage|::FileReadOutcome::Failed { buffer } -> {
-            |bytes|::buffer_release(move buffer);
+    let outcome: |byte_buffer|::ByteBuffer = match blocks? |dynamic_storage|::read_file_bytes(file_path) {
+        |host_io|::FileReadOutcome::Ok { contents } -> move contents,
+        |host_io|::FileReadOutcome::Missing -> {
+            crash Abort;
+        },
+        |host_io|::FileReadOutcome::Failed { kind as _ } -> {
             crash Abort;
         }
     };
-    outcome
-}
-
-machine join(
-    base: @[u8],
-    child: @[u8]
-) -> |bytes|::DynamicBytes
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |bytes|::DynamicBytes = match |dynamic_storage|::path_join_posix(empty(), base, child) {
-        |bytes|::BufferAppendOutcome::Ok { buffer } -> move buffer,
-        |bytes|::BufferAppendOutcome::Failed { buffer } -> {
-            |bytes|::buffer_release(move buffer);
-            crash Abort;
-        }
-    };
-    outcome
-}
-
-machine packages_in(
-    files: @|dynamic_storage|::StringList,
-    index: u64,
-    packages: |dynamic_storage|::StringMap
-) -> |dynamic_storage|::StringMap
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-{
-    let outcome: |dynamic_storage|::StringMap = match index >= files.count {
-        true -> move packages,
-        false -> {
-            let path: @[u8] = text(files, index);
-            let next: |dynamic_storage|::StringMap = match |bytes|::ends_with(path, "/build.omg") {
-                false -> move packages,
-                true -> {
-                    let contents: |bytes|::DynamicBytes = blocks? read(path);
-                    let tokens: |dynamic_storage|::StringList = |subset|::import_tokens(view(@contents));
-                    let updated: |dynamic_storage|::StringMap = register_package(@tokens, 0, index, move packages);
-                    |dynamic_storage|::string_list_release(move tokens);
-                    |bytes|::buffer_release(move contents);
-                    move updated
-                }
-            };
-            blocks? packages_in(files, index + 1, move next)
-        }
-    };
-    outcome
+    move outcome
 }
 
 machine build_file_index(
-    files: @|dynamic_storage|::StringList,
-    index: u64,
-    index_map: |dynamic_storage|::StringMap
-) -> |dynamic_storage|::StringMap
+    files: @|text_list|::TextList,
+    entry_index: u64,
+    file_index: @mutable |dynamic_storage|::CountMap
+)
     terminates?
-    crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |dynamic_storage|::StringMap = match index >= files.count {
-        true -> move index_map,
-        false -> {
-            let path: @[u8] = text(files, index);
-            let updated: |dynamic_storage|::StringMap = add(move index_map, path, index);
-            build_file_index(files, index + 1, move updated)
-        }
+    let total_files: u64 = |text_list|::text_list_count(files);
+    match entry_index >= total_files {
+        true -> {},
+        false -> insert_unique_index(file_index, |text_list|::text_list_at(files, entry_index), entry_index)
     };
-    outcome
+    transition entry_index >= total_files {
+        true -> {},
+        false -> build_file_index(files, entry_index + 1u64, file_index)
+    }
 }
 
-machine collect_build_dirs(
-    files: @|dynamic_storage|::StringList,
-    index: u64,
-    build_files: |dynamic_storage|::StringList
-) -> |dynamic_storage|::StringList
+machine collect_build_files(
+    files: @|text_list|::TextList,
+    entry_index: u64,
+    build_files: @mutable |text_list|::TextList
+)
     terminates?
-    crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |dynamic_storage|::StringList = match index >= files.count {
-        true -> move build_files,
+    let total_files: u64 = |text_list|::text_list_count(files);
+    match entry_index >= total_files {
+        true -> {},
         false -> {
-            let path: @[u8] = text(files, index);
-            let next_list: |dynamic_storage|::StringList = match |bytes|::ends_with(path, "/build.omg") {
-                true -> push(move build_files, path),
-                false -> move build_files
+            let file_path: @[u8] = |text_list|::text_list_at(files, entry_index);
+            match |byte_buffer|::bytes_ends_with(file_path, "/build.omg") {
+                true -> |text_list|::text_list_append(build_files, file_path),
+                false -> {}
             };
-            collect_build_dirs(files, index + 1, move next_list)
         }
     };
-    outcome
-}
-
-machine gather_source_trees(
-    roots: @[@[u8]],
-    root_index: u64,
-    repo_root: @[u8],
-    files: |dynamic_storage|::StringList,
-    errors: |dynamic_storage|::StringList
-) -> |dynamic_storage|::CollectFilesOutcome
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration
-{
-    let outcome: |dynamic_storage|::CollectFilesOutcome = match root_index >= roots.length {
-        true -> |dynamic_storage|::CollectFilesOutcome::Ok { files: move files, errors: move errors },
-        false -> {
-            let directory: |bytes|::DynamicBytes = join(repo_root, roots[root_index]);
-            let gathered: |dynamic_storage|::CollectFilesOutcome = blocks? |dynamic_storage|::collect_files_tree(
-                view(@directory),
-                repo_root,
-                ".omg",
-                false,
-                move files,
-                move errors
-            );
-            |bytes|::buffer_release(move directory);
-            match gathered {
-                |dynamic_storage|::CollectFilesOutcome::Failed { files as failed_files, errors as failed_errors } ->
-                    |dynamic_storage|::CollectFilesOutcome::Failed { files: move failed_files, errors: move failed_errors },
-                |dynamic_storage|::CollectFilesOutcome::Ok { files as next_files, errors as next_errors,.. } ->
-                    blocks? gather_source_trees(roots, root_index + 1, repo_root, move next_files, move next_errors)
-            }
-        }
-    };
-    outcome
-}
-
-public machine imports_indexed(
-    files: @|dynamic_storage|::StringList,
-    file_index: @|dynamic_storage|::StringMap,
-    build_files: @|dynamic_storage|::StringList,
-    packages: @|dynamic_storage|::StringMap,
-    source: @[u8],
-    tokens: @|dynamic_storage|::StringList,
-    queue: |dynamic_storage|::StringMap
-) -> |dynamic_storage|::StringMap
-    terminates?
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let end: u64 = package_root(build_files, source, 0, 0);
-    transition end == 0 || end > source.length {
-        true -> add(move queue, source, files.count),
-        false -> follow_indexed(files, file_index, packages, @source[..end], tokens, 0, move queue)
-    }
-
-    machine follow_indexed(
-        files: @|dynamic_storage|::StringList,
-        file_index: @|dynamic_storage|::StringMap,
-        packages: @|dynamic_storage|::StringMap,
-        local_root: @[u8],
-        tokens: @|dynamic_storage|::StringList,
-        index: u64,
-        queue: |dynamic_storage|::StringMap
-    ) -> |dynamic_storage|::StringMap
-        terminates?
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |dynamic_storage|::StringMap = match {
-            index >= tokens.count -> move queue,
-            !token(tokens, index, "use") -> follow_indexed(files, file_index, packages, local_root, tokens, index + 1, move queue),
-            _ -> {
-                let qualified: bool8 = token(tokens, index +| 1, "{") && token(tokens, index +| 3, "}") && token(tokens, index +| 4, "/");
-                let next: u64 = match qualified {
-                    true -> index +| 5,
-                    false -> index + 1
-                };
-                let pending: |dynamic_storage|::StringMap = match qualified {
-                    false -> enqueue_indexed(files, file_index, local_root, tokens, next, move queue),
-                    true ->
-                        match |dynamic_storage|::string_map_lookup(packages, text(tokens, index +| 2)) {
-                            |dynamic_storage|::MapLookupOutcome::Found { value,.. } ->
-                                enqueue_indexed(files, file_index, |bytes|::path_parent(text(files, value)), tokens, next, move queue),
-                            |dynamic_storage|::MapLookupOutcome::NotFound -> move queue
-                        }
-                };
-                follow_indexed(files, file_index, packages, local_root, tokens, next, move pending)
-            }
-        };
-        outcome
+    transition entry_index >= total_files {
+        true -> {},
+        false -> collect_build_files(files, entry_index + 1u64, build_files)
     }
 }
 
-machine enqueue_indexed(
-    files: @|dynamic_storage|::StringList,
-    file_index: @|dynamic_storage|::StringMap,
-    root: @[u8],
-    tokens: @|dynamic_storage|::StringList,
-    next: u64,
-    queue: |dynamic_storage|::StringMap
-) -> |dynamic_storage|::StringMap
-    terminates?
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let prefix: |bytes|::DynamicBytes = append(append(empty(), root), "/");
-    let path: |bytes|::DynamicBytes = path_tokens(tokens, next, move prefix);
-    let target: u64 = match |dynamic_storage|::string_map_lookup(file_index, view(@path)) {
-        |dynamic_storage|::MapLookupOutcome::Found { value,.. } -> value,
-        |dynamic_storage|::MapLookupOutcome::NotFound -> files.count
-    };
-    let updated: |dynamic_storage|::StringMap = add(move queue, view(@path), target);
-    |bytes|::buffer_release(move path);
-    move updated
-}
-
-machine scan(
-    repo_root: @[u8],
-    files: @|dynamic_storage|::StringList,
-    file_index: @|dynamic_storage|::StringMap,
-    build_files: @|dynamic_storage|::StringList,
-    packages: @|dynamic_storage|::StringMap,
-    queue: |dynamic_storage|::StringMap,
-    position: u64,
-    errors: |dynamic_storage|::StringList
-) -> |dynamic_storage|::StringList
+machine index_packages(
+    files: @|text_list|::TextList,
+    entry_index: u64,
+    packages: @mutable |dynamic_storage|::CountMap
+)
     blocks?
     terminates?
-    crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
 {
-    let outcome: |dynamic_storage|::StringList = match position >= queue.count {
-        true -> {
-            |dynamic_storage|::string_map_release(move queue);
-            move errors
-        },
+    let total_files: u64 = |text_list|::text_list_count(files);
+    match entry_index >= total_files {
+        true -> {},
         false -> {
-            let index: u64 = |dynamic_storage|::string_map_value(@queue, position);
-            match index >= files.count {
+            let file_path: @[u8] = |text_list|::text_list_at(files, entry_index);
+            match |byte_buffer|::bytes_ends_with(file_path, "/build.omg") {
+                false -> {},
                 true -> {
-                    let storage: @[u8] = |pages|::as_slice::<u8>(@queue.text.run);
-                    let span: |bytes|::ByteSpan = |dynamic_storage|::string_map_span(@queue, position, storage.length);
-                    let message: |bytes|::DynamicBytes = append(append(empty(), "missing Alpha application import: "), @storage[span.start..span.end_offset]);
-                    let updated: |dynamic_storage|::StringList = push(move errors, view(@message));
-                    |bytes|::buffer_release(move message);
-                    blocks? scan(repo_root, files, file_index, build_files, packages, move queue, position + 1, move updated)
-                },
-                false -> {
-                    let path: @[u8] = text(files, index);
-                    let span: |bytes|::ByteSpan = |dynamic_storage|::strip_repo_prefix_span(repo_root, path);
-                    let rel_path: @[u8] = @path[span.start..span.end_offset];
-                    match |bytes|::ends_with(rel_path, "_test.omg") {
-                        true -> blocks? scan(repo_root, files, file_index, build_files, packages, move queue, position + 1, move errors),
-                        false -> {
-                            let contents: |bytes|::DynamicBytes = blocks? read(path);
-                            let source: @[u8] = view(@contents);
-                            let tokens: |dynamic_storage|::StringList = |subset|::import_tokens(source);
-                            let pending: |dynamic_storage|::StringMap = imports_indexed(files, file_index, build_files, packages, path, @tokens, move queue);
-                            |dynamic_storage|::string_list_release(move tokens);
-                            let updated: |dynamic_storage|::StringList = |subset|::check_source_text(rel_path, source, move errors);
-                            |bytes|::buffer_release(move contents);
-                            blocks? scan(repo_root, files, file_index, build_files, packages, move pending, position + 1, move updated)
-                        }
-                    }
+                    let contents: |byte_buffer|::ByteBuffer = blocks? read_required_file(file_path);
+                    let tokens: |text_list|::TextList = |subset|::import_tokens(|byte_buffer|::buffer_as_bytes(@contents));
+                    register_package(@tokens, 0u64, entry_index, packages);
+                    |text_list|::text_list_release(move tokens);
+                    |byte_buffer|::buffer_release(move contents);
                 }
-            }
+            };
         }
     };
-    outcome
+    transition entry_index >= total_files {
+        true -> {},
+        false -> blocks? index_packages(files, entry_index + 1u64, packages)
+    }
+}
+
+machine scan_queue(
+    repository_root: @[u8],
+    files: @|text_list|::TextList,
+    file_index: @|dynamic_storage|::CountMap,
+    build_files: @|text_list|::TextList,
+    packages: @|dynamic_storage|::CountMap,
+    queue: @mutable |dynamic_storage|::CountMap,
+    position: u64,
+    errors: @mutable |text_list|::TextList
+)
+    blocks?
+    terminates?
+    crashes? Abort
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
+    let finished: bool8 = position >= |dynamic_storage|::count_map_count(queue);
+    match finished {
+        true -> {},
+        false -> {
+            let target_file_index: u64 = |dynamic_storage|::count_map_value_at(queue, position);
+            match target_file_index >= |text_list|::text_list_count(files) {
+                true -> {
+                    let missing_message: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join2(
+                        "missing Alpha application import: ",
+                        |dynamic_storage|::count_map_key_at(queue, position)
+                    );
+                    |text_list|::text_list_append(errors, |byte_buffer|::buffer_as_bytes(@missing_message));
+                    |byte_buffer|::buffer_release(move missing_message);
+                },
+                false -> {
+                    let file_path: @[u8] = |text_list|::text_list_at(files, target_file_index);
+                    let relative_path: @[u8] = |dynamic_storage|::strip_repo_prefix(repository_root, file_path);
+                    match |byte_buffer|::bytes_ends_with(relative_path, "_test.omg") {
+                        true -> {},
+                        false -> {
+                            let contents: |byte_buffer|::ByteBuffer = blocks? read_required_file(file_path);
+                            let source: @[u8] = |byte_buffer|::buffer_as_bytes(@contents);
+                            let tokens: |text_list|::TextList = |subset|::import_tokens(source);
+                            imports_indexed(files, file_index, build_files, packages, file_path, @tokens, queue);
+                            |text_list|::text_list_release(move tokens);
+                            |subset|::check_source_text(relative_path, source, errors);
+                            |byte_buffer|::buffer_release(move contents);
+                        }
+                    };
+                }
+            };
+        }
+    };
+    transition finished {
+        true -> {},
+        false -> blocks? scan_queue(repository_root, files, file_index, build_files, packages, queue, position + 1u64, errors)
+    }
 }
 
 public machine violations(
-    repo_root: @[u8],
-    errors: |dynamic_storage|::StringList
-) -> |dynamic_storage|::StringList
+    repository_root: @[u8],
+    errors: @mutable |text_list|::TextList
+)
     blocks?
     terminates?
-    crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration
 {
-    let names: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_new() {
-        |dynamic_storage|::StringListOutcome::Failed -> {
-            crash Abort;
-        },
-        |dynamic_storage|::StringListOutcome::Ok { list } -> move list
-    };
     let roots: [@[u8]; 3] = ["source/application", "source/foundation", "source/subsystems"];
-    let gathered: |dynamic_storage|::CollectFilesOutcome = blocks? gather_source_trees(@roots[..], 0u64, repo_root, move names, move errors);
-    let outcome: |dynamic_storage|::StringList = match gathered {
-        |dynamic_storage|::CollectFilesOutcome::Failed { files, errors as failed } -> {
-            |dynamic_storage|::string_list_release(move files);
-            push(move failed, "could not enumerate source trees for the Alpha bootstrap closure")
-        },
-        |dynamic_storage|::CollectFilesOutcome::Ok { files, errors as collected,.. } -> {
-            let file_index: |dynamic_storage|::StringMap = build_file_index(@files, 0, new_map());
-            let build_list_init: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_new() {
-                |dynamic_storage|::StringListOutcome::Failed -> {
-                    crash Abort;
-                },
-                |dynamic_storage|::StringListOutcome::Ok { list } -> move list
-            };
-            let build_files: |dynamic_storage|::StringList = collect_build_dirs(@files, 0, move build_list_init);
-            let entry: |bytes|::DynamicBytes = join(repo_root, "source/application/alpha_main.omg");
-            let entry_index: u64 = match |dynamic_storage|::string_map_lookup(@file_index, view(@entry)) {
-                |dynamic_storage|::MapLookupOutcome::Found { value,.. } -> value,
-                |dynamic_storage|::MapLookupOutcome::NotFound -> files.count
-            };
-            let queue: |dynamic_storage|::StringMap = add(new_map(), view(@entry), entry_index);
-            |bytes|::buffer_release(move entry);
-            let packages: |dynamic_storage|::StringMap = blocks? packages_in(@files, 0, new_map());
-            let checked: |dynamic_storage|::StringList = blocks? scan(repo_root, @files, @file_index, @build_files, @packages, move queue, 0, move collected);
-            |dynamic_storage|::string_map_release(move packages);
-            |dynamic_storage|::string_list_release(move build_files);
-            |dynamic_storage|::string_map_release(move file_index);
-            |dynamic_storage|::string_list_release(move files);
-            move checked
-        }
+    mutable collected_files: |text_list|::TextList = |text_list|::text_list_create();
+    blocks? gather_roots(@roots[..], 0u64, repository_root, @mutable collected_files, errors);
+    mutable file_index: |dynamic_storage|::CountMap = |dynamic_storage|::count_map_create();
+    build_file_index(@collected_files, 0u64, @mutable file_index);
+    mutable build_files: |text_list|::TextList = |text_list|::text_list_create();
+    collect_build_files(@collected_files, 0u64, @mutable build_files);
+
+    let entry_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(repository_root, "source/application/alpha_main.omg");
+    let entry_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@entry_path);
+    let entry_index: u64 = match |dynamic_storage|::count_map_lookup(@file_index, entry_slice) {
+        |dynamic_storage|::CountLookup::Found { value } -> value,
+        |dynamic_storage|::CountLookup::Missing -> |text_list|::text_list_count(@collected_files)
     };
-    outcome
+    mutable queue: |dynamic_storage|::CountMap = |dynamic_storage|::count_map_create();
+    insert_unique_index(@mutable queue, entry_slice, entry_index);
+    |byte_buffer|::buffer_release(move entry_path);
+
+    mutable packages: |dynamic_storage|::CountMap = |dynamic_storage|::count_map_create();
+    blocks? index_packages(@collected_files, 0u64, @mutable packages);
+    blocks? scan_queue(repository_root, @collected_files, @file_index, @build_files, @packages, @mutable queue, 0u64, errors);
+
+    |dynamic_storage|::count_map_release(move queue);
+    |dynamic_storage|::count_map_release(move packages);
+    |text_list|::text_list_release(move build_files);
+    |dynamic_storage|::count_map_release(move file_index);
+    |text_list|::text_list_release(move collected_files);
+
+    machine gather_roots(
+        roots: @[@[u8]],
+        root_index: u64,
+        repository_root: @[u8],
+        files: @mutable |text_list|::TextList,
+        errors: @mutable |text_list|::TextList
+    )
+        requires root_index <= roots.length
+        blocks?
+        terminates?
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration
+    {
+        match root_index >= roots.length {
+            true -> {},
+            false -> {
+                let directory_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(repository_root, roots[root_index]);
+                blocks? |dynamic_storage|::collect_files_tree(|byte_buffer|::buffer_as_bytes(@directory_path), repository_root, ".omg", false, files, errors);
+                |byte_buffer|::buffer_release(move directory_path);
+            }
+        };
+        transition root_index >= roots.length {
+            true -> {},
+            false -> blocks? gather_roots(roots, root_index + 1u64, repository_root, files, errors)
+        }
+    }
 }

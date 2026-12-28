@@ -1,20 +1,16 @@
-// Unit and host integration tests for `tools/xtask/portable_services`
-// ported 1:1 from `tools/xtask/src/portable_services.rs` and `family.rs`.
+// Unit and host integration tests for `tools/xtask/portable_services`.
 
 use facts.omg;
 use family.omg;
-use mod.omg as portable_mod;
-use {xtask_rules}/bytes_core.omg as byte_helpers;
-use {xtask_rules}/dynamic_storage.omg;
+use mod.omg as portable_services;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/collections/byte_observation.omg;
-use {system}/virtual_memory/pages.omg;
-use {system}/arguments/arguments.omg;
-use {system}/filesystem/filesystem.omg;
-use {system}/filesystem/filesystem_host.omg as filesystem_paths;
-use {system}/time/time_host.omg as clock_api;
+use {system}/time/time_host.omg as clock_host;
 use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_rules}/dynamic_storage.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
+use {xtask_shared}/text_list.omg;
 
 public trait MemorySuite {
     machine run()
@@ -30,7 +26,7 @@ public trait HostSuite {
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory;
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory;
 }
 
 machine require_true(
@@ -57,116 +53,76 @@ machine require_eq_u64(
     require_true(actual == expected);
 }
 
-machine new_map(
-) -> |dynamic_storage|::StringMap
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |dynamic_storage|::StringMap = match |dynamic_storage|::string_map_new() {
-        |dynamic_storage|::StringMapOutcome::Ok { map } -> move map,
-        |dynamic_storage|::StringMapOutcome::Failed -> {
-            crash Abort;
-        }
-    };
-    outcome
-}
-
-machine new_list(
-) -> |dynamic_storage|::StringList
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_new() {
-        |dynamic_storage|::StringListOutcome::Ok { list } -> move list,
-        |dynamic_storage|::StringListOutcome::Failed -> {
-            crash Abort;
-        }
-    };
-    outcome
-}
-
-machine insert_key(
-    map: |dynamic_storage|::StringMap,
-    key: @[u8]
-) -> |dynamic_storage|::StringMap
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |dynamic_storage|::StringMap = match |dynamic_storage|::string_map_insert_or_set(move map, key, 1) {
-        |dynamic_storage|::MapInsertOutcome::Inserted { map as updated, entry_index as _ } -> move updated,
-        |dynamic_storage|::MapInsertOutcome::Updated { map as updated, entry_index as _, previous as _ } -> move updated,
-        |dynamic_storage|::MapInsertOutcome::Failed { map as unchanged } -> move unchanged
-    };
-    outcome
-}
-
-machine map_has(
-    map: @|dynamic_storage|::StringMap,
-    key: @[u8]
-) -> bool8
-    reaches none
-{
-    let outcome: bool8 = match |dynamic_storage|::string_map_lookup(map, key) {
-        |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
-        |dynamic_storage|::MapLookupOutcome::NotFound -> false
-    };
-    outcome
-}
-
 machine sorted_facts_equal(
-    facts_map: @|dynamic_storage|::StringMap,
+    facts_set: @|text_list|::StringSet,
     expected: @[@[u8]]
 ) -> bool8
+    crashes? Abort
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+{
+    let sorted: |text_list|::TextList = |dynamic_storage|::string_set_sorted_entries(facts_set);
+    let matches: bool8 = |text_list|::text_list_count(@sorted) == expected.length && compare_entries(@sorted, expected, 0u64);
+    |text_list|::text_list_release(move sorted);
+    matches
+
+    machine compare_entries(
+        actual: @|text_list|::TextList,
+        expected: @[@[u8]],
+        position: u64
+    ) -> bool8
+        requires position <= expected.length
+        terminates by expected.length - position
+        reaches none
+    {
+        let outcome: bool8 = match position >= expected.length {
+            true -> true,
+            false ->
+                match |byte_buffer|::bytes_equal(|text_list|::text_list_at(actual, position), expected[position]) {
+                    true -> compare_entries(actual, expected, position + 1u64),
+                    false -> false
+                }
+        };
+        outcome
+    }
+}
+
+machine unwrap_family_status(
+    status: |family|::FamilyStatus
+)
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match move status {
+        |family|::FamilyStatus::Ok -> {},
+        |family|::FamilyStatus::Failed { error_message } -> {
+            |byte_buffer|::buffer_release(move error_message);
+            crash Trap;
+        }
+    };
+}
+
+machine require_member_facts(
+    family: @|family|::Family,
+    root_body: u64,
+    expected: @[@[u8]]
+)
     crashes? Trap
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory
 {
-    let count: u64 = facts_map.count;
-    let outcome: bool8 = match count == expected.length {
-        false -> false,
-        true ->
-            match |dynamic_storage|::string_map_sorted_indices(facts_map) {
-                |dynamic_storage|::SortedIndicesOutcome::Failed { indices as failed_indices } -> {
-                    |dynamic_storage|::u64_list_release(move failed_indices);
-                    false
-                },
-                |dynamic_storage|::SortedIndicesOutcome::Ok { indices as sorted } -> {
-                    let ok: bool8 = compare_loop(facts_map, @sorted, expected, 0);
-                    |dynamic_storage|::u64_list_release(move sorted);
-                    ok
-                }
-            }
+    mutable collected: |text_list|::StringSet = |text_list|::string_set_create();
+    let status: |family|::FamilyStatus = |family|::family_member_facts(family, root_body, @mutable collected);
+    let ok: bool8 = match move status {
+        |family|::FamilyStatus::Failed { error_message } -> {
+            |byte_buffer|::buffer_release(move error_message);
+            false
+        },
+        |family|::FamilyStatus::Ok -> sorted_facts_equal(@collected, expected)
     };
-    outcome
-
-    machine compare_loop(
-        facts_map: @|dynamic_storage|::StringMap,
-        sorted: @|dynamic_storage|::U64List,
-        expected: @[@[u8]],
-        position: u64
-    ) -> bool8
-        terminates?
-        reaches none
-    {
-        let outcome: bool8 = match position < expected.length {
-            false -> true,
-            true -> {
-                let entry_index: u64 = |dynamic_storage|::u64_list_get(sorted, position);
-                let text_view: @[u8] = |pages|::as_slice::<u8>(@facts_map.text.run);
-                let key_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_map_span(facts_map, entry_index, text_view.length);
-                let actual_key: @[u8] = @text_view[key_span.start..key_span.end_offset];
-                match |byte_helpers|::slice_equal(actual_key, expected[position]) {
-                    true -> compare_loop(facts_map, sorted, expected, position + 1),
-                    false -> false
-                }
-            }
-        };
-        outcome
-    }
+    |text_list|::string_set_release(move collected);
+    require_true(ok);
 }
 
 public machine test_provider_selections_resolve_default_and_explicit_file_aliases()
@@ -176,41 +132,34 @@ public machine test_provider_selections_resolve_default_and_explicit_file_aliase
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let build: @[u8] = "use linux_arm64_clock.omg;\nuse time/platforms/linux/arm64/clock_impl.omg as wait;\nmachine build(builder: @mutable Build) {\nBuild::select_provider::<|clock|::Clock, |linux_arm64_clock|::LinuxClock>(builder, linux_arm64);\nBuild::select_provider::<|clock|::Clock, |wait|::Nested>(builder, macos_arm64);\n}\n";
-    let table0: |facts|::ProviderSelectionTable = match |facts|::provider_selection_table_new() {
-        |facts|::SelectionTableOutcome::Ok { table } -> move table,
-        |facts|::SelectionTableOutcome::Failed { error_message } -> {
-            |byte_helpers|::buffer_release(move error_message);
+    let build_text: @[u8] = "use linux_arm64_clock.omg;\nuse time/platforms/linux/arm64/clock_impl.omg as wait;\nmachine build(builder: @mutable Build) {\nBuild::select_provider::<|clock|::Clock, |linux_arm64_clock|::LinuxClock>(builder, linux_arm64);\nBuild::select_provider::<|clock|::Clock, |wait|::Nested>(builder, macos_arm64);\n}\n";
+    mutable table: |facts|::ProviderSelectionTable = |facts|::provider_selection_table_create();
+    match |facts|::provider_selections(build_text, @mutable table) {
+        |facts|::SelectionUpdateOutcome::Ok -> {},
+        |facts|::SelectionUpdateOutcome::Failed { error_message } -> {
+            |byte_buffer|::buffer_release(move error_message);
+            |facts|::provider_selection_table_release(move table);
             crash Trap;
         }
     };
-    let table: |facts|::ProviderSelectionTable = match |facts|::provider_selections(build, move table0) {
-        |facts|::SelectionTableOutcome::Ok { table as parsed } -> move parsed,
-        |facts|::SelectionTableOutcome::Failed { error_message } -> {
-            |byte_helpers|::buffer_release(move error_message);
-            crash Trap;
-        }
+    let linux_ok: bool8 = match |facts|::selection_lookup(@table, "Clock", "linux_arm64") {
+        |dynamic_storage|::CountLookup::Missing -> false,
+        |dynamic_storage|::CountLookup::Found { value as row_index } ->
+            |byte_buffer|::bytes_equal(|text_list|::text_list_at(@table.files, row_index), "linux_arm64_clock.omg") && |byte_buffer|::bytes_equal(
+                |text_list|::text_list_at(@table.providers, row_index),
+                "LinuxClock"
+            )
     };
-    let scratch0: |byte_helpers|::DynamicBytes = |facts|::make_bytes("");
-    let res1: |facts|::SelectionLookupOutcome = |facts|::selection_lookup(@table, "Clock", "linux_arm64", move scratch0);
-    let |facts|::SelectionLookupOutcome { found as found1, row_index as row1, scratch as scratch1 } = move res1;
-    require_true(found1);
-    let files_text_view: @[u8] = |pages|::as_slice::<u8>(@table.files.text.run);
-    let prov_text_view: @[u8] = |pages|::as_slice::<u8>(@table.providers.text.run);
-    let file_span1: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@table.files, row1, files_text_view.length);
-    require_true(|byte_helpers|::slice_equal(@files_text_view[file_span1.start..file_span1.end_offset], "linux_arm64_clock.omg"));
-    let prov_span1: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@table.providers, row1, prov_text_view.length);
-    require_true(|byte_helpers|::slice_equal(@prov_text_view[prov_span1.start..prov_span1.end_offset], "LinuxClock"));
-
-    let res2: |facts|::SelectionLookupOutcome = |facts|::selection_lookup(@table, "Clock", "macos_arm64", move scratch1);
-    let |facts|::SelectionLookupOutcome { found as found2, row_index as row2, scratch as scratch2 } = move res2;
-    require_true(found2);
-    let file_span2: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@table.files, row2, files_text_view.length);
-    require_true(|byte_helpers|::slice_equal(@files_text_view[file_span2.start..file_span2.end_offset], "time/platforms/linux/arm64/clock_impl.omg"));
-    let prov_span2: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@table.providers, row2, prov_text_view.length);
-    require_true(|byte_helpers|::slice_equal(@prov_text_view[prov_span2.start..prov_span2.end_offset], "Nested"));
-    |byte_helpers|::buffer_release(move scratch2);
-    |facts|::release_provider_selection_table(move table);
+    let macos_ok: bool8 = match |facts|::selection_lookup(@table, "Clock", "macos_arm64") {
+        |dynamic_storage|::CountLookup::Missing -> false,
+        |dynamic_storage|::CountLookup::Found { value as row_index } ->
+            |byte_buffer|::bytes_equal(|text_list|::text_list_at(@table.files, row_index), "time/platforms/linux/arm64/clock_impl.omg") && |byte_buffer|::bytes_equal(
+                |text_list|::text_list_at(@table.providers, row_index),
+                "Nested"
+            )
+    };
+    |facts|::provider_selection_table_release(move table);
+    require_true(linux_ok && macos_ok);
 }
 
 public machine test_facts_read_refusals_limits_constants_and_clamps()
@@ -221,7 +170,8 @@ public machine test_facts_read_refusals_limits_constants_and_clamps()
     reaches |virtual_memory|::OsPageMemory
 {
     let body: @[u8] = "machine f(path: @[u8], count: u64) -> R\nrequires count <= buffer.length\n{\ntransition count > 4294967295 && count != 0 {\ntrue -> R::Err { kind: ErrorKind::InvalidInput }\n_ -> raw_write(path, 438, min_u64(count, 7))\n}\n}\n";
-    let got: |dynamic_storage|::StringMap = |facts|::facts(body, new_map());
+    mutable extracted: |text_list|::StringSet = |text_list|::string_set_create();
+    |facts|::facts(body, @mutable extracted);
     let expected: [@[u8]; 5] = [
         "clamp min_u64",
         "const raw_write(..438..)",
@@ -229,8 +179,8 @@ public machine test_facts_read_refusals_limits_constants_and_clamps()
         "limit > 4294967295",
         "refuse InvalidInput"
     ];
-    let ok: bool8 = sorted_facts_equal(@got, @expected[..]);
-    |dynamic_storage|::string_map_release(move got);
+    let ok: bool8 = sorted_facts_equal(@extracted, @expected[..]);
+    |text_list|::string_set_release(move extracted);
     require_true(ok);
 }
 
@@ -241,14 +191,16 @@ public machine test_guard_facts_survive_source_formatting()
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let first: |dynamic_storage|::StringMap = |facts|::facts("transition rc > -2147483648 && tag == 78 {", new_map());
-    let second: |dynamic_storage|::StringMap = |facts|::facts("transition rc > - 2147483648\n    && tag == 78 {", new_map());
+    mutable first: |text_list|::StringSet = |text_list|::string_set_create();
+    mutable second: |text_list|::StringSet = |text_list|::string_set_create();
+    |facts|::facts("transition rc > -2147483648 && tag == 78 {", @mutable first);
+    |facts|::facts("transition rc > - 2147483648\n    && tag == 78 {", @mutable second);
     let expected: [@[u8]; 2] = ["limit == 78", "limit > -2147483648"];
-    let ok1: bool8 = sorted_facts_equal(@first, @expected[..]);
-    let ok2: bool8 = sorted_facts_equal(@second, @expected[..]);
-    |dynamic_storage|::string_map_release(move first);
-    |dynamic_storage|::string_map_release(move second);
-    require_true(ok1 && ok2);
+    let first_ok: bool8 = sorted_facts_equal(@first, @expected[..]);
+    let second_ok: bool8 = sorted_facts_equal(@second, @expected[..]);
+    |text_list|::string_set_release(move first);
+    |text_list|::string_set_release(move second);
+    require_true(first_ok && second_ok);
 }
 
 public machine test_limits_skip_trivial_bounds_and_glued_suffixes()
@@ -258,10 +210,11 @@ public machine test_limits_skip_trivial_bounds_and_glued_suffixes()
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let out: |dynamic_storage|::StringMap = |facts|::limits("a < 1 && b >= -1 && c < 255u8 && d == -4 && e < self.buffer.length", new_map());
+    mutable extracted: |text_list|::StringSet = |text_list|::string_set_create();
+    |facts|::limits("a < 1 && b >= -1 && c < 255u8 && d == -4 && e < self.buffer.length", @mutable extracted);
     let expected: [@[u8]; 1] = ["limit == -4"];
-    let ok: bool8 = sorted_facts_equal(@out, @expected[..]);
-    |dynamic_storage|::string_map_release(move out);
+    let ok: bool8 = sorted_facts_equal(@extracted, @expected[..]);
+    |text_list|::string_set_release(move extracted);
     require_true(ok);
 }
 
@@ -272,34 +225,35 @@ public machine test_baseline_needs_reasons_and_existing_concern_headings()
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let headings: |dynamic_storage|::StringMap = insert_key(new_map(), "A queued divergence");
-    let good: @[u8] = "# comment\nS.m | limit < 4 | windows_x86_64 | known | A queued divergence\nS.m | const f(..438..) | linux_x86_64 | noise | open mode word\n";
-    match |portable_mod|::parse_baseline(good, @headings) {
-        |portable_mod|::ParseBaselineOutcome::Failed { errors } -> {
-            |dynamic_storage|::string_list_release(move errors);
-            |dynamic_storage|::string_map_release(move headings);
-            crash Trap;
+    mutable headings: |text_list|::StringSet = |text_list|::string_set_create();
+    _ = |text_list|::string_set_insert(@mutable headings, "A queued divergence");
+    let good_text: @[u8] = "# comment\nS.m | limit < 4 | windows_x86_64 | known | A queued divergence\nS.m | const f(..438..) | linux_x86_64 | noise | open mode word\n";
+    let good_count: u64 = match |portable_services|::parse_baseline(good_text, @headings) {
+        |portable_services|::ParseBaselineOutcome::Failed { errors } -> {
+            |text_list|::text_list_release(move errors);
+            0u64
         },
-        |portable_mod|::ParseBaselineOutcome::Ok { baseline } -> {
-            let count: u64 = baseline.rows_map.count;
-            |portable_mod|::release_baseline(move baseline);
-            require_eq_u64(count, 2);
+        |portable_services|::ParseBaselineOutcome::Ok { baseline } -> {
+            let count: u64 = |dynamic_storage|::count_map_count(@baseline.rows_map);
+            |portable_services|::baseline_release(move baseline);
+            count
         }
     };
-    let bad: @[u8] = "BadMember | limit < 4 | windows_x86_64 | known | missing dot\nS.m | limit < 5 | windows_x86_64 | maybe | ?\nS.m | limit < 6 | windows_x86_64\n";
-    match |portable_mod|::parse_baseline(bad, @headings) {
-        |portable_mod|::ParseBaselineOutcome::Ok { baseline } -> {
-            |portable_mod|::release_baseline(move baseline);
-            |dynamic_storage|::string_map_release(move headings);
-            crash Trap;
+    let bad_text: @[u8] = "BadMember | limit < 4 | windows_x86_64 | known | missing dot\nS.m | limit < 5 | windows_x86_64 | maybe | ?\nS.m | limit < 6 | windows_x86_64\n";
+    let bad_count: u64 = match |portable_services|::parse_baseline(bad_text, @headings) {
+        |portable_services|::ParseBaselineOutcome::Ok { baseline } -> {
+            |portable_services|::baseline_release(move baseline);
+            0u64
         },
-        |portable_mod|::ParseBaselineOutcome::Failed { errors } -> {
-            let failure_count: u64 = errors.count;
-            |dynamic_storage|::string_list_release(move errors);
-            |dynamic_storage|::string_map_release(move headings);
-            require_eq_u64(failure_count, 3);
+        |portable_services|::ParseBaselineOutcome::Failed { errors } -> {
+            let count: u64 = |text_list|::text_list_count(@errors);
+            |text_list|::text_list_release(move errors);
+            count
         }
     };
+    |text_list|::string_set_release(move headings);
+    require_eq_u64(good_count, 2u64);
+    require_eq_u64(bad_count, 3u64);
 }
 
 public machine test_grouped_reviews_name_every_member_and_reject_overlaps()
@@ -309,46 +263,46 @@ public machine test_grouped_reviews_name_every_member_and_reject_overlaps()
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let group: @[u8] = "Store.{read,write} | limit < 9 | linux_arm64 | noise | shared buffer";
-    let headings: |dynamic_storage|::StringMap = new_map();
-    match |portable_mod|::parse_baseline(group, @headings) {
-        |portable_mod|::ParseBaselineOutcome::Failed { errors } -> {
-            |dynamic_storage|::string_list_release(move errors);
-            |dynamic_storage|::string_map_release(move headings);
-            crash Trap;
+    let headings: |text_list|::StringSet = |text_list|::string_set_create();
+    let group_text: @[u8] = "Store.{read,write} | limit < 9 | linux_arm64 | noise | shared buffer";
+    let group_ok: bool8 = match |portable_services|::parse_baseline(group_text, @headings) {
+        |portable_services|::ParseBaselineOutcome::Failed { errors } -> {
+            |text_list|::text_list_release(move errors);
+            false
         },
-        |portable_mod|::ParseBaselineOutcome::Ok { baseline } -> {
-            let count: u64 = baseline.rows_map.count;
-            let has_read: bool8 = map_has(@baseline.rows_map, "Store.read | limit < 9 | linux_arm64");
-            let has_write: bool8 = map_has(@baseline.rows_map, "Store.write | limit < 9 | linux_arm64");
-            |portable_mod|::release_baseline(move baseline);
-            require_eq_u64(count, 2);
-            require_true(has_read && has_write);
+        |portable_services|::ParseBaselineOutcome::Ok { baseline } -> {
+            let ok: bool8 = |dynamic_storage|::count_map_count(@baseline.rows_map) == 2u64 && |dynamic_storage|::count_map_contains(
+                @baseline.rows_map,
+                "Store.read | limit < 9 | linux_arm64"
+            ) && |dynamic_storage|::count_map_contains(@baseline.rows_map, "Store.write | limit < 9 | linux_arm64");
+            |portable_services|::baseline_release(move baseline);
+            ok
         }
     };
-    let overlap: @[u8] = "Store.{read,write} | limit < 9 | linux_arm64 | noise | shared buffer\nStore.read | limit < 9 | linux_arm64 | noise | shared buffer";
-    match |portable_mod|::parse_baseline(overlap, @headings) {
-        |portable_mod|::ParseBaselineOutcome::Ok { baseline } -> {
-            |portable_mod|::release_baseline(move baseline);
-            |dynamic_storage|::string_map_release(move headings);
-            crash Trap;
+    let overlap_text: @[u8] = "Store.{read,write} | limit < 9 | linux_arm64 | noise | shared buffer\nStore.read | limit < 9 | linux_arm64 | noise | shared buffer";
+    let overlap_rejected: bool8 = match |portable_services|::parse_baseline(overlap_text, @headings) {
+        |portable_services|::ParseBaselineOutcome::Ok { baseline } -> {
+            |portable_services|::baseline_release(move baseline);
+            false
         },
-        |portable_mod|::ParseBaselineOutcome::Failed { errors } -> {
-            |dynamic_storage|::string_list_release(move errors);
+        |portable_services|::ParseBaselineOutcome::Failed { errors } -> {
+            |text_list|::text_list_release(move errors);
+            true
         }
     };
-    let wildcard: @[u8] = "Store.{*} | limit < 9 | linux_arm64 | noise | shared buffer";
-    match |portable_mod|::parse_baseline(wildcard, @headings) {
-        |portable_mod|::ParseBaselineOutcome::Ok { baseline } -> {
-            |portable_mod|::release_baseline(move baseline);
-            |dynamic_storage|::string_map_release(move headings);
-            crash Trap;
+    let wildcard_text: @[u8] = "Store.{*} | limit < 9 | linux_arm64 | noise | shared buffer";
+    let wildcard_rejected: bool8 = match |portable_services|::parse_baseline(wildcard_text, @headings) {
+        |portable_services|::ParseBaselineOutcome::Ok { baseline } -> {
+            |portable_services|::baseline_release(move baseline);
+            false
         },
-        |portable_mod|::ParseBaselineOutcome::Failed { errors } -> {
-            |dynamic_storage|::string_list_release(move errors);
+        |portable_services|::ParseBaselineOutcome::Failed { errors } -> {
+            |text_list|::text_list_release(move errors);
+            true
         }
     };
-    |dynamic_storage|::string_map_release(move headings);
+    |text_list|::string_set_release(move headings);
+    require_true(group_ok && overlap_rejected && wildcard_rejected);
 }
 
 public machine test_comparison_reports_new_and_stale_rows()
@@ -358,43 +312,43 @@ public machine test_comparison_reports_new_and_stale_rows()
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let headings: |dynamic_storage|::StringMap = new_map();
-    let baseline: |portable_mod|::Baseline = match |portable_mod|::parse_baseline(
-            "S.a | refuse Other | windows_x86_64 | allowed | x\nS.b | refuse Other | windows_x86_64 | allowed | x\n",
-            @headings
-        ) {
-        |portable_mod|::ParseBaselineOutcome::Ok { baseline as parsed } -> move parsed,
-        |portable_mod|::ParseBaselineOutcome::Failed { errors } -> {
-            |dynamic_storage|::string_list_release(move errors);
-            |dynamic_storage|::string_map_release(move headings);
+    let headings: |text_list|::StringSet = |text_list|::string_set_create();
+    let parsed: |portable_services|::ParseBaselineOutcome = |portable_services|::parse_baseline(
+        "S.a | refuse Other | windows_x86_64 | allowed | x\nS.b | refuse Other | windows_x86_64 | allowed | x\n",
+        @headings
+    );
+    |text_list|::string_set_release(move headings);
+    let baseline: |portable_services|::Baseline = match move parsed {
+        |portable_services|::ParseBaselineOutcome::Ok { baseline as parsed_baseline } -> move parsed_baseline,
+        |portable_services|::ParseBaselineOutcome::Failed { errors } -> {
+            |text_list|::text_list_release(move errors);
             crash Trap;
         }
     };
-    |dynamic_storage|::string_map_release(move headings);
 
-    let rows_changed0: |portable_mod|::RowList = |portable_mod|::row_list_push(|portable_mod|::row_list_new(), "S", "a", "refuse Other", 16);
-    let rows_changed: |portable_mod|::RowList = |portable_mod|::row_list_push(move rows_changed0, "S", "c", "limit < 9", 16);
-    let comp: |portable_mod|::Comparison = |portable_mod|::compare_rows_with_baseline(@rows_changed, @baseline);
-    |portable_mod|::release_row_list(move rows_changed);
-    require_eq_u64(comp.new_rows.count, 1);
-    let new_text_view: @[u8] = |pages|::as_slice::<u8>(@comp.new_rows.text.run);
-    let new_row_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@comp.new_rows, 0, new_text_view.length);
-    require_true(|byte_helpers|::slice_equal(@new_text_view[new_row_span.start..new_row_span.end_offset], "S.c | limit < 9 | windows_x86_64"));
-    require_eq_u64(comp.stale_keys.count, 1);
-    let stale_text_view: @[u8] = |pages|::as_slice::<u8>(@comp.stale_keys.text.run);
-    let stale_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@comp.stale_keys, 0, stale_text_view.length);
-    require_true(|byte_helpers|::slice_equal(@stale_text_view[stale_span.start..stale_span.end_offset], "S.b | refuse Other | windows_x86_64"));
-    require_eq_u64(|dynamic_storage|::u64_list_get(@comp.stale_lines, 0), 2);
-    |portable_mod|::release_comparison(move comp);
+    mutable rows_changed: |portable_services|::RowList = |portable_services|::row_list_create();
+    |portable_services|::row_list_append(@mutable rows_changed, "S", "a", "refuse Other", 16u64);
+    |portable_services|::row_list_append(@mutable rows_changed, "S", "c", "limit < 9", 16u64);
+    let comparison: |portable_services|::Comparison = |portable_services|::compare_rows_with_baseline(@rows_changed, @baseline);
+    |portable_services|::row_list_release(move rows_changed);
+    let diff_ok: bool8 = |text_list|::text_list_count(@comparison.new_rows) == 1u64 && |byte_buffer|::bytes_equal(
+        |text_list|::text_list_at(@comparison.new_rows, 0u64),
+        "S.c | limit < 9 | windows_x86_64"
+    ) && |text_list|::text_list_count(@comparison.stale_keys) == 1u64 && |byte_buffer|::bytes_equal(
+        |text_list|::text_list_at(@comparison.stale_keys, 0u64),
+        "S.b | refuse Other | windows_x86_64"
+    ) && |dynamic_storage|::u64_list_get(@comparison.stale_lines, 0u64) == 2u64;
+    |portable_services|::comparison_release(move comparison);
 
-    let rows_clean0: |portable_mod|::RowList = |portable_mod|::row_list_push(|portable_mod|::row_list_new(), "S", "a", "refuse Other", 16);
-    let rows_clean: |portable_mod|::RowList = |portable_mod|::row_list_push(move rows_clean0, "S", "b", "refuse Other", 16);
-    let clean_comp: |portable_mod|::Comparison = |portable_mod|::compare_rows_with_baseline(@rows_clean, @baseline);
-    let is_clean: bool8 = |portable_mod|::comparison_is_clean(@clean_comp);
-    |portable_mod|::release_comparison(move clean_comp);
-    |portable_mod|::release_row_list(move rows_clean);
-    |portable_mod|::release_baseline(move baseline);
-    require_true(is_clean);
+    mutable rows_clean: |portable_services|::RowList = |portable_services|::row_list_create();
+    |portable_services|::row_list_append(@mutable rows_clean, "S", "a", "refuse Other", 16u64);
+    |portable_services|::row_list_append(@mutable rows_clean, "S", "b", "refuse Other", 16u64);
+    let clean_comparison: |portable_services|::Comparison = |portable_services|::compare_rows_with_baseline(@rows_clean, @baseline);
+    let is_clean: bool8 = |portable_services|::comparison_is_clean(@clean_comparison);
+    |portable_services|::comparison_release(move clean_comparison);
+    |portable_services|::row_list_release(move rows_clean);
+    |portable_services|::baseline_release(move baseline);
+    require_true(diff_ok && is_clean);
 }
 
 public machine test_provider_selections_read_build_rows()
@@ -404,49 +358,34 @@ public machine test_provider_selections_read_build_rows()
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let build: @[u8] = "    Build::select_provider::<Clock, WinClock>(builder, windows_x86_64);\n    Build::select_provider::<Clock, LinClock>(builder, linux_x86_64);\n";
-    let table0: |facts|::ProviderSelectionTable = match |facts|::provider_selection_table_new() {
-        |facts|::SelectionTableOutcome::Ok { table } -> move table,
-        |facts|::SelectionTableOutcome::Failed { error_message } -> {
-            |byte_helpers|::buffer_release(move error_message);
+    let build_text: @[u8] = "    Build::select_provider::<Clock, WinClock>(builder, windows_x86_64);\n    Build::select_provider::<Clock, LinClock>(builder, linux_x86_64);\n";
+    mutable table: |facts|::ProviderSelectionTable = |facts|::provider_selection_table_create();
+    match |facts|::provider_selections(build_text, @mutable table) {
+        |facts|::SelectionUpdateOutcome::Ok -> {},
+        |facts|::SelectionUpdateOutcome::Failed { error_message } -> {
+            |byte_buffer|::buffer_release(move error_message);
+            |facts|::provider_selection_table_release(move table);
             crash Trap;
         }
     };
-    let table: |facts|::ProviderSelectionTable = match |facts|::provider_selections(build, move table0) {
-        |facts|::SelectionTableOutcome::Ok { table as parsed } -> move parsed,
-        |facts|::SelectionTableOutcome::Failed { error_message } -> {
-            |byte_helpers|::buffer_release(move error_message);
-            crash Trap;
-        }
+    let windows_ok: bool8 = match |facts|::selection_lookup(@table, "Clock", "windows_x86_64") {
+        |dynamic_storage|::CountLookup::Missing -> false,
+        |dynamic_storage|::CountLookup::Found { value as row_index } ->
+            |byte_buffer|::bytes_equal(|text_list|::text_list_at(@table.files, row_index), "build.omg") && |byte_buffer|::bytes_equal(
+                |text_list|::text_list_at(@table.providers, row_index),
+                "WinClock"
+            )
     };
-    let scratch0: |byte_helpers|::DynamicBytes = |facts|::make_bytes("");
-    let win: |facts|::SelectionLookupOutcome = |facts|::selection_lookup(@table, "Clock", "windows_x86_64", move scratch0);
-    let |facts|::SelectionLookupOutcome {
-        found as win_found,
-        row_index as win_row,
-        scratch as scratch_win
-    } = move win;
-    require_true(win_found);
-    let files_text_view: @[u8] = |pages|::as_slice::<u8>(@table.files.text.run);
-    let prov_text_view: @[u8] = |pages|::as_slice::<u8>(@table.providers.text.run);
-    let win_file_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@table.files, win_row, files_text_view.length);
-    require_true(|byte_helpers|::slice_equal(@files_text_view[win_file_span.start..win_file_span.end_offset], "build.omg"));
-    let win_prov_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@table.providers, win_row, prov_text_view.length);
-    require_true(|byte_helpers|::slice_equal(@prov_text_view[win_prov_span.start..win_prov_span.end_offset], "WinClock"));
-
-    let lin: |facts|::SelectionLookupOutcome = |facts|::selection_lookup(@table, "Clock", "linux_x86_64", move scratch_win);
-    let |facts|::SelectionLookupOutcome {
-        found as lin_found,
-        row_index as lin_row,
-        scratch as scratch_lin
-    } = move lin;
-    require_true(lin_found);
-    let lin_file_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@table.files, lin_row, files_text_view.length);
-    require_true(|byte_helpers|::slice_equal(@files_text_view[lin_file_span.start..lin_file_span.end_offset], "build.omg"));
-    let lin_prov_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@table.providers, lin_row, prov_text_view.length);
-    require_true(|byte_helpers|::slice_equal(@prov_text_view[lin_prov_span.start..lin_prov_span.end_offset], "LinClock"));
-    |byte_helpers|::buffer_release(move scratch_lin);
-    |facts|::release_provider_selection_table(move table);
+    let linux_ok: bool8 = match |facts|::selection_lookup(@table, "Clock", "linux_x86_64") {
+        |dynamic_storage|::CountLookup::Missing -> false,
+        |dynamic_storage|::CountLookup::Found { value as row_index } ->
+            |byte_buffer|::bytes_equal(|text_list|::text_list_at(@table.files, row_index), "build.omg") && |byte_buffer|::bytes_equal(
+                |text_list|::text_list_at(@table.providers, row_index),
+                "LinClock"
+            )
+    };
+    |facts|::provider_selection_table_release(move table);
+    require_true(windows_ok && linux_ok);
 }
 
 public machine test_providers_name_bare_and_aliased_traits()
@@ -456,76 +395,23 @@ public machine test_providers_name_bare_and_aliased_traits()
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let line1: @[u8] = "FilesystemPosixProvider satisfies |filesystem|::Filesystem {";
-    let res1: |family|::ClassifyResult = |family|::classify_line(line1);
-    require_true(res1.kind == 2 && |byte_helpers|::slice_equal(@line1[res1.name_start..res1.name_end], "FilesystemPosixProvider"));
+    let first_line: @[u8] = "FilesystemPosixProvider satisfies |filesystem|::Filesystem {";
+    let first_result: |family|::ClassifyResult = |family|::classify_line(first_line);
+    require_true(first_result.kind == |family|::TOP_LEVEL_PROVIDER && |byte_buffer|::bytes_equal(
+        @first_line[first_result.name_start..first_result.name_end],
+        "FilesystemPosixProvider"
+    ));
 
-    let line2: @[u8] = "public WindowsConsole satisfies Console {";
-    let res2: |family|::ClassifyResult = |family|::classify_line(line2);
-    require_true(res2.kind == 2 && |byte_helpers|::slice_equal(@line2[res2.name_start..res2.name_end], "WindowsConsole"));
+    let second_line: @[u8] = "public WindowsConsole satisfies Console {";
+    let second_result: |family|::ClassifyResult = |family|::classify_line(second_line);
+    require_true(second_result.kind == |family|::TOP_LEVEL_PROVIDER && |byte_buffer|::bytes_equal(
+        @second_line[second_result.name_start..second_result.name_end],
+        "WindowsConsole"
+    ));
 
-    let line3: @[u8] = "Policy satisfies |abi|::CallingPolicy";
-    let res3: |family|::ClassifyResult = |family|::classify_line(line3);
-    require_true(res3.kind == 3);
-}
-
-machine unwrap_family_new(
-) -> |family|::Family
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |family|::Family = match |family|::family_new() {
-        |family|::FamilyOutcome::Ok { family } -> move family,
-        |family|::FamilyOutcome::Failed { error_message } -> {
-            |byte_helpers|::buffer_release(move error_message);
-            crash Trap;
-        }
-    };
-    outcome
-}
-
-machine unwrap_add_source(
-    family: |family|::Family,
-    file: @[u8],
-    text: @[u8]
-) -> |family|::Family
-    crashes? Trap
-    crashes? Abort
-    terminates?
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |family|::Family = match |family|::family_add_source(move family, file, text) {
-        |family|::FamilyMutationOutcome::Ok { family as updated } -> move updated,
-        |family|::FamilyMutationOutcome::Failed { family as failed_fam, error_message } -> {
-            |family|::family_release(move failed_fam);
-            |byte_helpers|::buffer_release(move error_message);
-            crash Trap;
-        }
-    };
-    outcome
-}
-
-machine unwrap_select(
-    family: |family|::Family,
-    service: @[u8],
-    file: @[u8],
-    provider: @[u8]
-) -> |family|::Family
-    crashes? Trap
-    crashes? Abort
-    terminates?
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |family|::Family = match |family|::family_select(move family, service, file, provider) {
-        |family|::FamilyMutationOutcome::Ok { family as updated } -> move updated,
-        |family|::FamilyMutationOutcome::Failed { family as failed_fam, error_message } -> {
-            |family|::family_release(move failed_fam);
-            |byte_helpers|::buffer_release(move error_message);
-            crash Trap;
-        }
-    };
-    outcome
+    let third_line: @[u8] = "Policy satisfies |abi|::CallingPolicy";
+    let third_result: |family|::ClassifyResult = |family|::classify_line(third_line);
+    require_true(third_result.kind == |family|::TOP_LEVEL_OTHER);
 }
 
 public machine test_closure_follows_calls_but_not_error_translation()
@@ -535,27 +421,19 @@ public machine test_closure_follows_calls_but_not_error_translation()
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let text: @[u8] = "machine helper(x: u64) -> u64 {\n    transition x < 4096 { _ -> x }\n}\nmachine errno_kind(x: i64) -> K { K { kind: ErrorKind::Other } }\nmachine posix_permission_bits(x: u32) -> u32\n    satisfies Target::bits {\n    x\n}\nP satisfies S {\n    machine go(x: u64) -> u64 {\n        helper(x) + errno_kind(1) + Target::bits(2)\n    }\n}\n";
-    let family0: |family|::Family = unwrap_add_source(unwrap_family_new(), "helpers.omg", text);
-    require_true(map_has(@family0.machine_list_heads, "Target::bits"));
-    let family: |family|::Family = unwrap_select(move family0, "S", "helpers.omg", "P");
-    let sel: |family|::SelectedBodyOutcome = |family|::family_selected_body(@family, "S", "go");
-    require_true(sel.found);
-    match |family|::family_member_facts(@family, sel.body_id, new_map()) {
-        |family|::MemberFactsOutcome::Failed { facts_map, error_message } -> {
-            |dynamic_storage|::string_map_release(move facts_map);
-            |byte_helpers|::buffer_release(move error_message);
-            |family|::family_release(move family);
-            crash Trap;
-        },
-        |family|::MemberFactsOutcome::Ok { facts_map } -> {
-            let expected: [@[u8]; 1] = ["limit < 4096"];
-            let ok: bool8 = sorted_facts_equal(@facts_map, @expected[..]);
-            |dynamic_storage|::string_map_release(move facts_map);
-            |family|::family_release(move family);
-            require_true(ok);
-        }
+    let source_text: @[u8] = "machine helper(x: u64) -> u64 {\n    transition x < 4096 { _ -> x }\n}\nmachine errno_kind(x: i64) -> K { K { kind: ErrorKind::Other } }\nmachine posix_permission_bits(x: u32) -> u32\n    satisfies Target::bits {\n    x\n}\nP satisfies S {\n    machine go(x: u64) -> u64 {\n        helper(x) + errno_kind(1) + Target::bits(2)\n    }\n}\n";
+    mutable family: |family|::Family = |family|::family_create();
+    unwrap_family_status(|family|::family_add_source(@mutable family, "helpers.omg", source_text));
+    let has_target_bits: bool8 = |dynamic_storage|::count_map_contains(@family.machine_list_heads, "Target::bits");
+    unwrap_family_status(|family|::family_select(@mutable family, "S", "helpers.omg", "P"));
+    let selected: |family|::SelectedBodyOutcome = |family|::family_selected_body(@family, "S", "go");
+    let expected: [@[u8]; 1] = ["limit < 4096"];
+    match selected.found {
+        true -> require_member_facts(@family, selected.body_id, @expected[..]),
+        false -> {}
     };
+    |family|::family_release(move family);
+    require_true(has_target_bits && selected.found);
 }
 
 public machine test_same_named_providers_in_sibling_files_stay_distinct()
@@ -565,43 +443,27 @@ public machine test_same_named_providers_in_sibling_files_stay_distinct()
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let fam0: |family|::Family = unwrap_add_source(unwrap_family_new(), "adapters/left.omg", "Adapter satisfies S {\n    machine go() { Left }\n}\n");
-    let fam1: |family|::Family = unwrap_add_source(move fam0, "adapters/right.omg", "Adapter satisfies S {\n    machine go() { Right }\n}\n");
+    mutable family: |family|::Family = |family|::family_create();
+    unwrap_family_status(|family|::family_add_source(@mutable family, "adapters/left.omg", "Adapter satisfies S {\n    machine go() { Left }\n}\n"));
+    unwrap_family_status(|family|::family_add_source(@mutable family, "adapters/right.omg", "Adapter satisfies S {\n    machine go() { Right }\n}\n"));
 
-    let fam2: |family|::Family = unwrap_select(move fam1, "S", "adapters/left.omg", "Adapter");
-    let selected_left: |family|::SelectedBodyOutcome = |family|::family_selected_body(@fam2, "S", "go");
-    require_true(selected_left.found);
-    let left_text_view: @[u8] = |pages|::as_slice::<u8>(@fam2.body_texts.text.run);
-    let left_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@fam2.body_texts, selected_left.body_id, left_text_view.length);
-    let body_left: @[u8] = @left_text_view[left_span.start..left_span.end_offset];
-    let has_left: bool8 = match |byte_helpers|::find_subslice_from(body_left, "Left", 0) {
-        |byte_helpers|::FindOutcome::Found { index as _ } -> true,
-        |byte_helpers|::FindOutcome::NotFound -> false
-    };
-    require_true(has_left);
+    unwrap_family_status(|family|::family_select(@mutable family, "S", "adapters/left.omg", "Adapter"));
+    let left_selected: |family|::SelectedBodyOutcome = |family|::family_selected_body(@family, "S", "go");
+    let has_left: bool8 = left_selected.found && |byte_buffer|::bytes_contains(|text_list|::text_list_at(@family.body_texts, left_selected.body_id), "Left");
 
-    let family: |family|::Family = unwrap_select(move fam2, "S", "adapters/right.omg", "Adapter");
-    let selected_right: |family|::SelectedBodyOutcome = |family|::family_selected_body(@family, "S", "go");
-    require_true(selected_right.found);
-    let right_text_view: @[u8] = |pages|::as_slice::<u8>(@family.body_texts.text.run);
-    let right_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@family.body_texts, selected_right.body_id, right_text_view.length);
-    let body_right: @[u8] = @right_text_view[right_span.start..right_span.end_offset];
-    let has_right: bool8 = match |byte_helpers|::find_subslice_from(body_right, "Right", 0) {
-        |byte_helpers|::FindOutcome::Found { index as _ } -> true,
-        |byte_helpers|::FindOutcome::NotFound -> false
-    };
-    require_true(has_right);
+    unwrap_family_status(|family|::family_select(@mutable family, "S", "adapters/right.omg", "Adapter"));
+    let right_selected: |family|::SelectedBodyOutcome = |family|::family_selected_body(@family, "S", "go");
+    let has_right: bool8 = right_selected.found && |byte_buffer|::bytes_contains(|text_list|::text_list_at(@family.body_texts, right_selected.body_id), "Right");
 
-    match |family|::family_select(move family, "S", "missing.omg", "Adapter") {
-        |family|::FamilyMutationOutcome::Ok { family as clean_fam } -> {
-            |family|::family_release(move clean_fam);
-            crash Trap;
-        },
-        |family|::FamilyMutationOutcome::Failed { family as clean_fam, error_message } -> {
-            |byte_helpers|::buffer_release(move error_message);
-            |family|::family_release(move clean_fam);
+    let missing_rejected: bool8 = match |family|::family_select(@mutable family, "S", "missing.omg", "Adapter") {
+        |family|::FamilyStatus::Ok -> false,
+        |family|::FamilyStatus::Failed { error_message } -> {
+            |byte_buffer|::buffer_release(move error_message);
+            true
         }
     };
+    |family|::family_release(move family);
+    require_true(has_left && has_right && missing_rejected);
 }
 
 public machine test_only_the_selected_raw_member_and_its_named_file_reach_the_portable_call()
@@ -611,76 +473,54 @@ public machine test_only_the_selected_raw_member_and_its_named_file_reach_the_po
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let fam0: |family|::Family = unwrap_add_source(
-        unwrap_family_new(),
+    mutable family: |family|::Family = |family|::family_create();
+    unwrap_family_status(|family|::family_add_source(
+        @mutable family,
         "portable.omg",
         "use raw.omg as raw;\nPortableAdapter satisfies Portable {\n    machine go() { |raw|::Raw::read() }\n}\nmachine read() { R::Err { kind: ErrorKind::WrongFreeMachine } }\n"
-    );
-    let fam1: |family|::Family = unwrap_add_source(
-        move fam0,
+    ));
+    unwrap_family_status(|family|::family_add_source(
+        @mutable family,
         "selection.omg",
         "use raw.omg as raw;\nuse target/actual.omg as actual;\nChosen satisfies |raw|::Raw {\n    |raw|::Raw::read = |actual|::fetch;\n}\nOther satisfies |raw|::Raw {\n    machine read() { R::Err { kind: ErrorKind::OtherProvider } }\n}\nMissing satisfies |raw|::Raw {\n    machine write() {}\n}\n"
-    );
+    ));
     let actual_source: @[u8] = "machine fetch() { step0() }\nmachine step0() { step1() }\nmachine step1() { step2() }\nmachine step2() { step3() }\nmachine step3() { step4() }\nmachine step4() { step5() }\nmachine step5() { step6() }\nmachine step6() { step7() }\nmachine step7() { step8() }\nmachine step8() { step9() }\nmachine step9() { step10() }\nmachine step10() { fetch(); R::Err { kind: ErrorKind::Actual } }\n";
-    let fam2: |family|::Family = unwrap_add_source(move fam1, "target/actual.omg", actual_source);
-    let fam3: |family|::Family = unwrap_add_source(move fam2, "unused/actual.omg", "machine fetch() { R::Err { kind: ErrorKind::WrongFile } }\n");
-    let fam4: |family|::Family = unwrap_select(move fam3, "Portable", "portable.omg", "PortableAdapter");
-    let selected_root: |family|::SelectedBodyOutcome = |family|::family_selected_body(@fam4, "Portable", "go");
-    require_true(selected_root.found);
+    unwrap_family_status(|family|::family_add_source(@mutable family, "target/actual.omg", actual_source));
+    unwrap_family_status(|family|::family_add_source(@mutable family, "unused/actual.omg", "machine fetch() { R::Err { kind: ErrorKind::WrongFile } }\n"));
+    unwrap_family_status(|family|::family_select(@mutable family, "Portable", "portable.omg", "PortableAdapter"));
+    let selected_root: |family|::SelectedBodyOutcome = |family|::family_selected_body(@family, "Portable", "go");
     let root_body: u64 = selected_root.body_id;
 
-    let fam5: |family|::Family = unwrap_select(move fam4, "Raw", "selection.omg", "Chosen");
-    match |family|::family_member_facts(@fam5, root_body, new_map()) {
-        |family|::MemberFactsOutcome::Failed { facts_map, error_message } -> {
-            |dynamic_storage|::string_map_release(move facts_map);
-            |byte_helpers|::buffer_release(move error_message);
-            |family|::family_release(move fam5);
-            crash Trap;
-        },
-        |family|::MemberFactsOutcome::Ok { facts_map } -> {
-            let expected: [@[u8]; 1] = ["refuse Actual"];
-            let ok: bool8 = sorted_facts_equal(@facts_map, @expected[..]);
-            |dynamic_storage|::string_map_release(move facts_map);
-            require_true(ok);
-        }
+    unwrap_family_status(|family|::family_select(@mutable family, "Raw", "selection.omg", "Chosen"));
+    let expected_actual: [@[u8]; 1] = ["refuse Actual"];
+    match selected_root.found {
+        true -> require_member_facts(@family, root_body, @expected_actual[..]),
+        false -> {}
     };
 
-    let fam6: |family|::Family = unwrap_select(move fam5, "Raw", "selection.omg", "Other");
-    match |family|::family_member_facts(@fam6, root_body, new_map()) {
-        |family|::MemberFactsOutcome::Failed { facts_map, error_message } -> {
-            |dynamic_storage|::string_map_release(move facts_map);
-            |byte_helpers|::buffer_release(move error_message);
-            |family|::family_release(move fam6);
-            crash Trap;
-        },
-        |family|::MemberFactsOutcome::Ok { facts_map } -> {
-            let expected: [@[u8]; 1] = ["refuse OtherProvider"];
-            let ok: bool8 = sorted_facts_equal(@facts_map, @expected[..]);
-            |dynamic_storage|::string_map_release(move facts_map);
-            require_true(ok);
-        }
+    unwrap_family_status(|family|::family_select(@mutable family, "Raw", "selection.omg", "Other"));
+    let expected_other: [@[u8]; 1] = ["refuse OtherProvider"];
+    match selected_root.found {
+        true -> require_member_facts(@family, root_body, @expected_other[..]),
+        false -> {}
     };
 
-    let family: |family|::Family = unwrap_select(move fam6, "Raw", "selection.omg", "Missing");
-    match |family|::family_member_facts(@family, root_body, new_map()) {
-        |family|::MemberFactsOutcome::Ok { facts_map } -> {
-            |dynamic_storage|::string_map_release(move facts_map);
-            |family|::family_release(move family);
-            crash Trap;
-        },
-        |family|::MemberFactsOutcome::Failed { facts_map, error_message } -> {
-            |dynamic_storage|::string_map_release(move facts_map);
-            let error_view: @[u8] = |pages|::as_slice::<u8>(@error_message.run);
-            let error_slice: @[u8] = @error_view[0..|byte_helpers|::min_u64(error_message.length, error_view.length)];
-            let has_expected: bool8 = match |byte_helpers|::find_subslice_from(error_slice, "calls `Raw::read` but its selected provider has no such member", 0) {
-                |byte_helpers|::FindOutcome::Found { index as _ } -> true,
-                |byte_helpers|::FindOutcome::NotFound -> false
-            };
-            |byte_helpers|::buffer_release(move error_message);
-            |family|::family_release(move family);
-            require_true(has_expected);
+    unwrap_family_status(|family|::family_select(@mutable family, "Raw", "selection.omg", "Missing"));
+    mutable missing_facts: |text_list|::StringSet = |text_list|::string_set_create();
+    let missing_ok: bool8 = match |family|::family_member_facts(@family, root_body, @mutable missing_facts) {
+        |family|::FamilyStatus::Ok -> false,
+        |family|::FamilyStatus::Failed { error_message } -> {
+            let has_expected: bool8 = |byte_buffer|::bytes_contains(
+                |byte_buffer|::buffer_as_bytes(@error_message),
+                "calls `Raw::read` but its selected provider has no such member"
+            );
+            |byte_buffer|::buffer_release(move error_message);
+            has_expected
         }
     };
+    |text_list|::string_set_release(move missing_facts);
+    |family|::family_release(move family);
+    require_true(selected_root.found && missing_ok);
 }
 
 public machine test_turbofish_calls_follow_generic_helpers_without_colliding_with_selected_services()
@@ -690,347 +530,28 @@ public machine test_turbofish_calls_follow_generic_helpers_without_colliding_wit
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let fam0: |family|::Family = unwrap_add_source(
-        unwrap_family_new(),
+    mutable family: |family|::Family = |family|::family_create();
+    unwrap_family_status(|family|::family_add_source(
+        @mutable family,
         "time/platforms/linux/x86_64/time_host.omg",
         "use time/platforms/linux/time_host.omg as linux_time;\nLinuxTime satisfies TimeHost {\n    machine now() { |linux_time|::read_clock_ticks::<NativeClock>(1) }\n}\n"
-    );
-    let fam1: |family|::Family = unwrap_add_source(
-        move fam0,
+    ));
+    unwrap_family_status(|family|::family_add_source(
+        @mutable family,
         "time/platforms/linux/time_host.omg",
         "public machine read_clock_ticks<const Clock: LinuxClockGettime>(id: u32) -> u64 {\n    let status: i64 = Clock::clock_gettime(id);\n    transition status < 4096 { true -> 1, _ -> 0 }\n}\n"
-    );
-    let fam2: |family|::Family = unwrap_add_source(move fam1, "clock.omg", "WinClock satisfies Clock {\n    machine sleep(ms: u32) {}\n}\n");
-    let fam3: |family|::Family = unwrap_select(move fam2, "Clock", "clock.omg", "WinClock");
-    let family: |family|::Family = unwrap_select(move fam3, "TimeHost", "time/platforms/linux/x86_64/time_host.omg", "LinuxTime");
+    ));
+    unwrap_family_status(|family|::family_add_source(@mutable family, "clock.omg", "WinClock satisfies Clock {\n    machine sleep(ms: u32) {}\n}\n"));
+    unwrap_family_status(|family|::family_select(@mutable family, "Clock", "clock.omg", "WinClock"));
+    unwrap_family_status(|family|::family_select(@mutable family, "TimeHost", "time/platforms/linux/x86_64/time_host.omg", "LinuxTime"));
     let selected_root: |family|::SelectedBodyOutcome = |family|::family_selected_body(@family, "TimeHost", "now");
+    let expected: [@[u8]; 1] = ["limit < 4096"];
+    match selected_root.found {
+        true -> require_member_facts(@family, selected_root.body_id, @expected[..]),
+        false -> {}
+    };
+    |family|::family_release(move family);
     require_true(selected_root.found);
-    match |family|::family_member_facts(@family, selected_root.body_id, new_map()) {
-        |family|::MemberFactsOutcome::Failed { facts_map, error_message } -> {
-            |dynamic_storage|::string_map_release(move facts_map);
-            |byte_helpers|::buffer_release(move error_message);
-            |family|::family_release(move family);
-            crash Trap;
-        },
-        |family|::MemberFactsOutcome::Ok { facts_map } -> {
-            let expected: [@[u8]; 1] = ["limit < 4096"];
-            let ok: bool8 = sorted_facts_equal(@facts_map, @expected[..]);
-            |dynamic_storage|::string_map_release(move facts_map);
-            |family|::family_release(move family);
-            require_true(ok);
-        }
-    };
-}
-
-machine read_temp_root(
-) -> |byte_helpers|::DynamicBytes
-    crashes? Trap
-    crashes? Abort
-    terminates?
-    reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
-{
-    let storage: |byte_helpers|::DynamicBytes = |facts|::make_bytes("");
-    let outcome: |byte_helpers|::DynamicBytes = match read_env_var("TEMP", move storage) {
-        |dynamic_storage|::FileReadOutcome::Ok { buffer as found_temp } -> move found_temp,
-        |dynamic_storage|::FileReadOutcome::Failed { buffer as miss_temp } ->
-            match read_env_var("TMPDIR", move miss_temp) {
-                |dynamic_storage|::FileReadOutcome::Ok { buffer as found_tmpdir } -> move found_tmpdir,
-                |dynamic_storage|::FileReadOutcome::Failed { buffer as miss_tmpdir } -> {
-                    |byte_helpers|::buffer_release(move miss_tmpdir);
-                    |facts|::make_bytes("/tmp")
-                }
-            }
-    };
-    outcome
-
-    machine read_env_var(
-        name: @[u8],
-        storage: |byte_helpers|::DynamicBytes
-    ) -> |dynamic_storage|::FileReadOutcome
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
-    {
-        mutable mut_storage: |byte_helpers|::DynamicBytes = move storage;
-        let outcome: |arguments|::EnvironmentRead = |arguments|::ProcessEnvironmentReader::read_variable(
-            name,
-            |pages|::as_mut_slice::<u8>(@mutable mut_storage.run)
-        );
-        let selected_outcome: |dynamic_storage|::FileReadOutcome = match outcome {
-            |arguments|::EnvironmentRead::Ok { length } -> {
-                |byte_helpers|::buffer_set_length(@mutable mut_storage, length);
-                |dynamic_storage|::FileReadOutcome::Ok { buffer: move mut_storage }
-            },
-            |arguments|::EnvironmentRead::InsufficientStorage { required } ->
-                match required < 18446744073709551615u64 {
-                    false -> |dynamic_storage|::FileReadOutcome::Failed { buffer: move mut_storage },
-                    true ->
-                        match |byte_helpers|::buffer_reserve(move mut_storage, required + 1) {
-                            |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } ->
-                                |dynamic_storage|::FileReadOutcome::Failed { buffer: move failed },
-                            |byte_helpers|::BufferAppendOutcome::Ok { buffer as grown } -> read_env_var(name, move grown)
-                        }
-                },
-            |arguments|::EnvironmentRead::Missing -> |dynamic_storage|::FileReadOutcome::Failed { buffer: move mut_storage },
-            |arguments|::EnvironmentRead::InvalidEncoding -> |dynamic_storage|::FileReadOutcome::Failed { buffer: move mut_storage },
-            |arguments|::EnvironmentRead::Unsupported -> |dynamic_storage|::FileReadOutcome::Failed { buffer: move mut_storage }
-        };
-        selected_outcome
-    }
-}
-
-machine write_fixture_file(
-    root: @[u8],
-    relative: @[u8],
-    content: @[u8]
-) -> bool8
-    blocks?
-    crashes? Trap
-    crashes? Abort
-    terminates?
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-{
-    let full_path: |byte_helpers|::DynamicBytes = match |dynamic_storage|::path_join_posix(|facts|::make_bytes(""), root, relative) {
-        |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> move joined,
-        |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
-    };
-    let full_path_view: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
-    let path_slice: @[u8] = @full_path_view[0..|byte_helpers|::min_u64(full_path.length, full_path_view.length)];
-    let dir_ok: bool8 = match blocks? |byte_helpers|::ensure_parent_directory(path_slice) {
-        |byte_helpers|::WriteOutcome::Ok -> true,
-        |byte_helpers|::WriteOutcome::InvalidPath -> false,
-        |byte_helpers|::WriteOutcome::Failed -> false
-    };
-    let wrote_ok: bool8 = match dir_ok {
-        false -> false,
-        true -> blocks? |dynamic_storage|::write_entire_file(path_slice, content)
-    };
-    |byte_helpers|::buffer_release(move full_path);
-    wrote_ok
-}
-
-machine remove_tree(
-    dir_path: @[u8]
-)
-    blocks?
-    crashes? Trap
-    crashes? Abort
-    terminates?
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
-{
-    let initial_queue: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push(new_list(), dir_path) {
-        |dynamic_storage|::StringListPushOutcome::Ok { list as updated } -> move updated,
-        |dynamic_storage|::StringListPushOutcome::Failed { list as unchanged } -> move unchanged
-    };
-    let collected_dirs: |dynamic_storage|::StringList = blocks? sweep_queue(move initial_queue, 0);
-    blocks? remove_dirs_reverse(@collected_dirs, collected_dirs.count);
-    |dynamic_storage|::string_list_release(move collected_dirs)
-
-    machine sweep_queue(
-        dir_queue: |dynamic_storage|::StringList,
-        cursor: u64
-    ) -> |dynamic_storage|::StringList
-        blocks?
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
-    {
-        let outcome: |dynamic_storage|::StringList = match cursor < dir_queue.count {
-            false -> move dir_queue,
-            true -> {
-                let text_view: @[u8] = |pages|::as_slice::<u8>(@dir_queue.text.run);
-                let cur_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@dir_queue, cursor, text_view.length);
-                let current_buffer: |byte_helpers|::DynamicBytes = |facts|::make_bytes(@text_view[cur_span.start..cur_span.end_offset]);
-                let current_view: @[u8] = |pages|::as_slice::<u8>(@current_buffer.run);
-                let current_slice: @[u8] = @current_view[0..|byte_helpers|::min_u64(current_buffer.length, current_view.length)];
-                let next_queue: |dynamic_storage|::StringList = blocks? try_open_dir_and_sweep(current_slice, move dir_queue);
-                |byte_helpers|::buffer_release(move current_buffer);
-                blocks? sweep_queue(move next_queue, cursor + 1)
-            }
-        };
-        outcome
-    }
-
-    machine try_open_dir_and_sweep(
-        dir_slice: @[u8],
-        dir_queue: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        blocks?
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
-    {
-        let outcome: |dynamic_storage|::StringList = match |byte_observation|::no_nul(dir_slice) {
-            false -> move dir_queue,
-            true ->
-                match blocks? |dynamic_storage|::open_dir_checked(dir_slice) {
-                    |filesystem|::OpenDirResult::Error { kind as _ } -> move dir_queue,
-                    |filesystem|::OpenDirResult::Ok { directory } -> {
-                        mutable mutable_dir: |filesystem|::ReadDir = move directory;
-                        let updated_queue: |dynamic_storage|::StringList = blocks? delete_entries_loop(dir_slice, @mutable mutable_dir, move dir_queue);
-                        _ = blocks? |filesystem|::Filesystem::close_dir(move mutable_dir);
-                        move updated_queue
-                    }
-                }
-        };
-        outcome
-    }
-
-    machine delete_entries_loop(
-        dir_path: @[u8],
-        directory: @mutable |filesystem|::ReadDir,
-        dir_queue: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        blocks?
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
-    {
-        let outcome: |dynamic_storage|::StringList = match blocks? |filesystem|::Filesystem::read_dir_next(directory) {
-            |filesystem|::DirEntryResult::End -> move dir_queue,
-            |filesystem|::DirEntryResult::Error { kind as _ } -> move dir_queue,
-            |filesystem|::DirEntryResult::Ok { entry } -> {
-                let entry_length: u64 = |byte_helpers|::min_u64(entry.name_len, entry.name.length);
-                let name: @[u8] = @entry.name[0..entry_length];
-                let skip: bool8 = |byte_helpers|::slice_equal(name, ".") || |byte_helpers|::slice_equal(name, "..");
-                let next_queue: |dynamic_storage|::StringList = match skip {
-                    true -> move dir_queue,
-                    false -> {
-                        let child_path: |byte_helpers|::DynamicBytes = match |dynamic_storage|::path_join_posix(|facts|::make_bytes(""), dir_path, name) {
-                            |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> move joined,
-                            |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
-                        };
-                        let child_view: @[u8] = |pages|::as_slice::<u8>(@child_path.run);
-                        let child_slice: @[u8] = @child_view[0..|byte_helpers|::min_u64(child_path.length, child_view.length)];
-                        let pushed_queue: |dynamic_storage|::StringList = match entry.is_dir {
-                            true ->
-                                match |dynamic_storage|::string_list_push(move dir_queue, child_slice) {
-                                    |dynamic_storage|::StringListPushOutcome::Ok { list as updated } -> move updated,
-                                    |dynamic_storage|::StringListPushOutcome::Failed { list as unchanged } -> move unchanged
-                                },
-                            false -> {
-                                blocks? try_remove_file(child_slice);
-                                move dir_queue
-                            }
-                        };
-                        |byte_helpers|::buffer_release(move child_path);
-                        move pushed_queue
-                    }
-                };
-                blocks? delete_entries_loop(dir_path, directory, move next_queue)
-            }
-        };
-        outcome
-    }
-
-    machine try_remove_file(
-        file_slice: @[u8]
-    )
-        blocks?
-        crashes? Trap
-        crashes? Abort
-        reaches |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
-    {
-        match |byte_observation|::no_nul(file_slice) {
-            false -> {},
-            true ->
-                match |byte_helpers|::needs_win32_extended_prefix(file_slice) {
-                    false -> blocks? remove_file_direct(file_slice),
-                    true ->
-                        match |byte_helpers|::build_win32_extended_path(file_slice) {
-                            |byte_helpers|::BufferCreateOutcome::Failed -> {},
-                            |byte_helpers|::BufferCreateOutcome::Ok { buffer as extent_storage } -> {
-                                let ext_view: @[u8] = |pages|::as_slice::<u8>(@extent_storage.run);
-                                let safe_ext_length: u64 = |byte_helpers|::min_u64(extent_storage.length, ext_view.length);
-                                blocks? remove_file_direct(@ext_view[0..safe_ext_length]);
-                                |byte_helpers|::buffer_release(move extent_storage);
-                            }
-                        }
-                }
-        };
-
-        machine remove_file_direct(
-            target_path: @[u8]
-        )
-            blocks?
-            reaches |filesystem_authority|::FilesystemNamespaceMutation
-        {
-            match |byte_observation|::no_nul(target_path) {
-                false -> {},
-                true -> {
-                    _ = blocks? |filesystem|::Filesystem::remove(target_path as + |filesystem_paths|::Path);
-                }
-            };
-        }
-    }
-
-    machine try_remove_dir(
-        dir_slice: @[u8]
-    )
-        blocks?
-        crashes? Trap
-        crashes? Abort
-        reaches |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
-    {
-        match |byte_observation|::no_nul(dir_slice) {
-            false -> {},
-            true ->
-                match |byte_helpers|::needs_win32_extended_prefix(dir_slice) {
-                    false -> blocks? remove_directory_direct(dir_slice),
-                    true ->
-                        match |byte_helpers|::build_win32_extended_path(dir_slice) {
-                            |byte_helpers|::BufferCreateOutcome::Failed -> {},
-                            |byte_helpers|::BufferCreateOutcome::Ok { buffer as extent_storage } -> {
-                                let ext_view: @[u8] = |pages|::as_slice::<u8>(@extent_storage.run);
-                                let safe_ext_length: u64 = |byte_helpers|::min_u64(extent_storage.length, ext_view.length);
-                                blocks? remove_directory_direct(@ext_view[0..safe_ext_length]);
-                                |byte_helpers|::buffer_release(move extent_storage);
-                            }
-                        }
-                }
-        };
-
-        machine remove_directory_direct(
-            target_path: @[u8]
-        )
-            blocks?
-            reaches |filesystem_authority|::FilesystemNamespaceMutation
-        {
-            match |byte_observation|::no_nul(target_path) {
-                false -> {},
-                true -> {
-                    _ = blocks? |filesystem|::Filesystem::remove_dir(target_path as + |filesystem_paths|::Path);
-                }
-            };
-        }
-    }
-
-    machine remove_dirs_reverse(
-        dir_queue: @|dynamic_storage|::StringList,
-        remaining: u64
-    )
-        blocks?
-        crashes? Trap
-        crashes? Abort
-        terminates by remaining
-        reaches |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
-    {
-        match remaining > 0 {
-            false -> {},
-            true -> {
-                let target_index: u64 = remaining - 1;
-                let text_view: @[u8] = |pages|::as_slice::<u8>(@dir_queue.text.run);
-                let target_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(dir_queue, target_index, text_view.length);
-                let target_slice: @[u8] = @text_view[target_span.start..target_span.end_offset];
-                blocks? try_remove_dir(target_slice);
-                blocks? remove_dirs_reverse(dir_queue, target_index)
-            }
-        };
-    }
 }
 
 public machine test_bare_and_nested_calls_stay_within_their_own_file_and_body()
@@ -1040,28 +561,54 @@ public machine test_bare_and_nested_calls_stay_within_their_own_file_and_body()
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let console_src: @[u8] = "ConsoleAdapter satisfies Console {\n    machine write(x: u64) -> u64 { write_bytes(x) }\n}\nmachine write_bytes(x: u64) -> u64 {\n    finish(x) + same_file(x)\n    machine finish(v: u64) -> u64 {\n        transition v < 1024 { _ -> v }\n    }\n    machine shadow_local(v: u64) -> u64 {\n        v\n    }\n}\nmachine same_file(x: u64) -> u64 {\n    shadow_local(x)\n    machine shadow_local(v: u64) -> u64 { v }\n}\nmachine shadow_local(x: u64) -> u64 {\n    R::Err { kind: ErrorKind::WrongShadowedTopLevel }\n}\n";
-    let network_src: @[u8] = "public machine finish(x: u64) -> u64 {\n    R::Err { kind: ErrorKind::Closed }\n}\n";
-    let fam0: |family|::Family = unwrap_add_source(unwrap_family_new(), "console/console.omg", console_src);
-    let fam1: |family|::Family = unwrap_add_source(move fam0, "network/readiness.omg", network_src);
-    let family: |family|::Family = unwrap_select(move fam1, "Console", "console/console.omg", "ConsoleAdapter");
-    let sel: |family|::SelectedBodyOutcome = |family|::family_selected_body(@family, "Console", "write");
-    require_true(sel.found);
-    match |family|::family_member_facts(@family, sel.body_id, new_map()) {
-        |family|::MemberFactsOutcome::Failed { facts_map, error_message } -> {
-            |dynamic_storage|::string_map_release(move facts_map);
-            |byte_helpers|::buffer_release(move error_message);
-            |family|::family_release(move family);
-            crash Trap;
-        },
-        |family|::MemberFactsOutcome::Ok { facts_map } -> {
-            let expected: [@[u8]; 1] = ["limit < 1024"];
-            let ok: bool8 = sorted_facts_equal(@facts_map, @expected[..]);
-            |dynamic_storage|::string_map_release(move facts_map);
-            |family|::family_release(move family);
-            require_true(ok);
-        }
+    let console_source: @[u8] = "ConsoleAdapter satisfies Console {\n    machine write(x: u64) -> u64 { write_bytes(x) }\n}\nmachine write_bytes(x: u64) -> u64 {\n    finish(x) + same_file(x)\n    machine finish(v: u64) -> u64 {\n        transition v < 1024 { _ -> v }\n    }\n    machine shadow_local(v: u64) -> u64 {\n        v\n    }\n}\nmachine same_file(x: u64) -> u64 {\n    shadow_local(x)\n    machine shadow_local(v: u64) -> u64 { v }\n}\nmachine shadow_local(x: u64) -> u64 {\n    R::Err { kind: ErrorKind::WrongShadowedTopLevel }\n}\n";
+    let network_source: @[u8] = "public machine finish(x: u64) -> u64 {\n    R::Err { kind: ErrorKind::Closed }\n}\n";
+    mutable family: |family|::Family = |family|::family_create();
+    unwrap_family_status(|family|::family_add_source(@mutable family, "console/console.omg", console_source));
+    unwrap_family_status(|family|::family_add_source(@mutable family, "network/readiness.omg", network_source));
+    unwrap_family_status(|family|::family_select(@mutable family, "Console", "console/console.omg", "ConsoleAdapter"));
+    let selected: |family|::SelectedBodyOutcome = |family|::family_selected_body(@family, "Console", "write");
+    let expected: [@[u8]; 1] = ["limit < 1024"];
+    match selected.found {
+        true -> require_member_facts(@family, selected.body_id, @expected[..]),
+        false -> {}
     };
+    |family|::family_release(move family);
+    require_true(selected.found);
+}
+
+machine read_temp_root(
+) -> |byte_buffer|::ByteBuffer
+    crashes? Abort
+    terminates?
+    reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
+{
+    let outcome: |byte_buffer|::ByteBuffer = match |dynamic_storage|::read_environment_variable("TEMP") {
+        |dynamic_storage|::EnvReadOutcome::Ok { value } -> move value,
+        |dynamic_storage|::EnvReadOutcome::Missing ->
+            match |dynamic_storage|::read_environment_variable("TMPDIR") {
+                |dynamic_storage|::EnvReadOutcome::Ok { value } -> move value,
+                |dynamic_storage|::EnvReadOutcome::Missing -> |byte_buffer|::buffer_from_bytes("/tmp")
+            }
+    };
+    move outcome
+}
+
+machine write_fixture_file(
+    root_directory: @[u8],
+    relative_path: @[u8],
+    contents: @[u8]
+) -> bool8
+    blocks?
+    crashes? Abort
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
+    let full_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(root_directory, relative_path);
+    let path_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@full_path);
+    let wrote_ok: bool8 = blocks? |dynamic_storage|::ensure_parent_directory(path_slice) && blocks? |dynamic_storage|::write_file_bytes(path_slice, contents);
+    |byte_buffer|::buffer_release(move full_path);
+    wrote_ok
 }
 
 public machine test_selected_provider_loads_shared_adapters_but_not_other_platforms()
@@ -1070,26 +617,14 @@ public machine test_selected_provider_loads_shared_adapters_but_not_other_platfo
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let temp_base: |byte_helpers|::DynamicBytes = read_temp_root();
-    let ticks: u64 = |clock_api|::TimeHost::monotonic_ticks();
-    let temp_base_view: @[u8] = |pages|::as_slice::<u8>(@temp_base.run);
-    let scratch_dir0: |byte_helpers|::DynamicBytes = match |dynamic_storage|::path_join_posix(
-            |facts|::make_bytes(""),
-            @temp_base_view[0..|byte_helpers|::min_u64(temp_base.length, temp_base_view.length)],
-            "xtask-portable-family-"
-        ) {
-        |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> move joined,
-        |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
-    };
-    |byte_helpers|::buffer_release(move temp_base);
-    let scratch_dir: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_u64(move scratch_dir0, ticks) {
-        |byte_helpers|::BufferAppendOutcome::Ok { buffer as grown } -> move grown,
-        |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
-    };
-    let scratch_dir_view: @[u8] = |pages|::as_slice::<u8>(@scratch_dir.run);
-    let root: @[u8] = @scratch_dir_view[0..|byte_helpers|::min_u64(scratch_dir.length, scratch_dir_view.length)];
+    let temp_base: |byte_buffer|::ByteBuffer = read_temp_root();
+    let ticks: u64 = |clock_host|::TimeHost::monotonic_ticks();
+    mutable scratch_dir: |byte_buffer|::ByteBuffer = |host_io|::path_join(|byte_buffer|::buffer_as_bytes(@temp_base), "xtask-portable-family-");
+    |byte_buffer|::buffer_release(move temp_base);
+    |byte_buffer|::buffer_append_u64(@mutable scratch_dir, ticks);
+    let root: @[u8] = |byte_buffer|::buffer_as_bytes(@scratch_dir);
     require_true(blocks? write_fixture_file(root, "build.omg", "use fs/platforms/linux/bindings.omg as linux;\n|linux|::configure(builder);"));
     require_true(blocks? write_fixture_file(
         root,
@@ -1103,49 +638,44 @@ public machine test_selected_provider_loads_shared_adapters_but_not_other_platfo
     let selections: |facts|::ProviderSelectionTable = match blocks? |facts|::system_selections(root) {
         |facts|::SelectionTableOutcome::Ok { table } -> move table,
         |facts|::SelectionTableOutcome::Failed { error_message } -> {
-            |byte_helpers|::buffer_release(move error_message);
-            blocks? remove_tree(root);
-            |byte_helpers|::buffer_release(move scratch_dir);
+            |byte_buffer|::buffer_release(move error_message);
+            blocks? |dynamic_storage|::remove_directory_tree(root);
+            |byte_buffer|::buffer_release(move scratch_dir);
             crash Trap;
         }
     };
-    let loaded_family: |family|::Family = match blocks? |family|::family_load(root, "linux_arm64", @selections) {
-        |family|::FamilyOutcome::Ok { family as loaded } -> move loaded,
-        |family|::FamilyOutcome::Failed { error_message } -> {
-            |byte_helpers|::buffer_release(move error_message);
-            |facts|::release_provider_selection_table(move selections);
-            blocks? remove_tree(root);
-            |byte_helpers|::buffer_release(move scratch_dir);
+    mutable loaded_family: |family|::Family = |family|::family_create();
+    let load_status: |family|::FamilyStatus = blocks? |family|::family_load_into(root, "linux_arm64", @selections, @mutable loaded_family);
+    blocks? |dynamic_storage|::remove_directory_tree(root);
+    |byte_buffer|::buffer_release(move scratch_dir);
+    match move load_status {
+        |family|::FamilyStatus::Ok -> {},
+        |family|::FamilyStatus::Failed { error_message } -> {
+            |byte_buffer|::buffer_release(move error_message);
+            |family|::family_release(move loaded_family);
+            |facts|::provider_selection_table_release(move selections);
             crash Trap;
         }
     };
-    blocks? remove_tree(root);
-    |byte_helpers|::buffer_release(move scratch_dir);
 
-    let selection_scratch: |byte_helpers|::DynamicBytes = |facts|::make_bytes("");
-    let selected_info: |facts|::SelectionLookupOutcome = |facts|::selection_lookup(@selections, "Filesystem", "linux_arm64", move selection_scratch);
-    let |facts|::SelectionLookupOutcome {
-        found as selected_found,
-        row_index as selected_row,
-        scratch as selection_returned_scratch
-    } = move selected_info;
-    |byte_helpers|::buffer_release(move selection_returned_scratch);
-    require_true(selected_found);
-    let selected_files_text_view: @[u8] = |pages|::as_slice::<u8>(@selections.files.text.run);
-    let selected_prov_text_view: @[u8] = |pages|::as_slice::<u8>(@selections.providers.text.run);
-    let selected_file_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@selections.files, selected_row, selected_files_text_view.length);
-    let selected_file: @[u8] = @selected_files_text_view[selected_file_span.start..selected_file_span.end_offset];
-    let selected_provider_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(
-        @selections.providers,
-        selected_row,
-        selected_prov_text_view.length
-    );
-    let selected_provider: @[u8] = @selected_prov_text_view[selected_provider_span.start..selected_provider_span.end_offset];
-    let family: |family|::Family = unwrap_select(move loaded_family, "Filesystem", selected_file, selected_provider);
-    let has_fs: bool8 = map_has(@family.file_map, "fs/fs.omg");
-    let loaded_count: u64 = family.file_names.count;
-    |family|::family_release(move family);
-    |facts|::release_provider_selection_table(move selections);
-    require_true(has_fs);
-    require_eq_u64(loaded_count, 2);
+    let selected_ok: bool8 = match |facts|::selection_lookup(@selections, "Filesystem", "linux_arm64") {
+        |dynamic_storage|::CountLookup::Missing -> false,
+        |dynamic_storage|::CountLookup::Found { value as row_index } -> {
+            let selected_file: @[u8] = |text_list|::text_list_at(@selections.files, row_index);
+            let selected_provider: @[u8] = |text_list|::text_list_at(@selections.providers, row_index);
+            match |family|::family_select(@mutable loaded_family, "Filesystem", selected_file, selected_provider) {
+                |family|::FamilyStatus::Ok -> true,
+                |family|::FamilyStatus::Failed { error_message } -> {
+                    |byte_buffer|::buffer_release(move error_message);
+                    false
+                }
+            }
+        }
+    };
+    let has_fs: bool8 = |dynamic_storage|::count_map_contains(@loaded_family.file_map, "fs/fs.omg");
+    let loaded_count: u64 = |text_list|::text_list_count(@loaded_family.file_names);
+    |family|::family_release(move loaded_family);
+    |facts|::provider_selection_table_release(move selections);
+    require_true(selected_ok && has_fs);
+    require_eq_u64(loaded_count, 2u64);
 }

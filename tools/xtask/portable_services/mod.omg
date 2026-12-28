@@ -1,104 +1,77 @@
-// Portable-service parity ratchet (`check-portable-services`) ported 1:1 from
-// `tools/xtask/src/portable_services.rs` using flat dynamic arenas (zero row caps).
+// Portable-service parity ratchet (`check-portable-services`) using
+// `{xtask_shared}` dynamic collections with zero fixed caps.
 
 use facts.omg;
 use family.omg;
-use {xtask_rules}/bytes_core.omg as byte_helpers;
-use {xtask_rules}/dynamic_storage.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/collections/byte_observation.omg;
-use {system}/virtual_memory/pages.omg;
-use {system}/console/console.omg as stdout_api;
-use {system}/console/stderr.omg as stderr_api;
-use {system}/time/time_host.omg as clock_api;
+use {system}/console/console.omg as stdout_console;
+use {system}/console/stderr.omg as stderr_console;
+use {system}/time/time_host.omg as clock_host;
 use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_rules}/dynamic_storage.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
+use {xtask_shared}/text_list.omg;
 
-public const HOSTED_TARGET_COUNT: u64 = 6;
+public const HOSTED_TARGET_COUNT: u64 = 6u64;
+public const REASON_NOISE: u64 = 0u64;
+public const REASON_ALLOWED: u64 = 1u64;
+public const REASON_KNOWN: u64 = 2u64;
 
-machine system_root_rel(
+const NO_NODE: u64 = 18446744073709551615u64;
+
+machine system_root_relative(
 ) -> @[u8]
     reaches none
 {
     "source/library/system"
 }
 
-machine baseline_rel(
+machine baseline_relative(
 ) -> @[u8]
     reaches none
 {
     "tools/ratchets/portable_services.txt"
 }
 
-public const REASON_NOISE: u64 = 0;
-public const REASON_ALLOWED: u64 = 1;
-public const REASON_KNOWN: u64 = 2;
-
 public data RowList [linear] {
-    services: |dynamic_storage|::StringList;
-    members: |dynamic_storage|::StringList;
-    facts: |dynamic_storage|::StringList;
+    services: |text_list|::TextList;
+    members: |text_list|::TextList;
+    facts: |text_list|::TextList;
     target_masks: |dynamic_storage|::U64List;
-    rendered_keys: |dynamic_storage|::StringList;
+    rendered_keys: |text_list|::TextList;
 }
 
 public data CollectRowsOutcome {
     case Ok(rows: RowList);
-    case Failed(error_message: |byte_helpers|::DynamicBytes);
+    case Failed(error_message: |byte_buffer|::ByteBuffer);
 }
 
 public data Baseline [linear] {
-    rows_map: |dynamic_storage|::StringMap;
+    rows_map: |dynamic_storage|::CountMap;
     reasons: |dynamic_storage|::U64List;
     line_numbers: |dynamic_storage|::U64List;
 }
 
 public data ParseBaselineOutcome {
     case Ok(baseline: Baseline);
-    case Failed(errors: |dynamic_storage|::StringList);
+    case Failed(errors: |text_list|::TextList);
 }
 
 public data Comparison [linear] {
-    new_rows: |dynamic_storage|::StringList;
-    stale_keys: |dynamic_storage|::StringList;
+    new_rows: |text_list|::TextList;
+    stale_keys: |text_list|::TextList;
     stale_lines: |dynamic_storage|::U64List;
 }
 
-data BaselineScanState [linear] {
-    baseline: Baseline;
-    errors: |dynamic_storage|::StringList;
-}
-
-data StaleRowsPair [linear] {
-    keys: |dynamic_storage|::StringList;
-    lines: |dynamic_storage|::U64List;
-}
-
 data LoadedFamilies [linear] {
-    fam0: |family|::Family;
-    fam1: |family|::Family;
-    fam2: |family|::Family;
-    fam3: |family|::Family;
-    fam4: |family|::Family;
-    fam5: |family|::Family;
-}
-
-data LoadedFamiliesOutcome [linear] {
-    ok: bool8;
-    error_message: |byte_helpers|::DynamicBytes;
-    families: LoadedFamilies;
-}
-
-data AccumulateFactsOutcome [linear] {
-    ok: bool8;
-    error_message: |byte_helpers|::DynamicBytes;
-    pair_masks: |dynamic_storage|::StringMap;
-    member_len_map: |dynamic_storage|::StringMap;
-}
-
-data PairMasksPair [linear] {
-    pair_masks: |dynamic_storage|::StringMap;
-    member_len_map: |dynamic_storage|::StringMap;
+    linux_x86_64: |family|::Family;
+    linux_arm64: |family|::Family;
+    macos_arm64: |family|::Family;
+    macos_x86_64: |family|::Family;
+    windows_x86_64: |family|::Family;
+    windows_arm64: |family|::Family;
 }
 
 public machine hosted_target_name(
@@ -107,12 +80,12 @@ public machine hosted_target_name(
     reaches none
 {
     transition target_index {
-        0 -> "linux_x86_64",
-        1 -> "linux_arm64",
-        2 -> "macos_arm64",
-        3 -> "macos_x86_64",
-        4 -> "windows_x86_64",
-        5 -> "windows_arm64",
+        0u64 -> "linux_x86_64",
+        1u64 -> "linux_arm64",
+        2u64 -> "macos_arm64",
+        3u64 -> "macos_x86_64",
+        4u64 -> "windows_x86_64",
+        5u64 -> "windows_arm64",
         _ -> ""
     }
 }
@@ -123,312 +96,155 @@ machine reason_word(
     reaches none
 {
     transition reason_code {
-        0 -> "noise",
-        1 -> "allowed",
-        2 -> "known",
+        0u64 -> "noise",
+        1u64 -> "allowed",
+        2u64 -> "known",
         _ -> ""
     }
 }
 
-machine append_bytes_safe(
-    target: |byte_helpers|::DynamicBytes,
-    slice: @[u8]
-) -> |byte_helpers|::DynamicBytes
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move target, slice) {
-        |byte_helpers|::BufferAppendOutcome::Ok { buffer as grown } -> move grown,
-        |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> {
-            |byte_helpers|::buffer_release(move failed);
-            crash Abort;
-        }
-    };
-    outcome
-}
-
-machine append_byte_safe(
-    target: |byte_helpers|::DynamicBytes,
-    byte_value: u8
-) -> |byte_helpers|::DynamicBytes
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_byte(move target, byte_value) {
-        |byte_helpers|::BufferAppendOutcome::Ok { buffer as grown } -> move grown,
-        |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> {
-            |byte_helpers|::buffer_release(move failed);
-            crash Abort;
-        }
-    };
-    outcome
-}
-
-machine append_u64_safe(
-    target: |byte_helpers|::DynamicBytes,
-    number_value: u64
-) -> |byte_helpers|::DynamicBytes
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_u64(move target, number_value) {
-        |byte_helpers|::BufferAppendOutcome::Ok { buffer as grown } -> move grown,
-        |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> {
-            |byte_helpers|::buffer_release(move failed);
-            crash Abort;
-        }
-    };
-    outcome
-}
-
-machine new_string_list_checked(
-) -> |dynamic_storage|::StringList
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_new() {
-        |dynamic_storage|::StringListOutcome::Ok { list } -> move list,
-        |dynamic_storage|::StringListOutcome::Failed -> {
-            crash Abort;
-        }
-    };
-    outcome
-}
-
-machine new_u64_list_checked(
-    initial_capacity: u64
-) -> |dynamic_storage|::U64List
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |dynamic_storage|::U64List = match |dynamic_storage|::u64_list_new(initial_capacity) {
-        |dynamic_storage|::U64ListOutcome::Ok { list } -> move list,
-        |dynamic_storage|::U64ListOutcome::Failed -> {
-            crash Abort;
-        }
-    };
-    outcome
-}
-
-machine new_string_map_checked(
-) -> |dynamic_storage|::StringMap
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |dynamic_storage|::StringMap = match |dynamic_storage|::string_map_new() {
-        |dynamic_storage|::StringMapOutcome::Ok { map } -> move map,
-        |dynamic_storage|::StringMapOutcome::Failed -> {
-            crash Abort;
-        }
-    };
-    outcome
-}
-
-machine push_string_safe(
-    list: |dynamic_storage|::StringList,
-    text: @[u8]
-) -> |dynamic_storage|::StringList
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push(move list, text) {
-        |dynamic_storage|::StringListPushOutcome::Ok { list as updated } -> move updated,
-        |dynamic_storage|::StringListPushOutcome::Failed { list as unchanged } -> {
-            |dynamic_storage|::string_list_release(move unchanged);
-            crash Abort;
-        }
-    };
-    outcome
-}
-
-machine push_u64_safe(
-    list: |dynamic_storage|::U64List,
-    number_value: u64
-) -> |dynamic_storage|::U64List
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |dynamic_storage|::U64List = match |dynamic_storage|::u64_list_push(move list, number_value) {
-        |dynamic_storage|::U64ListPushOutcome::Ok { list as updated } -> move updated,
-        |dynamic_storage|::U64ListPushOutcome::Failed { list as unchanged } -> {
-            |dynamic_storage|::u64_list_release(move unchanged);
-            crash Abort;
-        }
-    };
-    outcome
-}
-
-machine insert_map_safe(
-    map: |dynamic_storage|::StringMap,
-    key: @[u8],
-    mapped_value: u64
-) -> |dynamic_storage|::StringMap
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: |dynamic_storage|::StringMap = match |dynamic_storage|::string_map_insert_or_set(move map, key, mapped_value) {
-        |dynamic_storage|::MapInsertOutcome::Inserted { map as updated, entry_index as _ } -> move updated,
-        |dynamic_storage|::MapInsertOutcome::Updated { map as updated, entry_index as _, previous as _ } -> move updated,
-        |dynamic_storage|::MapInsertOutcome::Failed { map as unchanged } -> {
-            |dynamic_storage|::string_map_release(move unchanged);
-            crash Abort;
-        }
-    };
-    outcome
-}
-
-public machine row_list_new(
+public machine row_list_create(
 ) -> RowList
-    crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
     RowList {
-        services: new_string_list_checked(),
-        members: new_string_list_checked(),
-        facts: new_string_list_checked(),
-        target_masks: new_u64_list_checked(64),
-        rendered_keys: new_string_list_checked()
+        services: |text_list|::text_list_create(),
+        members: |text_list|::text_list_create(),
+        facts: |text_list|::text_list_create(),
+        target_masks: |dynamic_storage|::u64_list_create(64u64),
+        rendered_keys: |text_list|::text_list_create()
     }
 }
 
-public machine release_row_list(
+public machine row_list_release(
     rows: RowList
 )
-    crashes? Trap
-    crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    |dynamic_storage|::string_list_release(move rows.services);
-    |dynamic_storage|::string_list_release(move rows.members);
-    |dynamic_storage|::string_list_release(move rows.facts);
-    |dynamic_storage|::u64_list_release(move rows.target_masks);
-    |dynamic_storage|::string_list_release(move rows.rendered_keys);
+    let RowList { services, members, facts, target_masks, rendered_keys } = move rows;
+    |text_list|::text_list_release(move services);
+    |text_list|::text_list_release(move members);
+    |text_list|::text_list_release(move facts);
+    |dynamic_storage|::u64_list_release(move target_masks);
+    |text_list|::text_list_release(move rendered_keys);
 }
 
-public machine row_list_push(
-    rows: RowList,
+public machine row_list_append(
+    rows: @mutable RowList,
     service: @[u8],
     member: @[u8],
     fact: @[u8],
     target_mask: u64
-) -> RowList
-    crashes? Trap
+)
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let rendered0: |byte_helpers|::DynamicBytes = |facts|::make_bytes(service);
-    let rendered1: |byte_helpers|::DynamicBytes = append_byte_safe(move rendered0, 46);
-    let rendered2: |byte_helpers|::DynamicBytes = append_bytes_safe(move rendered1, member);
-    let rendered3: |byte_helpers|::DynamicBytes = append_bytes_safe(move rendered2, " | ");
-    let rendered4: |byte_helpers|::DynamicBytes = append_bytes_safe(move rendered3, fact);
-    let rendered5: |byte_helpers|::DynamicBytes = append_bytes_safe(move rendered4, " | ");
-    let rendered: |byte_helpers|::DynamicBytes = append_targets_joined(move rendered5, target_mask, 0, false);
-
-    let RowList { services, members, facts, target_masks, rendered_keys } = move rows;
-    let next_services: |dynamic_storage|::StringList = push_string_safe(move services, service);
-    let next_members: |dynamic_storage|::StringList = push_string_safe(move members, member);
-    let next_facts: |dynamic_storage|::StringList = push_string_safe(move facts, fact);
-    let next_masks: |dynamic_storage|::U64List = push_u64_safe(move target_masks, target_mask);
-    let next_rendered: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move rendered_keys, @rendered) {
-        |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
-        |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> {
-            |dynamic_storage|::string_list_release(move failed_item);
-            |byte_helpers|::buffer_release(move rendered);
-            crash Abort;
-        }
-    };
-    |byte_helpers|::buffer_release(move rendered);
-    RowList {
-        services: move next_services,
-        members: move next_members,
-        facts: move next_facts,
-        target_masks: move next_masks,
-        rendered_keys: move next_rendered
-    }
+    mutable rendered: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join4(service, ".", member, " | ");
+    |byte_buffer|::buffer_append_bytes(@mutable rendered, fact);
+    |byte_buffer|::buffer_append_bytes(@mutable rendered, " | ");
+    append_targets_joined(@mutable rendered, target_mask, 0u64, false);
+    |text_list|::text_list_append(@mutable rows.services, service);
+    |text_list|::text_list_append(@mutable rows.members, member);
+    |text_list|::text_list_append(@mutable rows.facts, fact);
+    |dynamic_storage|::u64_list_append(@mutable rows.target_masks, target_mask);
+    |text_list|::text_list_append(@mutable rows.rendered_keys, |byte_buffer|::buffer_as_bytes(@rendered));
+    |byte_buffer|::buffer_release(move rendered);
 
     machine append_targets_joined(
-        target: |byte_helpers|::DynamicBytes,
+        destination: @mutable |byte_buffer|::ByteBuffer,
         mask: u64,
         target_index: u64,
         wrote_any: bool8
-    ) -> |byte_helpers|::DynamicBytes
+    )
         requires target_index <= HOSTED_TARGET_COUNT
-        crashes? Trap
-        crashes? Abort
         terminates by HOSTED_TARGET_COUNT - target_index
+        crashes? Abort
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |byte_helpers|::DynamicBytes = match target_index < HOSTED_TARGET_COUNT {
-            false -> move target,
+        let bit_set: bool8 = target_index < HOSTED_TARGET_COUNT && (((mask >> target_index) & 1u64) == 1u64);
+        match bit_set {
+            false -> {},
             true -> {
-                let bit_set: bool8 = ((mask >> target_index) & 1) == 1;
-                match bit_set {
-                    false -> append_targets_joined(move target, mask, target_index + 1, wrote_any),
-                    true -> {
-                        let sep_target: |byte_helpers|::DynamicBytes = match wrote_any {
-                            true -> append_byte_safe(move target, 44),
-                            false -> move target
-                        };
-                        let next_target: |byte_helpers|::DynamicBytes = append_bytes_safe(move sep_target, hosted_target_name(target_index));
-                        append_targets_joined(move next_target, mask, target_index + 1, true)
-                    }
-                }
+                match wrote_any {
+                    true -> |byte_buffer|::buffer_append_byte(destination, 44u8),
+                    false -> {}
+                };
+                |byte_buffer|::buffer_append_bytes(destination, hosted_target_name(target_index));
             }
         };
-        outcome
+        transition target_index >= HOSTED_TARGET_COUNT {
+            true -> {},
+            false -> append_targets_joined(destination, mask, target_index + 1u64, wrote_any || bit_set)
+        }
     }
 }
 
 machine row_list_sort(
     rows: RowList
 ) -> RowList
-    crashes? Trap
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory
 {
-    let total: u64 = rows.services.count;
-    let outcome: RowList = match total <= 1 {
+    let total_rows: u64 = |text_list|::text_list_count(@rows.services);
+    let outcome: RowList = match total_rows <= 1u64 {
         true -> move rows,
         false -> {
-            let order0: |dynamic_storage|::U64List = fill_indices(new_u64_list_checked(total), 0, total);
-            let sorted_order: |dynamic_storage|::U64List = heapsort_order(@rows, move order0, total);
-            let out_rows: RowList = reorder_rows(@rows, @sorted_order, 0, row_list_new());
-            |dynamic_storage|::u64_list_release(move sorted_order);
-            release_row_list(move rows);
-            move out_rows
+            mutable order: |dynamic_storage|::U64List = |dynamic_storage|::u64_list_create(total_rows);
+            fill_indices(@mutable order, 0u64, total_rows);
+            heapify(@rows, @mutable order, total_rows / 2u64, total_rows);
+            extract_max(@rows, @mutable order, total_rows);
+            mutable sorted_rows: RowList = row_list_create();
+            reorder_rows(@rows, @order, 0u64, @mutable sorted_rows);
+            |dynamic_storage|::u64_list_release(move order);
+            row_list_release(move rows);
+            move sorted_rows
         }
     };
-    outcome
+    move outcome
 
     machine fill_indices(
-        list: |dynamic_storage|::U64List,
+        order: @mutable |dynamic_storage|::U64List,
         position: u64,
-        total: u64
-    ) -> |dynamic_storage|::U64List
-        crashes? Trap
+        total_rows: u64
+    )
+        requires position <= total_rows
+        terminates by total_rows - position
         crashes? Abort
-        terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::U64List = match position < total {
-            false -> move list,
-            true -> fill_indices(push_u64_safe(move list, position), position + 1, total)
+        match position >= total_rows {
+            true -> {},
+            false -> |dynamic_storage|::u64_list_append(order, position)
         };
-        outcome
+        transition position >= total_rows {
+            true -> {},
+            false -> fill_indices(order, position + 1u64, total_rows)
+        }
     }
 
-    machine compare_targets_masks(
+    machine next_set_bit(
+        mask: u64,
+        bit_index: u64
+    ) -> u64
+        requires bit_index <= HOSTED_TARGET_COUNT
+        ensures result >= bit_index && result <= HOSTED_TARGET_COUNT
+        terminates by HOSTED_TARGET_COUNT - bit_index
+        reaches none
+    {
+        let found: u64 = match bit_index >= HOSTED_TARGET_COUNT {
+            true -> HOSTED_TARGET_COUNT,
+            false ->
+                match ((mask >> bit_index) & 1u64) == 1u64 {
+                    true -> bit_index,
+                    false -> next_set_bit(mask, bit_index + 1u64)
+                }
+        };
+        found
+    }
+
+    machine compare_target_masks(
         left_mask: u64,
         right_mask: u64,
         left_bit: u64,
@@ -444,40 +260,20 @@ machine row_list_sort(
         let right_has: bool8 = next_right < HOSTED_TARGET_COUNT;
         let outcome: i8 = match left_has {
             false ->
-                match !right_has {
-                    true -> 0,
-                    false -> -1
+                match right_has {
+                    false -> 0i8,
+                    true -> -1i8
                 },
             true ->
                 match right_has {
-                    false -> 1,
+                    false -> 1i8,
                     true -> {
-                        let cmp: i8 = |byte_helpers|::slice_compare_lex(hosted_target_name(next_left), hosted_target_name(next_right));
-                        match cmp != 0 {
-                            true -> cmp,
-                            false -> compare_targets_masks(left_mask, right_mask, next_left + 1, next_right + 1)
+                        let comparison: i8 = |byte_buffer|::bytes_compare(hosted_target_name(next_left), hosted_target_name(next_right));
+                        match comparison != 0i8 {
+                            true -> comparison,
+                            false -> compare_target_masks(left_mask, right_mask, next_left + 1u64, next_right + 1u64)
                         }
                     }
-                }
-        };
-        outcome
-    }
-
-    machine next_set_bit(
-        mask: u64,
-        bit_index: u64
-    ) -> u64
-        requires bit_index <= HOSTED_TARGET_COUNT
-        ensures result >= bit_index && result <= HOSTED_TARGET_COUNT
-        terminates by HOSTED_TARGET_COUNT - bit_index
-        reaches none
-    {
-        let outcome: u64 = match bit_index < HOSTED_TARGET_COUNT {
-            false -> HOSTED_TARGET_COUNT,
-            true ->
-                match ((mask >> bit_index) & 1) == 1 {
-                    true -> bit_index,
-                    false -> next_set_bit(mask, bit_index + 1)
                 }
         };
         outcome
@@ -490,41 +286,32 @@ machine row_list_sort(
     ) -> i8
         reaches none
     {
-        let rs_text_view: @[u8] = |pages|::as_slice::<u8>(@rows.services.text.run);
-        let rm_text_view: @[u8] = |pages|::as_slice::<u8>(@rows.members.text.run);
-        let rf_text_view: @[u8] = |pages|::as_slice::<u8>(@rows.facts.text.run);
-        let ls_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@rows.services, left_index, rs_text_view.length);
-        let rs_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@rows.services, right_index, rs_text_view.length);
-        let service_cmp: i8 = |byte_helpers|::slice_compare_lex(
-            @rs_text_view[ls_span.start..ls_span.end_offset],
-            @rs_text_view[rs_span.start..rs_span.end_offset]
+        let service_cmp: i8 = |byte_buffer|::bytes_compare(
+            |text_list|::text_list_at(@rows.services, left_index),
+            |text_list|::text_list_at(@rows.services, right_index)
         );
-        let outcome: i8 = match service_cmp != 0 {
+        let outcome: i8 = match service_cmp != 0i8 {
             true -> service_cmp,
             false -> {
-                let lm_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@rows.members, left_index, rm_text_view.length);
-                let rm_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@rows.members, right_index, rm_text_view.length);
-                let member_cmp: i8 = |byte_helpers|::slice_compare_lex(
-                    @rm_text_view[lm_span.start..lm_span.end_offset],
-                    @rm_text_view[rm_span.start..rm_span.end_offset]
+                let member_cmp: i8 = |byte_buffer|::bytes_compare(
+                    |text_list|::text_list_at(@rows.members, left_index),
+                    |text_list|::text_list_at(@rows.members, right_index)
                 );
-                match member_cmp != 0 {
+                match member_cmp != 0i8 {
                     true -> member_cmp,
                     false -> {
-                        let lf_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@rows.facts, left_index, rf_text_view.length);
-                        let rf_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@rows.facts, right_index, rf_text_view.length);
-                        let fact_cmp: i8 = |byte_helpers|::slice_compare_lex(
-                            @rf_text_view[lf_span.start..lf_span.end_offset],
-                            @rf_text_view[rf_span.start..rf_span.end_offset]
+                        let fact_cmp: i8 = |byte_buffer|::bytes_compare(
+                            |text_list|::text_list_at(@rows.facts, left_index),
+                            |text_list|::text_list_at(@rows.facts, right_index)
                         );
-                        match fact_cmp != 0 {
+                        match fact_cmp != 0i8 {
                             true -> fact_cmp,
                             false ->
-                                compare_targets_masks(
+                                compare_target_masks(
                                     |dynamic_storage|::u64_list_get(@rows.target_masks, left_index),
                                     |dynamic_storage|::u64_list_get(@rows.target_masks, right_index),
-                                    0,
-                                    0
+                                    0u64,
+                                    0u64
                                 )
                         }
                     }
@@ -540,104 +327,91 @@ machine row_list_sort(
         root_position: u64,
         heap_end: u64
     )
-        terminates by heap_end -| root_position
+        requires root_position <= heap_end
+        terminates by heap_end - root_position
         reaches none
     {
-        let left_child: u64 = (root_position *| 2) +| 1;
+        let left_child: u64 = (root_position *| 2u64) +| 1u64;
+        mutable largest: u64 = root_position;
         match left_child < heap_end {
             false -> {},
             true -> {
-                mutable largest: u64 = root_position;
-                let left_row: u64 = |dynamic_storage|::u64_list_get(order, left_child);
-                let largest_row: u64 = |dynamic_storage|::u64_list_get(order, largest);
-                match compare_rows(rows, left_row, largest_row) > 0 {
+                match compare_rows(rows, |dynamic_storage|::u64_list_get(order, left_child), |dynamic_storage|::u64_list_get(order, largest)) > 0i8 {
                     true -> {
                         largest = left_child;
                     },
                     false -> {}
                 };
-                let right_child: u64 = left_child +| 1;
-                match right_child < heap_end {
-                    false -> {},
+                let right_child: u64 = left_child +| 1u64;
+                match right_child < heap_end && compare_rows(
+                        rows,
+                        |dynamic_storage|::u64_list_get(order, right_child),
+                        |dynamic_storage|::u64_list_get(order, largest)
+                    ) > 0i8 {
                     true -> {
-                        let right_row: u64 = |dynamic_storage|::u64_list_get(order, right_child);
-                        let current_largest_row: u64 = |dynamic_storage|::u64_list_get(order, largest);
-                        match compare_rows(rows, right_row, current_largest_row) > 0 {
-                            true -> {
-                                largest = right_child;
-                            },
-                            false -> {}
-                        };
-                    }
+                        largest = right_child;
+                    },
+                    false -> {}
                 };
-                match largest == root_position {
-                    true -> {},
-                    false ->
-                        match largest > root_position && root_position < heap_end && largest < heap_end {
-                            false -> {},
-                            true -> {
-                                let root_order_value: u64 = |dynamic_storage|::u64_list_get(order, root_position);
-                                let child_order_value: u64 = |dynamic_storage|::u64_list_get(order, largest);
-                                |dynamic_storage|::u64_list_set(order, root_position, child_order_value);
-                                |dynamic_storage|::u64_list_set(order, largest, root_order_value);
-                                sift_down(rows, order, largest, heap_end)
-                            }
-                        }
-                }
             }
         };
+        match largest > root_position && root_position < heap_end && largest < heap_end {
+            false -> {},
+            true -> {
+                let root_row: u64 = |dynamic_storage|::u64_list_get(order, root_position);
+                let largest_row: u64 = |dynamic_storage|::u64_list_get(order, largest);
+                |dynamic_storage|::u64_list_set(order, root_position, largest_row);
+                |dynamic_storage|::u64_list_set(order, largest, root_row);
+            }
+        };
+        transition largest > root_position && largest < heap_end {
+            false -> {},
+            true -> sift_down(rows, order, largest, heap_end)
+        }
     }
 
-    machine heapsort_order(
+    machine heapify(
         rows: @RowList,
-        order: |dynamic_storage|::U64List,
-        total: u64
-    ) -> |dynamic_storage|::U64List
+        order: @mutable |dynamic_storage|::U64List,
+        remaining: u64,
+        total_rows: u64
+    )
+        requires remaining <= total_rows
+        terminates by remaining
         reaches none
     {
-        mutable mut_order: |dynamic_storage|::U64List = move order;
-        heapify(rows, @mutable mut_order, total / 2, total);
-        extract_max(rows, @mutable mut_order, total);
-        move mut_order
-
-        machine heapify(
-            rows: @RowList,
-            order: @mutable |dynamic_storage|::U64List,
-            remaining: u64,
-            total: u64
-        )
-            terminates by remaining
-            reaches none
-        {
-            match remaining == 0 {
-                true -> {},
-                false -> {
-                    sift_down(rows, order, remaining - 1, total);
-                    heapify(rows, order, remaining - 1, total)
-                }
-            };
+        match remaining == 0u64 {
+            true -> {},
+            false -> sift_down(rows, order, remaining - 1u64, total_rows)
+        };
+        transition remaining == 0u64 {
+            true -> {},
+            false -> heapify(rows, order, remaining - 1u64, total_rows)
         }
+    }
 
-        machine extract_max(
-            rows: @RowList,
-            order: @mutable |dynamic_storage|::U64List,
-            heap_size: u64
-        )
-            terminates by heap_size
-            reaches none
-        {
-            match heap_size <= 1 {
-                true -> {},
-                false -> {
-                    let tail_position: u64 = heap_size - 1;
-                    let top_order_value: u64 = |dynamic_storage|::u64_list_get(order, 0);
-                    let tail_order_value: u64 = |dynamic_storage|::u64_list_get(order, tail_position);
-                    |dynamic_storage|::u64_list_set(order, 0, tail_order_value);
-                    |dynamic_storage|::u64_list_set(order, tail_position, top_order_value);
-                    sift_down(rows, order, 0, tail_position);
-                    extract_max(rows, order, tail_position)
-                }
-            };
+    machine extract_max(
+        rows: @RowList,
+        order: @mutable |dynamic_storage|::U64List,
+        heap_size: u64
+    )
+        terminates by heap_size
+        reaches none
+    {
+        match heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let tail_position: u64 = heap_size - 1u64;
+                let top_value: u64 = |dynamic_storage|::u64_list_get(order, 0u64);
+                let tail_value: u64 = |dynamic_storage|::u64_list_get(order, tail_position);
+                |dynamic_storage|::u64_list_set(order, 0u64, tail_value);
+                |dynamic_storage|::u64_list_set(order, tail_position, top_value);
+                sift_down(rows, order, 0u64, tail_position);
+            }
+        };
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> extract_max(rows, order, heap_size - 1u64)
         }
     }
 
@@ -645,377 +419,155 @@ machine row_list_sort(
         source: @RowList,
         order: @|dynamic_storage|::U64List,
         position: u64,
-        destination: RowList
-    ) -> RowList
-        crashes? Trap
+        destination: @mutable RowList
+    )
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: RowList = match position < order.count {
-            false -> move destination,
-            true -> {
+        let total_entries: u64 = |dynamic_storage|::u64_list_count(order);
+        match position >= total_entries {
+            true -> {},
+            false -> {
                 let row_index: u64 = |dynamic_storage|::u64_list_get(order, position);
-                let ss_text_view: @[u8] = |pages|::as_slice::<u8>(@source.services.text.run);
-                let sm_text_view: @[u8] = |pages|::as_slice::<u8>(@source.members.text.run);
-                let sf_text_view: @[u8] = |pages|::as_slice::<u8>(@source.facts.text.run);
-                let sk_text_view: @[u8] = |pages|::as_slice::<u8>(@source.rendered_keys.text.run);
-                let ss_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@source.services, row_index, ss_text_view.length);
-                let sm_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@source.members, row_index, sm_text_view.length);
-                let selection_file_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@source.facts, row_index, sf_text_view.length);
-                let sort_key_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@source.rendered_keys, row_index, sk_text_view.length);
-                let RowList { services, members, facts, target_masks, rendered_keys } = move destination;
-                let next_dest: RowList = RowList {
-                    services: push_string_safe(move services, @ss_text_view[ss_span.start..ss_span.end_offset]),
-                    members: push_string_safe(move members, @sm_text_view[sm_span.start..sm_span.end_offset]),
-                    facts: push_string_safe(move facts, @sf_text_view[selection_file_span.start..selection_file_span.end_offset]),
-                    target_masks: push_u64_safe(move target_masks, |dynamic_storage|::u64_list_get(@source.target_masks, row_index)),
-                    rendered_keys: push_string_safe(move rendered_keys, @sk_text_view[sort_key_span.start..sort_key_span.end_offset])
-                };
-                reorder_rows(source, order, position + 1, move next_dest)
+                |text_list|::text_list_append(@mutable destination.services, |text_list|::text_list_at(@source.services, row_index));
+                |text_list|::text_list_append(@mutable destination.members, |text_list|::text_list_at(@source.members, row_index));
+                |text_list|::text_list_append(@mutable destination.facts, |text_list|::text_list_at(@source.facts, row_index));
+                |dynamic_storage|::u64_list_append(@mutable destination.target_masks, |dynamic_storage|::u64_list_get(@source.target_masks, row_index));
+                |text_list|::text_list_append(@mutable destination.rendered_keys, |text_list|::text_list_at(@source.rendered_keys, row_index));
             }
         };
-        outcome
+        transition position >= total_entries {
+            true -> {},
+            false -> reorder_rows(source, order, position + 1u64, destination)
+        }
     }
 }
 
 public machine concern_headings(
     text: @[u8],
-    out_headings: |dynamic_storage|::StringMap
-) -> |dynamic_storage|::StringMap
-    crashes? Trap
+    out_headings: @mutable |text_list|::StringSet
+)
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory
 {
-    scan_lines(text, 0, move out_headings)
+    scan_lines(text, 0u64, out_headings);
 
     machine scan_lines(
-        text: @[u8],
+        source: @[u8],
         offset: u64,
-        out_headings: |dynamic_storage|::StringMap
-    ) -> |dynamic_storage|::StringMap
-        crashes? Trap
-        crashes? Abort
+        destination: @mutable |text_list|::StringSet
+    )
+        requires offset <= source.length
         terminates?
+        crashes? Abort
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringMap = match offset < text.length {
-            false -> move out_headings,
+        let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(source, offset);
+        match split.has_line {
+            false -> {},
             true -> {
-                let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(text, offset);
-                match split.has_line {
-                    false -> move out_headings,
+                let line: @[u8] = @source[split.line_start..split.line_end];
+                match line.length >= 4u64 && |byte_buffer|::bytes_starts_with(line, "### ") {
                     true -> {
-                        let line: @[u8] = @text[split.line_start..split.line_end];
-                        let next_headings: |dynamic_storage|::StringMap = match |byte_helpers|::starts_with(line, "### ") {
-                            false -> move out_headings,
-                            true -> insert_map_safe(move out_headings, |byte_helpers|::trim_ascii_whitespace(@line[4..line.length]), 1)
-                        };
-                        scan_lines(text, split.next_offset, move next_headings)
-                    }
-                }
+                        _ = |text_list|::string_set_insert(destination, |byte_buffer|::trim_ascii_bytes(@line[4..line.length]));
+                    },
+                    false -> {}
+                };
             }
         };
-        outcome
+        transition !split.has_line || split.next_offset <= offset {
+            true -> {},
+            false -> scan_lines(source, split.next_offset, destination)
+        }
     }
 }
 
-public machine release_baseline(
+public machine baseline_release(
     baseline: Baseline
 )
-    crashes? Trap
-    crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    |dynamic_storage|::string_map_release(move baseline.rows_map);
-    |dynamic_storage|::u64_list_release(move baseline.reasons);
-    |dynamic_storage|::u64_list_release(move baseline.line_numbers);
+    let Baseline { rows_map, reasons, line_numbers } = move baseline;
+    |dynamic_storage|::count_map_release(move rows_map);
+    |dynamic_storage|::u64_list_release(move reasons);
+    |dynamic_storage|::u64_list_release(move line_numbers);
 }
 
 public machine parse_baseline(
     text: @[u8],
-    headings: @|dynamic_storage|::StringMap
+    headings: @|text_list|::StringSet
 ) -> ParseBaselineOutcome
-    crashes? Trap
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory
 {
-    let baseline0: Baseline = Baseline {
-        rows_map: new_string_map_checked(),
-        reasons: new_u64_list_checked(64),
-        line_numbers: new_u64_list_checked(64)
+    let _unused_headings_count: u64 = |text_list|::string_set_count(headings);
+    mutable baseline: Baseline = Baseline {
+        rows_map: |dynamic_storage|::count_map_create(),
+        reasons: |dynamic_storage|::u64_list_create(64u64),
+        line_numbers: |dynamic_storage|::u64_list_create(64u64)
     };
-    let errors_initial: |dynamic_storage|::StringList = new_string_list_checked();
-    let result: BaselineScanState = scan_lines(text, 0, 1, headings, move baseline0, move errors_initial);
-    let BaselineScanState { baseline as parsed_baseline, errors as parsed_errors } = move result;
-    let outcome: ParseBaselineOutcome = match parsed_errors.count == 0 {
+    mutable errors: |text_list|::TextList = |text_list|::text_list_create();
+    scan_lines(text, 0u64, 1u64, @mutable baseline, @mutable errors);
+    let outcome: ParseBaselineOutcome = match |text_list|::text_list_count(@errors) == 0u64 {
         true -> {
-            |dynamic_storage|::string_list_release(move parsed_errors);
-            ParseBaselineOutcome::Ok { baseline: move parsed_baseline }
+            |text_list|::text_list_release(move errors);
+            ParseBaselineOutcome::Ok { baseline: move baseline }
         },
         false -> {
-            release_baseline(move parsed_baseline);
-            ParseBaselineOutcome::Failed { errors: move parsed_errors }
+            baseline_release(move baseline);
+            ParseBaselineOutcome::Failed { errors: move errors }
         }
     };
-    outcome
+    move outcome
 
     machine push_line_error(
-        errors: |dynamic_storage|::StringList,
+        errors: @mutable |text_list|::TextList,
         line_number: u64,
-        part1: @[u8],
-        part2: @[u8],
-        part3: @[u8]
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
+        part_one: @[u8],
+        part_two: @[u8],
+        part_three: @[u8]
+    )
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
     {
-        let message_step_zero: |byte_helpers|::DynamicBytes = |facts|::make_bytes("line ");
-        let message_step_one: |byte_helpers|::DynamicBytes = append_u64_safe(move message_step_zero, line_number);
-        let message_step_two: |byte_helpers|::DynamicBytes = append_bytes_safe(move message_step_one, ": ");
-        let message_step_three: |byte_helpers|::DynamicBytes = append_bytes_safe(move message_step_two, part1);
-        let message_step_four: |byte_helpers|::DynamicBytes = append_bytes_safe(move message_step_three, part2);
-        let message_buffer: |byte_helpers|::DynamicBytes = append_bytes_safe(move message_step_four, part3);
-        let updated: |dynamic_storage|::StringList = match |dynamic_storage|::string_list_push_buffer(move errors, @message_buffer) {
-            |dynamic_storage|::StringListPushOutcome::Ok { list as ok } -> move ok,
-            |dynamic_storage|::StringListPushOutcome::Failed { list as failed_item } -> {
-                |dynamic_storage|::string_list_release(move failed_item);
-                |byte_helpers|::buffer_release(move message_buffer);
-                crash Abort;
-            }
-        };
-        |byte_helpers|::buffer_release(move message_buffer);
-        move updated
-    }
-
-    machine scan_lines(
-        text: @[u8],
-        offset: u64,
-        line_number: u64,
-        headings: @|dynamic_storage|::StringMap,
-        baseline: Baseline,
-        errors: |dynamic_storage|::StringList
-    ) -> BaselineScanState
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: BaselineScanState = match offset < text.length {
-            false -> BaselineScanState { baseline: move baseline, errors: move errors },
-            true -> {
-                let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(text, offset);
-                match split.has_line {
-                    false -> BaselineScanState { baseline: move baseline, errors: move errors },
-                    true -> {
-                        let line: @[u8] = |byte_helpers|::trim_ascii_whitespace(@text[split.line_start..split.line_end]);
-                        let skip: bool8 = line.length == 0 || line[0] == 35;
-                        match skip {
-                            true -> scan_lines(text, split.next_offset, line_number +| 1, headings, move baseline, move errors),
-                            false -> {
-                                let step: BaselineScanState = parse_row_line(line, line_number, headings, move baseline, move errors);
-                                let BaselineScanState { baseline as next_base, errors as next_errs } = move step;
-                                scan_lines(text, split.next_offset, line_number +| 1, headings, move next_base, move next_errs)
-                            }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
+        mutable message: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes("line ");
+        |byte_buffer|::buffer_append_u64(@mutable message, line_number);
+        |byte_buffer|::buffer_append_bytes(@mutable message, ": ");
+        |byte_buffer|::buffer_append_bytes(@mutable message, part_one);
+        |byte_buffer|::buffer_append_bytes(@mutable message, part_two);
+        |byte_buffer|::buffer_append_bytes(@mutable message, part_three);
+        |text_list|::text_list_append(errors, |byte_buffer|::buffer_as_bytes(@message));
+        |byte_buffer|::buffer_release(move message);
     }
 
     machine split_pipe_fields(
         line: @[u8],
         offset: u64,
-        fields: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
+        fields: @mutable |text_list|::TextList
+    )
         requires offset <= line.length
-        crashes? Trap
+        terminates by line.length - offset
         crashes? Abort
-        terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringList = match |byte_helpers|::find_subslice_from(line, " | ", offset) {
-            |byte_helpers|::FindOutcome::NotFound -> push_string_safe(move fields, |byte_helpers|::trim_ascii_whitespace(@line[offset..line.length])),
-            |byte_helpers|::FindOutcome::Found { index as sep_at } -> {
-                let next_fields: |dynamic_storage|::StringList = push_string_safe(move fields, |byte_helpers|::trim_ascii_whitespace(@line[offset..sep_at]));
-                split_pipe_fields(line, sep_at + 3, move next_fields)
-            }
+        let sep_at: u64 = |byte_buffer|::find_bytes_from(line, " | ", offset);
+        let has_more: bool8 = sep_at < line.length && line.length >= 3u64 && sep_at <= line.length - 3u64;
+        match has_more {
+            false -> |text_list|::text_list_append(fields, |byte_buffer|::trim_ascii_bytes(@line[offset..line.length])),
+            true -> |text_list|::text_list_append(fields, |byte_buffer|::trim_ascii_bytes(@line[offset..sep_at]))
         };
-        outcome
-    }
-
-    machine parse_row_line(
-        line: @[u8],
-        line_number: u64,
-        headings: @|dynamic_storage|::StringMap,
-        baseline: Baseline,
-        errors: |dynamic_storage|::StringList
-    ) -> BaselineScanState
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let fields: |dynamic_storage|::StringList = split_pipe_fields(line, 0, new_string_list_checked());
-        let outcome: BaselineScanState = match fields.count == 5 {
-            false -> {
-                |dynamic_storage|::string_list_release(move fields);
-                let next_errors: |dynamic_storage|::StringList = push_line_error(
-                    move errors,
-                    line_number,
-                    "expected `Service.member | fact | targets | reason | note`",
-                    "",
-                    ""
-                );
-                BaselineScanState { baseline: move baseline, errors: move next_errors }
-            },
-            true -> {
-                let f_text_view: @[u8] = |pages|::as_slice::<u8>(@fields.text.run);
-                let f_span0: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@fields, 0, f_text_view.length);
-                let field0: @[u8] = @f_text_view[f_span0.start..f_span0.end_offset];
-                let f_span1: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@fields, 1, f_text_view.length);
-                let field1: @[u8] = @f_text_view[f_span1.start..f_span1.end_offset];
-                let f_span2: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@fields, 2, f_text_view.length);
-                let field2: @[u8] = @f_text_view[f_span2.start..f_span2.end_offset];
-                let f_span3: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@fields, 3, f_text_view.length);
-                let field3: @[u8] = @f_text_view[f_span3.start..f_span3.end_offset];
-                let note_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@fields, 4, f_text_view.length);
-                let note: @[u8] = @f_text_view[note_span.start..note_span.end_offset];
-
-                mutable valid_reason: bool8 = true;
-                mutable reason_code: u64 = REASON_NOISE;
-                match |byte_helpers|::slice_equal(field3, "noise") {
-                    true -> {
-                        reason_code = REASON_NOISE;
-                    },
-                    false ->
-                        match |byte_helpers|::slice_equal(field3, "allowed") {
-                            true -> {
-                                reason_code = REASON_ALLOWED;
-                            },
-                            false ->
-                                match |byte_helpers|::slice_equal(field3, "known") {
-                                    true -> {
-                                        reason_code = REASON_KNOWN;
-                                    },
-                                    false -> {
-                                        valid_reason = false;
-                                    }
-                                }
-                        }
-                };
-                match valid_reason {
-                    false -> {
-                        let next_errors: |dynamic_storage|::StringList = push_line_error(
-                            move errors,
-                            line_number,
-                            "reason `",
-                            field3,
-                            "` is not noise, allowed or known"
-                        );
-                        |dynamic_storage|::string_list_release(move fields);
-                        BaselineScanState { baseline: move baseline, errors: move next_errors }
-                    },
-                    true -> {
-                        let next_errors0: |dynamic_storage|::StringList = match note.length == 0 {
-                            false -> move errors,
-                            true -> push_line_error(move errors, line_number, "the row needs a one-line note saying why", "", "")
-                        };
-                        let next_errors: |dynamic_storage|::StringList = move next_errors0;
-                        match |byte_helpers|::find_byte_from(field0, 46, 0) {
-                            |byte_helpers|::FindOutcome::NotFound -> {
-                                |dynamic_storage|::string_list_release(move fields);
-                                let error_output: |dynamic_storage|::StringList = push_line_error(
-                                    move next_errors,
-                                    line_number,
-                                    "expected a service and member",
-                                    "",
-                                    ""
-                                );
-                                BaselineScanState { baseline: move baseline, errors: move error_output }
-                            },
-                            |byte_helpers|::FindOutcome::Found { index as dot_at } -> {
-                                let out_pair: BaselineScanState = finish_fields_expand(
-                                    @fields,
-                                    dot_at,
-                                    reason_code,
-                                    line_number,
-                                    move baseline,
-                                    move next_errors
-                                );
-                                |dynamic_storage|::string_list_release(move fields);
-                                move out_pair
-                            }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine finish_fields_expand(
-        fields: @|dynamic_storage|::StringList,
-        dot_at: u64,
-        reason_code: u64,
-        line_number: u64,
-        baseline: Baseline,
-        errors: |dynamic_storage|::StringList
-    ) -> BaselineScanState
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let fe_text_view: @[u8] = |pages|::as_slice::<u8>(@fields.text.run);
-        let fe_span0: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(fields, 0, fe_text_view.length);
-        let field0: @[u8] = @fe_text_view[fe_span0.start..fe_span0.end_offset];
-        let fe_span1: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(fields, 1, fe_text_view.length);
-        let field1: @[u8] = @fe_text_view[fe_span1.start..fe_span1.end_offset];
-        let fe_span2: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(fields, 2, fe_text_view.length);
-        let field2: @[u8] = @fe_text_view[fe_span2.start..fe_span2.end_offset];
-        let names_start: u64 = dot_at +| 1;
-        let outcome: BaselineScanState = match dot_at < field0.length && names_start <= field0.length {
-            false -> BaselineScanState { baseline: move baseline, errors: move errors },
-            true -> {
-                let service: @[u8] = @field0[0..dot_at];
-                let names: @[u8] = @field0[names_start..field0.length];
-                let has_braces: bool8 = names.length >= 2 && names[0] == 123 && names[names.length - 1] == 125;
-                let members_text: @[u8] = match has_braces {
-                    true -> @names[1..(names.length - 1)],
-                    false -> names
-                };
-                let names_has_comma: bool8 = match |byte_helpers|::find_byte_from(names, 44, 0) {
-                    |byte_helpers|::FindOutcome::Found { index as _ } -> true,
-                    |byte_helpers|::FindOutcome::NotFound -> false
-                };
-                expand_members(
-                    service,
-                    field0,
-                    members_text,
-                    has_braces,
-                    names_has_comma,
-                    field1,
-                    field2,
-                    reason_code,
-                    line_number,
-                    0,
-                    move baseline,
-                    move errors
-                )
-            }
-        };
-        outcome
+        transition !has_more {
+            true -> {},
+            false -> split_pipe_fields(line, sep_at + 3u64, fields)
+        }
     }
 
     machine expand_members(
         service: @[u8],
-        field0_view: @[u8],
+        field_zero: @[u8],
         members_text: @[u8],
         has_braces: bool8,
         names_has_comma: bool8,
@@ -1024,94 +576,175 @@ public machine parse_baseline(
         reason_code: u64,
         line_number: u64,
         offset: u64,
-        baseline: Baseline,
-        errors: |dynamic_storage|::StringList
-    ) -> BaselineScanState
+        baseline: @mutable Baseline,
+        errors: @mutable |text_list|::TextList
+    )
         requires offset <= members_text.length
-        crashes? Trap
+        terminates by members_text.length - offset
         crashes? Abort
-        terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let comma_position: u64 = match |byte_helpers|::find_byte_from(members_text, 44, offset) {
-            |byte_helpers|::FindOutcome::Found { index } -> index,
-            |byte_helpers|::FindOutcome::NotFound -> members_text.length
-        };
-        let member: @[u8] = @members_text[offset..comma_position];
-        let valid_ident: bool8 = service.length > 0 && |byte_helpers|::slice_equal(|facts|::ident(service), service) && member.length > 0 && |byte_helpers|::slice_equal(
-            |facts|::ident(member),
-            member
-        ) && !(names_has_comma && !has_braces);
-        let outcome: BaselineScanState = match valid_ident {
-            false -> {
-                let next_errors: |dynamic_storage|::StringList = push_line_error(move errors, line_number, "invalid service member `", field0_view, "`");
-                BaselineScanState { baseline: move baseline, errors: move next_errors }
-            },
+        let comma_at: u64 = |byte_buffer|::find_byte_from(members_text, 44u8, offset);
+        let member: @[u8] = @members_text[offset..comma_at];
+        let valid_ident: bool8 = service.length > 0u64 && |byte_buffer|::bytes_equal(|facts|::ident(service), service) && member.length > 0u64
+            && |byte_buffer|::bytes_equal(|facts|::ident(member), member) && !(names_has_comma && !has_braces);
+        match valid_ident {
+            false -> push_line_error(errors, line_number, "invalid service member `", field_zero, "`"),
             true -> {
-                let key_bytes0: |byte_helpers|::DynamicBytes = |facts|::make_bytes(service);
-                let key_bytes1: |byte_helpers|::DynamicBytes = append_byte_safe(move key_bytes0, 46);
-                let key_bytes2: |byte_helpers|::DynamicBytes = append_bytes_safe(move key_bytes1, member);
-                let key_bytes3: |byte_helpers|::DynamicBytes = append_bytes_safe(move key_bytes2, " | ");
-                let key_bytes4: |byte_helpers|::DynamicBytes = append_bytes_safe(move key_bytes3, fact);
-                let key_bytes5: |byte_helpers|::DynamicBytes = append_bytes_safe(move key_bytes4, " | ");
-                let key_bytes: |byte_helpers|::DynamicBytes = append_bytes_safe(move key_bytes5, targets);
-                let kb_view: @[u8] = |pages|::as_slice::<u8>(@key_bytes.run);
-                let key_slice: @[u8] = @kb_view[0..|byte_helpers|::min_u64(key_bytes.length, kb_view.length)];
-
-                let already_present: bool8 = match |dynamic_storage|::string_map_lookup(@baseline.rows_map, key_slice) {
-                    |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
-                    |dynamic_storage|::MapLookupOutcome::NotFound -> false
+                mutable key_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join4(service, ".", member, " | ");
+                |byte_buffer|::buffer_append_bytes(@mutable key_buffer, fact);
+                |byte_buffer|::buffer_append_bytes(@mutable key_buffer, " | ");
+                |byte_buffer|::buffer_append_bytes(@mutable key_buffer, targets);
+                let key_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@key_buffer);
+                match |dynamic_storage|::count_map_contains(@baseline.rows_map, key_slice) {
+                    true -> push_line_error(errors, line_number, "duplicate row `", key_slice, "`"),
+                    false -> {}
                 };
-                let next_errors: |dynamic_storage|::StringList = match already_present {
-                    true -> push_line_error(move errors, line_number, "duplicate row `", key_slice, "`"),
-                    false -> move errors
-                };
-                let Baseline { rows_map, reasons, line_numbers } = move baseline;
-                let slot_index: u64 = reasons.count;
-                let next_reasons: |dynamic_storage|::U64List = push_u64_safe(move reasons, reason_code);
-                let next_line_numbers: |dynamic_storage|::U64List = push_u64_safe(move line_numbers, line_number);
-                let next_rows_map: |dynamic_storage|::StringMap = insert_map_safe(move rows_map, key_slice, slot_index);
-                |byte_helpers|::buffer_release(move key_bytes);
-                let next_baseline: Baseline = Baseline {
-                    rows_map: move next_rows_map,
-                    reasons: move next_reasons,
-                    line_numbers: move next_line_numbers
-                };
-
-                match comma_position < members_text.length {
-                    true ->
-                        expand_members(
-                            service,
-                            field0_view,
-                            members_text,
-                            has_braces,
-                            names_has_comma,
-                            fact,
-                            targets,
-                            reason_code,
-                            line_number,
-                            comma_position + 1,
-                            move next_baseline,
-                            move next_errors
-                        ),
-                    false -> BaselineScanState { baseline: move next_baseline, errors: move next_errors }
-                }
+                let slot_index: u64 = |dynamic_storage|::u64_list_count(@baseline.reasons);
+                |dynamic_storage|::u64_list_append(@mutable baseline.reasons, reason_code);
+                |dynamic_storage|::u64_list_append(@mutable baseline.line_numbers, line_number);
+                |dynamic_storage|::count_map_set(@mutable baseline.rows_map, key_slice, slot_index);
+                |byte_buffer|::buffer_release(move key_buffer);
             }
         };
-        outcome
+        transition !valid_ident || comma_at >= members_text.length {
+            true -> {},
+            false ->
+                expand_members(
+                    service,
+                    field_zero,
+                    members_text,
+                    has_braces,
+                    names_has_comma,
+                    fact,
+                    targets,
+                    reason_code,
+                    line_number,
+                    comma_at + 1u64,
+                    baseline,
+                    errors
+                )
+        }
+    }
+
+    machine parse_row_line(
+        line: @[u8],
+        line_number: u64,
+        baseline: @mutable Baseline,
+        errors: @mutable |text_list|::TextList
+    )
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable fields: |text_list|::TextList = |text_list|::text_list_create();
+        split_pipe_fields(line, 0u64, @mutable fields);
+        process_baseline_fields(@fields, line_number, baseline, errors);
+        |text_list|::text_list_release(move fields);
+    }
+
+    machine process_baseline_fields(
+        fields: @|text_list|::TextList,
+        line_number: u64,
+        baseline: @mutable Baseline,
+        errors: @mutable |text_list|::TextList
+    )
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        match |text_list|::text_list_count(fields) == 5u64 {
+            false -> push_line_error(errors, line_number, "expected `Service.member | fact | targets | reason | note`", "", ""),
+            true -> {
+                let field_zero: @[u8] = |text_list|::text_list_at(fields, 0u64);
+                let field_one: @[u8] = |text_list|::text_list_at(fields, 1u64);
+                let field_two: @[u8] = |text_list|::text_list_at(fields, 2u64);
+                let field_three: @[u8] = |text_list|::text_list_at(fields, 3u64);
+                let note: @[u8] = |text_list|::text_list_at(fields, 4u64);
+                let reason_code: u64 = match {
+                    |byte_buffer|::bytes_equal(field_three, "noise") -> REASON_NOISE,
+                    |byte_buffer|::bytes_equal(field_three, "allowed") -> REASON_ALLOWED,
+                    |byte_buffer|::bytes_equal(field_three, "known") -> REASON_KNOWN,
+                    _ -> 99u64
+                };
+                match reason_code == 99u64 {
+                    true -> push_line_error(errors, line_number, "reason `", field_three, "` is not noise, allowed or known"),
+                    false -> {
+                        match note.length == 0u64 {
+                            true -> push_line_error(errors, line_number, "the row needs a one-line note saying why", "", ""),
+                            false -> {}
+                        };
+                        let dot_at: u64 = |byte_buffer|::find_byte(field_zero, 46u8);
+                        match dot_at >= field_zero.length {
+                            true -> push_line_error(errors, line_number, "expected a service and member", "", ""),
+                            false -> {
+                                let service: @[u8] = @field_zero[0..dot_at];
+                                let names: @[u8] = @field_zero[(dot_at + 1u64)..field_zero.length];
+                                let has_braces: bool8 = names.length >= 2u64 && names[0] == 123u8 && names[names.length - 1u64] == 125u8;
+                                let members_text: @[u8] = match has_braces {
+                                    true -> @names[1..(names.length - 1u64)],
+                                    false -> names
+                                };
+                                let names_has_comma: bool8 = |byte_buffer|::find_byte(names, 44u8) < names.length;
+                                expand_members(
+                                    service,
+                                    field_zero,
+                                    members_text,
+                                    has_braces,
+                                    names_has_comma,
+                                    field_one,
+                                    field_two,
+                                    reason_code,
+                                    line_number,
+                                    0u64,
+                                    baseline,
+                                    errors
+                                );
+                            }
+                        };
+                    }
+                };
+            }
+        };
+    }
+
+    machine scan_lines(
+        source: @[u8],
+        offset: u64,
+        line_number: u64,
+        baseline: @mutable Baseline,
+        errors: @mutable |text_list|::TextList
+    )
+        requires offset <= source.length
+        terminates?
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let split: |dynamic_storage|::LineSplit = |dynamic_storage|::next_line_split(source, offset);
+        match split.has_line {
+            false -> {},
+            true -> {
+                let line: @[u8] = |byte_buffer|::trim_ascii_bytes(@source[split.line_start..split.line_end]);
+                match line.length == 0u64 || line[0] == 35u8 {
+                    true -> {},
+                    false -> parse_row_line(line, line_number, baseline, errors)
+                };
+            }
+        };
+        transition !split.has_line || split.next_offset <= offset {
+            true -> {},
+            false -> scan_lines(source, split.next_offset, line_number +| 1u64, baseline, errors)
+        }
     }
 }
 
-public machine release_comparison(
+public machine comparison_release(
     comparison: Comparison
 )
-    crashes? Trap
-    crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    |dynamic_storage|::string_list_release(move comparison.new_rows);
-    |dynamic_storage|::string_list_release(move comparison.stale_keys);
-    |dynamic_storage|::u64_list_release(move comparison.stale_lines);
+    let Comparison { new_rows, stale_keys, stale_lines } = move comparison;
+    |text_list|::text_list_release(move new_rows);
+    |text_list|::text_list_release(move stale_keys);
+    |dynamic_storage|::u64_list_release(move stale_lines);
 }
 
 public machine comparison_is_clean(
@@ -1119,23 +752,32 @@ public machine comparison_is_clean(
 ) -> bool8
     reaches none
 {
-    comparison.new_rows.count == 0 && comparison.stale_keys.count == 0
+    |text_list|::text_list_count(@comparison.new_rows) == 0u64 && |text_list|::text_list_count(@comparison.stale_keys) == 0u64
 }
 
 public machine compare_rows_with_baseline(
     rows: @RowList,
     baseline: @Baseline
 ) -> Comparison
-    crashes? Trap
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory
 {
-    let current_set: |dynamic_storage|::StringMap = populate_current_set(@rows.rendered_keys, 0, new_string_map_checked());
-    let new_rows: |dynamic_storage|::StringList = collect_new_rows(@current_set, baseline, new_string_list_checked());
-    let stale_pair: StaleRowsPair = collect_stale_rows(@current_set, baseline, new_string_list_checked(), new_u64_list_checked(32));
-    let StaleRowsPair { keys as stale_keys, lines as stale_lines } = move stale_pair;
-    |dynamic_storage|::string_map_release(move current_set);
+    mutable current_set: |text_list|::StringSet = |text_list|::string_set_create();
+    populate_current_set(@rows.rendered_keys, 0u64, @mutable current_set);
+
+    let sorted_current: |text_list|::TextList = |dynamic_storage|::string_set_sorted_entries(@current_set);
+    mutable new_rows: |text_list|::TextList = |text_list|::text_list_create();
+    collect_new_rows(@sorted_current, baseline, 0u64, @mutable new_rows);
+    |text_list|::text_list_release(move sorted_current);
+
+    let sorted_baseline: |text_list|::TextList = |dynamic_storage|::count_map_sorted_keys(@baseline.rows_map);
+    mutable stale_keys: |text_list|::TextList = |text_list|::text_list_create();
+    mutable stale_lines: |dynamic_storage|::U64List = |dynamic_storage|::u64_list_create(32u64);
+    collect_stale_rows(@current_set, baseline, @sorted_baseline, 0u64, @mutable stale_keys, @mutable stale_lines);
+    |text_list|::text_list_release(move sorted_baseline);
+    |text_list|::string_set_release(move current_set);
+
     Comparison {
         new_rows: move new_rows,
         stale_keys: move stale_keys,
@@ -1143,148 +785,87 @@ public machine compare_rows_with_baseline(
     }
 
     machine populate_current_set(
-        rendered_keys: @|dynamic_storage|::StringList,
+        rendered_keys: @|text_list|::TextList,
         position: u64,
-        map: |dynamic_storage|::StringMap
-    ) -> |dynamic_storage|::StringMap
-        crashes? Trap
+        destination: @mutable |text_list|::StringSet
+    )
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringMap = match position < rendered_keys.count {
-            false -> move map,
-            true -> {
-                let rk_text_view: @[u8] = |pages|::as_slice::<u8>(@rendered_keys.text.run);
-                let rk_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(rendered_keys, position, rk_text_view.length);
-                populate_current_set(rendered_keys, position + 1, insert_map_safe(move map, @rk_text_view[rk_span.start..rk_span.end_offset], 1))
+        let total_keys: u64 = |text_list|::text_list_count(rendered_keys);
+        match position >= total_keys {
+            true -> {},
+            false -> {
+                _ = |text_list|::string_set_insert(destination, |text_list|::text_list_at(rendered_keys, position));
             }
         };
-        outcome
+        transition position >= total_keys {
+            true -> {},
+            false -> populate_current_set(rendered_keys, position + 1u64, destination)
+        }
     }
 
     machine collect_new_rows(
-        current_set: @|dynamic_storage|::StringMap,
+        sorted_current: @|text_list|::TextList,
         baseline: @Baseline,
-        out_new: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
+        position: u64,
+        destination: @mutable |text_list|::TextList
+    )
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringList = match |dynamic_storage|::string_map_sorted_indices(current_set) {
-            |dynamic_storage|::SortedIndicesOutcome::Failed { indices as failed_indices } -> {
-                |dynamic_storage|::u64_list_release(move failed_indices);
-                move out_new
-            },
-            |dynamic_storage|::SortedIndicesOutcome::Ok { indices as sorted } -> {
-                let filled: |dynamic_storage|::StringList = loop_current(current_set, @sorted, 0, baseline, move out_new);
-                |dynamic_storage|::u64_list_release(move sorted);
-                move filled
+        let total_entries: u64 = |text_list|::text_list_count(sorted_current);
+        match position >= total_entries {
+            true -> {},
+            false -> {
+                let row_key: @[u8] = |text_list|::text_list_at(sorted_current, position);
+                match |dynamic_storage|::count_map_contains(@baseline.rows_map, row_key) {
+                    true -> {},
+                    false -> |text_list|::text_list_append(destination, row_key)
+                };
             }
         };
-        outcome
-
-        machine loop_current(
-            current_set: @|dynamic_storage|::StringMap,
-            sorted: @|dynamic_storage|::U64List,
-            position: u64,
-            baseline: @Baseline,
-            out_new: |dynamic_storage|::StringList
-        ) -> |dynamic_storage|::StringList
-            crashes? Trap
-            crashes? Abort
-            terminates?
-            reaches |virtual_memory|::OsPageMemory
-        {
-            let outcome: |dynamic_storage|::StringList = match position < sorted.count {
-                false -> move out_new,
-                true -> {
-                    let entry_index: u64 = |dynamic_storage|::u64_list_get(sorted, position);
-                    let cs_text_view: @[u8] = |pages|::as_slice::<u8>(@current_set.text.run);
-                    let key_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_map_span(current_set, entry_index, cs_text_view.length);
-                    let key: @[u8] = @cs_text_view[key_span.start..key_span.end_offset];
-                    let in_baseline: bool8 = match |dynamic_storage|::string_map_lookup(@baseline.rows_map, key) {
-                        |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
-                        |dynamic_storage|::MapLookupOutcome::NotFound -> false
-                    };
-                    let next_new: |dynamic_storage|::StringList = match in_baseline {
-                        true -> move out_new,
-                        false -> push_string_safe(move out_new, key)
-                    };
-                    loop_current(current_set, sorted, position + 1, baseline, move next_new)
-                }
-            };
-            outcome
+        transition position >= total_entries {
+            true -> {},
+            false -> collect_new_rows(sorted_current, baseline, position + 1u64, destination)
         }
     }
 
     machine collect_stale_rows(
-        current_set: @|dynamic_storage|::StringMap,
+        current_set: @|text_list|::StringSet,
         baseline: @Baseline,
-        out_keys: |dynamic_storage|::StringList,
-        out_lines: |dynamic_storage|::U64List
-    ) -> StaleRowsPair
-        crashes? Trap
+        sorted_baseline: @|text_list|::TextList,
+        position: u64,
+        stale_keys: @mutable |text_list|::TextList,
+        stale_lines: @mutable |dynamic_storage|::U64List
+    )
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: StaleRowsPair = match |dynamic_storage|::string_map_sorted_indices(@baseline.rows_map) {
-            |dynamic_storage|::SortedIndicesOutcome::Failed { indices as failed_indices } -> {
-                |dynamic_storage|::u64_list_release(move failed_indices);
-                StaleRowsPair { keys: move out_keys, lines: move out_lines }
-            },
-            |dynamic_storage|::SortedIndicesOutcome::Ok { indices as sorted } -> {
-                let call_outcome: StaleRowsPair = loop_baseline(current_set, baseline, @sorted, 0, move out_keys, move out_lines);
-                |dynamic_storage|::u64_list_release(move sorted);
-                move call_outcome
+        let total_entries: u64 = |text_list|::text_list_count(sorted_baseline);
+        match position >= total_entries {
+            true -> {},
+            false -> {
+                let row_key: @[u8] = |text_list|::text_list_at(sorted_baseline, position);
+                match |text_list|::string_set_contains(current_set, row_key) {
+                    true -> {},
+                    false -> {
+                        let line_number: u64 = match |dynamic_storage|::count_map_lookup(@baseline.rows_map, row_key) {
+                            |dynamic_storage|::CountLookup::Found { value as slot } -> |dynamic_storage|::u64_list_get(@baseline.line_numbers, slot),
+                            |dynamic_storage|::CountLookup::Missing -> 0u64
+                        };
+                        |text_list|::text_list_append(stale_keys, row_key);
+                        |dynamic_storage|::u64_list_append(stale_lines, line_number);
+                    }
+                };
             }
         };
-        outcome
-
-        machine loop_baseline(
-            current_set: @|dynamic_storage|::StringMap,
-            baseline: @Baseline,
-            sorted: @|dynamic_storage|::U64List,
-            position: u64,
-            out_keys: |dynamic_storage|::StringList,
-            out_lines: |dynamic_storage|::U64List
-        ) -> StaleRowsPair
-            crashes? Trap
-            crashes? Abort
-            terminates?
-            reaches |virtual_memory|::OsPageMemory
-        {
-            let outcome: StaleRowsPair = match position < sorted.count {
-                false -> StaleRowsPair { keys: move out_keys, lines: move out_lines },
-                true -> {
-                    let entry_index: u64 = |dynamic_storage|::u64_list_get(sorted, position);
-                    let br_text_view: @[u8] = |pages|::as_slice::<u8>(@baseline.rows_map.text.run);
-                    let key_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_map_span(@baseline.rows_map, entry_index, br_text_view.length);
-                    let key: @[u8] = @br_text_view[key_span.start..key_span.end_offset];
-                    let slot: u64 = |dynamic_storage|::string_map_value(@baseline.rows_map, entry_index);
-                    let line_number: u64 = |dynamic_storage|::u64_list_get(@baseline.line_numbers, slot);
-                    let still_exists: bool8 = match |dynamic_storage|::string_map_lookup(current_set, key) {
-                        |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
-                        |dynamic_storage|::MapLookupOutcome::NotFound -> false
-                    };
-                    match still_exists {
-                        true -> loop_baseline(current_set, baseline, sorted, position + 1, move out_keys, move out_lines),
-                        false ->
-                            loop_baseline(
-                                current_set,
-                                baseline,
-                                sorted,
-                                position + 1,
-                                push_string_safe(move out_keys, key),
-                                push_u64_safe(move out_lines, line_number)
-                            )
-                    }
-                }
-            };
-            outcome
+        transition position >= total_entries {
+            true -> {},
+            false -> collect_stale_rows(current_set, baseline, sorted_baseline, position + 1u64, stale_keys, stale_lines)
         }
     }
 }
@@ -1292,162 +873,160 @@ public machine compare_rows_with_baseline(
 public machine render_comparison(
     comparison: @Comparison,
     total_rows: u64,
-    baseline: @Baseline,
-    output: |byte_helpers|::DynamicBytes
-) -> |byte_helpers|::DynamicBytes
-    crashes? Trap
+    baseline: @Baseline
+) -> |byte_buffer|::ByteBuffer
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory
 {
-    mutable reason_counts: [u64; 3] = [0, 0, 0];
-    count_reasons(@baseline.rows_map, @baseline.reasons, 0, @mutable reason_counts[..]);
-    mutable out0: |byte_helpers|::DynamicBytes = move output;
-    |byte_helpers|::buffer_clear(@mutable out0);
-    let out1: |byte_helpers|::DynamicBytes = append_bytes_safe(move out0, "check-portable-services: ");
-    let out2: |byte_helpers|::DynamicBytes = append_u64_safe(move out1, total_rows);
-    let out3: |byte_helpers|::DynamicBytes = append_bytes_safe(move out2, " rows; baseline ");
-    let out4: |byte_helpers|::DynamicBytes = append_u64_safe(move out3, baseline.rows_map.count);
-    let out5: |byte_helpers|::DynamicBytes = append_bytes_safe(move out4, " (");
-    let out6: |byte_helpers|::DynamicBytes = append_reason_counts(move out5, @reason_counts[..], 0, false);
-    let out7: |byte_helpers|::DynamicBytes = append_bytes_safe(move out6, ")\n");
+    mutable reason_counts: [u64; 3] = [0u64, 0u64, 0u64];
+    count_reasons(@baseline.reasons, 0u64, @mutable reason_counts[..]);
+    mutable output: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(1024u64);
+    |byte_buffer|::buffer_append_bytes(@mutable output, "check-portable-services: ");
+    |byte_buffer|::buffer_append_u64(@mutable output, total_rows);
+    |byte_buffer|::buffer_append_bytes(@mutable output, " rows; baseline ");
+    |byte_buffer|::buffer_append_u64(@mutable output, |dynamic_storage|::count_map_count(@baseline.rows_map));
+    |byte_buffer|::buffer_append_bytes(@mutable output, " (");
+    append_reason_counts(@mutable output, @reason_counts[..], 0u64, false);
+    |byte_buffer|::buffer_append_bytes(@mutable output, ")\n");
 
-    let out8: |byte_helpers|::DynamicBytes = match comparison.new_rows.count > 0 {
-        false -> move out7,
+    let new_count: u64 = |text_list|::text_list_count(@comparison.new_rows);
+    match new_count > 0u64 {
+        false -> {},
         true -> {
-            let section_out0: |byte_helpers|::DynamicBytes = append_bytes_safe(move out7, "\n");
-            let section_out1: |byte_helpers|::DynamicBytes = append_u64_safe(move section_out0, comparison.new_rows.count);
-            let section_out2: |byte_helpers|::DynamicBytes = append_bytes_safe(move section_out1, " rows are not in ");
-            let section_out3: |byte_helpers|::DynamicBytes = append_bytes_safe(move section_out2, baseline_rel());
-            let section_out4: |byte_helpers|::DynamicBytes = append_bytes_safe(
-                move section_out3,
+            |byte_buffer|::buffer_append_bytes(@mutable output, "\n");
+            |byte_buffer|::buffer_append_u64(@mutable output, new_count);
+            |byte_buffer|::buffer_append_bytes(@mutable output, " rows are not in ");
+            |byte_buffer|::buffer_append_bytes(@mutable output, baseline_relative());
+            |byte_buffer|::buffer_append_bytes(
+                @mutable output,
                 ". Read each in both adapter families, then fix the divergence or add the row with a reason (noise, allowed, or known with an explanatory note):\n"
             );
-            append_new_rows(move section_out4, @comparison.new_rows, 0)
+            append_new_rows(@mutable output, @comparison.new_rows, 0u64);
         }
     };
 
-    let outcome: |byte_helpers|::DynamicBytes = match comparison.stale_keys.count > 0 {
-        false -> move out8,
+    let stale_count: u64 = |text_list|::text_list_count(@comparison.stale_keys);
+    match stale_count > 0u64 {
+        false -> {},
         true -> {
-            let section_out0: |byte_helpers|::DynamicBytes = append_bytes_safe(move out8, "\n");
-            let section_out1: |byte_helpers|::DynamicBytes = append_u64_safe(move section_out0, comparison.stale_keys.count);
-            let section_out2: |byte_helpers|::DynamicBytes = append_bytes_safe(move section_out1, " baseline rows no longer appear; delete them from ");
-            let section_out3: |byte_helpers|::DynamicBytes = append_bytes_safe(move section_out2, baseline_rel());
-            let section_out4: |byte_helpers|::DynamicBytes = append_bytes_safe(move section_out3, ":\n");
-            append_stale_rows(move section_out4, @comparison.stale_keys, @comparison.stale_lines, 0)
+            |byte_buffer|::buffer_append_bytes(@mutable output, "\n");
+            |byte_buffer|::buffer_append_u64(@mutable output, stale_count);
+            |byte_buffer|::buffer_append_bytes(@mutable output, " baseline rows no longer appear; delete them from ");
+            |byte_buffer|::buffer_append_bytes(@mutable output, baseline_relative());
+            |byte_buffer|::buffer_append_bytes(@mutable output, ":\n");
+            append_stale_rows(@mutable output, @comparison.stale_keys, @comparison.stale_lines, 0u64);
         }
     };
-    outcome
+    move output
 
     machine count_reasons(
-        rows_map: @|dynamic_storage|::StringMap,
         reasons: @|dynamic_storage|::U64List,
-        slot_position: u64,
+        slot_index: u64,
         counts: @mutable [u64]
     )
-        requires counts.length >= 3
+        requires counts.length >= 3u64
         terminates?
         reaches none
     {
-        match slot_position < reasons.count {
-            false -> {},
-            true -> {
-                let code: u64 = |dynamic_storage|::u64_list_get(reasons, slot_position);
-                match code < 3 {
+        let total_slots: u64 = |dynamic_storage|::u64_list_count(reasons);
+        match slot_index >= total_slots {
+            true -> {},
+            false -> {
+                let code: u64 = |dynamic_storage|::u64_list_get(reasons, slot_index);
+                match code < 3u64 {
                     true -> {
-                        counts[code] = counts[code] +| 1;
+                        counts[code] = counts[code] +| 1u64;
                     },
                     false -> {}
                 };
-                count_reasons(rows_map, reasons, slot_position + 1, counts)
             }
         };
+        transition slot_index >= total_slots {
+            true -> {},
+            false -> count_reasons(reasons, slot_index + 1u64, counts)
+        }
     }
 
     machine append_reason_counts(
-        out: |byte_helpers|::DynamicBytes,
+        destination: @mutable |byte_buffer|::ByteBuffer,
         counts: @[u64],
         reason_code: u64,
         wrote_any: bool8
-    ) -> |byte_helpers|::DynamicBytes
-        requires counts.length >= 3
-        crashes? Trap
+    )
+        requires counts.length >= 3u64 && reason_code <= 3u64
+        terminates by 3u64 - reason_code
         crashes? Abort
-        terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |byte_helpers|::DynamicBytes = match reason_code < 3 {
-            false -> move out,
+        let has_entries: bool8 = reason_code < 3u64 && counts[reason_code] > 0u64;
+        match has_entries {
+            false -> {},
             true -> {
-                let reason_count: u64 = counts[reason_code];
-                match reason_count > 0 {
-                    false -> append_reason_counts(move out, counts, reason_code + 1, wrote_any),
-                    true -> {
-                        let sep_out: |byte_helpers|::DynamicBytes = match wrote_any {
-                            true -> append_bytes_safe(move out, ", "),
-                            false -> move out
-                        };
-                        let out1: |byte_helpers|::DynamicBytes = append_u64_safe(move sep_out, reason_count);
-                        let out2: |byte_helpers|::DynamicBytes = append_byte_safe(move out1, 32);
-                        let out3: |byte_helpers|::DynamicBytes = append_bytes_safe(move out2, reason_word(reason_code));
-                        append_reason_counts(move out3, counts, reason_code + 1, true)
-                    }
-                }
+                match wrote_any {
+                    true -> |byte_buffer|::buffer_append_bytes(destination, ", "),
+                    false -> {}
+                };
+                |byte_buffer|::buffer_append_u64(destination, counts[reason_code]);
+                |byte_buffer|::buffer_append_byte(destination, 32u8);
+                |byte_buffer|::buffer_append_bytes(destination, reason_word(reason_code));
             }
         };
-        outcome
+        transition reason_code >= 3u64 {
+            true -> {},
+            false -> append_reason_counts(destination, counts, reason_code + 1u64, wrote_any || has_entries)
+        }
     }
 
     machine append_new_rows(
-        out: |byte_helpers|::DynamicBytes,
-        new_rows: @|dynamic_storage|::StringList,
+        destination: @mutable |byte_buffer|::ByteBuffer,
+        new_rows: @|text_list|::TextList,
         position: u64
-    ) -> |byte_helpers|::DynamicBytes
-        crashes? Trap
+    )
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |byte_helpers|::DynamicBytes = match position < new_rows.count {
-            false -> move out,
-            true -> {
-                let nr_text_view: @[u8] = |pages|::as_slice::<u8>(@new_rows.text.run);
-                let nr_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(new_rows, position, nr_text_view.length);
-                let next_out0: |byte_helpers|::DynamicBytes = append_bytes_safe(move out, "  ");
-                let next_out1: |byte_helpers|::DynamicBytes = append_bytes_safe(move next_out0, @nr_text_view[nr_span.start..nr_span.end_offset]);
-                let next_out: |byte_helpers|::DynamicBytes = append_bytes_safe(move next_out1, " | <reason> | <why>\n");
-                append_new_rows(move next_out, new_rows, position + 1)
+        let total_rows: u64 = |text_list|::text_list_count(new_rows);
+        match position >= total_rows {
+            true -> {},
+            false -> {
+                |byte_buffer|::buffer_append_bytes(destination, "  ");
+                |byte_buffer|::buffer_append_bytes(destination, |text_list|::text_list_at(new_rows, position));
+                |byte_buffer|::buffer_append_bytes(destination, " | <reason> | <why>\n");
             }
         };
-        outcome
+        transition position >= total_rows {
+            true -> {},
+            false -> append_new_rows(destination, new_rows, position + 1u64)
+        }
     }
 
     machine append_stale_rows(
-        out: |byte_helpers|::DynamicBytes,
-        stale_keys: @|dynamic_storage|::StringList,
+        destination: @mutable |byte_buffer|::ByteBuffer,
+        stale_keys: @|text_list|::TextList,
         stale_lines: @|dynamic_storage|::U64List,
         position: u64
-    ) -> |byte_helpers|::DynamicBytes
-        crashes? Trap
+    )
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |byte_helpers|::DynamicBytes = match position < stale_keys.count {
-            false -> move out,
-            true -> {
-                let next_out0: |byte_helpers|::DynamicBytes = append_bytes_safe(move out, "  line ");
-                let next_out1: |byte_helpers|::DynamicBytes = append_u64_safe(move next_out0, |dynamic_storage|::u64_list_get(stale_lines, position));
-                let sk_text_view: @[u8] = |pages|::as_slice::<u8>(@stale_keys.text.run);
-                let sort_key_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(stale_keys, position, sk_text_view.length);
-                let next_out2: |byte_helpers|::DynamicBytes = append_bytes_safe(move next_out1, ": ");
-                let next_out3: |byte_helpers|::DynamicBytes = append_bytes_safe(move next_out2, @sk_text_view[sort_key_span.start..sort_key_span.end_offset]);
-                let next_out: |byte_helpers|::DynamicBytes = append_byte_safe(move next_out3, 10);
-                append_stale_rows(move next_out, stale_keys, stale_lines, position + 1)
+        let total_rows: u64 = |text_list|::text_list_count(stale_keys);
+        match position >= total_rows {
+            true -> {},
+            false -> {
+                |byte_buffer|::buffer_append_bytes(destination, "  line ");
+                |byte_buffer|::buffer_append_u64(destination, |dynamic_storage|::u64_list_get(stale_lines, position));
+                |byte_buffer|::buffer_append_bytes(destination, ": ");
+                |byte_buffer|::buffer_append_bytes(destination, |text_list|::text_list_at(stale_keys, position));
+                |byte_buffer|::buffer_append_byte(destination, 10u8);
             }
         };
-        outcome
+        transition position >= total_rows {
+            true -> {},
+            false -> append_stale_rows(destination, stale_keys, stale_lines, position + 1u64)
+        }
     }
 }
 
@@ -1455,7 +1034,6 @@ public machine collect_rows(
     system_root: @[u8]
 ) -> CollectRowsOutcome
     blocks?
-    crashes? Trap
     crashes? Abort
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
@@ -1463,302 +1041,159 @@ public machine collect_rows(
     let outcome: CollectRowsOutcome = match blocks? |facts|::system_selections(system_root) {
         |facts|::SelectionTableOutcome::Failed { error_message } -> CollectRowsOutcome::Failed { error_message: move error_message },
         |facts|::SelectionTableOutcome::Ok { table as selections } -> {
-            let loaded: LoadedFamiliesOutcome = blocks? load_all_families(system_root, @selections);
-            let LoadedFamiliesOutcome {
-                ok as loaded_ok,
-                error_message as loaded_error,
-                families as loaded_families
-            } = move loaded;
-            match loaded_ok {
-                false -> {
-                    |facts|::release_provider_selection_table(move selections);
-                    release_six_families(move loaded_families);
-                    CollectRowsOutcome::Failed { error_message: move loaded_error }
+            mutable families: LoadedFamilies = LoadedFamilies {
+                linux_x86_64: |family|::family_create(),
+                linux_arm64: |family|::family_create(),
+                macos_arm64: |family|::family_create(),
+                macos_x86_64: |family|::family_create(),
+                windows_x86_64: |family|::family_create(),
+                windows_arm64: |family|::family_create()
+            };
+            let load_status: |family|::FamilyStatus = blocks? load_all_targets(system_root, @selections, @mutable families, 0u64);
+            match move load_status {
+                |family|::FamilyStatus::Failed { error_message } -> {
+                    |facts|::provider_selection_table_release(move selections);
+                    release_loaded_families(move families);
+                    CollectRowsOutcome::Failed { error_message: move error_message }
                 },
-                true -> {
-                    |byte_helpers|::buffer_release(move loaded_error);
-                    let collected_rows_outcome: CollectRowsOutcome = evaluate_services(@selections, @loaded_families, 0, row_list_new());
-                    |facts|::release_provider_selection_table(move selections);
-                    release_six_families(move loaded_families);
-                    match collected_rows_outcome {
-                        CollectRowsOutcome::Failed { error_message } -> CollectRowsOutcome::Failed { error_message: move error_message },
-                        CollectRowsOutcome::Ok { rows } -> CollectRowsOutcome::Ok { rows: row_list_sort(move rows) }
+                |family|::FamilyStatus::Ok -> {
+                    mutable rows: RowList = row_list_create();
+                    let eval_status: |family|::FamilyStatus = evaluate_services(@selections, @families, 0u64, @mutable rows);
+                    |facts|::provider_selection_table_release(move selections);
+                    release_loaded_families(move families);
+                    match move eval_status {
+                        |family|::FamilyStatus::Failed { error_message } -> {
+                            row_list_release(move rows);
+                            CollectRowsOutcome::Failed { error_message: move error_message }
+                        },
+                        |family|::FamilyStatus::Ok -> CollectRowsOutcome::Ok { rows: row_list_sort(move rows) }
                     }
                 }
             }
         }
     };
-    outcome
+    move outcome
 
-    machine borrow_family<'a>(
-        families: @'a LoadedFamilies,
+    machine borrow_family<'view>(
+        families: @'view LoadedFamilies,
         target_index: u64
-    ) -> @'a |family|::Family
+    ) -> @'view |family|::Family
         reaches none
     {
         transition target_index {
-            0 -> @families.fam0,
-            1 -> @families.fam1,
-            2 -> @families.fam2,
-            3 -> @families.fam3,
-            4 -> @families.fam4,
-            _ -> @families.fam5
+            0u64 -> @families.linux_x86_64,
+            1u64 -> @families.linux_arm64,
+            2u64 -> @families.macos_arm64,
+            3u64 -> @families.macos_x86_64,
+            4u64 -> @families.windows_x86_64,
+            _ -> @families.windows_arm64
         }
     }
 
-    machine release_six_families(
+    machine borrow_family_mut<'view>(
+        families: @'view mutable LoadedFamilies,
+        target_index: u64
+    ) -> @'view mutable |family|::Family
+        reaches none
+    {
+        transition target_index {
+            0u64 -> @mutable families.linux_x86_64,
+            1u64 -> @mutable families.linux_arm64,
+            2u64 -> @mutable families.macos_arm64,
+            3u64 -> @mutable families.macos_x86_64,
+            4u64 -> @mutable families.windows_x86_64,
+            _ -> @mutable families.windows_arm64
+        }
+    }
+
+    machine release_loaded_families(
         families: LoadedFamilies
     )
-        crashes? Trap
-        crashes? Abort
         reaches |virtual_memory|::OsPageMemory
     {
-        let LoadedFamilies { fam0, fam1, fam2, fam3, fam4, fam5 } = move families;
-        |family|::family_release(move fam0);
-        |family|::family_release(move fam1);
-        |family|::family_release(move fam2);
-        |family|::family_release(move fam3);
-        |family|::family_release(move fam4);
-        |family|::family_release(move fam5);
+        let LoadedFamilies {
+            linux_x86_64,
+            linux_arm64,
+            macos_arm64,
+            macos_x86_64,
+            windows_x86_64,
+            windows_arm64
+        } = move families;
+        |family|::family_release(move linux_x86_64);
+        |family|::family_release(move linux_arm64);
+        |family|::family_release(move macos_arm64);
+        |family|::family_release(move macos_x86_64);
+        |family|::family_release(move windows_x86_64);
+        |family|::family_release(move windows_arm64);
     }
 
-    machine load_single_family(
+    machine load_all_targets(
         system_root: @[u8],
-        target_index: u64,
-        selections: @|facts|::ProviderSelectionTable
-    ) -> |family|::FamilyOutcome
+        selections: @|facts|::ProviderSelectionTable,
+        families: @mutable LoadedFamilies,
+        target_index: u64
+    ) -> |family|::FamilyStatus
+        requires target_index <= HOSTED_TARGET_COUNT
         blocks?
-        crashes? Trap
         crashes? Abort
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     {
-        let target: @[u8] = hosted_target_name(target_index);
-        let outcome: |family|::FamilyOutcome = match blocks? |family|::family_load(system_root, target, selections) {
-            |family|::FamilyOutcome::Failed { error_message } -> |family|::FamilyOutcome::Failed { error_message: move error_message },
-            |family|::FamilyOutcome::Ok { family } -> {
-                let mut_outcome: |family|::FamilyMutationOutcome = select_all_for_target(move family, target, selections, 0);
-                match mut_outcome {
-                    |family|::FamilyMutationOutcome::Ok { family as ready } -> |family|::FamilyOutcome::Ok { family: move ready },
-                    |family|::FamilyMutationOutcome::Failed { family as failed_fam, error_message } -> {
-                        |family|::family_release(move failed_fam);
-                        let prefixed0: |byte_helpers|::DynamicBytes = |facts|::make_bytes(target);
-                        let prefixed1: |byte_helpers|::DynamicBytes = append_bytes_safe(move prefixed0, ": ");
-                        let error_m_view: @[u8] = |pages|::as_slice::<u8>(@error_message.run);
-                        let prefixed: |byte_helpers|::DynamicBytes = append_bytes_safe(
-                            move prefixed1,
-                            @error_m_view[0..|byte_helpers|::min_u64(error_message.length, error_m_view.length)]
-                        );
-                        |byte_helpers|::buffer_release(move error_message);
-                        |family|::FamilyOutcome::Failed { error_message: move prefixed }
-                    }
-                }
-            }
-        };
-        outcome
-
-        machine select_all_for_target(
-            family: |family|::Family,
-            target: @[u8],
-            selections: @|facts|::ProviderSelectionTable,
-            service_position: u64
-        ) -> |family|::FamilyMutationOutcome
-            crashes? Trap
-            crashes? Abort
-            terminates?
-            reaches |virtual_memory|::OsPageMemory
-        {
-            let outcome: |family|::FamilyMutationOutcome = match service_position < selections.distinct_services.count {
-                false -> |family|::FamilyMutationOutcome::Ok { family: move family },
-                true -> {
-                    let ds_text_view: @[u8] = |pages|::as_slice::<u8>(@selections.distinct_services.text.run);
-                    let ds_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(
-                        @selections.distinct_services,
-                        service_position,
-                        ds_text_view.length
-                    );
-                    let service: @[u8] = @ds_text_view[ds_span.start..ds_span.end_offset];
-                    let scratch: |byte_helpers|::DynamicBytes = |facts|::make_bytes("");
-                    let lookup: |facts|::SelectionLookupOutcome = |facts|::selection_lookup(selections, service, target, move scratch);
-                    let |facts|::SelectionLookupOutcome {
-                        found as lookup_found,
-                        row_index as lookup_row,
-                        scratch as returned_scratch
-                    } = move lookup;
-                    |byte_helpers|::buffer_release(move returned_scratch);
-                    match lookup_found {
-                        false -> select_all_for_target(move family, target, selections, service_position + 1),
-                        true -> {
-                            let sf_text_view: @[u8] = |pages|::as_slice::<u8>(@selections.files.text.run);
-                            let sp_text_view: @[u8] = |pages|::as_slice::<u8>(@selections.providers.text.run);
-                            let selection_file_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(
-                                @selections.files,
-                                lookup_row,
-                                sf_text_view.length
-                            );
-                            let file_path: @[u8] = @sf_text_view[selection_file_span.start..selection_file_span.end_offset];
-                            let sp_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@selections.providers, lookup_row, sp_text_view.length);
-                            let provider: @[u8] = @sp_text_view[sp_span.start..sp_span.end_offset];
-                            match |family|::family_select(move family, service, file_path, provider) {
-                                |family|::FamilyMutationOutcome::Failed { family as failed_fam, error_message } ->
-                                    |family|::FamilyMutationOutcome::Failed { family: move failed_fam, error_message: move error_message },
-                                |family|::FamilyMutationOutcome::Ok { family as updated } ->
-                                    select_all_for_target(move updated, target, selections, service_position + 1)
+        let outcome: |family|::FamilyStatus = match target_index >= HOSTED_TARGET_COUNT {
+            true -> |family|::FamilyStatus::Ok,
+            false -> {
+                let target_name: @[u8] = hosted_target_name(target_index);
+                let target_family: @mutable |family|::Family = borrow_family_mut(families, target_index);
+                match blocks? |family|::family_load_into(system_root, target_name, selections, target_family) {
+                    |family|::FamilyStatus::Failed { error_message } -> |family|::FamilyStatus::Failed { error_message: move error_message },
+                    |family|::FamilyStatus::Ok ->
+                        match select_all_for_target(target_family, target_name, selections, 0u64) {
+                            |family|::FamilyStatus::Ok -> blocks? load_all_targets(system_root, selections, families, target_index + 1u64),
+                            |family|::FamilyStatus::Failed { error_message } -> {
+                                let prefixed: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3(
+                                    target_name,
+                                    ": ",
+                                    |byte_buffer|::buffer_as_bytes(@error_message)
+                                );
+                                |byte_buffer|::buffer_release(move error_message);
+                                |family|::FamilyStatus::Failed { error_message: move prefixed }
                             }
                         }
-                    }
                 }
-            };
-            outcome
-        }
-    }
-
-    machine empty_family_uninitialized_panic(
-    ) -> |family|::Family
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: |family|::Family = match |family|::family_new() {
-            |family|::FamilyOutcome::Ok { family } -> move family,
-            |family|::FamilyOutcome::Failed { error_message } -> {
-                |byte_helpers|::buffer_release(move error_message);
-                crash Abort;
             }
         };
-        outcome
+        move outcome
     }
 
-    machine load_all_families(
-        system_root: @[u8],
-        selections: @|facts|::ProviderSelectionTable
-    ) -> LoadedFamiliesOutcome
-        blocks?
-        crashes? Trap
+    machine select_all_for_target(
+        family: @mutable |family|::Family,
+        target_name: @[u8],
+        selections: @|facts|::ProviderSelectionTable,
+        service_index: u64
+    ) -> |family|::FamilyStatus
         crashes? Abort
         terminates?
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let fam0_outcome: |family|::FamilyOutcome = blocks? load_single_family(system_root, 0, selections);
-        let outcome: LoadedFamiliesOutcome = match fam0_outcome {
-            |family|::FamilyOutcome::Failed { error_message } ->
-                LoadedFamiliesOutcome {
-                    ok: false,
-                    error_message: move error_message,
-                    families: LoadedFamilies {
-                        fam0: empty_family_uninitialized_panic(),
-                        fam1: empty_family_uninitialized_panic(),
-                        fam2: empty_family_uninitialized_panic(),
-                        fam3: empty_family_uninitialized_panic(),
-                        fam4: empty_family_uninitialized_panic(),
-                        fam5: empty_family_uninitialized_panic()
-                    }
-                },
-            |family|::FamilyOutcome::Ok { family as fam0 } -> {
-                let fam1_outcome: |family|::FamilyOutcome = blocks? load_single_family(system_root, 1, selections);
-                match fam1_outcome {
-                    |family|::FamilyOutcome::Failed { error_message } ->
-                        LoadedFamiliesOutcome {
-                            ok: false,
-                            error_message: move error_message,
-                            families: LoadedFamilies {
-                                fam0: move fam0,
-                                fam1: empty_family_uninitialized_panic(),
-                                fam2: empty_family_uninitialized_panic(),
-                                fam3: empty_family_uninitialized_panic(),
-                                fam4: empty_family_uninitialized_panic(),
-                                fam5: empty_family_uninitialized_panic()
-                            }
-                        },
-                    |family|::FamilyOutcome::Ok { family as fam1 } -> {
-                        let fam2_outcome: |family|::FamilyOutcome = blocks? load_single_family(system_root, 2, selections);
-                        match fam2_outcome {
-                            |family|::FamilyOutcome::Failed { error_message } ->
-                                LoadedFamiliesOutcome {
-                                    ok: false,
-                                    error_message: move error_message,
-                                    families: LoadedFamilies {
-                                        fam0: move fam0,
-                                        fam1: move fam1,
-                                        fam2: empty_family_uninitialized_panic(),
-                                        fam3: empty_family_uninitialized_panic(),
-                                        fam4: empty_family_uninitialized_panic(),
-                                        fam5: empty_family_uninitialized_panic()
-                                    }
-                                },
-                            |family|::FamilyOutcome::Ok { family as fam2 } -> {
-                                let fam3_outcome: |family|::FamilyOutcome = blocks? load_single_family(system_root, 3, selections);
-                                match fam3_outcome {
-                                    |family|::FamilyOutcome::Failed { error_message } ->
-                                        LoadedFamiliesOutcome {
-                                            ok: false,
-                                            error_message: move error_message,
-                                            families: LoadedFamilies {
-                                                fam0: move fam0,
-                                                fam1: move fam1,
-                                                fam2: move fam2,
-                                                fam3: empty_family_uninitialized_panic(),
-                                                fam4: empty_family_uninitialized_panic(),
-                                                fam5: empty_family_uninitialized_panic()
-                                            }
-                                        },
-                                    |family|::FamilyOutcome::Ok { family as fam3 } -> {
-                                        let fam4_outcome: |family|::FamilyOutcome = blocks? load_single_family(system_root, 4, selections);
-                                        match fam4_outcome {
-                                            |family|::FamilyOutcome::Failed { error_message } ->
-                                                LoadedFamiliesOutcome {
-                                                    ok: false,
-                                                    error_message: move error_message,
-                                                    families: LoadedFamilies {
-                                                        fam0: move fam0,
-                                                        fam1: move fam1,
-                                                        fam2: move fam2,
-                                                        fam3: move fam3,
-                                                        fam4: empty_family_uninitialized_panic(),
-                                                        fam5: empty_family_uninitialized_panic()
-                                                    }
-                                                },
-                                            |family|::FamilyOutcome::Ok { family as fam4 } -> {
-                                                let fam5_outcome: |family|::FamilyOutcome = blocks? load_single_family(system_root, 5, selections);
-                                                match fam5_outcome {
-                                                    |family|::FamilyOutcome::Failed { error_message } ->
-                                                        LoadedFamiliesOutcome {
-                                                            ok: false,
-                                                            error_message: move error_message,
-                                                            families: LoadedFamilies {
-                                                                fam0: move fam0,
-                                                                fam1: move fam1,
-                                                                fam2: move fam2,
-                                                                fam3: move fam3,
-                                                                fam4: move fam4,
-                                                                fam5: empty_family_uninitialized_panic()
-                                                            }
-                                                        },
-                                                    |family|::FamilyOutcome::Ok { family as fam5 } ->
-                                                        LoadedFamiliesOutcome {
-                                                            ok: true,
-                                                            error_message: |facts|::make_bytes(""),
-                                                            families: LoadedFamilies {
-                                                                fam0: move fam0,
-                                                                fam1: move fam1,
-                                                                fam2: move fam2,
-                                                                fam3: move fam3,
-                                                                fam4: move fam4,
-                                                                fam5: move fam5
-                                                            }
-                                                        }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+        let total_services: u64 = |text_list|::text_list_count(@selections.distinct_services);
+        let outcome: |family|::FamilyStatus = match service_index >= total_services {
+            true -> |family|::FamilyStatus::Ok,
+            false -> {
+                let service: @[u8] = |text_list|::text_list_at(@selections.distinct_services, service_index);
+                match |facts|::selection_lookup(selections, service, target_name) {
+                    |dynamic_storage|::CountLookup::Missing -> select_all_for_target(family, target_name, selections, service_index + 1u64),
+                    |dynamic_storage|::CountLookup::Found { value as row_index } -> {
+                        let file_path: @[u8] = |text_list|::text_list_at(@selections.files, row_index);
+                        let provider: @[u8] = |text_list|::text_list_at(@selections.providers, row_index);
+                        match |family|::family_select(family, service, file_path, provider) {
+                            |family|::FamilyStatus::Failed { error_message } -> |family|::FamilyStatus::Failed { error_message: move error_message },
+                            |family|::FamilyStatus::Ok -> select_all_for_target(family, target_name, selections, service_index + 1u64)
                         }
                     }
                 }
             }
         };
-        outcome
+        move outcome
     }
 
     machine service_covers_all_hosted(
@@ -1766,282 +1201,213 @@ public machine collect_rows(
         service: @[u8],
         target_index: u64
     ) -> bool8
-        crashes? Trap
+        requires target_index <= HOSTED_TARGET_COUNT
+        terminates by HOSTED_TARGET_COUNT - target_index
         crashes? Abort
-        terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: bool8 = match target_index < HOSTED_TARGET_COUNT {
-            false -> true,
-            true -> {
-                let scratch: |byte_helpers|::DynamicBytes = |facts|::make_bytes("");
-                let lookup: |facts|::SelectionLookupOutcome = |facts|::selection_lookup(selections, service, hosted_target_name(target_index), move scratch);
-                let |facts|::SelectionLookupOutcome {
-                    found as lookup_found,
-                    row_index as _,
-                    scratch as returned_scratch
-                } = move lookup;
-                |byte_helpers|::buffer_release(move returned_scratch);
-                match lookup_found {
-                    true -> service_covers_all_hosted(selections, service, target_index + 1),
-                    false -> false
+        let covered: bool8 = match target_index >= HOSTED_TARGET_COUNT {
+            true -> true,
+            false ->
+                match |facts|::selection_lookup(selections, service, hosted_target_name(target_index)) {
+                    |dynamic_storage|::CountLookup::Missing -> false,
+                    |dynamic_storage|::CountLookup::Found { value as _ } -> service_covers_all_hosted(selections, service, target_index + 1u64)
                 }
-            }
         };
-        outcome
+        covered
     }
 
     machine evaluate_services(
         selections: @|facts|::ProviderSelectionTable,
         families: @LoadedFamilies,
-        service_position: u64,
-        rows: RowList
-    ) -> CollectRowsOutcome
-        crashes? Trap
+        service_index: u64,
+        rows: @mutable RowList
+    ) -> |family|::FamilyStatus
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: CollectRowsOutcome = match service_position < selections.distinct_services.count {
-            false -> CollectRowsOutcome::Ok { rows: move rows },
-            true -> {
-                let ds_text_view: @[u8] = |pages|::as_slice::<u8>(@selections.distinct_services.text.run);
-                let ds_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(
-                    @selections.distinct_services,
-                    service_position,
-                    ds_text_view.length
-                );
-                let service: @[u8] = @ds_text_view[ds_span.start..ds_span.end_offset];
-                match service_covers_all_hosted(selections, service, 0) {
-                    false -> evaluate_services(selections, families, service_position + 1, move rows),
-                    true -> {
-                        let service_outcome: CollectRowsOutcome = evaluate_one_service(families, service, move rows);
-                        match service_outcome {
-                            CollectRowsOutcome::Failed { error_message } -> CollectRowsOutcome::Failed { error_message: move error_message },
-                            CollectRowsOutcome::Ok { rows as updated_rows } -> evaluate_services(selections, families, service_position + 1, move updated_rows)
+        let total_services: u64 = |text_list|::text_list_count(@selections.distinct_services);
+        let outcome: |family|::FamilyStatus = match service_index >= total_services {
+            true -> |family|::FamilyStatus::Ok,
+            false -> {
+                let service: @[u8] = |text_list|::text_list_at(@selections.distinct_services, service_index);
+                match service_covers_all_hosted(selections, service, 0u64) {
+                    false -> evaluate_services(selections, families, service_index + 1u64, rows),
+                    true ->
+                        match evaluate_one_service(families, service, rows) {
+                            |family|::FamilyStatus::Failed { error_message } -> |family|::FamilyStatus::Failed { error_message: move error_message },
+                            |family|::FamilyStatus::Ok -> evaluate_services(selections, families, service_index + 1u64, rows)
                         }
-                    }
                 }
             }
         };
-        outcome
+        move outcome
     }
 
     machine evaluate_one_service(
         families: @LoadedFamilies,
         service: @[u8],
-        rows: RowList
-    ) -> CollectRowsOutcome
-        crashes? Trap
+        rows: @mutable RowList
+    ) -> |family|::FamilyStatus
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        // Record unique `(member, fact)` -> 6-bit target mask in one StringMap!
-        // Key format: `member\tfact`, value: bitmask over targets `0..5`.
-        let pair_masks0: |dynamic_storage|::StringMap = new_string_map_checked();
-        let member_len_map0: |dynamic_storage|::StringMap = new_string_map_checked();
-        let accumulator: AccumulateFactsOutcome = accumulate_target_facts(families, service, 0, move pair_masks0, move member_len_map0);
-        let AccumulateFactsOutcome {
-            ok as acc_ok,
-            error_message as acc_error,
-            pair_masks as acc_masks,
-            member_len_map as acc_lens
-        } = move accumulator;
-        let outcome: CollectRowsOutcome = match acc_ok {
-            false -> {
-                |dynamic_storage|::string_map_release(move acc_masks);
-                |dynamic_storage|::string_map_release(move acc_lens);
-                release_row_list(move rows);
-                CollectRowsOutcome::Failed { error_message: move acc_error }
+        mutable pair_masks: |dynamic_storage|::CountMap = |dynamic_storage|::count_map_create();
+        mutable member_lengths: |dynamic_storage|::CountMap = |dynamic_storage|::count_map_create();
+        let status: |family|::FamilyStatus = accumulate_target_facts(families, service, 0u64, @mutable pair_masks, @mutable member_lengths);
+        let outcome: |family|::FamilyStatus = match move status {
+            |family|::FamilyStatus::Failed { error_message } -> {
+                |dynamic_storage|::count_map_release(move pair_masks);
+                |dynamic_storage|::count_map_release(move member_lengths);
+                |family|::FamilyStatus::Failed { error_message: move error_message }
             },
-            true -> {
-                |byte_helpers|::buffer_release(move acc_error);
-                let populated: RowList = emit_subset_rows(service, @acc_masks, @acc_lens, 0, move rows);
-                |dynamic_storage|::string_map_release(move acc_masks);
-                |dynamic_storage|::string_map_release(move acc_lens);
-                CollectRowsOutcome::Ok { rows: move populated }
+            |family|::FamilyStatus::Ok -> {
+                emit_subset_rows(service, @pair_masks, @member_lengths, 0u64, rows);
+                |dynamic_storage|::count_map_release(move pair_masks);
+                |dynamic_storage|::count_map_release(move member_lengths);
+                |family|::FamilyStatus::Ok
             }
         };
-        outcome
+        move outcome
 
         machine accumulate_target_facts(
             families: @LoadedFamilies,
             service: @[u8],
             target_index: u64,
-            pair_masks: |dynamic_storage|::StringMap,
-            member_len_map: |dynamic_storage|::StringMap
-        ) -> AccumulateFactsOutcome
-            crashes? Trap
+            pair_masks: @mutable |dynamic_storage|::CountMap,
+            member_lengths: @mutable |dynamic_storage|::CountMap
+        ) -> |family|::FamilyStatus
+            requires target_index <= HOSTED_TARGET_COUNT
             crashes? Abort
             terminates?
             reaches |virtual_memory|::OsPageMemory
         {
-            let outcome: AccumulateFactsOutcome = match target_index < HOSTED_TARGET_COUNT {
-                false ->
-                    AccumulateFactsOutcome {
-                        ok: true,
-                        error_message: |facts|::make_bytes(""),
-                        pair_masks: move pair_masks,
-                        member_len_map: move member_len_map
-                    },
-                true -> {
-                    let family: @|family|::Family = borrow_family(families, target_index);
-                    let head_node: u64 = match |dynamic_storage|::string_map_lookup(@family.selected_service_heads, service) {
-                        |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value } -> value,
-                        |dynamic_storage|::MapLookupOutcome::NotFound -> 18446744073709551615u64
+            let outcome: |family|::FamilyStatus = match target_index >= HOSTED_TARGET_COUNT {
+                true -> |family|::FamilyStatus::Ok,
+                false -> {
+                    let target_family: @|family|::Family = borrow_family(families, target_index);
+                    let head_node: u64 = match |dynamic_storage|::count_map_lookup(@target_family.selected_service_heads, service) {
+                        |dynamic_storage|::CountLookup::Found { value } -> value,
+                        |dynamic_storage|::CountLookup::Missing -> NO_NODE
                     };
-                    let step: AccumulateFactsOutcome = walk_selected_members(family, head_node, 1 << target_index, move pair_masks, move member_len_map);
-                    let AccumulateFactsOutcome {
-                        ok as step_ok,
-                        error_message as step_error,
-                        pair_masks as step_masks,
-                        member_len_map as step_lens
-                    } = move step;
-                    match step_ok {
-                        false ->
-                            AccumulateFactsOutcome {
-                                ok: false,
-                                error_message: move step_error,
-                                pair_masks: move step_masks,
-                                member_len_map: move step_lens
-                            },
-                        true -> {
-                            |byte_helpers|::buffer_release(move step_error);
-                            accumulate_target_facts(families, service, target_index + 1, move step_masks, move step_lens)
-                        }
+                    match walk_selected_members(target_family, head_node, 1u64 << target_index, pair_masks, member_lengths) {
+                        |family|::FamilyStatus::Failed { error_message } -> |family|::FamilyStatus::Failed { error_message: move error_message },
+                        |family|::FamilyStatus::Ok -> accumulate_target_facts(families, service, target_index + 1u64, pair_masks, member_lengths)
                     }
                 }
             };
-            outcome
+            move outcome
         }
 
         machine walk_selected_members(
             family: @|family|::Family,
             node_id: u64,
             target_bit: u64,
-            pair_masks: |dynamic_storage|::StringMap,
-            member_len_map: |dynamic_storage|::StringMap
-        ) -> AccumulateFactsOutcome
-            crashes? Trap
+            pair_masks: @mutable |dynamic_storage|::CountMap,
+            member_lengths: @mutable |dynamic_storage|::CountMap
+        ) -> |family|::FamilyStatus
             crashes? Abort
             terminates?
             reaches |virtual_memory|::OsPageMemory
         {
-            let outcome: AccumulateFactsOutcome = match node_id == 18446744073709551615u64 {
-                true ->
-                    AccumulateFactsOutcome {
-                        ok: true,
-                        error_message: |facts|::make_bytes(""),
-                        pair_masks: move pair_masks,
-                        member_len_map: move member_len_map
-                    },
+            let outcome: |family|::FamilyStatus = match node_id == NO_NODE {
+                true -> |family|::FamilyStatus::Ok,
                 false -> {
-                    let smn_text_view: @[u8] = |pages|::as_slice::<u8>(@family.selected_member_names.text.run);
-                    let smn_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(@family.selected_member_names, node_id, smn_text_view.length);
-                    let member_name: @[u8] = @smn_text_view[smn_span.start..smn_span.end_offset];
+                    let member_name: @[u8] = |text_list|::text_list_at(@family.selected_member_names, node_id);
                     let body_id: u64 = |dynamic_storage|::u64_list_get(@family.selected_member_bodies, node_id);
                     let next_node_id: u64 = |dynamic_storage|::u64_list_get(@family.selected_member_nexts, node_id);
-                    match |family|::family_member_facts(family, body_id, new_string_map_checked()) {
-                        |family|::MemberFactsOutcome::Failed { facts_map, error_message } -> {
-                            |dynamic_storage|::string_map_release(move facts_map);
-                            AccumulateFactsOutcome {
-                                ok: false,
-                                error_message: move error_message,
-                                pair_masks: move pair_masks,
-                                member_len_map: move member_len_map
-                            }
+                    mutable member_facts: |text_list|::StringSet = |text_list|::string_set_create();
+                    let step_status: |family|::FamilyStatus = |family|::family_member_facts(family, body_id, @mutable member_facts);
+                    match move step_status {
+                        |family|::FamilyStatus::Failed { error_message } -> {
+                            |text_list|::string_set_release(move member_facts);
+                            |family|::FamilyStatus::Failed { error_message: move error_message }
                         },
-                        |family|::MemberFactsOutcome::Ok { facts_map } -> {
-                            let merged: PairMasksPair = record_member_facts(member_name, @facts_map, 0, target_bit, move pair_masks, move member_len_map);
-                            let PairMasksPair { pair_masks as merged_masks, member_len_map as merged_lens } = move merged;
-                            |dynamic_storage|::string_map_release(move facts_map);
-                            walk_selected_members(family, next_node_id, target_bit, move merged_masks, move merged_lens)
+                        |family|::FamilyStatus::Ok -> {
+                            record_member_facts(member_name, @member_facts, 0u64, target_bit, pair_masks, member_lengths);
+                            |text_list|::string_set_release(move member_facts);
+                            walk_selected_members(family, next_node_id, target_bit, pair_masks, member_lengths)
                         }
                     }
                 }
             };
-            outcome
+            move outcome
         }
 
         machine record_member_facts(
             member_name: @[u8],
-            facts_map: @|dynamic_storage|::StringMap,
-            slot_position: u64,
+            member_facts: @|text_list|::StringSet,
+            fact_index: u64,
             target_bit: u64,
-            pair_masks: |dynamic_storage|::StringMap,
-            member_len_map: |dynamic_storage|::StringMap
-        ) -> PairMasksPair
-            crashes? Trap
+            pair_masks: @mutable |dynamic_storage|::CountMap,
+            member_lengths: @mutable |dynamic_storage|::CountMap
+        )
             crashes? Abort
             terminates?
             reaches |virtual_memory|::OsPageMemory
         {
-            let outcome: PairMasksPair = match slot_position < facts_map.count {
-                false -> PairMasksPair {
-                        pair_masks: move pair_masks,
-                        member_len_map: move member_len_map
-                    },
-                true -> {
-                    let fm_text_view: @[u8] = |pages|::as_slice::<u8>(@facts_map.text.run);
-                    let fact_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_map_span(facts_map, slot_position, fm_text_view.length);
-                    let fact_slice: @[u8] = @fm_text_view[fact_span.start..fact_span.end_offset];
-                    let pair_key0: |byte_helpers|::DynamicBytes = |facts|::make_bytes(member_name);
-                    let pair_key1: |byte_helpers|::DynamicBytes = append_byte_safe(move pair_key0, 9);
-                    let pair_key: |byte_helpers|::DynamicBytes = append_bytes_safe(move pair_key1, fact_slice);
-                    let pv_view: @[u8] = |pages|::as_slice::<u8>(@pair_key.run);
-                    let pair_view: @[u8] = @pv_view[0..|byte_helpers|::min_u64(pair_key.length, pv_view.length)];
-                    let prev_mask: u64 = match |dynamic_storage|::string_map_lookup(@pair_masks, pair_view) {
-                        |dynamic_storage|::MapLookupOutcome::Found { entry_index as _, value } -> value,
-                        |dynamic_storage|::MapLookupOutcome::NotFound -> 0
+            let total_facts: u64 = |text_list|::string_set_count(member_facts);
+            match fact_index >= total_facts {
+                true -> {},
+                false -> {
+                    let fact_slice: @[u8] = |text_list|::string_set_at(member_facts, fact_index);
+                    let pair_key: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3(member_name, "\t", fact_slice);
+                    let pair_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@pair_key);
+                    let previous_mask: u64 = match |dynamic_storage|::count_map_lookup(pair_masks, pair_slice) {
+                        |dynamic_storage|::CountLookup::Found { value } -> value,
+                        |dynamic_storage|::CountLookup::Missing -> 0u64
                     };
-                    let next_masks: |dynamic_storage|::StringMap = insert_map_safe(move pair_masks, pair_view, prev_mask | target_bit);
-                    let next_lens: |dynamic_storage|::StringMap = insert_map_safe(move member_len_map, pair_view, member_name.length);
-                    |byte_helpers|::buffer_release(move pair_key);
-                    record_member_facts(member_name, facts_map, slot_position + 1, target_bit, move next_masks, move next_lens)
+                    |dynamic_storage|::count_map_set(pair_masks, pair_slice, previous_mask | target_bit);
+                    |dynamic_storage|::count_map_set(member_lengths, pair_slice, member_name.length);
+                    |byte_buffer|::buffer_release(move pair_key);
                 }
             };
-            outcome
+            transition fact_index >= total_facts {
+                true -> {},
+                false -> record_member_facts(member_name, member_facts, fact_index + 1u64, target_bit, pair_masks, member_lengths)
+            }
         }
 
         machine emit_subset_rows(
             service: @[u8],
-            pair_masks: @|dynamic_storage|::StringMap,
-            member_len_map: @|dynamic_storage|::StringMap,
-            slot_position: u64,
-            rows: RowList
-        ) -> RowList
-            crashes? Trap
+            pair_masks: @|dynamic_storage|::CountMap,
+            member_lengths: @|dynamic_storage|::CountMap,
+            slot_index: u64,
+            rows: @mutable RowList
+        )
             crashes? Abort
             terminates?
             reaches |virtual_memory|::OsPageMemory
         {
-            let outcome: RowList = match slot_position < pair_masks.count {
-                false -> move rows,
-                true -> {
-                    let mask: u64 = |dynamic_storage|::string_map_value(pair_masks, slot_position);
-                    let next_rows: RowList = match mask == 63 || mask == 0 {
-                        true -> move rows,
+            let total_slots: u64 = |dynamic_storage|::count_map_count(pair_masks);
+            match slot_index >= total_slots {
+                true -> {},
+                false -> {
+                    let mask: u64 = |dynamic_storage|::count_map_value_at(pair_masks, slot_index);
+                    match mask == 63u64 || mask == 0u64 {
+                        true -> {},
                         false -> {
-                            let pm_text_view: @[u8] = |pages|::as_slice::<u8>(@pair_masks.text.run);
-                            let pair_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_map_span(pair_masks, slot_position, pm_text_view.length);
-                            let pair_key: @[u8] = @pm_text_view[pair_span.start..pair_span.end_offset];
-                            let member_length: u64 = |dynamic_storage|::string_map_value(member_len_map, slot_position);
+                            let pair_key: @[u8] = |dynamic_storage|::count_map_key_at(pair_masks, slot_index);
+                            let member_length: u64 = |dynamic_storage|::count_map_value_at(member_lengths, slot_index);
                             let member_slice: @[u8] = match member_length <= pair_key.length {
                                 true -> @pair_key[0..member_length],
                                 false -> @pair_key[0..0]
                             };
-                            let fact_slice: @[u8] = match pair_key.length >= 1 && member_length <= pair_key.length - 1 {
-                                true -> @pair_key[(member_length + 1)..pair_key.length],
+                            let fact_slice: @[u8] = match pair_key.length >= 1u64 && member_length <= pair_key.length - 1u64 {
+                                true -> @pair_key[(member_length + 1u64)..pair_key.length],
                                 false -> @pair_key[0..0]
                             };
-                            row_list_push(move rows, service, member_slice, fact_slice, mask)
+                            row_list_append(rows, service, member_slice, fact_slice, mask);
                         }
                     };
-                    emit_subset_rows(service, pair_masks, member_len_map, slot_position + 1, move next_rows)
                 }
             };
-            outcome
+            transition slot_index >= total_slots {
+                true -> {},
+                false -> emit_subset_rows(service, pair_masks, member_lengths, slot_index + 1u64, rows)
+            }
         }
     }
 }
@@ -2061,90 +1427,39 @@ public machine run_cli_from_list(
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    blocks? parse_args(arguments, start_index, false, false)
+    blocks? parse_arguments(arguments, start_index, false, false)
 
-    machine parse_args(
+    machine parse_arguments(
         arguments: @|dynamic_storage|::StringList,
         position: u64,
         observe: bool8,
         list_mode: bool8
     ) -> i32
         blocks?
-        crashes? Trap
         crashes? Abort
         terminates?
-        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
-        let outcome: i32 = match position < arguments.count {
-            false -> blocks? execute(observe, list_mode),
-            true -> {
-                let arg_text_view: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                let arg_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(arguments, position, arg_text_view.length);
-                let current_arg: @[u8] = @arg_text_view[arg_span.start..arg_span.end_offset];
-                match |byte_helpers|::slice_equal(current_arg, "--observe") {
-                    true -> blocks? parse_args(arguments, position + 1, true, list_mode),
-                    false ->
-                        match |byte_helpers|::slice_equal(current_arg, "--list") {
-                            true -> blocks? parse_args(arguments, position + 1, observe, true),
-                            false ->
-                                match |byte_helpers|::slice_equal(current_arg, "-h") || |byte_helpers|::slice_equal(current_arg, "--help") {
-                                    true -> {
-                                        |stdout_api|::Console::write_line(usage_text());
-                                        0
-                                    },
-                                    false -> {
-                                        |stderr_api|::ErrorConsole::write("check-portable-services: unknown argument `");
-                                        |stderr_api|::ErrorConsole::write(current_arg);
-                                        |stderr_api|::ErrorConsole::write_line("`\n");
-                                        |stderr_api|::ErrorConsole::write_line(usage_text());
-                                        2
-                                    }
-                                }
-                        }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine read_repo_file(
-        repo_root: @[u8],
-        relative: @[u8]
-    ) -> |dynamic_storage|::FileReadOutcome
-        blocks?
-        crashes? Trap
-        crashes? Abort
-        terminates?
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-    {
-        let full_path: |byte_helpers|::DynamicBytes = match |dynamic_storage|::path_join_posix(|facts|::make_bytes(""), repo_root, relative) {
-            |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> move joined,
-            |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                |byte_helpers|::buffer_release(move failed);
-                crash Abort;
-            }
-        };
-        let storage: |byte_helpers|::DynamicBytes = |facts|::make_bytes("");
-        let fp_view: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
-        let call_outcome: |dynamic_storage|::FileReadOutcome = blocks? |dynamic_storage|::read_entire_file_exact(
-            @fp_view[0..|byte_helpers|::min_u64(full_path.length, fp_view.length)],
-            move storage
-        );
-        |byte_helpers|::buffer_release(move full_path);
-        let outcome: |dynamic_storage|::FileReadOutcome = match call_outcome {
-            |dynamic_storage|::FileReadOutcome::Failed { buffer as failed_read } -> {
-                |byte_helpers|::buffer_release(move failed_read);
-                |dynamic_storage|::FileReadOutcome::Failed { buffer: |facts|::make_bytes("read failed") }
-            },
-            |dynamic_storage|::FileReadOutcome::Ok { buffer as loaded } -> {
-                let ld_view: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
-                match |byte_observation|::valid_utf8(@ld_view[0..|byte_helpers|::min_u64(loaded.length, ld_view.length)]) {
-                    true -> |dynamic_storage|::FileReadOutcome::Ok { buffer: move loaded },
-                    false -> {
-                        |byte_helpers|::buffer_release(move loaded);
-                        |dynamic_storage|::FileReadOutcome::Failed { buffer: |facts|::make_bytes("invalid UTF-8") }
+        let argument_count: u64 = |dynamic_storage|::string_list_count(arguments);
+        let outcome: i32 = match position >= argument_count {
+            true -> blocks? execute(observe, list_mode),
+            false -> {
+                let current_arg: @[u8] = |dynamic_storage|::string_list_item(arguments, position);
+                match {
+                    |byte_buffer|::bytes_equal(current_arg, "--observe") -> blocks? parse_arguments(arguments, position + 1u64, true, list_mode),
+                    |byte_buffer|::bytes_equal(current_arg, "--list") -> blocks? parse_arguments(arguments, position + 1u64, observe, true),
+                    |byte_buffer|::bytes_equal(current_arg, "-h") || |byte_buffer|::bytes_equal(current_arg, "--help") -> {
+                        |stdout_console|::Console::write_line(usage_text());
+                        0i32
+                    },
+                    _ -> {
+                        |stderr_console|::ErrorConsole::write("check-portable-services: unknown argument `");
+                        |stderr_console|::ErrorConsole::write(current_arg);
+                        |stderr_console|::ErrorConsole::write_line("`\n");
+                        |stderr_console|::ErrorConsole::write_line(usage_text());
+                        2i32
                     }
                 }
             }
@@ -2153,43 +1468,45 @@ public machine run_cli_from_list(
     }
 
     machine print_all_rows(
-        rendered_keys: @|dynamic_storage|::StringList,
+        rendered_keys: @|text_list|::TextList,
         position: u64
     )
         blocks?
         terminates?
         reaches |process_authority|::StandardOutput
     {
-        match position < rendered_keys.count {
-            false -> {},
-            true -> {
-                let rk_text_view: @[u8] = |pages|::as_slice::<u8>(@rendered_keys.text.run);
-                let rk_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(rendered_keys, position, rk_text_view.length);
-                |stdout_api|::Console::write_line(@rk_text_view[rk_span.start..rk_span.end_offset]);
-                blocks? print_all_rows(rendered_keys, position + 1)
-            }
+        let total_rows: u64 = |text_list|::text_list_count(rendered_keys);
+        match position >= total_rows {
+            true -> {},
+            false -> |stdout_console|::Console::write_line(|text_list|::text_list_at(rendered_keys, position))
         };
+        transition position >= total_rows {
+            true -> {},
+            false -> blocks? print_all_rows(rendered_keys, position + 1u64)
+        }
     }
 
     machine print_baseline_errors(
-        errors: @|dynamic_storage|::StringList,
+        errors: @|text_list|::TextList,
         position: u64
     )
         blocks?
         terminates?
         reaches |process_authority|::StandardError
     {
-        match position < errors.count {
-            false -> {},
-            true -> {
-                let er_text_view: @[u8] = |pages|::as_slice::<u8>(@errors.text.run);
-                let er_span: |byte_helpers|::ByteSpan = |dynamic_storage|::string_list_span(errors, position, er_text_view.length);
-                |stderr_api|::ErrorConsole::write(baseline_rel());
-                |stderr_api|::ErrorConsole::write(": ");
-                |stderr_api|::ErrorConsole::write_line(@er_text_view[er_span.start..er_span.end_offset]);
-                blocks? print_baseline_errors(errors, position + 1)
+        let total_errors: u64 = |text_list|::text_list_count(errors);
+        match position >= total_errors {
+            true -> {},
+            false -> {
+                |stderr_console|::ErrorConsole::write(baseline_relative());
+                |stderr_console|::ErrorConsole::write(": ");
+                |stderr_console|::ErrorConsole::write_line(|text_list|::text_list_at(errors, position));
             }
         };
+        transition position >= total_errors {
+            true -> {},
+            false -> blocks? print_baseline_errors(errors, position + 1u64)
+        }
     }
 
     machine print_elapsed_seconds(
@@ -2197,29 +1514,30 @@ public machine run_cli_from_list(
         end_ticks: u64
     )
         blocks?
-        reaches |process_authority|::StandardOutput + |clock_api|::TimeHost
+        reaches |process_authority|::StandardOutput + |clock_host|::TimeHost
     {
-        let freq: u64 = |clock_api|::TimeHost::monotonic_ticks_per_second();
+        let frequency: u64 = |clock_host|::TimeHost::monotonic_ticks_per_second();
         let delta: u64 = match end_ticks >= start_ticks {
             true -> end_ticks - start_ticks,
-            false -> 0
+            false -> 0u64
         };
-        let centis: u64 = match freq > 0 {
-            true -> ((delta *| 100) +| (freq / 2)) / freq,
-            false -> 0
+        let centiseconds: u64 = match frequency > 0u64 {
+            true -> ((delta *| 100u64) +| (frequency / 2u64)) / frequency,
+            false -> 0u64
         };
-        let whole_secs: u64 = centis / 100;
-        let frac: u64 = centis % 100;
-        mutable digits: [u8; 24];
-        let whole_length: u64 = |byte_helpers|::format_u64(whole_secs, @mutable digits[..]);
-        |stdout_api|::Console::write("check-portable-services: ");
-        |stdout_api|::Console::write(@digits[0..whole_length]);
-        |stdout_api|::Console::write(".");
-        let tens: u8 = ((frac / 10) as u8) + 48;
-        let ones: u8 = ((frac % 10) as u8) + 48;
-        let frac_bytes: [u8; 2] = [tens, ones];
-        |stdout_api|::Console::write(@frac_bytes[..]);
-        |stdout_api|::Console::write_line(" s");
+        let whole_seconds: u64 = centiseconds / 100u64;
+        let fraction: u64 = centiseconds % 100u64;
+        mutable digits: [u8; 44];
+        let whole_length: u64 = |byte_buffer|::format_u128_decimal(whole_seconds as u128, @mutable digits[..]);
+        |stdout_console|::Console::write("check-portable-services: ");
+        |stdout_console|::Console::write(@digits[0..whole_length]);
+        |stdout_console|::Console::write(".");
+        let fraction_bytes: [u8; 2] = [
+            ((fraction / 10u64) as u8) + 48u8,
+            ((fraction % 10u64) as u8) + 48u8
+        ];
+        |stdout_console|::Console::write(@fraction_bytes[..]);
+        |stdout_console|::Console::write_line(" s");
     }
 
     machine execute(
@@ -2227,119 +1545,111 @@ public machine run_cli_from_list(
         list_mode: bool8
     ) -> i32
         blocks?
-        crashes? Trap
         crashes? Abort
         terminates?
-        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
-        let root_storage0: |byte_helpers|::DynamicBytes = |facts|::make_bytes("");
-        let outcome: i32 = match blocks? |byte_helpers|::discover_current_repository(move root_storage0) {
-            |byte_helpers|::RepoDiscoverOutcome::NotFound { root_buffer as not_found } -> {
-                |byte_helpers|::buffer_release(move not_found);
-                |stderr_api|::ErrorConsole::write_line("check-portable-services: cannot find repository root");
-                1
+        let outcome: i32 = match blocks? |dynamic_storage|::discover_workspace_root() {
+            |dynamic_storage|::WorkspaceDiscoveryOutcome::NotFound -> {
+                |stderr_console|::ErrorConsole::write_line("check-portable-services: cannot find repository root");
+                1i32
             },
-            |byte_helpers|::RepoDiscoverOutcome::GitCheckoutNotWorkspace { root_buffer as git_root } -> {
-                let gr_view: @[u8] = |pages|::as_slice::<u8>(@git_root.run);
-                let safe_gr_length: u64 = |byte_helpers|::min_u64(git_root.length, gr_view.length);
-                |stderr_api|::ErrorConsole::write("xtask: Git checkout ");
-                |stderr_api|::ErrorConsole::write(@gr_view[0..safe_gr_length]);
-                |stderr_api|::ErrorConsole::write_line(" is not an Omega workspace");
-                |byte_helpers|::buffer_release(move git_root);
-                1
+            |dynamic_storage|::WorkspaceDiscoveryOutcome::GitCheckoutNotWorkspace { root_path } -> {
+                |stderr_console|::ErrorConsole::write("xtask: Git checkout ");
+                |stderr_console|::ErrorConsole::write(|byte_buffer|::buffer_as_bytes(@root_path));
+                |stderr_console|::ErrorConsole::write_line(" is not an Omega workspace");
+                |byte_buffer|::buffer_release(move root_path);
+                1i32
             },
-            |byte_helpers|::RepoDiscoverOutcome::Found { root_buffer as root_path } -> {
-                let start_ticks: u64 = |clock_api|::TimeHost::monotonic_ticks();
-                let rp_view: @[u8] = |pages|::as_slice::<u8>(@root_path.run);
-                let root_slice: @[u8] = @rp_view[0..|byte_helpers|::min_u64(root_path.length, rp_view.length)];
-                let sys_path: |byte_helpers|::DynamicBytes = match |dynamic_storage|::path_join_posix(|facts|::make_bytes(""), root_slice, system_root_rel()) {
-                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> move joined,
-                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                        |byte_helpers|::buffer_release(move failed);
-                        crash Abort;
-                    }
-                };
-                let sp_view: @[u8] = |pages|::as_slice::<u8>(@sys_path.run);
-                let collected_rows_outcome: CollectRowsOutcome = blocks? collect_rows(@sp_view[0..|byte_helpers|::min_u64(sys_path.length, sp_view.length)]);
-                |byte_helpers|::buffer_release(move sys_path);
-                match collected_rows_outcome {
+            |dynamic_storage|::WorkspaceDiscoveryOutcome::Found { root_path } -> {
+                let start_ticks: u64 = |clock_host|::TimeHost::monotonic_ticks();
+                let system_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(|byte_buffer|::buffer_as_bytes(@root_path), system_root_relative());
+                let collected_outcome: CollectRowsOutcome = blocks? collect_rows(|byte_buffer|::buffer_as_bytes(@system_path));
+                |byte_buffer|::buffer_release(move system_path);
+                let exit_code: i32 = match move collected_outcome {
                     CollectRowsOutcome::Failed { error_message } -> {
-                        |byte_helpers|::buffer_release(move root_path);
-                        let em_view: @[u8] = |pages|::as_slice::<u8>(@error_message.run);
-                        |stderr_api|::ErrorConsole::write("check-portable-services: ");
-                        |stderr_api|::ErrorConsole::write_line(@em_view[0..|byte_helpers|::min_u64(error_message.length, em_view.length)]);
-                        |byte_helpers|::buffer_release(move error_message);
-                        1
+                        |stderr_console|::ErrorConsole::write("check-portable-services: ");
+                        |stderr_console|::ErrorConsole::write_line(|byte_buffer|::buffer_as_bytes(@error_message));
+                        |byte_buffer|::buffer_release(move error_message);
+                        1i32
                     },
                     CollectRowsOutcome::Ok { rows } ->
                         match list_mode {
                             true -> {
-                                |byte_helpers|::buffer_release(move root_path);
-                                blocks? print_all_rows(@rows.rendered_keys, 0);
-                                release_row_list(move rows);
-                                0
+                                blocks? print_all_rows(@rows.rendered_keys, 0u64);
+                                row_list_release(move rows);
+                                0i32
                             },
-                            false ->
-                                match blocks? read_repo_file(root_slice, baseline_rel()) {
-                                    |dynamic_storage|::FileReadOutcome::Failed { buffer as base_error } -> {
-                                        |byte_helpers|::buffer_release(move base_error);
-                                        |byte_helpers|::buffer_release(move root_path);
-                                        release_row_list(move rows);
-                                        |stderr_api|::ErrorConsole::write("check-portable-services: cannot read ");
-                                        |stderr_api|::ErrorConsole::write_line(baseline_rel());
-                                        1
+                            false -> {
+                                let baseline_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(
+                                    |byte_buffer|::buffer_as_bytes(@root_path),
+                                    baseline_relative()
+                                );
+                                let read_outcome: |host_io|::FileReadOutcome = blocks? |dynamic_storage|::read_utf8_file(|byte_buffer|::buffer_as_bytes(@baseline_path));
+                                |byte_buffer|::buffer_release(move baseline_path);
+                                match move read_outcome {
+                                    |host_io|::FileReadOutcome::Missing -> {
+                                        row_list_release(move rows);
+                                        |stderr_console|::ErrorConsole::write("check-portable-services: cannot read ");
+                                        |stderr_console|::ErrorConsole::write_line(baseline_relative());
+                                        1i32
                                     },
-                                    |dynamic_storage|::FileReadOutcome::Ok { buffer as base_bytes } -> {
-                                        |byte_helpers|::buffer_release(move root_path);
-                                        let headings_map: |dynamic_storage|::StringMap = new_string_map_checked();
-                                        let bb_view: @[u8] = |pages|::as_slice::<u8>(@base_bytes.run);
-                                        let parsed_base: ParseBaselineOutcome = parse_baseline(
-                                            @bb_view[0..|byte_helpers|::min_u64(base_bytes.length, bb_view.length)],
-                                            @headings_map
+                                    |host_io|::FileReadOutcome::Failed { kind as _ } -> {
+                                        row_list_release(move rows);
+                                        |stderr_console|::ErrorConsole::write("check-portable-services: cannot read ");
+                                        |stderr_console|::ErrorConsole::write_line(baseline_relative());
+                                        1i32
+                                    },
+                                    |host_io|::FileReadOutcome::Ok { contents as baseline_bytes } -> {
+                                        let empty_headings: |text_list|::StringSet = |text_list|::string_set_create();
+                                        let parsed_baseline: ParseBaselineOutcome = parse_baseline(
+                                            |byte_buffer|::buffer_as_bytes(@baseline_bytes),
+                                            @empty_headings
                                         );
-                                        |dynamic_storage|::string_map_release(move headings_map);
-                                        |byte_helpers|::buffer_release(move base_bytes);
-                                        match parsed_base {
+                                        |text_list|::string_set_release(move empty_headings);
+                                        |byte_buffer|::buffer_release(move baseline_bytes);
+                                        match move parsed_baseline {
                                             ParseBaselineOutcome::Failed { errors } -> {
-                                                release_row_list(move rows);
-                                                blocks? print_baseline_errors(@errors, 0);
-                                                |dynamic_storage|::string_list_release(move errors);
-                                                1
+                                                row_list_release(move rows);
+                                                blocks? print_baseline_errors(@errors, 0u64);
+                                                |text_list|::text_list_release(move errors);
+                                                1i32
                                             },
                                             ParseBaselineOutcome::Ok { baseline } -> {
                                                 let comparison: Comparison = compare_rows_with_baseline(@rows, @baseline);
-                                                let end_ticks: u64 = |clock_api|::TimeHost::monotonic_ticks();
-                                                let rendered: |byte_helpers|::DynamicBytes = render_comparison(
+                                                let end_ticks: u64 = |clock_host|::TimeHost::monotonic_ticks();
+                                                let rendered: |byte_buffer|::ByteBuffer = render_comparison(
                                                     @comparison,
-                                                    rows.rendered_keys.count,
-                                                    @baseline,
-                                                    |facts|::make_bytes("")
+                                                    |text_list|::text_list_count(@rows.rendered_keys),
+                                                    @baseline
                                                 );
-                                                let ren_view: @[u8] = |pages|::as_slice::<u8>(@rendered.run);
-                                                |stdout_api|::Console::write(@ren_view[0..|byte_helpers|::min_u64(rendered.length, ren_view.length)]);
-                                                |byte_helpers|::buffer_release(move rendered);
+                                                |stdout_console|::Console::write(|byte_buffer|::buffer_as_bytes(@rendered));
+                                                |byte_buffer|::buffer_release(move rendered);
                                                 blocks? print_elapsed_seconds(start_ticks, end_ticks);
                                                 let clean: bool8 = comparison_is_clean(@comparison);
-                                                release_comparison(move comparison);
-                                                release_baseline(move baseline);
-                                                release_row_list(move rows);
+                                                comparison_release(move comparison);
+                                                baseline_release(move baseline);
+                                                row_list_release(move rows);
                                                 match clean {
-                                                    true -> 0,
+                                                    true -> 0i32,
                                                     false ->
                                                         match observe {
                                                             true -> {
-                                                                |stdout_api|::Console::write_line("check-portable-services: observe mode; the rows above would block once this check enforces");
-                                                                0
+                                                                |stdout_console|::Console::write_line("check-portable-services: observe mode; the rows above would block once this check enforces");
+                                                                0i32
                                                             },
-                                                            false -> 1
+                                                            false -> 1i32
                                                         }
                                                 }
                                             }
                                         }
                                     }
                                 }
+                            }
                         }
-                }
+                };
+                |byte_buffer|::buffer_release(move root_path);
+                exit_code
             }
         };
         outcome
@@ -2353,27 +1663,32 @@ public machine run_cli(
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |clock_api|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let arg_list: |dynamic_storage|::StringList = push_slices(arguments, 0, new_string_list_checked());
-    let code: i32 = blocks? run_cli_from_list(@arg_list, 0);
-    |dynamic_storage|::string_list_release(move arg_list);
-    code
+    mutable entries: |text_list|::TextList = |text_list|::text_list_create();
+    push_slices(arguments, 0u64, @mutable entries);
+    let argument_list: |dynamic_storage|::StringList = |dynamic_storage|::StringList { entries: move entries };
+    let exit_code: i32 = blocks? run_cli_from_list(@argument_list, 0u64);
+    |dynamic_storage|::string_list_release(move argument_list);
+    exit_code
 
     machine push_slices(
-        arguments: @[@[u8]],
+        source: @[@[u8]],
         position: u64,
-        list: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringList
-        crashes? Trap
+        destination: @mutable |text_list|::TextList
+    )
+        requires position <= source.length
+        terminates by source.length - position
         crashes? Abort
-        terminates?
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: |dynamic_storage|::StringList = match position < arguments.length {
-            false -> move list,
-            true -> push_slices(arguments, position + 1, push_string_safe(move list, arguments[position]))
+        match position >= source.length {
+            true -> {},
+            false -> |text_list|::text_list_append(destination, source[position])
         };
-        outcome
+        transition position >= source.length {
+            true -> {},
+            false -> push_slices(source, position + 1u64, destination)
+        }
     }
 }
