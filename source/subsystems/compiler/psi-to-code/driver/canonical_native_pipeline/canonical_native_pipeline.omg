@@ -48,6 +48,9 @@ use {allocate_native_pipeline}/ipra_pass.omg;
 use {native_image}/verification/obj_verify.omg;
 use {emit_native_pipeline}/emit_pipeline.omg as stage04_emit;
 use {emit_native_pipeline}/image/hosted_image.omg;
+use {native_pcc_verifier}/psi_extract.omg as pcc_psi;
+use {native_pcc_verifier}/verify.omg as pcc_verify;
+use native_pcc_gate.omg as pcc_gate;
 
 public const STAGE_NONE: u8 = 0u8;
 public const STAGE_ADMIT: u8 = 1u8;
@@ -58,6 +61,7 @@ public const STAGE_EMIT: u8 = 5u8;
 
 public const EMIT_OK: u32 = |stage04_emit|::EMIT_OK;
 public const EMIT_REFUSAL_BUFFER_TOO_SMALL: u32 = |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL;
+public const EMIT_REFUSAL_NATIVE_PCC: u32 = 411u32;
 
 public data BoundDynBufs [linear] {
     slab: |page_slab|::PageHetero8<|bound_ir|::BoundFunctionEntry, |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u8>;
@@ -186,6 +190,74 @@ public data CanonicalNativeResult [copy] {
     // The WIT companion occupies the tail of a component's wit-world section.
     wit_byte_length: u64;
     program_fingerprint: [u8; 32];
+    pcc_text_byte_length: u64;
+    pcc_witness_byte_length: u64;
+    pcc_verified_functions: u64;
+    pcc_verified_instructions: u64;
+}
+
+machine native_pcc_error_code(
+    error: |pcc_verify|::NativePccError
+) -> u64
+    reaches none
+{
+    transition error {
+        |pcc_verify|::NativePccError::None -> 0u64,
+        |pcc_verify|::NativePccError::WitnessCodec { error as _ } -> 1u64,
+        |pcc_verify|::NativePccError::ArtifactDecode -> 2u64,
+        |pcc_verify|::NativePccError::MissingProofLedger -> 3u64,
+        |pcc_verify|::NativePccError::PsiIdentityMismatch -> 4u64,
+        |pcc_verify|::NativePccError::TextDigestMismatch -> 5u64,
+        |pcc_verify|::NativePccError::EmptyFunctionTable -> 6u64,
+        |pcc_verify|::NativePccError::InvalidFunctionBounds { machine_id as _, offset as _, byte_count as _, text_len as _ } -> 7u64,
+        |pcc_verify|::NativePccError::OverlappingFunctions { previous_machine_id as _, next_machine_id as _ } -> 8u64,
+        |pcc_verify|::NativePccError::NonNopInterFunctionPadding { offset as _, byte as _ } -> 9u64,
+        |pcc_verify|::NativePccError::DuplicateMachineWitness { machine_id as _ } -> 10u64,
+        |pcc_verify|::NativePccError::UnknownMachineInPsi { machine_id as _ } -> 11u64,
+        |pcc_verify|::NativePccError::X86DecodeFailed { machine_id as _, offset as _, error as _ } -> 12u64,
+        |pcc_verify|::NativePccError::Aarch64DecodeFailed { machine_id as _, offset as _, error as _ } -> 13u64,
+        |pcc_verify|::NativePccError::UncoveredOrOverlappingSpan { machine_id as _, expected_offset as _, span_offset as _, span_len as _ } -> 14u64,
+        |pcc_verify|::NativePccError::SpanInstructionBoundaryMismatch { machine_id as _, span_offset as _, span_len as _, decoded_end as _ } -> 15u64,
+        |pcc_verify|::NativePccError::PrologueInvariantViolation { machine_id as _, code as _ } -> 16u64,
+        |pcc_verify|::NativePccError::EpilogueInvariantViolation { machine_id as _, offset as _, code as _ } -> 17u64,
+        |pcc_verify|::NativePccError::StackPointerUnbalanced { machine_id as _, offset as _, expected_delta as _, actual_delta as _ } -> 18u64,
+        |pcc_verify|::NativePccError::CalleeSavedRegisterClobbered { machine_id as _, offset as _, register as _, is_vector as _ } -> 19u64,
+        |pcc_verify|::NativePccError::CalleeSavedRestoreMismatch { machine_id as _, offset as _, expected_gpr_mask as _, actual_gpr_mask as _, expected_vec_mask as _, actual_vec_mask as _ } ->
+            20u64,
+        |pcc_verify|::NativePccError::RedZoneViolation { machine_id as _, offset as _, code as _ } -> 21u64,
+        |pcc_verify|::NativePccError::StackProbeMissing { machine_id as _, required_touches as _, observed_touches as _ } -> 22u64,
+        |pcc_verify|::NativePccError::InvalidBranchTarget { machine_id as _, offset as _, target_offset as _ } -> 23u64,
+        |pcc_verify|::NativePccError::UnknownPsiOperation { machine_id as _, psi_op_id as _ } -> 24u64,
+        |pcc_verify|::NativePccError::UnknownPsiValue { machine_id as _, psi_value_id as _ } -> 25u64,
+        |pcc_verify|::NativePccError::InvalidHomeRange { machine_id as _, psi_value_id as _, live_start as _, live_end as _, code_len as _ } -> 26u64,
+        |pcc_verify|::NativePccError::InvalidHomeRegister { machine_id as _, psi_value_id as _, home_kind as _, reg_or_slot as _ } -> 27u64,
+        |pcc_verify|::NativePccError::HomeAgreementViolation { machine_id as _, psi_op_id as _, offset as _, code as _ } -> 28u64,
+        |pcc_verify|::NativePccError::ObligationUnknownInPsi { machine_id as _, owner_machine_id as _, obligation_id as _ } -> 29u64,
+        |pcc_verify|::NativePccError::ObligationCertificateMissingOrInvalid { machine_id as _, owner_machine_id as _, obligation_id as _, cert_index as _ } ->
+            30u64,
+        |pcc_verify|::NativePccError::ObligationTrapMissingOrMisaligned { machine_id as _, obligation_id as _, trap_offset as _, code as _ } -> 31u64,
+        |pcc_verify|::NativePccError::UnbackedPsiObligation { machine_id as _, psi_op_id as _, obligation_id as _ } -> 32u64,
+        |pcc_verify|::NativePccError::FallThroughFunctionEnd { machine_id as _, offset as _ } -> 33u64,
+        |pcc_verify|::NativePccError::AllocationFailed -> 34u64
+    }
+}
+
+machine copy_pcc_capture_bytes(
+    src: @[u8],
+    dst: @mutable [u8],
+    idx: u64
+)
+    requires idx <= src.length && src.length <= dst.length
+    terminates by src.length - idx
+    reaches none
+{
+    match idx < src.length {
+        true -> {
+            dst[idx] = src[idx];
+            copy_pcc_capture_bytes(src, dst, idx + 1u64)
+        },
+        false -> {}
+    };
 }
 
 const ABI_UNKNOWN: u8 = 0u8;
@@ -272,6 +344,44 @@ machine ab_alloc(
     outcome
 }
 
+machine run_riscv64_pipeline(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    admitted_types: @[u8],
+    admitted_bindings: @[|abstract_ir|::ScalarBinding],
+    admitted_arguments: @[u32],
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    workspace: @mutable CanonicalNativeWorkspace,
+    image_output: @mutable [u8]
+) -> CanonicalNativeResult {
+    workspace.completed = AllocationSummary { .. };
+    let res: CanonicalNativeResult = |riscv64|::compile_riscv64(
+        input,
+        admitted_types,
+        admitted_bindings,
+        admitted_arguments,
+        admitted_functions,
+        admitted_blocks,
+        admitted_operations,
+        selected_profile,
+        image_output
+    );
+    match res.admitted {
+        true -> {
+            workspace.completed = AllocationSummary {
+                admitted: true,
+                argument_count: input.arguments.count,
+                function_count: res.machine_count,
+                allocated_vreg_count: res.allocated_vreg_count
+            };
+        },
+        false -> {}
+    };
+    res
+}
+
 machine run_canonical_native_pipeline(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     admitted_types: @[u8],
@@ -286,6 +396,137 @@ machine run_canonical_native_pipeline(
     selections: |selections|::OptimizationSelections,
     workspace: @mutable CanonicalNativeWorkspace,
     image_output: @mutable [u8]
+) -> CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable empty_text: [u8; 0];
+    mutable empty_wit: [u8; 0];
+    let outcome: CanonicalNativeResult = match |pcc_gate|::profile_requires_native_pcc(selected_profile) {
+        false ->
+            run_canonical_native_pipeline_no_pcc(
+                input,
+                admitted_types,
+                admitted_bindings,
+                admitted_arguments,
+                admitted_evidence_index,
+                admitted_evidence_rows,
+                admitted_functions,
+                admitted_blocks,
+                admitted_operations,
+                selected_profile,
+                selections,
+                workspace,
+                image_output
+            ),
+        true ->
+            match |pcc_gate|::build_psi_index_from_admitted_input(input, admitted_bindings, admitted_functions, admitted_blocks, admitted_operations) {
+                |pcc_psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } ->
+                    CanonicalNativeResult {
+                        admitted: false,
+                        failed_stage: STAGE_EMIT,
+                        status_code: EMIT_REFUSAL_NATIVE_PCC,
+                        refusal_site: 2u64,
+                        entry_machine_id: input.entry_machine_id,
+                        machine_count: input.function_count,
+                        target_profile: selected_profile,
+                        ..
+                    },
+                |pcc_psi|::PsiExtractOutcome::Ok { index as owned_index } -> {
+                    let verified: CanonicalNativeResult = run_canonical_native_pipeline_with_checked_psi(
+                        input,
+                        admitted_types,
+                        admitted_bindings,
+                        admitted_arguments,
+                        admitted_evidence_index,
+                        admitted_evidence_rows,
+                        admitted_functions,
+                        admitted_blocks,
+                        admitted_operations,
+                        selected_profile,
+                        selections,
+                        workspace,
+                        image_output,
+                        @owned_index,
+                        @mutable empty_text[..],
+                        @mutable empty_wit[..]
+                    );
+                    |pcc_psi|::psi_index_release(move owned_index);
+                    verified
+                }
+            }
+    };
+    outcome
+}
+
+machine run_canonical_native_pipeline_no_pcc(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    admitted_types: @[u8],
+    admitted_bindings: @[|abstract_ir|::ScalarBinding],
+    admitted_arguments: @[u32],
+    admitted_evidence_index: @[u16],
+    admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable CanonicalNativeWorkspace,
+    image_output: @mutable [u8]
+) -> CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let riscv_target: bool8 = selected_profile == |target_profile_mod|::PROFILE_LINUX_RISCV64;
+    let outcome: CanonicalNativeResult = match riscv_target {
+        true ->
+            run_riscv64_pipeline(
+                input,
+                admitted_types,
+                admitted_bindings,
+                admitted_arguments,
+                admitted_functions,
+                admitted_blocks,
+                admitted_operations,
+                selected_profile,
+                workspace,
+                image_output
+            ),
+        false ->
+            run_non_riscv64_pipeline_alpha_or_err(
+                input,
+                admitted_types,
+                admitted_bindings,
+                admitted_arguments,
+                admitted_evidence_index,
+                admitted_evidence_rows,
+                admitted_functions,
+                admitted_blocks,
+                admitted_operations,
+                selected_profile,
+                selections,
+                workspace,
+                image_output
+            )
+    };
+    outcome
+}
+
+machine run_canonical_native_pipeline_with_checked_psi(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    admitted_types: @[u8],
+    admitted_bindings: @[|abstract_ir|::ScalarBinding],
+    admitted_arguments: @[u32],
+    admitted_evidence_index: @[u16],
+    admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable CanonicalNativeWorkspace,
+    image_output: @mutable [u8],
+    psi_index: @|pcc_psi|::PsiVerificationIndex,
+    pcc_text_out: @mutable [u8],
+    pcc_witness_out: @mutable [u8]
 ) -> CanonicalNativeResult
     reaches |virtual_memory|::OsPageMemory
 {
@@ -318,46 +559,11 @@ machine run_canonical_native_pipeline(
                 selected_profile,
                 selections,
                 workspace,
-                image_output
+                image_output,
+                psi_index,
+                pcc_text_out,
+                pcc_witness_out
             )
-    }
-
-    machine run_riscv64_pipeline(
-        input: @|abstract_ir|::AdmittedNativeInputProgram,
-        admitted_types: @[u8],
-        admitted_bindings: @[|abstract_ir|::ScalarBinding],
-        admitted_arguments: @[u32],
-        admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
-        admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
-        admitted_operations: @[|abstract_ir|::AdmittedOpInput],
-        selected_profile: u8,
-        workspace: @mutable CanonicalNativeWorkspace,
-        image_output: @mutable [u8]
-    ) -> CanonicalNativeResult {
-        workspace.completed = AllocationSummary { .. };
-        let res: CanonicalNativeResult = |riscv64|::compile_riscv64(
-            input,
-            admitted_types,
-            admitted_bindings,
-            admitted_arguments,
-            admitted_functions,
-            admitted_blocks,
-            admitted_operations,
-            selected_profile,
-            image_output
-        );
-        match res.admitted {
-            true -> {
-                workspace.completed = AllocationSummary {
-                    admitted: true,
-                    argument_count: input.arguments.count,
-                    function_count: res.machine_count,
-                    allocated_vreg_count: res.allocated_vreg_count
-                };
-            },
-            false -> {}
-        };
-        res
     }
 
     machine run_non_riscv64_pipeline(
@@ -373,7 +579,10 @@ machine run_canonical_native_pipeline(
         selected_profile: u8,
         selections: |selections|::OptimizationSelections,
         workspace: @mutable CanonicalNativeWorkspace,
-        image_output: @mutable [u8]
+        image_output: @mutable [u8],
+        psi_index: @|pcc_psi|::PsiVerificationIndex,
+        pcc_text_out: @mutable [u8],
+        pcc_witness_out: @mutable [u8]
     ) -> CanonicalNativeResult
         reaches |virtual_memory|::OsPageMemory
     {
@@ -469,7 +678,10 @@ machine run_canonical_native_pipeline(
                                     selected_profile,
                                     selections,
                                     workspace,
-                                    image_output
+                                    image_output,
+                                    psi_index,
+                                    pcc_text_out,
+                                    pcc_witness_out
                                 )
                         };
                         result.program_fingerprint = published.terminal.program_fingerprint;
@@ -480,6 +692,114 @@ machine run_canonical_native_pipeline(
         };
         outcome
     }
+}
+
+machine run_non_riscv64_pipeline_alpha_or_err(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    admitted_types: @[u8],
+    admitted_bindings: @[|abstract_ir|::ScalarBinding],
+    admitted_arguments: @[u32],
+    admitted_evidence_index: @[u16],
+    admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable CanonicalNativeWorkspace,
+    image_output: @mutable [u8]
+) -> CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    workspace.completed = AllocationSummary { .. };
+    let published: |publication|::PublishedEntry = |pcc_gate|::published_entry_from_input(input);
+    let stack_target: bool8 = |target_profile_mod|::profile_is_wasm(selected_profile);
+    let outcome: CanonicalNativeResult = match {
+        admitted_functions.length != |abstract_ir|::MAX_ABSTRACT_FUNCTIONS || admitted_blocks.length != |abstract_ir|::MAX_ABSTRACT_BLOCKS || admitted_operations.length != |abstract_ir|::MAX_ABSTRACT_OPERATIONS || admitted_bindings.length != |abstract_ir|::MAX_ABSTRACT_OPERATIONS || admitted_arguments.length != |abstract_ir|::MAX_ABSTRACT_OPERATIONS || admitted_evidence_index.length != |abstract_ir|::MAX_ABSTRACT_OPERATIONS || admitted_evidence_rows.length != |abstract_ir|::MAX_INTEGER_EVIDENCE ->
+            CanonicalNativeResult {
+                failed_stage: STAGE_ADMIT,
+                status_code: |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
+                target_profile: selected_profile,
+                entry_machine_id: input.entry_machine_id,
+                program_fingerprint: published.terminal.program_fingerprint,
+                ..
+            },
+        (published.target_profile != 0 && published.target_profile != selected_profile) || stack_target != (input.target_arch == |abstract_ir|::TARGET_ARCH_WASM) ->
+            CanonicalNativeResult {
+                failed_stage: STAGE_ADMIT,
+                status_code: |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH,
+                target_profile: selected_profile,
+                entry_machine_id: input.entry_machine_id,
+                program_fingerprint: published.terminal.program_fingerprint,
+                ..
+            },
+        stack_target ->
+            CanonicalNativeResult {
+                failed_stage: STAGE_ADMIT,
+                status_code: |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH,
+                target_profile: selected_profile,
+                entry_machine_id: input.entry_machine_id,
+                program_fingerprint: published.terminal.program_fingerprint,
+                ..
+            },
+        selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP ->
+            CanonicalNativeResult {
+                failed_stage: STAGE_EMIT,
+                status_code: |stage04_emit|::EMIT_REFUSAL_UNSUPPORTED_TARGET,
+                target_profile: selected_profile,
+                entry_machine_id: input.entry_machine_id,
+                program_fingerprint: published.terminal.program_fingerprint,
+                ..
+            },
+        _ -> {
+            let valid_status: u32 = |front_half|::validate_input_for_batches(
+                input,
+                admitted_types,
+                admitted_bindings,
+                admitted_arguments,
+                admitted_evidence_index,
+                admitted_evidence_rows,
+                admitted_functions,
+                admitted_blocks,
+                admitted_operations,
+                @mutable workspace.abstract_batch
+            );
+            match valid_status != |abstract_ir|::ADMIT_OK {
+                true ->
+                    CanonicalNativeResult {
+                        admitted: false,
+                        failed_stage: STAGE_ADMIT,
+                        status_code: valid_status,
+                        refusal_site: workspace.abstract_batch.refusal_site,
+                        entry_machine_id: input.entry_machine_id,
+                        machine_count: input.function_count,
+                        target_profile: selected_profile,
+                        program_fingerprint: published.terminal.program_fingerprint,
+                        ..
+                    },
+                false -> {
+                    mutable result: CanonicalNativeResult = run_alpha_canonical_pipeline(
+                        input,
+                        admitted_types,
+                        admitted_bindings,
+                        admitted_arguments,
+                        admitted_evidence_index,
+                        admitted_evidence_rows,
+                        admitted_functions,
+                        admitted_blocks,
+                        admitted_operations,
+                        selected_profile,
+                        selections,
+                        workspace,
+                        image_output
+                    );
+                    result.program_fingerprint = published.terminal.program_fingerprint;
+                    result
+                }
+            }
+        }
+    };
+    outcome
 }
 
 machine run_wasm_pipeline(
@@ -2913,13 +3233,16 @@ machine run_hosted_stream_encode_phase(
 // =========================================================================
 
 machine run_hosted_link_phase(
-    unwind_tables: @|hosted_image|::HostedUnwindTables,
+    unwind_tables: @mutable |hosted_image|::HostedUnwindTables,
     emit_link: @mutable EmitLinkBufs,
     phase1: StreamPhaseOutcome,
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     selected_profile: u8,
     workspace: @mutable CanonicalNativeWorkspace,
-    image_output: @mutable [u8]
+    image_output: @mutable [u8],
+    psi_index: @|pcc_psi|::PsiVerificationIndex,
+    pcc_text_out: @mutable [u8],
+    pcc_witness_out: @mutable [u8]
 ) -> CanonicalNativeResult
     reaches |virtual_memory|::OsPageMemory
 {
@@ -3018,32 +3341,86 @@ machine run_hosted_link_phase(
                                         ..
                                     },
                                 false -> {
-                                    workspace.completed = AllocationSummary {
-                                        admitted: true,
-                                        argument_count: phase1.totals.arguments,
-                                        function_count: input.function_count,
-                                        allocated_vreg_count: phase1.totals.registers
-                                    };
-                                    CanonicalNativeResult {
-                                        admitted: true,
-                                        failed_stage: STAGE_NONE,
-                                        status_code: EMIT_OK,
-                                        refusal_site: 0u64,
-                                        entry_machine_id: input.entry_machine_id,
-                                        machine_count: input.function_count,
-                                        abstract_operation_count: phase1.totals.operations,
-                                        selected_instruction_count: phase1.totals.instructions,
-                                        allocated_vreg_count: phase1.totals.registers,
-                                        total_frame_bytes: phase1.totals.frames,
-                                        encoded_instruction_count: emitted.encoded_instruction_count,
-                                        target_profile: emitted.target_profile,
-                                        object_format: emitted.object_format,
-                                        architecture: emitted.architecture,
-                                        text_byte_length: emitted.text_byte_length,
-                                        text_file_offset: emitted.text_file_offset,
-                                        entry_address: emitted.entry_address,
-                                        image_byte_length: emitted.image_byte_length,
-                                        ..
+                                    let pcc_text_len: u64 = emitted.pcc_text_byte_length;
+                                    let all_text: @[u8] = |dynamic_buffer|::as_slice::<u8>(@emit_link.text_bytes);
+                                    let witness_bytes: @[u8] = |hosted_image|::hosted_unwind_tables_pcc_witness(unwind_tables);
+                                    match pcc_text_len == 0u64 || pcc_text_len > all_text.length || witness_bytes.length == 0u64 {
+                                        true ->
+                                            CanonicalNativeResult {
+                                                admitted: false,
+                                                failed_stage: STAGE_EMIT,
+                                                status_code: EMIT_REFUSAL_NATIVE_PCC,
+                                                refusal_site: 1u64,
+                                                entry_machine_id: input.entry_machine_id,
+                                                machine_count: input.function_count,
+                                                abstract_operation_count: phase1.totals.operations,
+                                                selected_instruction_count: phase1.totals.instructions,
+                                                allocated_vreg_count: phase1.totals.registers,
+                                                total_frame_bytes: phase1.totals.frames,
+                                                target_profile: selected_profile,
+                                                ..
+                                            },
+                                        false -> {
+                                            let patched_text: @[u8] = @all_text[..pcc_text_len];
+                                            match pcc_text_out.length >= patched_text.length && patched_text.length > 0u64 {
+                                                true -> copy_pcc_capture_bytes(patched_text, pcc_text_out, 0u64),
+                                                false -> {}
+                                            };
+                                            match pcc_witness_out.length >= witness_bytes.length && witness_bytes.length > 0u64 {
+                                                true -> copy_pcc_capture_bytes(witness_bytes, pcc_witness_out, 0u64),
+                                                false -> {}
+                                            };
+                                            match |pcc_gate|::verify_hosted_emission_with_index(psi_index, patched_text, witness_bytes) {
+                                                |pcc_verify|::VerificationOutcome::Failed { error } ->
+                                                    CanonicalNativeResult {
+                                                        admitted: false,
+                                                        failed_stage: STAGE_EMIT,
+                                                        status_code: EMIT_REFUSAL_NATIVE_PCC,
+                                                        refusal_site: native_pcc_error_code(error),
+                                                        entry_machine_id: input.entry_machine_id,
+                                                        machine_count: input.function_count,
+                                                        abstract_operation_count: phase1.totals.operations,
+                                                        selected_instruction_count: phase1.totals.instructions,
+                                                        allocated_vreg_count: phase1.totals.registers,
+                                                        total_frame_bytes: phase1.totals.frames,
+                                                        target_profile: selected_profile,
+                                                        ..
+                                                    },
+                                                |pcc_verify|::VerificationOutcome::Ok { report } -> {
+                                                    workspace.completed = AllocationSummary {
+                                                        admitted: true,
+                                                        argument_count: phase1.totals.arguments,
+                                                        function_count: input.function_count,
+                                                        allocated_vreg_count: phase1.totals.registers
+                                                    };
+                                                    CanonicalNativeResult {
+                                                        admitted: true,
+                                                        failed_stage: STAGE_NONE,
+                                                        status_code: EMIT_OK,
+                                                        refusal_site: 0u64,
+                                                        entry_machine_id: input.entry_machine_id,
+                                                        machine_count: input.function_count,
+                                                        abstract_operation_count: phase1.totals.operations,
+                                                        selected_instruction_count: phase1.totals.instructions,
+                                                        allocated_vreg_count: phase1.totals.registers,
+                                                        total_frame_bytes: phase1.totals.frames,
+                                                        encoded_instruction_count: emitted.encoded_instruction_count,
+                                                        target_profile: emitted.target_profile,
+                                                        object_format: emitted.object_format,
+                                                        architecture: emitted.architecture,
+                                                        text_byte_length: emitted.text_byte_length,
+                                                        text_file_offset: emitted.text_file_offset,
+                                                        entry_address: emitted.entry_address,
+                                                        image_byte_length: emitted.image_byte_length,
+                                                        pcc_text_byte_length: pcc_text_len,
+                                                        pcc_witness_byte_length: witness_bytes.length,
+                                                        pcc_verified_functions: report.verified_functions,
+                                                        pcc_verified_instructions: report.verified_instructions,
+                                                        ..
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             };
@@ -3071,7 +3448,10 @@ machine run_hosted_streamed_pipeline(
     selected_profile: u8,
     selections: |selections|::OptimizationSelections,
     workspace: @mutable CanonicalNativeWorkspace,
-    image_output: @mutable [u8]
+    image_output: @mutable [u8],
+    psi_index: @|pcc_psi|::PsiVerificationIndex,
+    pcc_text_out: @mutable [u8],
+    pcc_witness_out: @mutable [u8]
 ) -> CanonicalNativeResult
     requires ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
         && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
@@ -3104,6 +3484,9 @@ machine run_hosted_streamed_pipeline(
                         ..
                     },
                 |hosted_image|::HostedStorageOutcome::Ok { storage as raw_storage } -> {
+                    let published_pcc: |publication|::PublishedEntry = |pcc_gate|::published_entry_from_input(input);
+                    workspace.emit_workspace.state.psi_vocabulary_marker = published_pcc.terminal.vocabulary_marker;
+                    workspace.emit_workspace.state.psi_fingerprint = published_pcc.terminal.program_fingerprint;
                     mutable hosted_storage: |hosted_image|::HostedStorage = move raw_storage;
                     let phase1: StreamPhaseOutcome = run_hosted_stream_encode_phase(
                         @mutable hosted_storage,
@@ -3126,13 +3509,16 @@ machine run_hosted_streamed_pipeline(
                     // retain only PE unwind tables (0 bytes on ELF/Mach-O).
                     mutable unwind_tables: |hosted_image|::HostedUnwindTables = |hosted_image|::finish_hosted_encode_storage(move hosted_storage);
                     let linked_res: CanonicalNativeResult = run_hosted_link_phase(
-                        @unwind_tables,
+                        @mutable unwind_tables,
                         @mutable emit_link,
                         phase1,
                         input,
                         selected_profile,
                         workspace,
-                        image_output
+                        image_output,
+                        psi_index,
+                        pcc_text_out,
+                        pcc_witness_out
                     );
                     |hosted_image|::release_hosted_unwind_tables(move unwind_tables);
                     linked_res

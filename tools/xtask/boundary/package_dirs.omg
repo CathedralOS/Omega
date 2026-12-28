@@ -3,7 +3,7 @@
 
 use byte_buffers.omg;
 
-public const SOURCE_PACKAGE_DIRS_COUNT: u64 = 98u64;
+public const SOURCE_PACKAGE_DIRS_COUNT: u64 = 100u64;
 
 public machine source_package_dir_at(
     index: u64
@@ -109,6 +109,8 @@ public machine source_package_dir_at(
         95u64 -> "source/subsystems/compiler/psi-to-code/targets/isa-riscv64",
         96u64 -> "source/subsystems/compiler/psi-to-code/verification/numeric-intrinsics",
         97u64 -> "source/subsystems/compiler/psi-to-code/verification/published-objects",
+        98u64 -> "source/subsystems/compiler/psi-to-code/verification/native-pcc-verifier",
+        99u64 -> "source/subsystems/compiler/psi-to-code/verification/native-pcc-verifier/witness",
         _ -> ""
     }
 }
@@ -217,6 +219,8 @@ public machine source_package_name_at(
         95u64 -> "backend_isa_riscv64",
         96u64 -> "backend_numeric_intrinsics",
         97u64 -> "published_object_verification",
+        98u64 -> "native_pcc_verifier",
+        99u64 -> "native_pcc_witness",
         _ -> ""
     }
 }

@@ -1,0 +1,3166 @@
+// Independent linear-time single-pass `x86_64` instruction decoder.
+//
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/native-pcc-verifier/src/x86_64_decode.rs`
+// 1:1. Zero heap allocations, zero backtracking, and fail-closed rejection of
+// unknown, reserved, truncated, or >15-byte encodings.
+
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {wire}/codec_bytes.omg;
+
+public const X86_REG_RAX: u8 = 0u8;
+public const X86_REG_RCX: u8 = 1u8;
+public const X86_REG_RDX: u8 = 2u8;
+public const X86_REG_RBX: u8 = 3u8;
+public const X86_REG_RSP: u8 = 4u8;
+public const X86_REG_RBP: u8 = 5u8;
+public const X86_REG_RSI: u8 = 6u8;
+public const X86_REG_RDI: u8 = 7u8;
+public const X86_REG_R8: u8 = 8u8;
+public const X86_REG_R9: u8 = 9u8;
+public const X86_REG_R10: u8 = 10u8;
+public const X86_REG_R11: u8 = 11u8;
+public const X86_REG_R12: u8 = 12u8;
+public const X86_REG_R13: u8 = 13u8;
+public const X86_REG_R14: u8 = 14u8;
+public const X86_REG_R15: u8 = 15u8;
+
+const I32_MIN_BITS: u32 = 2147483648u32;
+
+public machine gpr_bit(
+    register: u8
+) -> u16
+    reaches none
+{
+    let shift: u16 = (register & 15u8) as u16;
+    1u16 << shift
+}
+
+public machine vec_bit(
+    register: u8
+) -> u32
+    reaches none
+{
+    let shift: u32 = (register & 31u8) as u32;
+    1u32 << shift
+}
+
+public data X86DecodeError [copy] {
+    case None;
+    case EmptyInput;
+    case TooManyPrefixes;
+    case InvalidVexOrEvexPrefix;
+    case TruncatedInstruction;
+    case UnknownOpcode(map: u8, opcode: u8, extension: u8);
+    case InvalidOperandForm;
+    case InstructionTooLong;
+}
+
+public data X86InsnKind [copy] {
+    case Nop;
+    case Push(reg: u8);
+    case Pop(reg: u8);
+    case StackAdjust(delta: i32);
+    case StackProbeTouch;
+    case Move;
+    case Lea;
+    case Alu;
+    case VectorOrFloat;
+    case JumpRel;
+    case JumpIndirect;
+    case CondJumpRel;
+    case CallRel;
+    case CallIndirect;
+    case Return;
+    case Trap;
+    case Syscall;
+    case FenceOrSystem;
+    case StringOp;
+    case Atomic;
+}
+
+public data X86MemAccess [copy] {
+    has_base_reg: bool8;
+    base_reg: u8;
+    has_index_reg: bool8;
+    index_reg: u8;
+    rip_relative: bool8;
+    disp: i32;
+    is_read: bool8;
+    is_write: bool8;
+    is_vector: bool8;
+    has_access_reg: bool8;
+    access_reg: u8;
+}
+
+public data DecodedX86Insn [copy] {
+    len: u8;
+    kind: X86InsnKind;
+    gpr_reads: u16;
+    gpr_writes: u16;
+    vec_reads: u32;
+    vec_writes: u32;
+    has_mem_access: bool8;
+    mem_access: X86MemAccess;
+    stack_delta: i32;
+    has_rel_branch_target: bool8;
+    rel_branch_target: i32;
+    is_zero_idiom: bool8;
+}
+
+public data X86DecodeOutcome [copy] {
+    case Ok(insn: DecodedX86Insn);
+    case Failed(error: X86DecodeError);
+}
+
+data Prefixes [copy] {
+    has_lock: bool8;
+    has_rep: bool8;
+    has_repne: bool8;
+    has_op_size: bool8;
+    has_addr_size: bool8;
+    has_rex: bool8;
+    rex_w: bool8;
+    rex_r: u8;
+    rex_x: u8;
+    rex_b: u8;
+}
+
+data ModRmDecoded [copy] {
+    mod_bits: u8;
+    reg_field: u8;
+    reg_full: u8;
+    rm_reg_full: u8;
+    has_mem_base: bool8;
+    mem_base: u8;
+    has_mem_index: bool8;
+    mem_index: u8;
+    rip_relative: bool8;
+    disp: i32;
+}
+
+data ModRmOutcome [copy] {
+    case Ok(modrm: ModRmDecoded);
+    case Failed(error: X86DecodeError);
+}
+
+data ByteOutcome [copy] {
+    case Ok(value: u8);
+    case Failed(error: X86DecodeError);
+}
+
+data U16Outcome [copy] {
+    case Ok(value: u16);
+    case Failed(error: X86DecodeError);
+}
+
+data I32Outcome [copy] {
+    case Ok(value: i32);
+    case Failed(error: X86DecodeError);
+}
+
+machine empty_mem_access(
+) -> X86MemAccess
+    reaches none
+{
+    X86MemAccess {
+        has_base_reg: false,
+        base_reg: 0u8,
+        has_index_reg: false,
+        index_reg: 0u8,
+        rip_relative: false,
+        disp: 0i32,
+        is_read: false,
+        is_write: false,
+        is_vector: false,
+        has_access_reg: false,
+        access_reg: 0u8
+    }
+}
+
+machine sign_extend_u8_to_i32(
+    value: u8
+) -> i32
+    reaches none
+{
+    transition value >= 128u8 {
+        true -> |codec_bytes|::i32_from_u32_bits((value as u32) | 4294967040u32),
+        false -> value as i32
+    }
+}
+
+machine sign_extend_u16_to_i32(
+    value: u16
+) -> i32
+    reaches none
+{
+    transition value >= 32768u16 {
+        true -> |codec_bytes|::i32_from_u32_bits((value as u32) | 4294901760u32),
+        false -> value as i32
+    }
+}
+
+machine take_byte(
+    bytes: @[u8],
+    cursor: @mutable u64
+) -> ByteOutcome
+    reaches none
+{
+    let pos: u64 = $cursor;
+    let outcome: ByteOutcome = match pos < bytes.length {
+        true -> {
+            let byte: u8 = bytes[pos];
+            $cursor = pos + 1u64;
+            ByteOutcome::Ok { value: byte }
+        },
+        false -> ByteOutcome::Failed { error: X86DecodeError::TruncatedInstruction }
+    };
+    outcome
+}
+
+machine take_u16(
+    bytes: @[u8],
+    cursor: @mutable u64
+) -> U16Outcome
+    reaches none
+{
+    let pos: u64 = $cursor;
+    let outcome: U16Outcome = match pos > bytes.length {
+        true -> U16Outcome::Failed { error: X86DecodeError::TruncatedInstruction },
+        false -> {
+            let tail: @[u8] = @bytes[pos..bytes.length];
+            match tail.length < 2u64 {
+                true -> U16Outcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                false -> {
+                    let value: u16 = (tail[0u64] as u16) | ((tail[1u64] as u16) << 8u16);
+                    $cursor = pos + 2u64;
+                    U16Outcome::Ok { value: value }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine take_i32(
+    bytes: @[u8],
+    cursor: @mutable u64
+) -> I32Outcome
+    reaches none
+{
+    let pos: u64 = $cursor;
+    let outcome: I32Outcome = match pos <= bytes.length && bytes.length - pos >= 4u64 {
+        true -> {
+            let raw_bits: u32 = |byte_obs|::load_u32_le(bytes, pos);
+            $cursor = pos + 4u64;
+            I32Outcome::Ok { value: |codec_bytes|::i32_from_u32_bits(raw_bits) }
+        },
+        false -> I32Outcome::Failed { error: X86DecodeError::TruncatedInstruction }
+    };
+    outcome
+}
+
+machine skip_bytes(
+    bytes: @[u8],
+    cursor: @mutable u64,
+    count: u64
+) -> bool8
+    reaches none
+{
+    let pos: u64 = $cursor;
+    let outcome: bool8 = match pos <= bytes.length && bytes.length - pos >= count {
+        true -> {
+            $cursor = pos + count;
+            true
+        },
+        false -> false
+    };
+    outcome
+}
+
+machine decode_modrm(
+    bytes: @[u8],
+    cursor: @mutable u64,
+    ext_r: u8,
+    ext_x: u8,
+    ext_b: u8,
+    evex_disp8_scale: i32
+) -> ModRmOutcome
+    reaches none
+{
+    let modrm_byte: ByteOutcome = take_byte(bytes, cursor);
+    let outcome: ModRmOutcome = match modrm_byte {
+        ByteOutcome::Failed { error } -> ModRmOutcome::Failed { error: error },
+        ByteOutcome::Ok { value as modrm } -> {
+            let mod_bits: u8 = modrm >> 6u8;
+            let reg_field: u8 = (modrm >> 3u8) & 7u8;
+            let rm_field: u8 = modrm & 7u8;
+            let reg_full: u8 = reg_field | ((ext_r & 1u8) << 3u8);
+            let rm_reg_full: u8 = rm_field | ((ext_b & 1u8) << 3u8);
+            match mod_bits == 3u8 {
+                true ->
+                    ModRmOutcome::Ok {
+                        modrm: ModRmDecoded {
+                            mod_bits: mod_bits,
+                            reg_field: reg_field,
+                            reg_full: reg_full,
+                            rm_reg_full: rm_reg_full,
+                            has_mem_base: false,
+                            mem_base: 0u8,
+                            has_mem_index: false,
+                            mem_index: 0u8,
+                            rip_relative: false,
+                            disp: 0i32
+                        }
+                    },
+                false -> {
+                    mutable has_mem_base: bool8 = false;
+                    mutable mem_base: u8 = 0u8;
+                    mutable has_mem_index: bool8 = false;
+                    mutable mem_index: u8 = 0u8;
+                    mutable rip_relative: bool8 = false;
+                    mutable disp: i32 = 0i32;
+                    mutable failed: bool8 = false;
+                    mutable fail_err: X86DecodeError = X86DecodeError::None;
+
+                    match {
+                        rm_field == 4u8 -> {
+                            let sib_out: ByteOutcome = take_byte(bytes, cursor);
+                            match sib_out {
+                                ByteOutcome::Failed { error } -> {
+                                    failed = true;
+                                    fail_err = error;
+                                },
+                                ByteOutcome::Ok { value as sib } -> {
+                                    let index_field: u8 = (sib >> 3u8) & 7u8;
+                                    let base_field: u8 = sib & 7u8;
+                                    let index_full: u8 = index_field | ((ext_x & 1u8) << 3u8);
+                                    let base_full: u8 = base_field | ((ext_b & 1u8) << 3u8);
+                                    match index_full != X86_REG_RSP {
+                                        true -> {
+                                            has_mem_index = true;
+                                            mem_index = index_full;
+                                        },
+                                        false -> {}
+                                    };
+                                    match base_field == 5u8 && mod_bits == 0u8 {
+                                        true -> {
+                                            let disp_out: I32Outcome = take_i32(bytes, cursor);
+                                            match disp_out {
+                                                I32Outcome::Failed { error } -> {
+                                                    failed = true;
+                                                    fail_err = error;
+                                                },
+                                                I32Outcome::Ok { value } -> {
+                                                    disp = value;
+                                                }
+                                            };
+                                        },
+                                        false -> {
+                                            has_mem_base = true;
+                                            mem_base = base_full;
+                                        }
+                                    };
+                                }
+                            };
+                        },
+                        rm_field == 5u8 && mod_bits == 0u8 -> {
+                            rip_relative = true;
+                            let disp_out: I32Outcome = take_i32(bytes, cursor);
+                            match disp_out {
+                                I32Outcome::Failed { error } -> {
+                                    failed = true;
+                                    fail_err = error;
+                                },
+                                I32Outcome::Ok { value } -> {
+                                    disp = value;
+                                }
+                            };
+                        },
+                        _ -> {
+                            has_mem_base = true;
+                            mem_base = rm_reg_full;
+                        }
+                    };
+
+                    match !failed {
+                        true -> {
+                            match mod_bits == 1u8 {
+                                true -> {
+                                    let disp8_out: ByteOutcome = take_byte(bytes, cursor);
+                                    match disp8_out {
+                                        ByteOutcome::Failed { error } -> {
+                                            failed = true;
+                                            fail_err = error;
+                                        },
+                                        ByteOutcome::Ok { value } -> {
+                                            let raw_disp: i32 = sign_extend_u8_to_i32(value);
+                                            disp = raw_disp *% evex_disp8_scale;
+                                        }
+                                    };
+                                },
+                                false ->
+                                    match mod_bits == 2u8 {
+                                        true -> {
+                                            let disp32_out: I32Outcome = take_i32(bytes, cursor);
+                                            match disp32_out {
+                                                I32Outcome::Failed { error } -> {
+                                                    failed = true;
+                                                    fail_err = error;
+                                                },
+                                                I32Outcome::Ok { value } -> {
+                                                    disp = value;
+                                                }
+                                            };
+                                        },
+                                        false -> {}
+                                    }
+                            };
+                        },
+                        false -> {}
+                    };
+
+                    match failed {
+                        true -> ModRmOutcome::Failed { error: fail_err },
+                        false ->
+                            ModRmOutcome::Ok {
+                                modrm: ModRmDecoded {
+                                    mod_bits: mod_bits,
+                                    reg_field: reg_field,
+                                    reg_full: reg_full,
+                                    rm_reg_full: rm_reg_full,
+                                    has_mem_base: has_mem_base,
+                                    mem_base: mem_base,
+                                    has_mem_index: has_mem_index,
+                                    mem_index: mem_index,
+                                    rip_relative: rip_relative,
+                                    disp: disp
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine address_reads(
+    modrm: @ModRmDecoded
+) -> u16
+    reaches none
+{
+    mutable mask: u16 = 0u16;
+    match modrm.has_mem_base {
+        true -> {
+            mask = mask | gpr_bit(modrm.mem_base);
+        },
+        false -> {}
+    };
+    match modrm.has_mem_index {
+        true -> {
+            mask = mask | gpr_bit(modrm.mem_index);
+        },
+        false -> {}
+    };
+    mask
+}
+
+machine build_mem_access(
+    modrm: @ModRmDecoded,
+    is_read: bool8,
+    is_write: bool8,
+    is_vector: bool8,
+    has_access_reg: bool8,
+    access_reg: u8
+) -> X86MemAccess
+    reaches none
+{
+    X86MemAccess {
+        has_base_reg: modrm.has_mem_base,
+        base_reg: modrm.mem_base,
+        has_index_reg: modrm.has_mem_index,
+        index_reg: modrm.mem_index,
+        rip_relative: modrm.rip_relative,
+        disp: modrm.disp,
+        is_read: is_read,
+        is_write: is_write,
+        is_vector: is_vector,
+        has_access_reg: has_access_reg,
+        access_reg: access_reg
+    }
+}
+
+machine finish_insn(
+    cursor_val: u64,
+    kind: X86InsnKind,
+    gpr_reads: u16,
+    gpr_writes: u16,
+    vec_reads: u32,
+    vec_writes: u32,
+    has_mem_access: bool8,
+    mem_access: X86MemAccess,
+    stack_delta: i32,
+    has_rel_branch_target: bool8,
+    rel_branch_target: i32,
+    is_zero_idiom: bool8
+) -> X86DecodeOutcome
+    reaches none
+{
+    transition cursor_val == 0u64 || cursor_val > 15u64 {
+        true -> X86DecodeOutcome::Failed { error: X86DecodeError::InstructionTooLong },
+        false ->
+            X86DecodeOutcome::Ok {
+                insn: DecodedX86Insn {
+                    len: cursor_val as u8,
+                    kind: kind,
+                    gpr_reads: gpr_reads,
+                    gpr_writes: gpr_writes,
+                    vec_reads: vec_reads,
+                    vec_writes: vec_writes,
+                    has_mem_access: has_mem_access,
+                    mem_access: mem_access,
+                    stack_delta: stack_delta,
+                    has_rel_branch_target: has_rel_branch_target,
+                    rel_branch_target: rel_branch_target,
+                    is_zero_idiom: is_zero_idiom
+                }
+            }
+    }
+}
+
+machine finish_no_mem(
+    cursor_val: u64,
+    kind: X86InsnKind,
+    gpr_reads: u16,
+    gpr_writes: u16,
+    vec_reads: u32,
+    vec_writes: u32,
+    stack_delta: i32,
+    has_rel_branch_target: bool8,
+    rel_branch_target: i32,
+    is_zero_idiom: bool8
+) -> X86DecodeOutcome
+    reaches none
+{
+    finish_insn(
+        cursor_val,
+        kind,
+        gpr_reads,
+        gpr_writes,
+        vec_reads,
+        vec_writes,
+        false,
+        empty_mem_access(),
+        stack_delta,
+        has_rel_branch_target,
+        rel_branch_target,
+        is_zero_idiom
+    )
+}
+
+machine finish_with_modrm_mem(
+    cursor_val: u64,
+    kind: X86InsnKind,
+    gpr_reads: u16,
+    gpr_writes: u16,
+    vec_reads: u32,
+    vec_writes: u32,
+    modrm: @ModRmDecoded,
+    is_read: bool8,
+    is_write: bool8,
+    is_vector: bool8,
+    has_access_reg: bool8,
+    access_reg: u8,
+    stack_delta: i32,
+    is_zero_idiom: bool8
+) -> X86DecodeOutcome
+    reaches none
+{
+    let has_mem: bool8 = modrm.mod_bits != 3u8;
+    let mem: X86MemAccess = match has_mem {
+        true -> build_mem_access(modrm, is_read, is_write, is_vector, has_access_reg, access_reg),
+        false -> empty_mem_access()
+    };
+    finish_insn(cursor_val, kind, gpr_reads, gpr_writes, vec_reads, vec_writes, has_mem, mem, stack_delta, false, 0i32, is_zero_idiom)
+}
+
+machine is_legacy_prefix(
+    byte: u8
+) -> bool8
+    reaches none
+{
+    byte == 0xF0u8 || byte == 0xF2u8 || byte == 0xF3u8 || byte == 0x66u8 || byte == 0x67u8 || byte == 0x26u8 || byte == 0x2Eu8 || byte == 0x36u8
+        || byte == 0x3Eu8 || byte == 0x64u8 || byte == 0x65u8
+}
+
+machine consume_legacy_prefixes(
+    bytes: @[u8],
+    cursor: @mutable u64,
+    prefixes: @mutable Prefixes,
+    legacy_count: u8
+) -> X86DecodeError
+    requires legacy_count <= 5u8
+    terminates by 5u8 - legacy_count
+    reaches none
+{
+    let pos: u64 = $cursor;
+    let outcome: X86DecodeError = match pos >= bytes.length {
+        true -> X86DecodeError::TruncatedInstruction,
+        false -> {
+            let next: u8 = bytes[pos];
+            match is_legacy_prefix(next) {
+                false -> X86DecodeError::None,
+                true ->
+                    match legacy_count >= 4u8 {
+                        true -> X86DecodeError::TooManyPrefixes,
+                        false -> {
+                            match next == 0xF0u8 {
+                                true -> {
+                                    prefixes.has_lock = true;
+                                },
+                                false -> {}
+                            };
+                            match next == 0xF2u8 {
+                                true -> {
+                                    prefixes.has_repne = true;
+                                },
+                                false -> {}
+                            };
+                            match next == 0xF3u8 {
+                                true -> {
+                                    prefixes.has_rep = true;
+                                },
+                                false -> {}
+                            };
+                            match next == 0x66u8 {
+                                true -> {
+                                    prefixes.has_op_size = true;
+                                },
+                                false -> {}
+                            };
+                            match next == 0x67u8 {
+                                true -> {
+                                    prefixes.has_addr_size = true;
+                                },
+                                false -> {}
+                            };
+                            $cursor = pos + 1u64;
+                            consume_legacy_prefixes(bytes, cursor, prefixes, legacy_count + 1u8)
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine decode_x86_64_instruction(
+    bytes: @[u8]
+) -> X86DecodeOutcome
+    reaches none
+{
+    let outcome: X86DecodeOutcome = match bytes.length == 0u64 {
+        true -> X86DecodeOutcome::Failed { error: X86DecodeError::EmptyInput },
+        false -> {
+            mutable cursor: u64 = 0u64;
+            mutable prefixes: Prefixes = Prefixes {
+                has_lock: false,
+                has_rep: false,
+                has_repne: false,
+                has_op_size: false,
+                has_addr_size: false,
+                has_rex: false,
+                rex_w: false,
+                rex_r: 0u8,
+                rex_x: 0u8,
+                rex_b: 0u8
+            };
+            let prefix_err: X86DecodeError = consume_legacy_prefixes(bytes, @mutable cursor, @mutable prefixes, 0u8);
+            match prefix_err {
+                X86DecodeError::None ->
+                    match cursor >= bytes.length {
+                        true -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                        false -> {
+                            let peek: u8 = bytes[cursor];
+                            match peek == 0xC4u8 || peek == 0xC5u8 || peek == 0x62u8 {
+                                true ->
+                                    match prefixes.has_lock || prefixes.has_op_size || prefixes.has_rep || prefixes.has_repne {
+                                        true -> X86DecodeOutcome::Failed { error: X86DecodeError::InvalidVexOrEvexPrefix },
+                                        false -> decode_vex_or_evex(bytes, @mutable cursor, peek)
+                                    },
+                                false -> {
+                                    match peek >= 0x40u8 && peek <= 0x4Fu8 {
+                                        true -> {
+                                            prefixes.has_rex = true;
+                                            prefixes.rex_w = (peek & 0x08u8) != 0u8;
+                                            prefixes.rex_r = (peek >> 2u8) & 1u8;
+                                            prefixes.rex_x = (peek >> 1u8) & 1u8;
+                                            prefixes.rex_b = peek & 1u8;
+                                            cursor = cursor + 1u64;
+                                        },
+                                        false -> {}
+                                    };
+                                    let opcode_out: ByteOutcome = take_byte(bytes, @mutable cursor);
+                                    match opcode_out {
+                                        ByteOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                                        ByteOutcome::Ok { value as opcode } ->
+                                            match opcode == 0x0Fu8 {
+                                                true -> decode_0f(bytes, @mutable cursor, prefixes),
+                                                false -> decode_primary(bytes, @mutable cursor, prefixes, opcode)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                _ -> X86DecodeOutcome::Failed { error: prefix_err }
+            }
+        }
+    };
+    outcome
+}
+
+data VexHeader [copy] {
+    valid: bool8;
+    error: X86DecodeError;
+    map: u8;
+    ext_r: u8;
+    ext_x: u8;
+    ext_b: u8;
+    vvvv: u8;
+    pp: u8;
+    is_evex: bool8;
+}
+
+machine read_vex_or_evex_header(
+    bytes: @[u8],
+    cursor: @mutable u64,
+    lead: u8
+) -> VexHeader
+    reaches none
+{
+    let outcome: VexHeader = match lead {
+        0xC5u8 -> {
+            let b1_out: ByteOutcome = take_byte(bytes, cursor);
+            match b1_out {
+                ByteOutcome::Failed { error } ->
+                    VexHeader {
+                        valid: false,
+                        error: error,
+                        map: 0u8,
+                        ext_r: 0u8,
+                        ext_x: 0u8,
+                        ext_b: 0u8,
+                        vvvv: 0u8,
+                        pp: 0u8,
+                        is_evex: false
+                    },
+                ByteOutcome::Ok { value as byte1 } -> {
+                    let inv1: u8 = byte1 ^ 255u8;
+                    VexHeader {
+                        valid: true,
+                        error: X86DecodeError::None,
+                        map: 1u8,
+                        ext_r: (inv1 >> 7u8) & 1u8,
+                        ext_x: 0u8,
+                        ext_b: 0u8,
+                        vvvv: (inv1 >> 3u8) & 15u8,
+                        pp: byte1 & 3u8,
+                        is_evex: false
+                    }
+                }
+            }
+        },
+        0xC4u8 -> {
+            let b1_out: ByteOutcome = take_byte(bytes, cursor);
+            match b1_out {
+                ByteOutcome::Failed { error } ->
+                    VexHeader {
+                        valid: false,
+                        error: error,
+                        map: 0u8,
+                        ext_r: 0u8,
+                        ext_x: 0u8,
+                        ext_b: 0u8,
+                        vvvv: 0u8,
+                        pp: 0u8,
+                        is_evex: false
+                    },
+                ByteOutcome::Ok { value as byte1 } -> {
+                    let b2_out: ByteOutcome = take_byte(bytes, cursor);
+                    match b2_out {
+                        ByteOutcome::Failed { error } ->
+                            VexHeader {
+                                valid: false,
+                                error: error,
+                                map: 0u8,
+                                ext_r: 0u8,
+                                ext_x: 0u8,
+                                ext_b: 0u8,
+                                vvvv: 0u8,
+                                pp: 0u8,
+                                is_evex: false
+                            },
+                        ByteOutcome::Ok { value as byte2 } -> {
+                            let map: u8 = byte1 & 0x1Fu8;
+                            match map < 1u8 || map > 3u8 {
+                                true ->
+                                    VexHeader {
+                                        valid: false,
+                                        error: X86DecodeError::InvalidVexOrEvexPrefix,
+                                        map: 0u8,
+                                        ext_r: 0u8,
+                                        ext_x: 0u8,
+                                        ext_b: 0u8,
+                                        vvvv: 0u8,
+                                        pp: 0u8,
+                                        is_evex: false
+                                    },
+                                false -> {
+                                    let inv1: u8 = byte1 ^ 255u8;
+                                    let inv2: u8 = byte2 ^ 255u8;
+                                    VexHeader {
+                                        valid: true,
+                                        error: X86DecodeError::None,
+                                        map: map,
+                                        ext_r: (inv1 >> 7u8) & 1u8,
+                                        ext_x: (inv1 >> 6u8) & 1u8,
+                                        ext_b: (inv1 >> 5u8) & 1u8,
+                                        vvvv: (inv2 >> 3u8) & 15u8,
+                                        pp: byte2 & 3u8,
+                                        is_evex: false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        0x62u8 -> {
+            let p0_out: ByteOutcome = take_byte(bytes, cursor);
+            match p0_out {
+                ByteOutcome::Failed { error } ->
+                    VexHeader {
+                        valid: false,
+                        error: error,
+                        map: 0u8,
+                        ext_r: 0u8,
+                        ext_x: 0u8,
+                        ext_b: 0u8,
+                        vvvv: 0u8,
+                        pp: 0u8,
+                        is_evex: true
+                    },
+                ByteOutcome::Ok { value as payload0 } -> {
+                    let p1_out: ByteOutcome = take_byte(bytes, cursor);
+                    match p1_out {
+                        ByteOutcome::Failed { error } ->
+                            VexHeader {
+                                valid: false,
+                                error: error,
+                                map: 0u8,
+                                ext_r: 0u8,
+                                ext_x: 0u8,
+                                ext_b: 0u8,
+                                vvvv: 0u8,
+                                pp: 0u8,
+                                is_evex: true
+                            },
+                        ByteOutcome::Ok { value as payload1 } -> {
+                            let p2_out: ByteOutcome = take_byte(bytes, cursor);
+                            match p2_out {
+                                ByteOutcome::Failed { error } ->
+                                    VexHeader {
+                                        valid: false,
+                                        error: error,
+                                        map: 0u8,
+                                        ext_r: 0u8,
+                                        ext_x: 0u8,
+                                        ext_b: 0u8,
+                                        vvvv: 0u8,
+                                        pp: 0u8,
+                                        is_evex: true
+                                    },
+                                ByteOutcome::Ok { value as payload2 } -> {
+                                    let map: u8 = payload0 & 0x03u8;
+                                    match (payload0 & 0x0Cu8) != 0u8 || (payload1 & 0x04u8) == 0u8 || map < 1u8 || map > 3u8 {
+                                        true ->
+                                            VexHeader {
+                                                valid: false,
+                                                error: X86DecodeError::InvalidVexOrEvexPrefix,
+                                                map: 0u8,
+                                                ext_r: 0u8,
+                                                ext_x: 0u8,
+                                                ext_b: 0u8,
+                                                vvvv: 0u8,
+                                                pp: 0u8,
+                                                is_evex: true
+                                            },
+                                        false -> {
+                                            let inv0: u8 = payload0 ^ 255u8;
+                                            let inv1: u8 = payload1 ^ 255u8;
+                                            let inv2: u8 = payload2 ^ 255u8;
+                                            let vvvv: u8 = ((inv1 >> 3u8) & 15u8) | (((inv2 >> 3u8) & 1u8) << 4u8);
+                                            VexHeader {
+                                                valid: true,
+                                                error: X86DecodeError::None,
+                                                map: map,
+                                                ext_r: (inv0 >> 7u8) & 1u8,
+                                                ext_x: (inv0 >> 6u8) & 1u8,
+                                                ext_b: (inv0 >> 5u8) & 1u8,
+                                                vvvv: vvvv,
+                                                pp: payload1 & 3u8,
+                                                is_evex: true
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ ->
+            VexHeader {
+                valid: false,
+                error: X86DecodeError::InvalidVexOrEvexPrefix,
+                map: 0u8,
+                ext_r: 0u8,
+                ext_x: 0u8,
+                ext_b: 0u8,
+                vvvv: 0u8,
+                pp: 0u8,
+                is_evex: false
+            }
+    };
+    outcome
+}
+
+machine decode_vex_or_evex(
+    bytes: @[u8],
+    cursor: @mutable u64,
+    lead: u8
+) -> X86DecodeOutcome
+    reaches none
+{
+    let outcome: X86DecodeOutcome = match $cursor >= bytes.length {
+        true -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+        false -> {
+            $cursor = $cursor + 1u64;
+            let hdr: VexHeader = read_vex_or_evex_header(bytes, cursor, lead);
+            match !hdr.valid {
+                true -> X86DecodeOutcome::Failed { error: hdr.error },
+                false -> {
+                    let opcode_out: ByteOutcome = take_byte(bytes, cursor);
+                    match opcode_out {
+                        ByteOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                        ByteOutcome::Ok { value as opcode } ->
+                            // VZEROUPPER / VZEROALL (`C5 F8 77` / `C5 FC 77`) have no ModRM byte.
+                            match hdr.map == 1u8 && opcode == 0x77u8 && !hdr.is_evex {
+                                true -> finish_no_mem($cursor, X86InsnKind::VectorOrFloat, 0u16, 0u16, 0u32, 0xFFFFu32, 0i32, false, 0i32, false),
+                                false -> {
+                                    let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, hdr.ext_r, hdr.ext_x, hdr.ext_b, 1i32);
+                                    match modrm_out {
+                                        ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                                        ModRmOutcome::Ok { modrm } -> decode_vex_with_modrm(bytes, cursor, hdr, opcode, @modrm)
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_vex_with_modrm(
+    bytes: @[u8],
+    cursor: @mutable u64,
+    hdr: VexHeader,
+    opcode: u8,
+    modrm: @ModRmDecoded
+) -> X86DecodeOutcome
+    reaches none
+{
+    let addr_reads: u16 = address_reads(modrm);
+    // BMI1 / BMI2 GPR-only instructions in map 2 (`0F38`) and map 3 (`0F3A`).
+    let is_bmi_map2: bool8 = !hdr.is_evex && hdr.map == 2u8 && (opcode == 0xF2u8 || opcode == 0xF3u8 || opcode == 0xF5u8 || opcode == 0xF6u8 || opcode == 0xF7u8);
+    let outcome: X86DecodeOutcome = match {
+        is_bmi_map2 -> {
+            mutable gpr_reads: u16 = addr_reads;
+            match modrm.mod_bits == 3u8 {
+                true -> {
+                    gpr_reads = gpr_reads | gpr_bit(modrm.rm_reg_full);
+                },
+                false -> {}
+            };
+            mutable gpr_writes: u16 = 0u16;
+            match opcode == 0xF3u8 {
+                true -> {
+                    gpr_writes = gpr_bit(hdr.vvvv);
+                },
+                false -> {
+                    gpr_reads = gpr_reads | gpr_bit(hdr.vvvv);
+                    match opcode == 0xF6u8 {
+                        true -> {
+                            gpr_reads = gpr_reads | gpr_bit(X86_REG_RDX);
+                            gpr_writes = gpr_bit(modrm.reg_full) | gpr_bit(hdr.vvvv);
+                        },
+                        false -> {
+                            gpr_writes = gpr_bit(modrm.reg_full);
+                        }
+                    };
+                }
+            };
+            finish_with_modrm_mem($cursor, X86InsnKind::Alu, gpr_reads, gpr_writes, 0u32, 0u32, modrm, true, false, false, true, modrm.reg_full, 0i32, false)
+        },
+        !hdr.is_evex && hdr.map == 3u8 && opcode == 0xF0u8 -> {
+            let imm_out: ByteOutcome = take_byte(bytes, cursor);
+            match imm_out {
+                ByteOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ByteOutcome::Ok { value as _ } -> {
+                    mutable gpr_reads: u16 = addr_reads;
+                    match modrm.mod_bits == 3u8 {
+                        true -> {
+                            gpr_reads = gpr_reads | gpr_bit(modrm.rm_reg_full);
+                        },
+                        false -> {}
+                    };
+                    finish_with_modrm_mem(
+                        $cursor,
+                        X86InsnKind::Alu,
+                        gpr_reads,
+                        gpr_bit(modrm.reg_full),
+                        0u32,
+                        0u32,
+                        modrm,
+                        true,
+                        false,
+                        false,
+                        true,
+                        modrm.reg_full,
+                        0i32,
+                        false
+                    )
+                }
+            }
+        },
+        _ -> {
+            let has_imm8: bool8 = match hdr.map {
+                3u8 -> true,
+                1u8 ->
+                    opcode == 0x70u8 || opcode == 0x71u8 || opcode == 0x72u8 || opcode == 0x73u8 || opcode == 0xC2u8 || opcode == 0xC4u8 || opcode == 0xC5u8
+                        || opcode == 0xC6u8,
+                _ -> false
+            };
+            let imm_ok: bool8 = match has_imm8 {
+                true -> skip_bytes(bytes, cursor, 1u64),
+                false -> true
+            };
+            match !imm_ok {
+                true -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                false -> {
+                    let is_vec_store: bool8 = hdr.map == 1u8 && modrm.mod_bits != 3u8 && (opcode == 0x11u8 || opcode == 0x13u8 || opcode == 0x17u8
+                        || opcode == 0x29u8 || opcode == 0x2Bu8 || opcode == 0x7Fu8 || opcode == 0xD6u8 || opcode == 0xE7u8);
+                    let is_vec_load: bool8 = hdr.map == 1u8 && modrm.mod_bits != 3u8 && (opcode == 0x10u8 || opcode == 0x12u8 || opcode == 0x16u8
+                        || opcode == 0x28u8 || opcode == 0x6Fu8 || opcode == 0x7Eu8);
+                    match {
+                        is_vec_store ->
+                            finish_with_modrm_mem(
+                                $cursor,
+                                X86InsnKind::Move,
+                                addr_reads,
+                                0u16,
+                                vec_bit(modrm.reg_full),
+                                0u32,
+                                modrm,
+                                false,
+                                true,
+                                true,
+                                true,
+                                modrm.reg_full,
+                                0i32,
+                                false
+                            ),
+                        is_vec_load ->
+                            finish_with_modrm_mem(
+                                $cursor,
+                                X86InsnKind::Move,
+                                addr_reads,
+                                0u16,
+                                0u32,
+                                vec_bit(modrm.reg_full),
+                                modrm,
+                                true,
+                                false,
+                                true,
+                                true,
+                                modrm.reg_full,
+                                0i32,
+                                false
+                            ),
+                        _ -> decode_vex_vector_body($cursor, hdr, opcode, modrm, addr_reads)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_vex_vector_body(
+    cursor_val: u64,
+    hdr: VexHeader,
+    opcode: u8,
+    modrm: @ModRmDecoded,
+    addr_reads: u16
+) -> X86DecodeOutcome
+    reaches none
+{
+    mutable gpr_reads: u16 = addr_reads;
+    mutable gpr_writes: u16 = 0u16;
+    mutable vec_reads: u32 = 0u32;
+    mutable vec_writes: u32 = 0u32;
+
+    let outcome: X86DecodeOutcome = match {
+        hdr.map == 1u8 && opcode == 0x6Eu8 -> {
+            match modrm.mod_bits == 3u8 {
+                true -> {
+                    gpr_reads = gpr_reads | gpr_bit(modrm.rm_reg_full);
+                },
+                false -> {}
+            };
+            vec_writes = vec_writes | vec_bit(modrm.reg_full);
+            finish_with_modrm_mem(
+                cursor_val,
+                X86InsnKind::VectorOrFloat,
+                gpr_reads,
+                gpr_writes,
+                vec_reads,
+                vec_writes,
+                modrm,
+                true,
+                false,
+                false,
+                true,
+                modrm.reg_full,
+                0i32,
+                false
+            )
+        },
+        hdr.map == 1u8 && opcode == 0x7Eu8 && hdr.pp == 1u8 -> {
+            vec_reads = vec_reads | vec_bit(modrm.reg_full);
+            match modrm.mod_bits == 3u8 {
+                true -> {
+                    gpr_writes = gpr_writes | gpr_bit(modrm.rm_reg_full);
+                },
+                false -> {}
+            };
+            finish_with_modrm_mem(
+                cursor_val,
+                X86InsnKind::VectorOrFloat,
+                gpr_reads,
+                gpr_writes,
+                vec_reads,
+                vec_writes,
+                modrm,
+                true,
+                true,
+                false,
+                true,
+                modrm.reg_full,
+                0i32,
+                false
+            )
+        },
+        hdr.map == 1u8 && opcode == 0x2Au8 -> {
+            match modrm.mod_bits == 3u8 {
+                true -> {
+                    gpr_reads = gpr_reads | gpr_bit(modrm.rm_reg_full);
+                },
+                false -> {}
+            };
+            vec_reads = vec_reads | vec_bit(hdr.vvvv);
+            vec_writes = vec_writes | vec_bit(modrm.reg_full);
+            finish_with_modrm_mem(
+                cursor_val,
+                X86InsnKind::VectorOrFloat,
+                gpr_reads,
+                gpr_writes,
+                vec_reads,
+                vec_writes,
+                modrm,
+                true,
+                false,
+                false,
+                true,
+                modrm.reg_full,
+                0i32,
+                false
+            )
+        },
+        hdr.map == 1u8 && (opcode == 0x2Cu8 || opcode == 0x2Du8 || opcode == 0x50u8 || opcode == 0xD7u8 || opcode == 0xC5u8) -> {
+            match modrm.mod_bits == 3u8 {
+                true -> {
+                    vec_reads = vec_reads | vec_bit(modrm.rm_reg_full);
+                },
+                false -> {}
+            };
+            gpr_writes = gpr_writes | gpr_bit(modrm.reg_full);
+            finish_with_modrm_mem(
+                cursor_val,
+                X86InsnKind::VectorOrFloat,
+                gpr_reads,
+                gpr_writes,
+                vec_reads,
+                vec_writes,
+                modrm,
+                true,
+                false,
+                false,
+                true,
+                modrm.reg_full,
+                0i32,
+                false
+            )
+        },
+        hdr.map == 3u8 && opcode >= 0x14u8 && opcode <= 0x17u8 -> {
+            vec_reads = vec_reads | vec_bit(modrm.reg_full);
+            match modrm.mod_bits == 3u8 {
+                true -> {
+                    gpr_writes = gpr_writes | gpr_bit(modrm.rm_reg_full);
+                },
+                false -> {}
+            };
+            finish_with_modrm_mem(
+                cursor_val,
+                X86InsnKind::VectorOrFloat,
+                gpr_reads,
+                gpr_writes,
+                vec_reads,
+                vec_writes,
+                modrm,
+                true,
+                false,
+                false,
+                true,
+                modrm.reg_full,
+                0i32,
+                false
+            )
+        },
+        (hdr.map == 1u8 && opcode == 0xC4u8) || (hdr.map == 3u8 && (opcode == 0x20u8 || opcode == 0x22u8)) -> {
+            match modrm.mod_bits == 3u8 {
+                true -> {
+                    gpr_reads = gpr_reads | gpr_bit(modrm.rm_reg_full);
+                },
+                false -> {}
+            };
+            vec_reads = vec_reads | vec_bit(hdr.vvvv);
+            vec_writes = vec_writes | vec_bit(modrm.reg_full);
+            finish_with_modrm_mem(
+                cursor_val,
+                X86InsnKind::VectorOrFloat,
+                gpr_reads,
+                gpr_writes,
+                vec_reads,
+                vec_writes,
+                modrm,
+                true,
+                false,
+                false,
+                true,
+                modrm.reg_full,
+                0i32,
+                false
+            )
+        },
+        hdr.map == 1u8 && opcode >= 0x71u8 && opcode <= 0x73u8 -> {
+            match modrm.mod_bits == 3u8 {
+                true -> {
+                    vec_reads = vec_reads | vec_bit(modrm.rm_reg_full);
+                },
+                false -> {}
+            };
+            vec_writes = vec_writes | vec_bit(hdr.vvvv);
+            finish_with_modrm_mem(
+                cursor_val,
+                X86InsnKind::VectorOrFloat,
+                gpr_reads,
+                gpr_writes,
+                vec_reads,
+                vec_writes,
+                modrm,
+                true,
+                false,
+                false,
+                true,
+                modrm.reg_full,
+                0i32,
+                false
+            )
+        },
+        _ -> {
+            let is_zero: bool8 = hdr.map == 1u8 && (opcode == 0xEFu8 || opcode == 0x57u8) && modrm.mod_bits == 3u8 && hdr.vvvv == modrm.rm_reg_full;
+            match !is_zero {
+                true -> {
+                    vec_reads = vec_reads | vec_bit(hdr.vvvv);
+                    match modrm.mod_bits == 3u8 {
+                        true -> {
+                            vec_reads = vec_reads | vec_bit(modrm.rm_reg_full);
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            let writes_vec: bool8 = !(hdr.map == 1u8 && (opcode == 0x2Eu8 || opcode == 0x2Fu8));
+            match writes_vec {
+                true -> {
+                    vec_writes = vec_writes | vec_bit(modrm.reg_full);
+                },
+                false -> {
+                    vec_reads = vec_reads | vec_bit(modrm.reg_full);
+                }
+            };
+            finish_with_modrm_mem(
+                cursor_val,
+                X86InsnKind::VectorOrFloat,
+                gpr_reads,
+                gpr_writes,
+                vec_reads,
+                vec_writes,
+                modrm,
+                true,
+                false,
+                true,
+                true,
+                modrm.reg_full,
+                0i32,
+                is_zero
+            )
+        }
+    };
+    outcome
+}
+
+machine decode_primary_alu_family(
+    bytes: @[u8],
+    cursor: @mutable u64,
+    prefixes: Prefixes,
+    opcode: u8,
+    imm_word_len: u64
+) -> X86DecodeOutcome
+    reaches none
+{
+    let group: u8 = opcode >> 3u8;
+    let sub: u8 = opcode & 7u8;
+    let is_cmp: bool8 = group == 7u8;
+    let is_xor_or_sub: bool8 = group == 5u8 || group == 6u8;
+    let outcome: X86DecodeOutcome = match {
+        sub == 0u8 || sub == 1u8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    let is_zero: bool8 = is_xor_or_sub && modrm.mod_bits == 3u8 && modrm.reg_full == modrm.rm_reg_full;
+                    mutable reads: u16 = address_reads(@modrm);
+                    mutable writes: u16 = 0u16;
+                    match !is_zero {
+                        true -> {
+                            reads = reads | gpr_bit(modrm.reg_full);
+                            match modrm.mod_bits == 3u8 {
+                                true -> {
+                                    reads = reads | gpr_bit(modrm.rm_reg_full);
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    match !is_cmp && modrm.mod_bits == 3u8 {
+                        true -> {
+                            writes = writes | gpr_bit(modrm.rm_reg_full);
+                        },
+                        false -> {}
+                    };
+                    let kind: X86InsnKind = match prefixes.has_lock {
+                        true -> X86InsnKind::Atomic,
+                        false -> X86InsnKind::Alu
+                    };
+                    finish_with_modrm_mem($cursor, kind, reads, writes, 0u32, 0u32, @modrm, true, !is_cmp, false, true, modrm.reg_full, 0i32, is_zero)
+                }
+            }
+        },
+        sub == 2u8 || sub == 3u8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    let is_zero: bool8 = is_xor_or_sub && modrm.mod_bits == 3u8 && modrm.reg_full == modrm.rm_reg_full;
+                    mutable reads: u16 = address_reads(@modrm);
+                    match !is_zero {
+                        true -> {
+                            reads = reads | gpr_bit(modrm.reg_full);
+                            match modrm.mod_bits == 3u8 {
+                                true -> {
+                                    reads = reads | gpr_bit(modrm.rm_reg_full);
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    let writes: u16 = match is_cmp {
+                        true -> 0u16,
+                        false -> gpr_bit(modrm.reg_full)
+                    };
+                    finish_with_modrm_mem($cursor, X86InsnKind::Alu, reads, writes, 0u32, 0u32, @modrm, true, false, false, true, modrm.reg_full, 0i32, is_zero)
+                }
+            }
+        },
+        sub == 4u8 -> {
+            match skip_bytes(bytes, cursor, 1u64) {
+                false -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                true -> {
+                    let writes: u16 = match is_cmp {
+                        true -> 0u16,
+                        false -> gpr_bit(X86_REG_RAX)
+                    };
+                    finish_no_mem($cursor, X86InsnKind::Alu, gpr_bit(X86_REG_RAX), writes, 0u32, 0u32, 0i32, false, 0i32, false)
+                }
+            }
+        },
+        sub == 5u8 -> {
+            match skip_bytes(bytes, cursor, imm_word_len) {
+                false -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                true -> {
+                    let writes: u16 = match is_cmp {
+                        true -> 0u16,
+                        false -> gpr_bit(X86_REG_RAX)
+                    };
+                    finish_no_mem($cursor, X86InsnKind::Alu, gpr_bit(X86_REG_RAX), writes, 0u32, 0u32, 0i32, false, 0i32, false)
+                }
+            }
+        },
+        _ -> X86DecodeOutcome::Failed {
+                error: X86DecodeError::UnknownOpcode { map: 0u8, opcode: opcode, extension: 0u8 }
+            }
+    };
+    outcome
+}
+
+machine decode_primary(
+    bytes: @[u8],
+    cursor: @mutable u64,
+    prefixes: Prefixes,
+    opcode: u8
+) -> X86DecodeOutcome
+    reaches none
+{
+    let imm_word_len: u64 = match prefixes.has_op_size && !prefixes.rex_w {
+        true -> 2u64,
+        false -> 4u64
+    };
+    let outcome: X86DecodeOutcome = match {
+        opcode < 0x40u8 && (opcode & 7u8) < 6u8 -> decode_primary_alu_family(bytes, cursor, prefixes, opcode, imm_word_len),
+        opcode >= 0x50u8 && opcode <= 0x57u8 -> {
+            let reg: u8 = (opcode & 7u8) | ((prefixes.rex_b & 1u8) << 3u8);
+            finish_no_mem(
+                $cursor,
+                X86InsnKind::Push { reg: reg },
+                gpr_bit(reg) | gpr_bit(X86_REG_RSP),
+                gpr_bit(X86_REG_RSP),
+                0u32,
+                0u32,
+                -8i32,
+                false,
+                0i32,
+                false
+            )
+        },
+        opcode >= 0x58u8 && opcode <= 0x5Fu8 -> {
+            let reg: u8 = (opcode & 7u8) | ((prefixes.rex_b & 1u8) << 3u8);
+            finish_no_mem(
+                $cursor,
+                X86InsnKind::Pop { reg: reg },
+                gpr_bit(X86_REG_RSP),
+                gpr_bit(reg) | gpr_bit(X86_REG_RSP),
+                0u32,
+                0u32,
+                8i32,
+                false,
+                0i32,
+                false
+            )
+        },
+        opcode == 0x63u8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    mutable reads: u16 = address_reads(@modrm);
+                    match modrm.mod_bits == 3u8 {
+                        true -> {
+                            reads = reads | gpr_bit(modrm.rm_reg_full);
+                        },
+                        false -> {}
+                    };
+                    finish_with_modrm_mem(
+                        $cursor,
+                        X86InsnKind::Move,
+                        reads,
+                        gpr_bit(modrm.reg_full),
+                        0u32,
+                        0u32,
+                        @modrm,
+                        true,
+                        false,
+                        false,
+                        true,
+                        modrm.reg_full,
+                        0i32,
+                        false
+                    )
+                }
+            }
+        },
+        opcode == 0x68u8 ->
+            match skip_bytes(bytes, cursor, imm_word_len) {
+                false -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                true ->
+                    finish_no_mem(
+                        $cursor,
+                        X86InsnKind::StackAdjust { delta: -8i32 },
+                        gpr_bit(X86_REG_RSP),
+                        gpr_bit(X86_REG_RSP),
+                        0u32,
+                        0u32,
+                        -8i32,
+                        false,
+                        0i32,
+                        false
+                    )
+            },
+        opcode == 0x6Au8 ->
+            match skip_bytes(bytes, cursor, 1u64) {
+                false -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                true ->
+                    finish_no_mem(
+                        $cursor,
+                        X86InsnKind::StackAdjust { delta: -8i32 },
+                        gpr_bit(X86_REG_RSP),
+                        gpr_bit(X86_REG_RSP),
+                        0u32,
+                        0u32,
+                        -8i32,
+                        false,
+                        0i32,
+                        false
+                    )
+            },
+        opcode == 0x69u8 || opcode == 0x6Bu8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    let skip_len: u64 = match opcode == 0x69u8 {
+                        true -> imm_word_len,
+                        false -> 1u64
+                    };
+                    match skip_bytes(bytes, cursor, skip_len) {
+                        false -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                        true -> {
+                            mutable reads: u16 = address_reads(@modrm);
+                            match modrm.mod_bits == 3u8 {
+                                true -> {
+                                    reads = reads | gpr_bit(modrm.rm_reg_full);
+                                },
+                                false -> {}
+                            };
+                            finish_with_modrm_mem(
+                                $cursor,
+                                X86InsnKind::Alu,
+                                reads,
+                                gpr_bit(modrm.reg_full),
+                                0u32,
+                                0u32,
+                                @modrm,
+                                true,
+                                false,
+                                false,
+                                true,
+                                modrm.reg_full,
+                                0i32,
+                                false
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        opcode >= 0x70u8 && opcode <= 0x7Fu8 -> {
+            let disp_out: ByteOutcome = take_byte(bytes, cursor);
+            match disp_out {
+                ByteOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ByteOutcome::Ok { value } ->
+                    finish_no_mem($cursor, X86InsnKind::CondJumpRel, 0u16, 0u16, 0u32, 0u32, 0i32, true, sign_extend_u8_to_i32(value), false)
+            }
+        },
+        opcode == 0x80u8 || opcode == 0x81u8 || opcode == 0x83u8 -> decode_primary_group1(bytes, cursor, prefixes, opcode),
+        opcode == 0x84u8 || opcode == 0x85u8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    mutable reads: u16 = address_reads(@modrm) | gpr_bit(modrm.reg_full);
+                    match modrm.mod_bits == 3u8 {
+                        true -> {
+                            reads = reads | gpr_bit(modrm.rm_reg_full);
+                        },
+                        false -> {}
+                    };
+                    finish_with_modrm_mem($cursor, X86InsnKind::Alu, reads, 0u16, 0u32, 0u32, @modrm, true, false, false, true, modrm.reg_full, 0i32, false)
+                }
+            }
+        },
+        opcode == 0x86u8 || opcode == 0x87u8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    mutable reads: u16 = address_reads(@modrm) | gpr_bit(modrm.reg_full);
+                    mutable writes: u16 = gpr_bit(modrm.reg_full);
+                    match modrm.mod_bits == 3u8 {
+                        true -> {
+                            reads = reads | gpr_bit(modrm.rm_reg_full);
+                            writes = writes | gpr_bit(modrm.rm_reg_full);
+                        },
+                        false -> {}
+                    };
+                    let kind: X86InsnKind = match modrm.mod_bits != 3u8 || prefixes.has_lock {
+                        true -> X86InsnKind::Atomic,
+                        false -> X86InsnKind::Move
+                    };
+                    finish_with_modrm_mem($cursor, kind, reads, writes, 0u32, 0u32, @modrm, true, true, false, true, modrm.reg_full, 0i32, false)
+                }
+            }
+        },
+        opcode == 0x88u8 || opcode == 0x89u8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    let reads: u16 = address_reads(@modrm) | gpr_bit(modrm.reg_full);
+                    let writes: u16 = match modrm.mod_bits == 3u8 {
+                        true -> gpr_bit(modrm.rm_reg_full),
+                        false -> 0u16
+                    };
+                    finish_with_modrm_mem($cursor, X86InsnKind::Move, reads, writes, 0u32, 0u32, @modrm, false, true, false, true, modrm.reg_full, 0i32, false)
+                }
+            }
+        },
+        opcode == 0x8Au8 || opcode == 0x8Bu8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    mutable reads: u16 = address_reads(@modrm);
+                    match modrm.mod_bits == 3u8 {
+                        true -> {
+                            reads = reads | gpr_bit(modrm.rm_reg_full);
+                        },
+                        false -> {}
+                    };
+                    finish_with_modrm_mem(
+                        $cursor,
+                        X86InsnKind::Move,
+                        reads,
+                        gpr_bit(modrm.reg_full),
+                        0u32,
+                        0u32,
+                        @modrm,
+                        true,
+                        false,
+                        false,
+                        true,
+                        modrm.reg_full,
+                        0i32,
+                        false
+                    )
+                }
+            }
+        },
+        opcode == 0x8Cu8 || opcode == 0x8Eu8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    mutable reads: u16 = address_reads(@modrm);
+                    mutable writes: u16 = 0u16;
+                    match modrm.mod_bits == 3u8 {
+                        true ->
+                            match opcode == 0x8Cu8 {
+                                true -> {
+                                    writes = writes | gpr_bit(modrm.rm_reg_full);
+                                },
+                                false -> {
+                                    reads = reads | gpr_bit(modrm.rm_reg_full);
+                                }
+                            },
+                        false -> {}
+                    };
+                    finish_with_modrm_mem(
+                        $cursor,
+                        X86InsnKind::FenceOrSystem,
+                        reads,
+                        writes,
+                        0u32,
+                        0u32,
+                        @modrm,
+                        opcode == 0x8Eu8,
+                        opcode == 0x8Cu8,
+                        false,
+                        false,
+                        0u8,
+                        0i32,
+                        false
+                    )
+                }
+            }
+        },
+        opcode == 0x8Du8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } ->
+                    match modrm.mod_bits == 3u8 {
+                        true -> X86DecodeOutcome::Failed { error: X86DecodeError::InvalidOperandForm },
+                        false -> {
+                            let reads: u16 = address_reads(@modrm);
+                            let writes: u16 = gpr_bit(modrm.reg_full);
+                            match modrm.reg_full == X86_REG_RSP && modrm.has_mem_base && modrm.mem_base == X86_REG_RSP && !modrm.has_mem_index
+                                    && prefixes.rex_w {
+                                true ->
+                                    finish_no_mem(
+                                        $cursor,
+                                        X86InsnKind::StackAdjust { delta: modrm.disp },
+                                        reads,
+                                        writes,
+                                        0u32,
+                                        0u32,
+                                        modrm.disp,
+                                        false,
+                                        0i32,
+                                        false
+                                    ),
+                                false -> finish_no_mem($cursor, X86InsnKind::Lea, reads, writes, 0u32, 0u32, 0i32, false, 0i32, false)
+                            }
+                        }
+                    }
+            }
+        },
+        opcode == 0x8Fu8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } ->
+                    match modrm.reg_field != 0u8 {
+                        true -> X86DecodeOutcome::Failed {
+                                error: X86DecodeError::UnknownOpcode { map: 0u8, opcode: opcode, extension: modrm.reg_field }
+                            },
+                        false -> {
+                            let reads: u16 = address_reads(@modrm) | gpr_bit(X86_REG_RSP);
+                            mutable writes: u16 = gpr_bit(X86_REG_RSP);
+                            match modrm.mod_bits == 3u8 {
+                                true -> {
+                                    writes = writes | gpr_bit(modrm.rm_reg_full);
+                                },
+                                false -> {}
+                            };
+                            finish_with_modrm_mem(
+                                $cursor,
+                                X86InsnKind::StackAdjust { delta: 8i32 },
+                                reads,
+                                writes,
+                                0u32,
+                                0u32,
+                                @modrm,
+                                false,
+                                true,
+                                false,
+                                false,
+                                0u8,
+                                8i32,
+                                false
+                            )
+                        }
+                    }
+            }
+        },
+        _ -> decode_primary_high(bytes, cursor, prefixes, opcode, imm_word_len)
+    };
+    outcome
+}
+
+machine decode_primary_group1(
+    bytes: @[u8],
+    cursor: @mutable u64,
+    prefixes: Prefixes,
+    opcode: u8
+) -> X86DecodeOutcome
+    reaches none
+{
+    let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+    let outcome: X86DecodeOutcome = match modrm_out {
+        ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+        ModRmOutcome::Ok { modrm } -> {
+            let imm_out: I32Outcome = match opcode == 0x81u8 {
+                true ->
+                    match prefixes.has_op_size && !prefixes.rex_w {
+                        true -> {
+                            let u16_out: U16Outcome = take_u16(bytes, cursor);
+                            match u16_out {
+                                U16Outcome::Failed { error } -> I32Outcome::Failed { error: error },
+                                U16Outcome::Ok { value } -> I32Outcome::Ok { value: sign_extend_u16_to_i32(value) }
+                            }
+                        },
+                        false -> take_i32(bytes, cursor)
+                    },
+                false -> {
+                    let b_out: ByteOutcome = take_byte(bytes, cursor);
+                    match b_out {
+                        ByteOutcome::Failed { error } -> I32Outcome::Failed { error: error },
+                        ByteOutcome::Ok { value } -> I32Outcome::Ok { value: sign_extend_u8_to_i32(value) }
+                    }
+                }
+            };
+            match imm_out {
+                I32Outcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                I32Outcome::Ok { value as imm } -> {
+                    let is_cmp: bool8 = modrm.reg_field == 7u8;
+                    let is_probe: bool8 = opcode == 0x80u8 && is_cmp && modrm.mod_bits != 3u8 && modrm.has_mem_base && modrm.mem_base == X86_REG_RSP
+                        && imm == 0i32;
+                    let is_rsp_reg: bool8 = modrm.mod_bits == 3u8 && modrm.rm_reg_full == X86_REG_RSP && prefixes.rex_w;
+                    let i32_min: i32 = |codec_bytes|::i32_from_u32_bits(I32_MIN_BITS);
+                    match {
+                        is_probe ->
+                            finish_with_modrm_mem(
+                                $cursor,
+                                X86InsnKind::StackProbeTouch,
+                                address_reads(@modrm),
+                                0u16,
+                                0u32,
+                                0u32,
+                                @modrm,
+                                true,
+                                false,
+                                false,
+                                false,
+                                0u8,
+                                0i32,
+                                false
+                            ),
+                        is_rsp_reg && modrm.reg_field == 5u8 ->
+                            match imm == i32_min {
+                                true -> X86DecodeOutcome::Failed { error: X86DecodeError::InvalidOperandForm },
+                                false -> {
+                                    let delta: i32 = 0i32 -% imm;
+                                    finish_no_mem(
+                                        $cursor,
+                                        X86InsnKind::StackAdjust { delta: delta },
+                                        gpr_bit(X86_REG_RSP),
+                                        gpr_bit(X86_REG_RSP),
+                                        0u32,
+                                        0u32,
+                                        delta,
+                                        false,
+                                        0i32,
+                                        false
+                                    )
+                                }
+                            },
+                        is_rsp_reg && modrm.reg_field == 0u8 ->
+                            finish_no_mem(
+                                $cursor,
+                                X86InsnKind::StackAdjust { delta: imm },
+                                gpr_bit(X86_REG_RSP),
+                                gpr_bit(X86_REG_RSP),
+                                0u32,
+                                0u32,
+                                imm,
+                                false,
+                                0i32,
+                                false
+                            ),
+                        _ -> {
+                            mutable reads: u16 = address_reads(@modrm);
+                            mutable writes: u16 = 0u16;
+                            match modrm.mod_bits == 3u8 {
+                                true -> {
+                                    reads = reads | gpr_bit(modrm.rm_reg_full);
+                                    match !is_cmp {
+                                        true -> {
+                                            writes = writes | gpr_bit(modrm.rm_reg_full);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            let kind: X86InsnKind = match prefixes.has_lock {
+                                true -> X86InsnKind::Atomic,
+                                false -> X86InsnKind::Alu
+                            };
+                            finish_with_modrm_mem($cursor, kind, reads, writes, 0u32, 0u32, @modrm, true, !is_cmp, false, false, 0u8, 0i32, false)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_primary_high(
+    bytes: @[u8],
+    cursor: @mutable u64,
+    prefixes: Prefixes,
+    opcode: u8,
+    imm_word_len: u64
+) -> X86DecodeOutcome
+    reaches none
+{
+    let outcome: X86DecodeOutcome = match {
+        opcode == 0x90u8 ->
+            match prefixes.rex_b == 0u8 {
+                true -> {
+                    let kind: X86InsnKind = match prefixes.has_rep {
+                        true -> X86InsnKind::FenceOrSystem,
+                        false -> X86InsnKind::Nop
+                    };
+                    finish_no_mem($cursor, kind, 0u16, 0u16, 0u32, 0u32, 0i32, false, 0i32, false)
+                },
+                false -> {
+                    let mask: u16 = gpr_bit(X86_REG_RAX) | gpr_bit(8u8);
+                    finish_no_mem($cursor, X86InsnKind::Move, mask, mask, 0u32, 0u32, 0i32, false, 0i32, false)
+                }
+            },
+        opcode >= 0x91u8 && opcode <= 0x97u8 -> {
+            let reg: u8 = (opcode & 7u8) | ((prefixes.rex_b & 1u8) << 3u8);
+            let mask: u16 = gpr_bit(X86_REG_RAX) | gpr_bit(reg);
+            finish_no_mem($cursor, X86InsnKind::Move, mask, mask, 0u32, 0u32, 0i32, false, 0i32, false)
+        },
+        opcode == 0x98u8 -> finish_no_mem($cursor, X86InsnKind::Alu, gpr_bit(X86_REG_RAX), gpr_bit(X86_REG_RAX), 0u32, 0u32, 0i32, false, 0i32, false),
+        opcode == 0x99u8 -> finish_no_mem($cursor, X86InsnKind::Alu, gpr_bit(X86_REG_RAX), gpr_bit(X86_REG_RDX), 0u32, 0u32, 0i32, false, 0i32, false),
+        opcode == 0x9Cu8 ->
+            finish_no_mem($cursor, X86InsnKind::FenceOrSystem, gpr_bit(X86_REG_RSP), gpr_bit(X86_REG_RSP), 0u32, 0u32, -8i32, false, 0i32, false),
+        opcode == 0x9Du8 -> finish_no_mem($cursor, X86InsnKind::FenceOrSystem, gpr_bit(X86_REG_RSP), gpr_bit(X86_REG_RSP), 0u32, 0u32, 8i32, false, 0i32, false),
+        opcode == 0xA4u8 || opcode == 0xA5u8 -> {
+            mutable mask: u16 = gpr_bit(X86_REG_RSI) | gpr_bit(X86_REG_RDI);
+            match prefixes.has_rep {
+                true -> {
+                    mask = mask | gpr_bit(X86_REG_RCX);
+                },
+                false -> {}
+            };
+            finish_no_mem($cursor, X86InsnKind::StringOp, mask, mask, 0u32, 0u32, 0i32, false, 0i32, false)
+        },
+        opcode == 0xA6u8 || opcode == 0xA7u8 -> {
+            mutable mask: u16 = gpr_bit(X86_REG_RSI) | gpr_bit(X86_REG_RDI);
+            match prefixes.has_rep || prefixes.has_repne {
+                true -> {
+                    mask = mask | gpr_bit(X86_REG_RCX);
+                },
+                false -> {}
+            };
+            finish_no_mem($cursor, X86InsnKind::StringOp, mask, mask, 0u32, 0u32, 0i32, false, 0i32, false)
+        },
+        opcode == 0xA8u8 ->
+            match skip_bytes(bytes, cursor, 1u64) {
+                false -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                true -> finish_no_mem($cursor, X86InsnKind::Alu, gpr_bit(X86_REG_RAX), 0u16, 0u32, 0u32, 0i32, false, 0i32, false)
+            },
+        opcode == 0xA9u8 ->
+            match skip_bytes(bytes, cursor, imm_word_len) {
+                false -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                true -> finish_no_mem($cursor, X86InsnKind::Alu, gpr_bit(X86_REG_RAX), 0u16, 0u32, 0u32, 0i32, false, 0i32, false)
+            },
+        opcode == 0xAAu8 || opcode == 0xABu8 -> {
+            mutable reads: u16 = gpr_bit(X86_REG_RAX) | gpr_bit(X86_REG_RDI);
+            mutable writes: u16 = gpr_bit(X86_REG_RDI);
+            match prefixes.has_rep {
+                true -> {
+                    reads = reads | gpr_bit(X86_REG_RCX);
+                    writes = writes | gpr_bit(X86_REG_RCX);
+                },
+                false -> {}
+            };
+            finish_no_mem($cursor, X86InsnKind::StringOp, reads, writes, 0u32, 0u32, 0i32, false, 0i32, false)
+        },
+        opcode >= 0xACu8 && opcode <= 0xAFu8 -> {
+            mutable reads: u16 = gpr_bit(X86_REG_RAX) | gpr_bit(X86_REG_RSI) | gpr_bit(X86_REG_RDI);
+            mutable writes: u16 = gpr_bit(X86_REG_RSI) | gpr_bit(X86_REG_RDI);
+            match prefixes.has_rep || prefixes.has_repne {
+                true -> {
+                    reads = reads | gpr_bit(X86_REG_RCX);
+                    writes = writes | gpr_bit(X86_REG_RCX);
+                },
+                false -> {}
+            };
+            finish_no_mem($cursor, X86InsnKind::StringOp, reads, writes, 0u32, 0u32, 0i32, false, 0i32, false)
+        },
+        opcode >= 0xB0u8 && opcode <= 0xB7u8 ->
+            match skip_bytes(bytes, cursor, 1u64) {
+                false -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                true -> {
+                    let reg: u8 = (opcode & 7u8) | ((prefixes.rex_b & 1u8) << 3u8);
+                    finish_no_mem($cursor, X86InsnKind::Move, 0u16, gpr_bit(reg), 0u32, 0u32, 0i32, false, 0i32, false)
+                }
+            },
+        opcode >= 0xB8u8 && opcode <= 0xBFu8 -> {
+            let imm_len: u64 = match {
+                prefixes.rex_w -> 8u64,
+                prefixes.has_op_size -> 2u64,
+                _ -> 4u64
+            };
+            match skip_bytes(bytes, cursor, imm_len) {
+                false -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                true -> {
+                    let reg: u8 = (opcode & 7u8) | ((prefixes.rex_b & 1u8) << 3u8);
+                    finish_no_mem($cursor, X86InsnKind::Move, 0u16, gpr_bit(reg), 0u32, 0u32, 0i32, false, 0i32, false)
+                }
+            }
+        },
+        opcode == 0xC0u8 || opcode == 0xC1u8 || opcode == 0xD0u8 || opcode == 0xD1u8 || opcode == 0xD2u8 || opcode == 0xD3u8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } ->
+                    match modrm.reg_field == 6u8 {
+                        true -> X86DecodeOutcome::Failed {
+                                error: X86DecodeError::UnknownOpcode { map: 0u8, opcode: opcode, extension: modrm.reg_field }
+                            },
+                        false -> {
+                            let imm_ok: bool8 = match opcode == 0xC0u8 || opcode == 0xC1u8 {
+                                true -> skip_bytes(bytes, cursor, 1u64),
+                                false -> true
+                            };
+                            match !imm_ok {
+                                true -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                                false -> {
+                                    mutable reads: u16 = address_reads(@modrm);
+                                    mutable writes: u16 = 0u16;
+                                    match opcode == 0xD2u8 || opcode == 0xD3u8 {
+                                        true -> {
+                                            reads = reads | gpr_bit(X86_REG_RCX);
+                                        },
+                                        false -> {}
+                                    };
+                                    match modrm.mod_bits == 3u8 {
+                                        true -> {
+                                            reads = reads | gpr_bit(modrm.rm_reg_full);
+                                            writes = writes | gpr_bit(modrm.rm_reg_full);
+                                        },
+                                        false -> {}
+                                    };
+                                    finish_with_modrm_mem(
+                                        $cursor,
+                                        X86InsnKind::Alu,
+                                        reads,
+                                        writes,
+                                        0u32,
+                                        0u32,
+                                        @modrm,
+                                        true,
+                                        true,
+                                        false,
+                                        false,
+                                        0u8,
+                                        0i32,
+                                        false
+                                    )
+                                }
+                            }
+                        }
+                    }
+            }
+        },
+        opcode == 0xC2u8 ->
+            match skip_bytes(bytes, cursor, 2u64) {
+                false -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                true -> finish_no_mem($cursor, X86InsnKind::Return, 0u16, 0u16, 0u32, 0u32, 0i32, false, 0i32, false)
+            },
+        opcode == 0xC3u8 || opcode == 0xCFu8 -> finish_no_mem($cursor, X86InsnKind::Return, 0u16, 0u16, 0u32, 0u32, 0i32, false, 0i32, false),
+        opcode == 0xC6u8 || opcode == 0xC7u8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } ->
+                    match modrm.reg_field != 0u8 {
+                        true -> X86DecodeOutcome::Failed {
+                                error: X86DecodeError::UnknownOpcode { map: 0u8, opcode: opcode, extension: modrm.reg_field }
+                            },
+                        false -> {
+                            let skip_len: u64 = match opcode == 0xC6u8 {
+                                true -> 1u64,
+                                false -> imm_word_len
+                            };
+                            match skip_bytes(bytes, cursor, skip_len) {
+                                false -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                                true -> {
+                                    let reads: u16 = address_reads(@modrm);
+                                    let writes: u16 = match modrm.mod_bits == 3u8 {
+                                        true -> gpr_bit(modrm.rm_reg_full),
+                                        false -> 0u16
+                                    };
+                                    finish_with_modrm_mem(
+                                        $cursor,
+                                        X86InsnKind::Move,
+                                        reads,
+                                        writes,
+                                        0u32,
+                                        0u32,
+                                        @modrm,
+                                        false,
+                                        true,
+                                        false,
+                                        false,
+                                        0u8,
+                                        0i32,
+                                        false
+                                    )
+                                }
+                            }
+                        }
+                    }
+            }
+        },
+        opcode == 0xE4u8 || opcode == 0xE5u8 ->
+            match skip_bytes(bytes, cursor, 1u64) {
+                false -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                true -> finish_no_mem($cursor, X86InsnKind::FenceOrSystem, 0u16, gpr_bit(X86_REG_RAX), 0u32, 0u32, 0i32, false, 0i32, false)
+            },
+        opcode == 0xE6u8 || opcode == 0xE7u8 ->
+            match skip_bytes(bytes, cursor, 1u64) {
+                false -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                true -> finish_no_mem($cursor, X86InsnKind::FenceOrSystem, gpr_bit(X86_REG_RAX), 0u16, 0u32, 0u32, 0i32, false, 0i32, false)
+            },
+        opcode == 0xE8u8 -> {
+            let disp_out: I32Outcome = take_i32(bytes, cursor);
+            match disp_out {
+                I32Outcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                I32Outcome::Ok { value } -> finish_no_mem($cursor, X86InsnKind::CallRel, 0u16, 0u16, 0u32, 0u32, 0i32, true, value, false)
+            }
+        },
+        opcode == 0xE9u8 -> {
+            let disp_out: I32Outcome = take_i32(bytes, cursor);
+            match disp_out {
+                I32Outcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                I32Outcome::Ok { value } -> finish_no_mem($cursor, X86InsnKind::JumpRel, 0u16, 0u16, 0u32, 0u32, 0i32, true, value, false)
+            }
+        },
+        opcode == 0xEBu8 -> {
+            let disp_out: ByteOutcome = take_byte(bytes, cursor);
+            match disp_out {
+                ByteOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ByteOutcome::Ok { value } ->
+                    finish_no_mem($cursor, X86InsnKind::JumpRel, 0u16, 0u16, 0u32, 0u32, 0i32, true, sign_extend_u8_to_i32(value), false)
+            }
+        },
+        opcode == 0xECu8 || opcode == 0xEDu8 ->
+            finish_no_mem($cursor, X86InsnKind::FenceOrSystem, gpr_bit(X86_REG_RDX), gpr_bit(X86_REG_RAX), 0u32, 0u32, 0i32, false, 0i32, false),
+        opcode == 0xEEu8 || opcode == 0xEFu8 ->
+            finish_no_mem($cursor, X86InsnKind::FenceOrSystem, gpr_bit(X86_REG_RAX) | gpr_bit(X86_REG_RDX), 0u16, 0u32, 0u32, 0i32, false, 0i32, false),
+        opcode == 0xF4u8 || opcode == 0xF5u8 || opcode == 0xF8u8 || opcode == 0xF9u8 || opcode == 0xFAu8 || opcode == 0xFBu8 || opcode == 0xFCu8 || opcode == 0xFDu8 ->
+            finish_no_mem($cursor, X86InsnKind::FenceOrSystem, 0u16, 0u16, 0u32, 0u32, 0i32, false, 0i32, false),
+        opcode == 0xF6u8 || opcode == 0xF7u8 -> decode_primary_f6_f7(bytes, cursor, prefixes, opcode, imm_word_len),
+        opcode == 0xFEu8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } ->
+                    match modrm.reg_field > 1u8 {
+                        true -> X86DecodeOutcome::Failed {
+                                error: X86DecodeError::UnknownOpcode { map: 0u8, opcode: opcode, extension: modrm.reg_field }
+                            },
+                        false -> {
+                            mutable reads: u16 = address_reads(@modrm);
+                            mutable writes: u16 = 0u16;
+                            match modrm.mod_bits == 3u8 {
+                                true -> {
+                                    reads = reads | gpr_bit(modrm.rm_reg_full);
+                                    writes = writes | gpr_bit(modrm.rm_reg_full);
+                                },
+                                false -> {}
+                            };
+                            finish_with_modrm_mem($cursor, X86InsnKind::Alu, reads, writes, 0u32, 0u32, @modrm, true, true, false, false, 0u8, 0i32, false)
+                        }
+                    }
+            }
+        },
+        opcode == 0xFFu8 -> decode_primary_ff(bytes, cursor, prefixes, opcode),
+        _ -> X86DecodeOutcome::Failed {
+                error: X86DecodeError::UnknownOpcode { map: 0u8, opcode: opcode, extension: 0u8 }
+            }
+    };
+    outcome
+}
+
+machine decode_primary_f6_f7(
+    bytes: @[u8],
+    cursor: @mutable u64,
+    prefixes: Prefixes,
+    opcode: u8,
+    imm_word_len: u64
+) -> X86DecodeOutcome
+    reaches none
+{
+    let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+    let outcome: X86DecodeOutcome = match modrm_out {
+        ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+        ModRmOutcome::Ok { modrm } -> {
+            mutable reads: u16 = address_reads(@modrm);
+            mutable writes: u16 = 0u16;
+            match modrm.mod_bits == 3u8 {
+                true -> {
+                    reads = reads | gpr_bit(modrm.rm_reg_full);
+                },
+                false -> {}
+            };
+            match {
+                modrm.reg_field == 0u8 || modrm.reg_field == 1u8 -> {
+                    let skip_len: u64 = match opcode == 0xF6u8 {
+                        true -> 1u64,
+                        false -> imm_word_len
+                    };
+                    match skip_bytes(bytes, cursor, skip_len) {
+                        false -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                        true -> finish_with_modrm_mem($cursor, X86InsnKind::Alu, reads, writes, 0u32, 0u32, @modrm, true, false, false, false, 0u8, 0i32, false)
+                    }
+                },
+                modrm.reg_field == 2u8 || modrm.reg_field == 3u8 -> {
+                    match modrm.mod_bits == 3u8 {
+                        true -> {
+                            writes = writes | gpr_bit(modrm.rm_reg_full);
+                        },
+                        false -> {}
+                    };
+                    finish_with_modrm_mem(
+                        $cursor,
+                        X86InsnKind::Alu,
+                        reads,
+                        writes,
+                        0u32,
+                        0u32,
+                        @modrm,
+                        true,
+                        modrm.mod_bits != 3u8,
+                        false,
+                        false,
+                        0u8,
+                        0i32,
+                        false
+                    )
+                },
+                modrm.reg_field == 4u8 || modrm.reg_field == 5u8 -> {
+                    reads = reads | gpr_bit(X86_REG_RAX);
+                    writes = writes | gpr_bit(X86_REG_RAX) | gpr_bit(X86_REG_RDX);
+                    finish_with_modrm_mem($cursor, X86InsnKind::Alu, reads, writes, 0u32, 0u32, @modrm, true, false, false, false, 0u8, 0i32, false)
+                },
+                modrm.reg_field == 6u8 || modrm.reg_field == 7u8 -> {
+                    reads = reads | gpr_bit(X86_REG_RAX) | gpr_bit(X86_REG_RDX);
+                    writes = writes | gpr_bit(X86_REG_RAX) | gpr_bit(X86_REG_RDX);
+                    finish_with_modrm_mem($cursor, X86InsnKind::Alu, reads, writes, 0u32, 0u32, @modrm, true, false, false, false, 0u8, 0i32, false)
+                },
+                _ -> X86DecodeOutcome::Failed {
+                        error: X86DecodeError::UnknownOpcode { map: 0u8, opcode: opcode, extension: modrm.reg_field }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_primary_ff(
+    bytes: @[u8],
+    cursor: @mutable u64,
+    prefixes: Prefixes,
+    opcode: u8
+) -> X86DecodeOutcome
+    reaches none
+{
+    let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+    let outcome: X86DecodeOutcome = match modrm_out {
+        ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+        ModRmOutcome::Ok { modrm } -> {
+            mutable reads: u16 = address_reads(@modrm);
+            mutable writes: u16 = 0u16;
+            match modrm.mod_bits == 3u8 {
+                true -> {
+                    reads = reads | gpr_bit(modrm.rm_reg_full);
+                },
+                false -> {}
+            };
+            match {
+                modrm.reg_field == 0u8 || modrm.reg_field == 1u8 -> {
+                    match modrm.mod_bits == 3u8 {
+                        true -> {
+                            writes = writes | gpr_bit(modrm.rm_reg_full);
+                        },
+                        false -> {}
+                    };
+                    let kind: X86InsnKind = match prefixes.has_lock {
+                        true -> X86InsnKind::Atomic,
+                        false -> X86InsnKind::Alu
+                    };
+                    finish_with_modrm_mem($cursor, kind, reads, writes, 0u32, 0u32, @modrm, true, true, false, false, 0u8, 0i32, false)
+                },
+                modrm.reg_field == 2u8 ->
+                    finish_with_modrm_mem($cursor, X86InsnKind::CallIndirect, reads, 0u16, 0u32, 0u32, @modrm, true, false, false, false, 0u8, 0i32, false),
+                modrm.reg_field == 4u8 ->
+                    finish_with_modrm_mem($cursor, X86InsnKind::JumpIndirect, reads, 0u16, 0u32, 0u32, @modrm, true, false, false, false, 0u8, 0i32, false),
+                modrm.reg_field == 6u8 ->
+                    finish_with_modrm_mem(
+                        $cursor,
+                        X86InsnKind::StackAdjust { delta: -8i32 },
+                        reads | gpr_bit(X86_REG_RSP),
+                        gpr_bit(X86_REG_RSP),
+                        0u32,
+                        0u32,
+                        @modrm,
+                        true,
+                        false,
+                        false,
+                        false,
+                        0u8,
+                        -8i32,
+                        false
+                    ),
+                _ -> X86DecodeOutcome::Failed {
+                        error: X86DecodeError::UnknownOpcode { map: 0u8, opcode: opcode, extension: modrm.reg_field }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_0f(
+    bytes: @[u8],
+    cursor: @mutable u64,
+    prefixes: Prefixes
+) -> X86DecodeOutcome
+    reaches none
+{
+    let op_out: ByteOutcome = take_byte(bytes, cursor);
+    let outcome: X86DecodeOutcome = match op_out {
+        ByteOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+        ByteOutcome::Ok { value as opcode } -> decode_0f_opcode(bytes, cursor, prefixes, opcode)
+    };
+    outcome
+}
+
+machine decode_0f_opcode(
+    bytes: @[u8],
+    cursor: @mutable u64,
+    prefixes: Prefixes,
+    opcode: u8
+) -> X86DecodeOutcome
+    reaches none
+{
+    let outcome: X86DecodeOutcome = match {
+        opcode == 0x00u8 || opcode == 0x01u8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    mutable reads: u16 = address_reads(@modrm);
+                    mutable writes: u16 = 0u16;
+                    match modrm.mod_bits == 3u8 {
+                        true -> {
+                            reads = reads | gpr_bit(modrm.rm_reg_full);
+                            writes = writes | gpr_bit(modrm.rm_reg_full);
+                        },
+                        false -> {}
+                    };
+                    finish_with_modrm_mem($cursor, X86InsnKind::FenceOrSystem, reads, writes, 0u32, 0u32, @modrm, true, true, false, false, 0u8, 0i32, false)
+                }
+            }
+        },
+        opcode == 0x05u8 ->
+            finish_no_mem(
+                $cursor,
+                X86InsnKind::Syscall,
+                gpr_bit(X86_REG_RAX) | gpr_bit(X86_REG_RDI) | gpr_bit(X86_REG_RSI) | gpr_bit(X86_REG_RDX) | gpr_bit(X86_REG_R10) | gpr_bit(X86_REG_R8) | gpr_bit(X86_REG_R9),
+                gpr_bit(X86_REG_RAX) | gpr_bit(X86_REG_RCX) | gpr_bit(X86_REG_R11),
+                0u32,
+                0u32,
+                0i32,
+                false,
+                0i32,
+                false
+            ),
+        opcode == 0x0Bu8 -> finish_no_mem($cursor, X86InsnKind::Trap, 0u16, 0u16, 0u32, 0u32, 0i32, false, 0i32, false),
+        opcode >= 0x18u8 && opcode <= 0x1Fu8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    let kind: X86InsnKind = match opcode == 0x1Fu8 && modrm.reg_field == 0u8 {
+                        true -> X86InsnKind::Nop,
+                        false -> X86InsnKind::FenceOrSystem
+                    };
+                    finish_no_mem($cursor, kind, 0u16, 0u16, 0u32, 0u32, 0i32, false, 0i32, false)
+                }
+            }
+        },
+        opcode >= 0x20u8 && opcode <= 0x23u8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    let is_read_cr: bool8 = opcode == 0x20u8 || opcode == 0x21u8;
+                    let reads: u16 = match is_read_cr {
+                        true -> 0u16,
+                        false -> gpr_bit(modrm.rm_reg_full)
+                    };
+                    let writes: u16 = match is_read_cr {
+                        true -> gpr_bit(modrm.rm_reg_full),
+                        false -> 0u16
+                    };
+                    finish_no_mem($cursor, X86InsnKind::FenceOrSystem, reads, writes, 0u32, 0u32, 0i32, false, 0i32, false)
+                }
+            }
+        },
+        opcode == 0x30u8 ->
+            finish_no_mem(
+                $cursor,
+                X86InsnKind::FenceOrSystem,
+                gpr_bit(X86_REG_RAX) | gpr_bit(X86_REG_RCX) | gpr_bit(X86_REG_RDX),
+                0u16,
+                0u32,
+                0u32,
+                0i32,
+                false,
+                0i32,
+                false
+            ),
+        opcode == 0x31u8 || opcode == 0x32u8 -> {
+            let reads: u16 = match opcode == 0x32u8 {
+                true -> gpr_bit(X86_REG_RCX),
+                false -> 0u16
+            };
+            finish_no_mem($cursor, X86InsnKind::FenceOrSystem, reads, gpr_bit(X86_REG_RAX) | gpr_bit(X86_REG_RDX), 0u32, 0u32, 0i32, false, 0i32, false)
+        },
+        opcode == 0x38u8 -> {
+            let op3_out: ByteOutcome = take_byte(bytes, cursor);
+            match op3_out {
+                ByteOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ByteOutcome::Ok { value as op3 } -> {
+                    let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+                    match modrm_out {
+                        ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                        ModRmOutcome::Ok { modrm } -> {
+                            mutable gpr_reads: u16 = address_reads(@modrm);
+                            mutable gpr_writes: u16 = 0u16;
+                            mutable vec_reads: u32 = 0u32;
+                            mutable vec_writes: u32 = 0u32;
+                            match op3 == 0xF0u8 || op3 == 0xF1u8 || op3 == 0xF6u8 {
+                                true -> {
+                                    match modrm.mod_bits == 3u8 {
+                                        true -> {
+                                            gpr_reads = gpr_reads | gpr_bit(modrm.rm_reg_full);
+                                        },
+                                        false -> {}
+                                    };
+                                    match op3 == 0xF1u8 && !prefixes.has_repne {
+                                        true -> {
+                                            gpr_reads = gpr_reads | gpr_bit(modrm.reg_full);
+                                        },
+                                        false -> {
+                                            gpr_writes = gpr_writes | gpr_bit(modrm.reg_full);
+                                        }
+                                    };
+                                },
+                                false -> {
+                                    vec_reads = vec_reads | vec_bit(modrm.reg_full);
+                                    match modrm.mod_bits == 3u8 {
+                                        true -> {
+                                            vec_reads = vec_reads | vec_bit(modrm.rm_reg_full);
+                                        },
+                                        false -> {}
+                                    };
+                                    vec_writes = vec_writes | vec_bit(modrm.reg_full);
+                                }
+                            };
+                            finish_with_modrm_mem(
+                                $cursor,
+                                X86InsnKind::VectorOrFloat,
+                                gpr_reads,
+                                gpr_writes,
+                                vec_reads,
+                                vec_writes,
+                                @modrm,
+                                true,
+                                false,
+                                true,
+                                true,
+                                modrm.reg_full,
+                                0i32,
+                                false
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        opcode == 0x3Au8 -> {
+            let op3_out: ByteOutcome = take_byte(bytes, cursor);
+            match op3_out {
+                ByteOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ByteOutcome::Ok { value as op3 } -> {
+                    let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+                    match modrm_out {
+                        ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                        ModRmOutcome::Ok { modrm } ->
+                            match skip_bytes(bytes, cursor, 1u64) {
+                                false -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                                true -> {
+                                    mutable gpr_reads: u16 = address_reads(@modrm);
+                                    mutable gpr_writes: u16 = 0u16;
+                                    mutable vec_reads: u32 = 0u32;
+                                    mutable vec_writes: u32 = 0u32;
+                                    let is_extract: bool8 = op3 >= 0x14u8 && op3 <= 0x17u8;
+                                    match {
+                                        is_extract -> {
+                                            vec_reads = vec_reads | vec_bit(modrm.reg_full);
+                                            match modrm.mod_bits == 3u8 {
+                                                true -> {
+                                                    gpr_writes = gpr_writes | gpr_bit(modrm.rm_reg_full);
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        op3 == 0x20u8 || op3 == 0x22u8 -> {
+                                            match modrm.mod_bits == 3u8 {
+                                                true -> {
+                                                    gpr_reads = gpr_reads | gpr_bit(modrm.rm_reg_full);
+                                                },
+                                                false -> {}
+                                            };
+                                            vec_reads = vec_reads | vec_bit(modrm.reg_full);
+                                            vec_writes = vec_writes | vec_bit(modrm.reg_full);
+                                        },
+                                        _ -> {
+                                            vec_reads = vec_reads | vec_bit(modrm.reg_full);
+                                            match modrm.mod_bits == 3u8 {
+                                                true -> {
+                                                    vec_reads = vec_reads | vec_bit(modrm.rm_reg_full);
+                                                },
+                                                false -> {}
+                                            };
+                                            vec_writes = vec_writes | vec_bit(modrm.reg_full);
+                                        }
+                                    };
+                                    finish_with_modrm_mem(
+                                        $cursor,
+                                        X86InsnKind::VectorOrFloat,
+                                        gpr_reads,
+                                        gpr_writes,
+                                        vec_reads,
+                                        vec_writes,
+                                        @modrm,
+                                        !is_extract,
+                                        is_extract,
+                                        false,
+                                        true,
+                                        modrm.reg_full,
+                                        0i32,
+                                        false
+                                    )
+                                }
+                            }
+                    }
+                }
+            }
+        },
+        opcode >= 0x40u8 && opcode <= 0x4Fu8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    mutable reads: u16 = address_reads(@modrm) | gpr_bit(modrm.reg_full);
+                    match modrm.mod_bits == 3u8 {
+                        true -> {
+                            reads = reads | gpr_bit(modrm.rm_reg_full);
+                        },
+                        false -> {}
+                    };
+                    finish_with_modrm_mem(
+                        $cursor,
+                        X86InsnKind::Move,
+                        reads,
+                        gpr_bit(modrm.reg_full),
+                        0u32,
+                        0u32,
+                        @modrm,
+                        true,
+                        false,
+                        false,
+                        true,
+                        modrm.reg_full,
+                        0i32,
+                        false
+                    )
+                }
+            }
+        },
+        opcode >= 0x80u8 && opcode <= 0x8Fu8 -> {
+            let disp_out: I32Outcome = take_i32(bytes, cursor);
+            match disp_out {
+                I32Outcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                I32Outcome::Ok { value } -> finish_no_mem($cursor, X86InsnKind::CondJumpRel, 0u16, 0u16, 0u32, 0u32, 0i32, true, value, false)
+            }
+        },
+        opcode >= 0x90u8 && opcode <= 0x9Fu8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    let reads: u16 = address_reads(@modrm);
+                    let writes: u16 = match modrm.mod_bits == 3u8 {
+                        true -> gpr_bit(modrm.rm_reg_full),
+                        false -> 0u16
+                    };
+                    finish_with_modrm_mem($cursor, X86InsnKind::Move, reads, writes, 0u32, 0u32, @modrm, false, true, false, false, 0u8, 0i32, false)
+                }
+            }
+        },
+        opcode == 0xA2u8 ->
+            finish_no_mem(
+                $cursor,
+                X86InsnKind::FenceOrSystem,
+                gpr_bit(X86_REG_RAX) | gpr_bit(X86_REG_RCX),
+                gpr_bit(X86_REG_RAX) | gpr_bit(X86_REG_RBX) | gpr_bit(X86_REG_RCX) | gpr_bit(X86_REG_RDX),
+                0u32,
+                0u32,
+                0i32,
+                false,
+                0i32,
+                false
+            ),
+        _ -> decode_0f_high(bytes, cursor, prefixes, opcode)
+    };
+    outcome
+}
+
+machine is_sse_0f_opcode(
+    opcode: u8
+) -> bool8
+    reaches none
+{
+    (opcode >= 0x10u8 && opcode <= 0x17u8) || (opcode >= 0x28u8 && opcode <= 0x2Fu8) || (opcode >= 0x50u8 && opcode <= 0x7Fu8) || opcode == 0xC2u8
+        || (opcode >= 0xC4u8 && opcode <= 0xC6u8) || opcode >= 0xD0u8
+}
+
+machine decode_0f_high(
+    bytes: @[u8],
+    cursor: @mutable u64,
+    prefixes: Prefixes,
+    opcode: u8
+) -> X86DecodeOutcome
+    reaches none
+{
+    let outcome: X86DecodeOutcome = match {
+        opcode == 0xA3u8 || opcode == 0xABu8 || opcode == 0xB3u8 || opcode == 0xBBu8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    mutable reads: u16 = address_reads(@modrm) | gpr_bit(modrm.reg_full);
+                    mutable writes: u16 = 0u16;
+                    match modrm.mod_bits == 3u8 {
+                        true -> {
+                            reads = reads | gpr_bit(modrm.rm_reg_full);
+                            match opcode != 0xA3u8 {
+                                true -> {
+                                    writes = writes | gpr_bit(modrm.rm_reg_full);
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    finish_with_modrm_mem(
+                        $cursor,
+                        X86InsnKind::Alu,
+                        reads,
+                        writes,
+                        0u32,
+                        0u32,
+                        @modrm,
+                        true,
+                        opcode != 0xA3u8,
+                        false,
+                        true,
+                        modrm.reg_full,
+                        0i32,
+                        false
+                    )
+                }
+            }
+        },
+        opcode == 0xA4u8 || opcode == 0xA5u8 || opcode == 0xACu8 || opcode == 0xADu8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    let imm_ok: bool8 = match opcode == 0xA4u8 || opcode == 0xACu8 {
+                        true -> skip_bytes(bytes, cursor, 1u64),
+                        false -> true
+                    };
+                    match !imm_ok {
+                        true -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                        false -> {
+                            mutable reads: u16 = address_reads(@modrm) | gpr_bit(modrm.reg_full);
+                            match opcode == 0xA5u8 || opcode == 0xADu8 {
+                                true -> {
+                                    reads = reads | gpr_bit(X86_REG_RCX);
+                                },
+                                false -> {}
+                            };
+                            mutable writes: u16 = 0u16;
+                            match modrm.mod_bits == 3u8 {
+                                true -> {
+                                    reads = reads | gpr_bit(modrm.rm_reg_full);
+                                    writes = writes | gpr_bit(modrm.rm_reg_full);
+                                },
+                                false -> {}
+                            };
+                            finish_with_modrm_mem(
+                                $cursor,
+                                X86InsnKind::Alu,
+                                reads,
+                                writes,
+                                0u32,
+                                0u32,
+                                @modrm,
+                                true,
+                                true,
+                                false,
+                                true,
+                                modrm.reg_full,
+                                0i32,
+                                false
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        opcode == 0xAEu8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } ->
+                    finish_with_modrm_mem(
+                        $cursor,
+                        X86InsnKind::FenceOrSystem,
+                        address_reads(@modrm),
+                        0u16,
+                        0u32,
+                        0u32,
+                        @modrm,
+                        true,
+                        true,
+                        false,
+                        false,
+                        0u8,
+                        0i32,
+                        false
+                    )
+            }
+        },
+        opcode == 0xAFu8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    mutable reads: u16 = address_reads(@modrm) | gpr_bit(modrm.reg_full);
+                    match modrm.mod_bits == 3u8 {
+                        true -> {
+                            reads = reads | gpr_bit(modrm.rm_reg_full);
+                        },
+                        false -> {}
+                    };
+                    finish_with_modrm_mem(
+                        $cursor,
+                        X86InsnKind::Alu,
+                        reads,
+                        gpr_bit(modrm.reg_full),
+                        0u32,
+                        0u32,
+                        @modrm,
+                        true,
+                        false,
+                        false,
+                        true,
+                        modrm.reg_full,
+                        0i32,
+                        false
+                    )
+                }
+            }
+        },
+        opcode == 0xB0u8 || opcode == 0xB1u8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    mutable reads: u16 = address_reads(@modrm) | gpr_bit(modrm.reg_full) | gpr_bit(X86_REG_RAX);
+                    mutable writes: u16 = gpr_bit(X86_REG_RAX);
+                    match modrm.mod_bits == 3u8 {
+                        true -> {
+                            reads = reads | gpr_bit(modrm.rm_reg_full);
+                            writes = writes | gpr_bit(modrm.rm_reg_full);
+                        },
+                        false -> {}
+                    };
+                    finish_with_modrm_mem($cursor, X86InsnKind::Atomic, reads, writes, 0u32, 0u32, @modrm, true, true, false, true, modrm.reg_full, 0i32, false)
+                }
+            }
+        },
+        opcode == 0xB6u8 || opcode == 0xB7u8 || opcode == 0xBEu8 || opcode == 0xBFu8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    mutable reads: u16 = address_reads(@modrm);
+                    match modrm.mod_bits == 3u8 {
+                        true -> {
+                            reads = reads | gpr_bit(modrm.rm_reg_full);
+                        },
+                        false -> {}
+                    };
+                    finish_with_modrm_mem(
+                        $cursor,
+                        X86InsnKind::Move,
+                        reads,
+                        gpr_bit(modrm.reg_full),
+                        0u32,
+                        0u32,
+                        @modrm,
+                        true,
+                        false,
+                        false,
+                        true,
+                        modrm.reg_full,
+                        0i32,
+                        false
+                    )
+                }
+            }
+        },
+        opcode == 0xB8u8 || opcode == 0xBCu8 || opcode == 0xBDu8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    mutable reads: u16 = address_reads(@modrm);
+                    match modrm.mod_bits == 3u8 {
+                        true -> {
+                            reads = reads | gpr_bit(modrm.rm_reg_full);
+                        },
+                        false -> {}
+                    };
+                    finish_with_modrm_mem(
+                        $cursor,
+                        X86InsnKind::Alu,
+                        reads,
+                        gpr_bit(modrm.reg_full),
+                        0u32,
+                        0u32,
+                        @modrm,
+                        true,
+                        false,
+                        false,
+                        true,
+                        modrm.reg_full,
+                        0i32,
+                        false
+                    )
+                }
+            }
+        },
+        opcode == 0xBAu8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } ->
+                    match modrm.reg_field < 4u8 {
+                        true -> X86DecodeOutcome::Failed {
+                                error: X86DecodeError::UnknownOpcode { map: 1u8, opcode: opcode, extension: modrm.reg_field }
+                            },
+                        false ->
+                            match skip_bytes(bytes, cursor, 1u64) {
+                                false -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                                true -> {
+                                    mutable reads: u16 = address_reads(@modrm);
+                                    mutable writes: u16 = 0u16;
+                                    match modrm.mod_bits == 3u8 {
+                                        true -> {
+                                            reads = reads | gpr_bit(modrm.rm_reg_full);
+                                            match modrm.reg_field != 4u8 {
+                                                true -> {
+                                                    writes = writes | gpr_bit(modrm.rm_reg_full);
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                    finish_with_modrm_mem(
+                                        $cursor,
+                                        X86InsnKind::Alu,
+                                        reads,
+                                        writes,
+                                        0u32,
+                                        0u32,
+                                        @modrm,
+                                        true,
+                                        modrm.reg_field != 4u8,
+                                        false,
+                                        false,
+                                        0u8,
+                                        0i32,
+                                        false
+                                    )
+                                }
+                            }
+                    }
+            }
+        },
+        opcode == 0xC0u8 || opcode == 0xC1u8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    mutable reads: u16 = address_reads(@modrm) | gpr_bit(modrm.reg_full);
+                    mutable writes: u16 = gpr_bit(modrm.reg_full);
+                    match modrm.mod_bits == 3u8 {
+                        true -> {
+                            reads = reads | gpr_bit(modrm.rm_reg_full);
+                            writes = writes | gpr_bit(modrm.rm_reg_full);
+                        },
+                        false -> {}
+                    };
+                    finish_with_modrm_mem($cursor, X86InsnKind::Atomic, reads, writes, 0u32, 0u32, @modrm, true, true, false, true, modrm.reg_full, 0i32, false)
+                }
+            }
+        },
+        opcode == 0xC7u8 -> {
+            let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+            match modrm_out {
+                ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+                ModRmOutcome::Ok { modrm } -> {
+                    let reads: u16 = address_reads(@modrm) | gpr_bit(X86_REG_RAX) | gpr_bit(X86_REG_RBX) | gpr_bit(X86_REG_RCX) | gpr_bit(X86_REG_RDX);
+                    let writes: u16 = gpr_bit(X86_REG_RAX) | gpr_bit(X86_REG_RDX);
+                    finish_with_modrm_mem($cursor, X86InsnKind::Atomic, reads, writes, 0u32, 0u32, @modrm, true, true, false, false, 0u8, 0i32, false)
+                }
+            }
+        },
+        opcode >= 0xC8u8 && opcode <= 0xCFu8 -> {
+            let reg: u8 = (opcode & 7u8) | ((prefixes.rex_b & 1u8) << 3u8);
+            finish_no_mem($cursor, X86InsnKind::Alu, gpr_bit(reg), gpr_bit(reg), 0u32, 0u32, 0i32, false, 0i32, false)
+        },
+        is_sse_0f_opcode(opcode) -> decode_0f_sse(bytes, cursor, prefixes, opcode),
+        _ -> X86DecodeOutcome::Failed {
+                error: X86DecodeError::UnknownOpcode { map: 1u8, opcode: opcode, extension: 0u8 }
+            }
+    };
+    outcome
+}
+
+machine decode_0f_sse(
+    bytes: @[u8],
+    cursor: @mutable u64,
+    prefixes: Prefixes,
+    opcode: u8
+) -> X86DecodeOutcome
+    reaches none
+{
+    let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);
+    let outcome: X86DecodeOutcome = match modrm_out {
+        ModRmOutcome::Failed { error } -> X86DecodeOutcome::Failed { error: error },
+        ModRmOutcome::Ok { modrm } -> {
+            let has_imm: bool8 = opcode == 0x70u8 || opcode == 0x71u8 || opcode == 0x72u8 || opcode == 0x73u8 || opcode == 0xC2u8 || opcode == 0xC4u8
+                || opcode == 0xC5u8 || opcode == 0xC6u8;
+            let imm_ok: bool8 = match has_imm {
+                true -> skip_bytes(bytes, cursor, 1u64),
+                false -> true
+            };
+            match !imm_ok {
+                true -> X86DecodeOutcome::Failed { error: X86DecodeError::TruncatedInstruction },
+                false -> {
+                    mutable gpr_reads: u16 = address_reads(@modrm);
+                    mutable gpr_writes: u16 = 0u16;
+                    mutable vec_reads: u32 = 0u32;
+                    mutable vec_writes: u32 = 0u32;
+
+                    let is_sse_store: bool8 = modrm.mod_bits != 3u8 && (opcode == 0x11u8 || opcode == 0x13u8 || opcode == 0x17u8 || opcode == 0x29u8
+                        || opcode == 0x2Bu8 || opcode == 0x7Fu8 || opcode == 0xD6u8 || opcode == 0xE7u8);
+                    let is_sse_load: bool8 = modrm.mod_bits != 3u8 && (opcode == 0x10u8 || opcode == 0x12u8 || opcode == 0x16u8 || opcode == 0x28u8
+                        || opcode == 0x6Fu8);
+
+                    match {
+                        is_sse_store ->
+                            finish_with_modrm_mem(
+                                $cursor,
+                                X86InsnKind::Move,
+                                gpr_reads,
+                                0u16,
+                                vec_bit(modrm.reg_full),
+                                0u32,
+                                @modrm,
+                                false,
+                                true,
+                                true,
+                                true,
+                                modrm.reg_full,
+                                0i32,
+                                false
+                            ),
+                        is_sse_load ->
+                            finish_with_modrm_mem(
+                                $cursor,
+                                X86InsnKind::Move,
+                                gpr_reads,
+                                0u16,
+                                0u32,
+                                vec_bit(modrm.reg_full),
+                                @modrm,
+                                true,
+                                false,
+                                true,
+                                true,
+                                modrm.reg_full,
+                                0i32,
+                                false
+                            ),
+                        _ -> {
+                            mutable is_zero: bool8 = false;
+                            match {
+                                opcode == 0x6Eu8 -> {
+                                    match modrm.mod_bits == 3u8 {
+                                        true -> {
+                                            gpr_reads = gpr_reads | gpr_bit(modrm.rm_reg_full);
+                                        },
+                                        false -> {}
+                                    };
+                                    vec_writes = vec_writes | vec_bit(modrm.reg_full);
+                                },
+                                opcode == 0x7Eu8 && !prefixes.has_rep -> {
+                                    vec_reads = vec_reads | vec_bit(modrm.reg_full);
+                                    match modrm.mod_bits == 3u8 {
+                                        true -> {
+                                            gpr_writes = gpr_writes | gpr_bit(modrm.rm_reg_full);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                opcode == 0x2Au8 -> {
+                                    match modrm.mod_bits == 3u8 {
+                                        true -> {
+                                            gpr_reads = gpr_reads | gpr_bit(modrm.rm_reg_full);
+                                        },
+                                        false -> {}
+                                    };
+                                    vec_writes = vec_writes | vec_bit(modrm.reg_full);
+                                },
+                                opcode == 0x2Cu8 || opcode == 0x2Du8 || opcode == 0x50u8 || opcode == 0xD7u8 || opcode == 0xC5u8 -> {
+                                    match modrm.mod_bits == 3u8 {
+                                        true -> {
+                                            vec_reads = vec_reads | vec_bit(modrm.rm_reg_full);
+                                        },
+                                        false -> {}
+                                    };
+                                    gpr_writes = gpr_writes | gpr_bit(modrm.reg_full);
+                                },
+                                opcode == 0xC4u8 -> {
+                                    match modrm.mod_bits == 3u8 {
+                                        true -> {
+                                            gpr_reads = gpr_reads | gpr_bit(modrm.rm_reg_full);
+                                        },
+                                        false -> {}
+                                    };
+                                    vec_reads = vec_reads | vec_bit(modrm.reg_full);
+                                    vec_writes = vec_writes | vec_bit(modrm.reg_full);
+                                },
+                                opcode >= 0x71u8 && opcode <= 0x73u8 -> {
+                                    match modrm.mod_bits == 3u8 {
+                                        true -> {
+                                            vec_reads = vec_reads | vec_bit(modrm.rm_reg_full);
+                                            vec_writes = vec_writes | vec_bit(modrm.rm_reg_full);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                opcode == 0x2Eu8 || opcode == 0x2Fu8 -> {
+                                    vec_reads = vec_reads | vec_bit(modrm.reg_full);
+                                    match modrm.mod_bits == 3u8 {
+                                        true -> {
+                                            vec_reads = vec_reads | vec_bit(modrm.rm_reg_full);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                _ -> {
+                                    is_zero = (opcode == 0xEFu8 || opcode == 0x57u8) && modrm.mod_bits == 3u8 && modrm.reg_full == modrm.rm_reg_full;
+                                    match !is_zero {
+                                        true -> {
+                                            match !(opcode == 0x10u8 || opcode == 0x28u8 || opcode == 0x6Fu8 || opcode == 0x7Eu8) {
+                                                true -> {
+                                                    vec_reads = vec_reads | vec_bit(modrm.reg_full);
+                                                },
+                                                false -> {}
+                                            };
+                                            match modrm.mod_bits == 3u8 {
+                                                true -> {
+                                                    vec_reads = vec_reads | vec_bit(modrm.rm_reg_full);
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                    vec_writes = vec_writes | vec_bit(modrm.reg_full);
+                                }
+                            };
+                            finish_with_modrm_mem(
+                                $cursor,
+                                X86InsnKind::VectorOrFloat,
+                                gpr_reads,
+                                gpr_writes,
+                                vec_reads,
+                                vec_writes,
+                                @modrm,
+                                true,
+                                opcode == 0x7Eu8 && !prefixes.has_rep,
+                                true,
+                                true,
+                                modrm.reg_full,
+                                0i32,
+                                is_zero
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}

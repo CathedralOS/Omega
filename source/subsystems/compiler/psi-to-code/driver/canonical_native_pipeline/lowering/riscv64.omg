@@ -5216,7 +5216,8 @@ machine compile_riscv64(
                     entry_address: emitted.entry_address,
                     image_byte_length: emitted.total_bytes,
                     wit_byte_length: 0u64,
-                    program_fingerprint: fingerprint
+                    program_fingerprint: fingerprint,
+                    ..
                 }
         }
     }

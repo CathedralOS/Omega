@@ -309,6 +309,8 @@ public data EmitScratch {
     call_patch_count: u64;
     pending_imports: |publication|::ExternalImportTable;
     slot_call_count: u64;
+    psi_vocabulary_marker: u16;
+    psi_fingerprint: [u8; 32];
 }
 
 public data EmittedNativeImage [copy] {
@@ -323,6 +325,8 @@ public data EmittedNativeImage [copy] {
     text_file_offset: u64;
     entry_address: u64;
     image_byte_length: u64;
+    pcc_text_byte_length: u64;
+    pcc_witness_byte_length: u64;
 }
 
 machine failed_emit(
@@ -341,7 +345,9 @@ machine failed_emit(
         text_byte_length: 0u64,
         text_file_offset: 0u64,
         entry_address: 0u64,
-        image_byte_length: 0u64
+        image_byte_length: 0u64,
+        pcc_text_byte_length: 0u64,
+        pcc_witness_byte_length: 0u64
     }
 }
 
@@ -942,7 +948,7 @@ public machine emit_streamed_function_with_storage(
 // by `machine_id` in O(N log N), patches cross-function calls, verifies physical
 // stack demand, and emits the container with retained PE unwind tables.
 public machine link_streamed_image_with_storage(
-    unwind: @|hosted_image|::HostedUnwindTables,
+    unwind: @mutable |hosted_image|::HostedUnwindTables,
     text_store: @mutable [u8],
     text_len: u64,
     total_fns: u64,

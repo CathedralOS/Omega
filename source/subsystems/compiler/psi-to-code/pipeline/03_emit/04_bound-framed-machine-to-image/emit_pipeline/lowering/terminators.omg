@@ -1,5 +1,6 @@
 use emit_pipeline.omg as pipeline;
 use image/text_buffer.omg as text;
+use image/pcc_witness.omg;
 use arm64/arm64_opcodes.omg as opcodes;
 use image/patches.omg;
 use lowering/frames.omg;
@@ -198,10 +199,12 @@ machine encode_terminator(
     patch_kinds: @mutable [u8],
     patch_condition_codes: @mutable [u8],
     epi_offsets: @mutable [u32],
-    epi_cursor: @mutable |frames|::PeEpilogueCursor
+    epi_cursor: @mutable |frames|::PeEpilogueCursor,
+    pcc_marks: @mutable |pcc_witness|::TerminatorPccMarks
 ) -> |text|::EncodeCursor
     requires emitted_block_count <= block_ids.length && emitted_block_count <= block_offsets.length
 {
+    $pcc_marks = |pcc_witness|::empty_terminator_marks(cursor.text_len);
     let kind: u8 = terminator.terminator_kind;
     let elide_fallthrough: bool8 = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS) == true;
     let outcome: |text|::EncodeCursor = match {
@@ -825,12 +828,16 @@ machine encode_terminator(
                 false -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_BRK_0, cursor.text_len, text_store)
             };
             match final_length <= |text|::REL32_SPAN {
-                true -> |text|::EncodeCursor {
+                true -> {
+                    pcc_marks.is_crash_trap = true;
+                    pcc_marks.term_end = final_length;
+                    |text|::EncodeCursor {
                         status: |pipeline|::EMIT_OK,
                         site: 0u64,
                         text_len: final_length,
                         encoded_count: cursor.encoded_count +% 1u64
-                    },
+                    }
+                },
                 false ->
                     |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -918,13 +925,19 @@ machine encode_terminator(
                                         text_len: 0u64,
                                         encoded_count: cursor.encoded_count
                                     },
-                                false ->
+                                false -> {
+                                    pcc_marks.is_return_or_exit = true;
+                                    pcc_marks.is_linux_exit_group = is_entry_function && selected_profile == |target_profile_mod|::PROFILE_LINUX_X64;
+                                    pcc_marks.epilogue_start = after_move;
+                                    pcc_marks.epilogue_end = after_epi;
+                                    pcc_marks.term_end = final_length;
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_OK,
                                         site: 0u64,
                                         text_len: final_length,
                                         encoded_count: cursor.encoded_count +% 1u64
                                     }
+                                }
                             }
                         }
                     }
@@ -992,19 +1005,31 @@ machine encode_terminator(
                                         text_len: 0u64,
                                         encoded_count: cursor.encoded_count
                                     },
-                                false ->
+                                false -> {
+                                    pcc_marks.is_return_or_exit = true;
+                                    pcc_marks.is_linux_exit_group = is_entry_function && selected_profile == |target_profile_mod|::PROFILE_LINUX_ARM64;
+                                    pcc_marks.epilogue_start = after_move;
+                                    pcc_marks.epilogue_end = after_epi;
+                                    pcc_marks.term_end = final_length;
                                     |text|::EncodeCursor {
                                         status: |pipeline|::EMIT_OK,
                                         site: 0u64,
                                         text_len: final_length,
                                         encoded_count: cursor.encoded_count +% 1u64
                                     }
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    };
+    match outcome.status == |pipeline|::EMIT_OK && !pcc_marks.is_return_or_exit && !pcc_marks.is_crash_trap {
+        true -> {
+            pcc_marks.term_end = outcome.text_len;
+        },
+        false -> {}
     };
     outcome
 }

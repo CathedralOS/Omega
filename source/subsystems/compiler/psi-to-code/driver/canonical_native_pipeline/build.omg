@@ -8,6 +8,7 @@ use tests/trapping_integer_test.omg as integer_test;
 use tests/psiart_multifunc_bridge_test.omg as multifunc_test;
 use tests/tier6b_incremental_backend_test.omg as tier6b_test;
 use tests/riscv64_pipeline_test.omg as riscv64_test;
+use tests/native_pcc_end_to_end_test.omg as pcc_e2e_test;
 
 machine build(
     builder: @mutable BuildPlan
@@ -75,6 +76,8 @@ machine build(
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire/codecs/machines/block_wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/image" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../verification/native-pcc-verifier/witness" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../verification/native-pcc-verifier" }), @vm_services[..]);
     _ = builder.tests.group::<|saved_psi_wasm_tests|::SavedPsiToWasmTests::run, |saved_psi_wasm_tests|::with_saved_psi_wasm_bufs>();
     _ = builder.tests.group::<|record_test|::RecordFieldTests::run, |record_test|::with_record_field_bufs>();
     _ = builder.tests.group::<|integer_test|::TrappingIntegerTests::run, |integer_test|::with_integer_bufs>();
@@ -84,4 +87,5 @@ machine build(
     _ = builder.tests.group::<|multifunc_test|::PsiartMultifuncBridgeTests::run, |multifunc_test|::with_psiart_multifunc_bufs>();
     _ = builder.tests.group::<|tier6b_test|::Tier6bIncrementalBackendTests::run, |tier6b_test|::with_tier6b_bufs>();
     _ = builder.tests.group::<|riscv64_test|::Riscv64PipelineTests::run, |riscv64_test|::with_riscv64_bufs>();
+    _ = builder.tests.group::<|pcc_e2e_test|::NativePccEndToEndTests::run, |test|::with_canonical_native_bufs>();
 }

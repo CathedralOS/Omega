@@ -437,11 +437,19 @@ public machine reuse_expression(
                     destination < REGISTERS && (defined[destination] as u64) == link && same_expression(source, wanted, key) -> {
                         let result: u64 = (wanted.destination_vreg as u64);
                         let class: u8 = wanted.register_class;
+                        let saved_owner: u32 = wanted.psi_owner_machine;
+                        let saved_op: u32 = wanted.psi_operation;
+                        let saved_obl: u32 = wanted.psi_obligation;
+                        let saved_res: u32 = wanted.psi_result_value;
                         selected_instructions[target] = |selected_instruction_program|::SelectedInstructionEntry {
                             opcode: |selected_instruction_program|::SEL_OP_COPY_I64,
                             destination_vreg: (result) as u16,
                             source_left_vreg: (destination) as u16,
                             register_class: class,
+                            psi_owner_machine: saved_owner,
+                            psi_operation: saved_op,
+                            psi_obligation: saved_obl,
+                            psi_result_value: saved_res,
                             ..
                         };
                         true

@@ -28,6 +28,8 @@ use {encoding_and_layout_aarch64_opt}/ldpstp.omg as a64_ldp;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {image_pe}/unwind/unwind.omg as pe_unwind;
+use {native_pcc_witness}/native_pcc_witness.omg as witness;
+use image/pcc_witness.omg;
 
 machine emit_hosted_image(
     storage: @mutable HostedStorage,
@@ -449,6 +451,7 @@ machine record_pe_unwind_span(
 }
 
 machine finish_hosted_image_batch(
+    pcc: @mutable |pcc_witness|::PccWitnessCapture,
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
     selected_profile: u8,
@@ -557,8 +560,8 @@ machine finish_hosted_image_batch(
                             match !calls_ok || !entry.ok || entry.length == 0 || entry.length > text_store.length || entry.offset >= entry.length
                                     || container_scratch.length < 8192u64 || container_scratch.length > 67108864u64 || signature_scratch.length < 1024u64 {
                                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, workspace.call_patch_count, selected_profile),
-                                false ->
-                                    |container|::emit_container_with_unwind(
+                                false -> {
+                                    mutable emitted_img: |pipeline|::EmittedNativeImage = |container|::emit_container_with_unwind(
                                         @functions[..total],
                                         @function_offsets[..total],
                                         slot_calls,
@@ -578,7 +581,20 @@ machine finish_hosted_image_batch(
                                         signature_scratch,
                                         container_scratch,
                                         image_output
-                                    )
+                                    );
+                                    match emitted_img.admitted && pcc.active && after_functions.text_len <= text_store.length {
+                                        false -> emitted_img,
+                                        true ->
+                                            match |pcc_witness|::pcc_finalize_image(pcc, @text_store[..after_functions.text_len]) {
+                                                false -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, total, selected_profile),
+                                                true -> {
+                                                    emitted_img.pcc_text_byte_length = after_functions.text_len;
+                                                    emitted_img.pcc_witness_byte_length = |pcc_witness|::pcc_witness_slice(pcc).length;
+                                                    emitted_img
+                                                }
+                                            }
+                                    }
+                                }
                             }
                         }
                     }
@@ -698,12 +714,21 @@ machine prepare_block_storage(
 // caller's text, call sites and frame summaries survive a function boundary.
 public data HostedStorage [linear] {
     blocks: BlockStorage;
+    pcc: |pcc_witness|::PccWitnessCapture;
     flag_events: |dynamic_buffer|::DynamicBuffer<u8>;
     spans: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::PeFunctionUnwindSpan>;
     prologues: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::FrameProtocolStep>;
     epilogues: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::FrameProtocolStep>;
     offsets: |dynamic_buffer|::DynamicBuffer<u32>;
     capture_unwind: bool8;
+}
+
+public machine hosted_storage_pcc_witness(
+    storage: @HostedStorage
+) -> @[u8]
+    reaches none
+{
+    |pcc_witness|::pcc_witness_slice(@storage.pcc)
 }
 
 public data HostedStorageOutcome {
@@ -759,16 +784,29 @@ public machine create_hosted_storage(
                                                     HostedStorageOutcome::Failed
                                                 },
                                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as offsets } ->
-                                                    HostedStorageOutcome::Ok {
-                                                        storage: HostedStorage {
-                                                            blocks: move blocks,
-                                                            flag_events: move flag_events,
-                                                            spans: move spans,
-                                                            prologues: move prologues,
-                                                            epilogues: move epilogues,
-                                                            offsets: move offsets,
-                                                            capture_unwind: capture_unwind
-                                                        }
+                                                    match |pcc_witness|::pcc_witness_create() {
+                                                        |pcc_witness|::PccWitnessCreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<u32>(move offsets);
+                                                            |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move epilogues);
+                                                            |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move prologues);
+                                                            |dynamic_buffer|::release::<|pe_unwind|::PeFunctionUnwindSpan>(move spans);
+                                                            |dynamic_buffer|::release::<u8>(move flag_events);
+                                                            release_block_storage(move blocks);
+                                                            HostedStorageOutcome::Failed
+                                                        },
+                                                        |pcc_witness|::PccWitnessCreateOutcome::Ok { capture as pcc } ->
+                                                            HostedStorageOutcome::Ok {
+                                                                storage: HostedStorage {
+                                                                    blocks: move blocks,
+                                                                    pcc: move pcc,
+                                                                    flag_events: move flag_events,
+                                                                    spans: move spans,
+                                                                    prologues: move prologues,
+                                                                    epilogues: move epilogues,
+                                                                    offsets: move offsets,
+                                                                    capture_unwind: capture_unwind
+                                                                }
+                                                            }
                                                     }
                                             }
                                     }
@@ -786,6 +824,7 @@ public machine release_hosted_storage(
 {
     let HostedStorage {
         blocks,
+        pcc,
         flag_events,
         spans,
         prologues,
@@ -798,16 +837,27 @@ public machine release_hosted_storage(
     |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move prologues);
     |dynamic_buffer|::release::<|pe_unwind|::PeFunctionUnwindSpan>(move spans);
     |dynamic_buffer|::release::<u8>(move flag_events);
+    |pcc_witness|::pcc_witness_release(move pcc);
     release_block_storage(move blocks);
 }
 
-// PE unwind tables retained across the release of per-function encode scratch
-// so linking and container emission do not overlap with Stage 00..04 encode slabs.
+// PE unwind tables and streaming Native PCC witness state retained across the
+// release of per-function encode scratch so linking, container emission, and
+// independent PCC verification do not overlap with Stage 00..04 encode slabs.
 public data HostedUnwindTables [linear] {
+    pcc: |pcc_witness|::PccWitnessCapture;
     spans: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::PeFunctionUnwindSpan>;
     prologues: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::FrameProtocolStep>;
     epilogues: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::FrameProtocolStep>;
     offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+public machine hosted_unwind_tables_pcc_witness(
+    tables: @HostedUnwindTables
+) -> @[u8]
+    reaches none
+{
+    |pcc_witness|::pcc_witness_slice(@tables.pcc)
 }
 
 public machine finish_hosted_encode_storage(
@@ -817,6 +867,7 @@ public machine finish_hosted_encode_storage(
 {
     let HostedStorage {
         blocks,
+        pcc,
         flag_events,
         spans,
         prologues,
@@ -827,6 +878,7 @@ public machine finish_hosted_encode_storage(
     |dynamic_buffer|::release::<u8>(move flag_events);
     release_block_storage(move blocks);
     HostedUnwindTables {
+        pcc: move pcc,
         spans: move spans,
         prologues: move prologues,
         epilogues: move epilogues,
@@ -839,11 +891,12 @@ public machine release_hosted_unwind_tables(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let HostedUnwindTables { spans, prologues, epilogues, offsets } = move tables;
+    let HostedUnwindTables { pcc, spans, prologues, epilogues, offsets } = move tables;
     |dynamic_buffer|::release::<u32>(move offsets);
     |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move epilogues);
     |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move prologues);
     |dynamic_buffer|::release::<|pe_unwind|::PeFunctionUnwindSpan>(move spans);
+    |pcc_witness|::pcc_witness_release(move pcc);
 }
 
 machine emit_streamed_function_raw(
@@ -931,7 +984,7 @@ machine emit_streamed_function_raw(
 }
 
 machine link_streamed_hosted_image(
-    unwind: @HostedUnwindTables,
+    unwind: @mutable HostedUnwindTables,
     text_store: @mutable [u8],
     text_length: u64,
     total_functions: u64,
@@ -1005,8 +1058,8 @@ machine link_streamed_hosted_image(
                     match !calls_ok || !entry.ok || entry.length == 0u64 || entry.length > text_store.length || entry.offset >= entry.length || container_scratch.length < 8192u64
                             || container_scratch.length > 67108864u64 || signature_scratch.length < 1024u64 {
                         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, call_patch_count, selected_profile),
-                        false ->
-                            |container|::emit_container_with_unwind(
+                        false -> {
+                            mutable emitted_img: |pipeline|::EmittedNativeImage = |container|::emit_container_with_unwind(
                                 @functions[..total_functions],
                                 @function_offsets[..total_functions],
                                 slot_calls,
@@ -1026,7 +1079,20 @@ machine link_streamed_hosted_image(
                                 signature_scratch,
                                 container_scratch,
                                 image_output
-                            )
+                            );
+                            match emitted_img.admitted && text_length <= text_store.length {
+                                false -> emitted_img,
+                                true ->
+                                    match |pcc_witness|::pcc_finalize_image(@mutable unwind.pcc, @text_store[..text_length]) {
+                                        false -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, total_functions, selected_profile),
+                                        true -> {
+                                            emitted_img.pcc_text_byte_length = text_length;
+                                            emitted_img.pcc_witness_byte_length = |pcc_witness|::pcc_witness_slice(@unwind.pcc).length;
+                                            emitted_img
+                                        }
+                                    }
+                            }
+                        }
                     }
                 }
             }
@@ -1103,6 +1169,11 @@ machine reserve_unwind(
         }
     };
     outcome
+}
+
+data BlockEncodeResult [copy] {
+    cursor: |text|::EncodeCursor;
+    rewritten: bool8;
 }
 
 machine emit_hosted_image_impl(
@@ -1195,15 +1266,28 @@ machine emit_hosted_image_impl(
                     };
                     // Event rows are overwritten by the block encoder. Rewind
                     // the active slice without returning its pages to the OS.
+                    let pcc_ready: bool8 = match reset_counters {
+                        true ->
+                            |pcc_witness|::pcc_begin_image(@mutable storage.pcc, selected_profile, workspace.psi_vocabulary_marker, workspace.psi_fingerprint),
+                        false -> true
+                    };
                     |dynamic_buffer|::clear::<u8>(@mutable storage.flag_events);
-                    let ready: bool8 = (!capture_pe_unwind || reserve_unwind(storage, steps, selected_profile, granule.value, bound, bf_functions, first))
-                        && |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable storage.flag_events, event_count);
+                    let ready: bool8 = pcc_ready && (!capture_pe_unwind || reserve_unwind(
+                        storage,
+                        steps,
+                        selected_profile,
+                        granule.value,
+                        bound,
+                        bf_functions,
+                        first
+                    )) && |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable storage.flag_events, event_count);
                     let events: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable storage.flag_events);
                     match ready && (bound.target_arch != |bound_ir|::BOUND_ARCH_X86_64 || events.length >= bound.instruction_count) {
                         false -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, first, selected_profile),
                         true -> {
                             let after_functions: |text|::EncodeCursor = encode_all_functions(
                                 @mutable storage.blocks,
+                                @mutable storage.pcc,
                                 text_store,
                                 bound,
                                 bf_functions,
@@ -1244,6 +1328,7 @@ machine emit_hosted_image_impl(
                                 append_unsorted
                             );
                             finish_hosted_image_batch(
+                                @mutable storage.pcc,
                                 text_store,
                                 bound,
                                 selected_profile,
@@ -1280,6 +1365,7 @@ machine emit_hosted_image_impl(
 
     machine encode_all_functions(
         storage: @mutable BlockStorage,
+        pcc: @mutable |pcc_witness|::PccWitnessCapture,
         text_store: @mutable [u8],
         prog: @|bound_ir|::BoundFramedMachineProgram,
         bound_functions: @[|bound_ir|::BoundFunctionEntry],
@@ -1438,6 +1524,20 @@ machine emit_hosted_image_impl(
                                             encoded_count: cursor.encoded_count
                                         },
                                     false -> {
+                                        |pcc_witness|::pcc_begin_function(
+                                            pcc,
+                                            function.machine_id,
+                                            cursor.text_len,
+                                            prog.target_arch,
+                                            profile,
+                                            frame_bytes,
+                                            probe_interval,
+                                            function.has_calls,
+                                            function.callee_saved_mask,
+                                            saved_entry,
+                                            after_parameters,
+                                            after_pro
+                                        );
                                         let function_cursor: |text|::EncodeCursor = |text|::EncodeCursor {
                                             status: |pipeline|::EMIT_OK,
                                             site: 0u64,
@@ -1476,6 +1576,7 @@ machine emit_hosted_image_impl(
                                         };
                                         let after_blocks: |text|::EncodeCursor = encode_function_blocks(
                                             storage,
+                                            pcc,
                                             text_store,
                                             prog,
                                             bound_functions,
@@ -1586,9 +1687,11 @@ machine emit_hosted_image_impl(
                                                             text_len: 0u64,
                                                             encoded_count: after_blocks.encoded_count
                                                         },
-                                                    false ->
+                                                    false -> {
+                                                        |pcc_witness|::pcc_finish_function(pcc, after_blocks.text_len);
                                                         encode_all_functions(
                                                             storage,
+                                                            pcc,
                                                             text_store,
                                                             prog,
                                                             bound_functions,
@@ -1628,6 +1731,7 @@ machine emit_hosted_image_impl(
                                                             epi_cursor.count,
                                                             append_unsorted
                                                         )
+                                                    }
                                                 }
                                             }
                                         }
@@ -1660,6 +1764,7 @@ machine emit_hosted_image_impl(
 
     machine encode_function_blocks(
         storage: @mutable BlockStorage,
+        pcc: @mutable |pcc_witness|::PccWitnessCapture,
         text_store: @mutable [u8],
         prog: @|bound_ir|::BoundFramedMachineProgram,
         bound_functions: @[|bound_ir|::BoundFunctionEntry],
@@ -1763,7 +1868,7 @@ machine emit_hosted_image_impl(
                                 },
                             false -> 0xffffu16
                         };
-                        let after_instructions: |text|::EncodeCursor = encode_block_with_post_alloc_opt(
+                        let block_enc: BlockEncodeResult = encode_block_with_post_alloc_opt(
                             storage,
                             text_store,
                             @flag_events[..events_length],
@@ -1789,6 +1894,7 @@ machine emit_hosted_image_impl(
                             call_patch_offsets,
                             calls
                         );
+                        let after_instructions: |text|::EncodeCursor = block_enc.cursor;
                         match after_instructions.status != |pipeline|::EMIT_OK {
                             true -> after_instructions,
                             false -> {
@@ -1866,6 +1972,24 @@ machine emit_hosted_image_impl(
                                             true -> bound_blocks[bslot + 1u64].block_id,
                                             false -> 0u64
                                         };
+                                        let block_rewritten: bool8 = block_enc.rewritten || folded_len != after_instructions.text_len;
+                                        match folded_len <= text_store.length {
+                                            true -> {
+                                                |pcc_witness|::pcc_record_block_body(
+                                                    pcc,
+                                                    @text_store[..folded_len],
+                                                    prog.target_arch,
+                                                    cursor.text_len,
+                                                    folded_len,
+                                                    block_rewritten,
+                                                    @bound_instructions[istart..istart + ilen],
+                                                    |dynamic_buffer|::as_slice::<u64>(@storage.ends)
+                                                );
+                                            },
+                                            false -> {}
+                                        };
+                                        |pcc_witness|::pcc_record_span_control(pcc, folded_len, after_term_reload, |witness|::OP_SPAN_FLAG_SPILL_OR_COPY);
+                                        mutable pcc_term_marks: |pcc_witness|::TerminatorPccMarks = |pcc_witness|::empty_terminator_marks(after_term_reload);
                                         let after_term: |text|::EncodeCursor = |terminators|::encode_terminator(
                                             text_store,
                                             prog.target_arch,
@@ -1889,10 +2013,18 @@ machine emit_hosted_image_impl(
                                             patch_kinds,
                                             patch_condition_codes,
                                             epi_offs,
-                                            epi_cursor
+                                            epi_cursor,
+                                            @mutable pcc_term_marks
                                         );
+                                        match after_term.status == |pipeline|::EMIT_OK {
+                                            true -> {
+                                                |pcc_witness|::pcc_record_terminator(pcc, after_term_reload, pcc_term_marks);
+                                            },
+                                            false -> {}
+                                        };
                                         encode_function_blocks(
                                             storage,
+                                            pcc,
                                             text_store,
                                             prog,
                                             bound_functions,
@@ -2007,7 +2139,7 @@ machine emit_hosted_image_impl(
         slot_calls: @mutable [|imports_and_thunks|::SlotCallSite],
         call_patch_offsets: @mutable [u32],
         calls: @mutable [|physical|::PhysicalStackCall]
-    ) -> |text|::EncodeCursor
+    ) -> BlockEncodeResult
         requires (events.length == ilen || prog.target_arch != |bound_ir|::BOUND_ARCH_X86_64)
             && istart <= |bound_ir|::MAX_BOUND_INSTRUCTIONS
             && ilen <= |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart
@@ -2021,59 +2153,79 @@ machine emit_hosted_image_impl(
         reaches |virtual_memory|::OsPageMemory
     {
         mutable tile: |batch|::Tile;
-        let outcome: |text|::EncodeCursor = match {
+        let outcome: BlockEncodeResult = match {
             run_x86_peephole && ilen <= 64u64 -> {
-                mutable ends_small: [u64; 64u64];
-                let raw_after: |text|::EncodeCursor = encode_block_insts(
-                    text_store,
-                    events,
-                    flags_dead_at_end,
-                    @mutable tile,
-                    @mutable ends_small[..ilen],
-                    prog,
-                    bound_functions,
-                    bound_parameter_moves,
-                    bound_blocks,
-                    bound_instructions,
-                    bound_terminators,
-                    bf_trapping,
-                    bf_argument_rows,
-                    spill_slot_count,
-                    istart,
-                    0u64,
-                    ilen,
-                    text_length,
-                    encoded_count,
-                    ws,
-                    slot_calls,
-                    call_patch_offsets,
-                    calls
-                );
-                finish_block_post_alloc_opt(
-                    text_store,
-                    prog,
-                    bound_instructions,
-                    istart,
-                    ilen,
-                    text_length,
-                    raw_after,
-                    call_patches_before,
-                    ws,
-                    true,
-                    flags_dead_at_end,
-                    live_gpr_at_end,
-                    @ends_small[..ilen]
-                )
+                match |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable storage.ends, ilen) && storage.ends.length == ilen {
+                    false ->
+                        BlockEncodeResult {
+                            cursor: |text|::EncodeCursor {
+                                status: |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                site: istart,
+                                text_len: text_length,
+                                encoded_count: encoded_count
+                            },
+                            rewritten: false
+                        },
+                    true -> {
+                        let raw_after: |text|::EncodeCursor = encode_block_insts(
+                            text_store,
+                            events,
+                            flags_dead_at_end,
+                            @mutable tile,
+                            |dynamic_buffer|::as_mut_slice::<u64>(@mutable storage.ends),
+                            prog,
+                            bound_functions,
+                            bound_parameter_moves,
+                            bound_blocks,
+                            bound_instructions,
+                            bound_terminators,
+                            bf_trapping,
+                            bf_argument_rows,
+                            spill_slot_count,
+                            istart,
+                            0u64,
+                            ilen,
+                            text_length,
+                            encoded_count,
+                            ws,
+                            slot_calls,
+                            call_patch_offsets,
+                            calls
+                        );
+                        let opt_after: |text|::EncodeCursor = finish_block_post_alloc_opt(
+                            text_store,
+                            prog,
+                            bound_instructions,
+                            istart,
+                            ilen,
+                            text_length,
+                            raw_after,
+                            call_patches_before,
+                            ws,
+                            true,
+                            flags_dead_at_end,
+                            live_gpr_at_end,
+                            |dynamic_buffer|::as_slice::<u64>(@storage.ends)
+                        );
+                        BlockEncodeResult {
+                            cursor: opt_after,
+                            rewritten: opt_after.text_len != raw_after.text_len
+                        }
+                    }
+                }
             },
             run_x86_peephole -> {
                 match prepare_block_storage(storage, ilen) && storage.ends.length == ilen && storage.rows.length == storage.events.length && storage.rows.length == storage.carry.length
                         && storage.rows.length == storage.live.length {
                     false ->
-                        |text|::EncodeCursor {
-                            status: |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                            site: istart,
-                            text_len: text_length,
-                            encoded_count: encoded_count
+                        BlockEncodeResult {
+                            cursor: |text|::EncodeCursor {
+                                status: |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                site: istart,
+                                text_len: text_length,
+                                encoded_count: encoded_count
+                            },
+                            rewritten: false
                         },
                     true -> {
                         let raw_after: |text|::EncodeCursor = encode_block_insts(
@@ -2104,7 +2256,7 @@ machine emit_hosted_image_impl(
 
                         match raw_after.status == |pipeline|::EMIT_OK && ws.call_patch_count == call_patches_before && text_length < raw_after.text_len
                                 && raw_after.text_len <= text_store.length {
-                            false -> raw_after,
+                            false -> BlockEncodeResult { cursor: raw_after, rewritten: false },
                             true -> {
                                 let compacted: u64 = optimize_x86_64_block_with_buffers(
                                     text_store,
@@ -2119,11 +2271,14 @@ machine emit_hosted_image_impl(
                                     |dynamic_buffer|::as_mut_slice::<|x86_carry|::CarryRowLiveness>(@mutable storage.carry),
                                     |dynamic_buffer|::as_mut_slice::<u16>(@mutable storage.live)
                                 );
-                                |text|::EncodeCursor {
-                                    status: raw_after.status,
-                                    site: raw_after.site,
-                                    text_len: compacted,
-                                    encoded_count: raw_after.encoded_count
+                                BlockEncodeResult {
+                                    cursor: |text|::EncodeCursor {
+                                        status: raw_after.status,
+                                        site: raw_after.site,
+                                        text_len: compacted,
+                                        encoded_count: raw_after.encoded_count
+                                    },
+                                    rewritten: compacted != raw_after.text_len
                                 }
                             }
                         }
@@ -2131,47 +2286,64 @@ machine emit_hosted_image_impl(
                 }
             },
             _ -> {
-                mutable empty_ends: [u64; 0u64];
-                let raw_after: |text|::EncodeCursor = encode_block_insts(
-                    text_store,
-                    events,
-                    flags_dead_at_end,
-                    @mutable tile,
-                    @mutable empty_ends[..],
-                    prog,
-                    bound_functions,
-                    bound_parameter_moves,
-                    bound_blocks,
-                    bound_instructions,
-                    bound_terminators,
-                    bf_trapping,
-                    bf_argument_rows,
-                    spill_slot_count,
-                    istart,
-                    0u64,
-                    ilen,
-                    text_length,
-                    encoded_count,
-                    ws,
-                    slot_calls,
-                    call_patch_offsets,
-                    calls
-                );
-                finish_block_post_alloc_opt(
-                    text_store,
-                    prog,
-                    bound_instructions,
-                    istart,
-                    ilen,
-                    text_length,
-                    raw_after,
-                    call_patches_before,
-                    ws,
-                    false,
-                    flags_dead_at_end,
-                    live_gpr_at_end,
-                    @empty_ends[..]
-                )
+                match |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable storage.ends, ilen) && storage.ends.length == ilen {
+                    false ->
+                        BlockEncodeResult {
+                            cursor: |text|::EncodeCursor {
+                                status: |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                site: istart,
+                                text_len: text_length,
+                                encoded_count: encoded_count
+                            },
+                            rewritten: false
+                        },
+                    true -> {
+                        let raw_after: |text|::EncodeCursor = encode_block_insts(
+                            text_store,
+                            events,
+                            flags_dead_at_end,
+                            @mutable tile,
+                            |dynamic_buffer|::as_mut_slice::<u64>(@mutable storage.ends),
+                            prog,
+                            bound_functions,
+                            bound_parameter_moves,
+                            bound_blocks,
+                            bound_instructions,
+                            bound_terminators,
+                            bf_trapping,
+                            bf_argument_rows,
+                            spill_slot_count,
+                            istart,
+                            0u64,
+                            ilen,
+                            text_length,
+                            encoded_count,
+                            ws,
+                            slot_calls,
+                            call_patch_offsets,
+                            calls
+                        );
+                        let opt_after: |text|::EncodeCursor = finish_block_post_alloc_opt(
+                            text_store,
+                            prog,
+                            bound_instructions,
+                            istart,
+                            ilen,
+                            text_length,
+                            raw_after,
+                            call_patches_before,
+                            ws,
+                            false,
+                            flags_dead_at_end,
+                            live_gpr_at_end,
+                            |dynamic_buffer|::as_slice::<u64>(@storage.ends)
+                        );
+                        BlockEncodeResult {
+                            cursor: opt_after,
+                            rewritten: opt_after.text_len != raw_after.text_len
+                        }
+                    }
+                }
             }
         };
         outcome

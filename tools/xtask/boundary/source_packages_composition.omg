@@ -110,7 +110,10 @@ machine is_native_codec_owner(
     ) || |byte_buffers|::slice_equal(owner, "source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline") || |byte_buffers|::slice_equal(
         owner,
         "source/subsystems/compiler/psi-to-code/driver/psiart_to_admitted_input"
-    ) || |byte_buffers|::slice_equal(owner, "source/subsystems/compiler/psi-to-code/driver/saved_psi_to_native")
+    ) || |byte_buffers|::slice_equal(owner, "source/subsystems/compiler/psi-to-code/driver/saved_psi_to_native") || |byte_buffers|::slice_equal(
+        owner,
+        "source/subsystems/compiler/psi-to-code/verification/native-pcc-verifier"
+    )
 }
 
 // Only unlisted owners may fall back to direct Build registrations.

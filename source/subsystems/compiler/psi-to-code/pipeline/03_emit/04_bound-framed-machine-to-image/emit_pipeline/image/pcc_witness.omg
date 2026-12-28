@@ -1,0 +1,1006 @@
+// Streaming `PSINWIT\0` witness capture for Stage 04 hosted native emission.
+//
+// Depends ONLY on the flat POD witness schema (`native_pcc_witness`) — NEVER
+// on `native_pcc_verifier` (preserving the strict TCB #2 firewall).
+// Accumulates per-function `OpSpan`, `HomeEntry`, and `ObligationEntry` rows
+// linearly in a single pass across batches, then seals the `PSINWIT\0` blob
+// over the final patched `.text` prefix `[0..after_functions.text_len]` right
+// after call and external-slot patching completes.
+
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {native_pcc_witness}/native_pcc_witness.omg as witness;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use {native_machine_forms}/opcodes.omg as machine_forms;
+use lowering/frames.omg;
+
+const MAX_U32_U64: u64 = 4294967295u64;
+const MAX_U32_SENTINEL: u32 = 4294967295u32;
+
+// Exact x86-64 ABI callee-saved GPR masks (matching `verify.omg`).
+// SysV AMD64: RBX(3), RBP(5), R12..R15(12..15) = 0xF028.
+// Win64:      RBX(3), RBP(5), RSI(6), RDI(7), R12..R15(12..15) = 0xF0E8.
+const X86_SYSV_CALLEE_SAVED_GPR_MASK: u32 = 0xf028u32;
+const X86_WIN64_CALLEE_SAVED_GPR_MASK: u32 = 0xf0e8u32;
+
+public data TerminatorPccMarks [copy] {
+    is_return_or_exit: bool8;
+    is_linux_exit_group: bool8;
+    is_crash_trap: bool8;
+    epilogue_start: u64;
+    epilogue_end: u64;
+    term_end: u64;
+}
+
+public machine empty_terminator_marks(
+    term_end: u64
+) -> TerminatorPccMarks
+    reaches none
+{
+    TerminatorPccMarks {
+        is_return_or_exit: false,
+        is_linux_exit_group: false,
+        is_crash_trap: false,
+        epilogue_start: term_end,
+        epilogue_end: term_end,
+        term_end: term_end
+    }
+}
+
+public data PccWitnessCapture [linear] {
+    builder: |witness|::WitnessBuilder;
+    output_witness: |dynamic_buffer|::DynamicBuffer<u8>;
+    fn_spans: |dynamic_buffer|::DynamicBuffer<|witness|::OpSpan>;
+    fn_homes: |dynamic_buffer|::DynamicBuffer<|witness|::HomeEntry>;
+    fn_obligations: |dynamic_buffer|::DynamicBuffer<|witness|::ObligationEntry>;
+    active: bool8;
+    failed: bool8;
+    finalized: bool8;
+    fn_start: u64;
+    fn_cursor: u32;
+    fn_machine_id: u64;
+    fn_prologue_len: u32;
+    fn_epilogue_count: u16;
+    fn_committed_frame: u32;
+    fn_probe_touches: u32;
+    fn_callee_gpr_mask: u32;
+    fn_flags: u16;
+}
+
+public data PccWitnessCreateOutcome {
+    case Failed;
+    case Ok(capture: PccWitnessCapture);
+}
+
+public machine pcc_witness_create(
+) -> PccWitnessCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable zero_fp: [u8; 32];
+    let outcome: PccWitnessCreateOutcome = match |witness|::witness_builder_create(|witness|::ARCH_X86_64, |witness|::ABI_SYSV_AMD64, 0u16, zero_fp) {
+        |witness|::WitnessBuilderCreateOutcome::Failed { error as _ } -> PccWitnessCreateOutcome::Failed,
+        |witness|::WitnessBuilderCreateOutcome::Ok { builder as raw_builder } ->
+            match |dynamic_buffer|::allocate::<u8>(256u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |witness|::witness_builder_release(move raw_builder);
+                    PccWitnessCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as out_buf } ->
+                    match |dynamic_buffer|::allocate::<|witness|::OpSpan>(64u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move out_buf);
+                            |witness|::witness_builder_release(move raw_builder);
+                            PccWitnessCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as spans_buf } ->
+                            match |dynamic_buffer|::allocate::<|witness|::HomeEntry>(64u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|witness|::OpSpan>(move spans_buf);
+                                    |dynamic_buffer|::release::<u8>(move out_buf);
+                                    |witness|::witness_builder_release(move raw_builder);
+                                    PccWitnessCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as homes_buf } ->
+                                    match |dynamic_buffer|::allocate::<|witness|::ObligationEntry>(32u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|witness|::HomeEntry>(move homes_buf);
+                                            |dynamic_buffer|::release::<|witness|::OpSpan>(move spans_buf);
+                                            |dynamic_buffer|::release::<u8>(move out_buf);
+                                            |witness|::witness_builder_release(move raw_builder);
+                                            PccWitnessCreateOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as obls_buf } ->
+                                            PccWitnessCreateOutcome::Ok {
+                                                capture: PccWitnessCapture {
+                                                    builder: move raw_builder,
+                                                    output_witness: move out_buf,
+                                                    fn_spans: move spans_buf,
+                                                    fn_homes: move homes_buf,
+                                                    fn_obligations: move obls_buf,
+                                                    active: false,
+                                                    failed: false,
+                                                    finalized: false,
+                                                    fn_start: 0u64,
+                                                    fn_cursor: 0u32,
+                                                    fn_machine_id: 0u64,
+                                                    fn_prologue_len: 0u32,
+                                                    fn_epilogue_count: 0u16,
+                                                    fn_committed_frame: 0u32,
+                                                    fn_probe_touches: 0u32,
+                                                    fn_callee_gpr_mask: 0u32,
+                                                    fn_flags: 0u16
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine pcc_witness_release(
+    capture: PccWitnessCapture
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let PccWitnessCapture {
+        builder,
+        output_witness,
+        fn_spans,
+        fn_homes,
+        fn_obligations,
+        active as _,
+        failed as _,
+        finalized as _,
+        fn_start as _,
+        fn_cursor as _,
+        fn_machine_id as _,
+        fn_prologue_len as _,
+        fn_epilogue_count as _,
+        fn_committed_frame as _,
+        fn_probe_touches as _,
+        fn_callee_gpr_mask as _,
+        fn_flags as _
+    } = move capture;
+    |dynamic_buffer|::release::<|witness|::ObligationEntry>(move fn_obligations);
+    |dynamic_buffer|::release::<|witness|::HomeEntry>(move fn_homes);
+    |dynamic_buffer|::release::<|witness|::OpSpan>(move fn_spans);
+    |dynamic_buffer|::release::<u8>(move output_witness);
+    |witness|::witness_builder_release(move builder);
+}
+
+public machine pcc_witness_slice(
+    capture: @PccWitnessCapture
+) -> @[u8]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<u8>(@capture.output_witness)
+}
+
+machine witness_arch_for_profile(
+    profile: u8
+) -> u8
+    reaches none
+{
+    let is_x86: bool8 = profile == |target_profile_mod|::PROFILE_LINUX_X64 || profile == |target_profile_mod|::PROFILE_MACOS_X64 || profile == |target_profile_mod|::PROFILE_WINDOWS_X64
+        || profile == |target_profile_mod|::PROFILE_UEFI_X64;
+    let is_a64: bool8 = profile == |target_profile_mod|::PROFILE_LINUX_ARM64 || profile == |target_profile_mod|::PROFILE_MACOS_ARM64 || profile == |target_profile_mod|::PROFILE_WINDOWS_ARM64
+        || profile == |target_profile_mod|::PROFILE_IOS_ARM64 || profile == |target_profile_mod|::PROFILE_IOS_ARM64_SIMULATOR;
+    let outcome: u8 = match is_x86 {
+        true -> |witness|::ARCH_X86_64,
+        false ->
+            match is_a64 {
+                true -> |witness|::ARCH_AARCH64,
+                false -> 0u8
+            }
+    };
+    outcome
+}
+
+machine witness_abi_for_profile(
+    profile: u8
+) -> u8
+    reaches none
+{
+    let is_sysv: bool8 = profile == |target_profile_mod|::PROFILE_LINUX_X64 || profile == |target_profile_mod|::PROFILE_MACOS_X64;
+    let is_ms: bool8 = profile == |target_profile_mod|::PROFILE_WINDOWS_X64 || profile == |target_profile_mod|::PROFILE_UEFI_X64;
+    let is_aapcs: bool8 = profile == |target_profile_mod|::PROFILE_LINUX_ARM64 || profile == |target_profile_mod|::PROFILE_WINDOWS_ARM64;
+    let is_darwin: bool8 = profile == |target_profile_mod|::PROFILE_MACOS_ARM64 || profile == |target_profile_mod|::PROFILE_IOS_ARM64 || profile == |target_profile_mod|::PROFILE_IOS_ARM64_SIMULATOR;
+    let outcome: u8 = match is_sysv {
+        true -> |witness|::ABI_SYSV_AMD64,
+        false ->
+            match is_ms {
+                true -> |witness|::ABI_MICROSOFT_X64,
+                false ->
+                    match is_aapcs {
+                        true -> |witness|::ABI_AAPCS64,
+                        false ->
+                            match is_darwin {
+                                true -> |witness|::ABI_DARWIN_AAPCS64,
+                                false -> 0u8
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine pcc_begin_image(
+    capture: @mutable PccWitnessCapture,
+    selected_profile: u8,
+    psi_vocabulary_marker: u16,
+    psi_fingerprint: [u8; 32]
+) -> bool8
+    reaches none
+{
+    let arch: u8 = witness_arch_for_profile(selected_profile);
+    let abi: u8 = witness_abi_for_profile(selected_profile);
+    let err: |witness|::WitnessCodecError = |witness|::witness_builder_reset(@mutable capture.builder, arch, abi, psi_vocabulary_marker, psi_fingerprint);
+    |dynamic_buffer|::clear::<u8>(@mutable capture.output_witness);
+    let ok: bool8 = err in |witness|::WitnessCodecError::None;
+    capture.active = ok;
+    capture.failed = !ok;
+    capture.finalized = false;
+    ok
+}
+
+machine compute_probe_touches(
+    target_arch: u8,
+    profile: u8,
+    frame_bytes: u64,
+    probe_interval: u64,
+    has_calls: bool8,
+    callee_saved_mask: u32
+) -> u32
+    reaches none
+{
+    let touches_u64: u64 = match frame_bytes == 0u64 || probe_interval == 0u64 || frame_bytes <= probe_interval {
+        true -> 0u64,
+        false -> {
+            let extent: u64 = match target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && profile == |target_profile_mod|::PROFILE_WINDOWS_ARM64 {
+                true -> {
+                    let saved_count: u64 = |frames|::count_callee_saved_regs(target_arch, callee_saved_mask) + (
+                        match has_calls {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    );
+                    let split_bytes: u64 = |frames|::arm64_split_saved_bytes(frame_bytes, saved_count);
+                    frame_bytes -| split_bytes
+                },
+                false -> frame_bytes
+            };
+            match extent == 0u64 {
+                true -> 0u64,
+                false -> (extent - 1u64) / probe_interval +| 1u64
+            }
+        }
+    };
+    let outcome: u32 = match touches_u64 <= MAX_U32_U64 {
+        true -> touches_u64 as u32,
+        false -> MAX_U32_SENTINEL
+    };
+    outcome
+}
+
+machine compute_callee_gpr_mask(
+    target_arch: u8,
+    profile: u8,
+    frame_bytes: u64,
+    has_calls: bool8,
+    callee_saved_mask: u32
+) -> u32
+    reaches none
+{
+    transition {
+        frame_bytes == 0u64 -> 0u32,
+        target_arch == |bound_ir|::BOUND_ARCH_X86_64 && (profile == |target_profile_mod|::PROFILE_WINDOWS_X64 || profile == |target_profile_mod|::PROFILE_UEFI_X64) ->
+            callee_saved_mask & X86_WIN64_CALLEE_SAVED_GPR_MASK,
+        target_arch == |bound_ir|::BOUND_ARCH_X86_64 -> callee_saved_mask & X86_SYSV_CALLEE_SAVED_GPR_MASK,
+        has_calls -> (callee_saved_mask & 0x3fff_ffffu32) | (1u32 << 30u32),
+        _ -> callee_saved_mask & 0x3fff_ffffu32
+    }
+}
+
+machine push_span_rel(
+    capture: @mutable PccWitnessCapture,
+    rel_start: u32,
+    rel_end: u32,
+    psi_op_id: u32,
+    flags: u16
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match !capture.active || capture.failed || rel_end <= rel_start {
+        true -> {},
+        false -> {
+            match rel_start > capture.fn_cursor {
+                true -> {
+                    let gap_ok: bool8 = |dynamic_buffer|::push_in_place::<|witness|::OpSpan>(
+                        @mutable capture.fn_spans,
+                        |witness|::OpSpan {
+                            psi_op_id: 0u32,
+                            code_offset: capture.fn_cursor,
+                            code_len: rel_start - capture.fn_cursor,
+                            flags: |witness|::OP_SPAN_FLAG_CONTROL
+                        }
+                    );
+                    match gap_ok {
+                        true -> {
+                            capture.fn_cursor = rel_start;
+                        },
+                        false -> {
+                            capture.failed = true;
+                        }
+                    };
+                },
+                false -> {}
+            };
+            match !capture.failed && rel_start == capture.fn_cursor {
+                true -> {
+                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<|witness|::OpSpan>(
+                        @mutable capture.fn_spans,
+                        |witness|::OpSpan {
+                            psi_op_id: psi_op_id,
+                            code_offset: rel_start,
+                            code_len: rel_end - rel_start,
+                            flags: flags
+                        }
+                    );
+                    match pushed {
+                        true -> {
+                            capture.fn_cursor = rel_end;
+                        },
+                        false -> {
+                            capture.failed = true;
+                        }
+                    };
+                },
+                false -> {}
+            };
+        }
+    };
+}
+
+machine to_rel_u32(
+    fn_start: u64,
+    abs_offset: u64
+) -> u32
+    reaches none
+{
+    let diff: u64 = abs_offset -| fn_start;
+    transition diff <= MAX_U32_U64 {
+        true -> diff as u32,
+        false -> MAX_U32_SENTINEL
+    }
+}
+
+public machine pcc_begin_function(
+    capture: @mutable PccWitnessCapture,
+    machine_id: u64,
+    fn_start: u64,
+    target_arch: u8,
+    profile: u8,
+    frame_bytes: u64,
+    probe_interval: u64,
+    has_calls: bool8,
+    callee_saved_mask: u32,
+    saved_entry: u64,
+    after_parameters: u64,
+    after_pro: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match !capture.active || capture.failed {
+        true -> {},
+        false -> {
+            |dynamic_buffer|::clear::<|witness|::OpSpan>(@mutable capture.fn_spans);
+            |dynamic_buffer|::clear::<|witness|::HomeEntry>(@mutable capture.fn_homes);
+            |dynamic_buffer|::clear::<|witness|::ObligationEntry>(@mutable capture.fn_obligations);
+            capture.fn_start = fn_start;
+            capture.fn_cursor = 0u32;
+            capture.fn_machine_id = machine_id;
+            capture.fn_prologue_len = to_rel_u32(fn_start, saved_entry);
+            capture.fn_epilogue_count = 0u16;
+            capture.fn_committed_frame = match frame_bytes <= MAX_U32_U64 {
+                true -> frame_bytes as u32,
+                false -> MAX_U32_SENTINEL
+            };
+            capture.fn_probe_touches = compute_probe_touches(target_arch, profile, frame_bytes, probe_interval, has_calls, callee_saved_mask);
+            capture.fn_callee_gpr_mask = compute_callee_gpr_mask(target_arch, profile, frame_bytes, has_calls, callee_saved_mask);
+            capture.fn_flags = match has_calls {
+                true -> |witness|::FUNCTION_FLAG_CONTAINS_CALL,
+                false -> 0u16
+            };
+            let pro_end: u32 = capture.fn_prologue_len;
+            let params_end: u32 = to_rel_u32(fn_start, after_parameters);
+            let entry_end: u32 = to_rel_u32(fn_start, after_pro);
+            push_span_rel(capture, 0u32, pro_end, 0u32, |witness|::OP_SPAN_FLAG_PROLOGUE);
+            push_span_rel(capture, pro_end, params_end, 0u32, |witness|::OP_SPAN_FLAG_SPILL_OR_COPY);
+            push_span_rel(capture, params_end, entry_end, 0u32, |witness|::OP_SPAN_FLAG_CONTROL);
+        }
+    };
+}
+
+machine x86_trap_is_branch_guarded(
+    text: @[u8],
+    range_start: u64,
+    trap_pos: u64
+) -> bool8
+    requires range_start <= trap_pos && trap_pos <= text.length
+    reaches none
+{
+    let avail: u64 = trap_pos - range_start;
+    let short_guard: bool8 = match avail >= 2u64 {
+        true -> {
+            let b0: u8 = text[trap_pos - 2u64];
+            let b1: u8 = text[trap_pos - 1u64];
+            b0 >= 0x70u8 && b0 <= 0x7fu8 && b1 == 0x02u8
+        },
+        false -> false
+    };
+    let near_guard: bool8 = match avail >= 6u64 {
+        true -> {
+            let p0: u8 = text[trap_pos - 6u64];
+            let p1: u8 = text[trap_pos - 5u64];
+            let p2: u8 = text[trap_pos - 4u64];
+            let p3: u8 = text[trap_pos - 3u64];
+            let p4: u8 = text[trap_pos - 2u64];
+            let p5: u8 = text[trap_pos - 1u64];
+            p0 == 0x0fu8 && p1 >= 0x80u8 && p1 <= 0x8fu8 && p2 == 0x02u8 && p3 == 0x00u8 && p4 == 0x00u8 && p5 == 0x00u8
+        },
+        false -> false
+    };
+    short_guard || near_guard
+}
+
+machine aarch64_trap_is_branch_guarded(
+    text: @[u8],
+    range_start: u64,
+    word_pos: u64
+) -> bool8
+    requires range_start <= word_pos && word_pos <= text.length
+    reaches none
+{
+    let avail: u64 = word_pos - range_start;
+    let outcome: bool8 = match avail >= 4u64 {
+        true -> {
+            let previous: u32 = |byte_obs|::load_u32_le(text, word_pos - 4u64);
+            (previous & 0xff00_0010u32) == 0x5400_0000u32 || (previous & 0x7e00_0000u32) == 0x3400_0000u32 || (previous & 0x7e00_0000u32) == 0x3600_0000u32
+        },
+        false -> false
+    };
+    outcome
+}
+
+machine scan_x86_traps_in_range(
+    capture: @mutable PccWitnessCapture,
+    text: @[u8],
+    range_start: u64,
+    range_end: u64,
+    obligation_id: u32,
+    psi_op_id: u32
+) -> bool8
+    requires range_start <= range_end && range_end <= text.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let span_len: u64 = range_end - range_start;
+    let ends_with_ud2: bool8 = match !capture.failed && span_len >= 2u64 {
+        true -> text[range_end - 2u64] == 0x0fu8 && text[range_end - 1u64] == 0x0bu8,
+        false -> false
+    };
+    let outcome: bool8 = match capture.failed {
+        true -> false,
+        false ->
+            match ends_with_ud2 && span_len >= 2u64 {
+                true -> {
+                    let trap_pos: u64 = range_end - 2u64;
+                    let guarded: bool8 = x86_trap_is_branch_guarded(text, range_start, trap_pos);
+                    let flags: u8 = match guarded {
+                        true -> |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
+                        false -> 0u8
+                    };
+                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<|witness|::ObligationEntry>(
+                        @mutable capture.fn_obligations,
+                        |witness|::ObligationEntry {
+                            obligation_id: obligation_id,
+                            kind: |witness|::OBLIGATION_KIND_HARDWARE_TRAP,
+                            flags: flags,
+                            owner_machine_id: 0u32,
+                            cert_or_trap_offset: to_rel_u32(capture.fn_start, trap_pos),
+                            psi_op_id: psi_op_id
+                        }
+                    );
+                    match pushed {
+                        true -> true,
+                        false -> {
+                            capture.failed = true;
+                            true
+                        }
+                    }
+                },
+                false -> scan_x86_guarded_pairs(capture, text, range_start, range_end, obligation_id, psi_op_id, range_start, false)
+            }
+    };
+    outcome
+
+    machine scan_x86_guarded_pairs(
+        cap: @mutable PccWitnessCapture,
+        code: @[u8],
+        r_start: u64,
+        r_end: u64,
+        obl_id: u32,
+        op_id: u32,
+        cursor: u64,
+        found_any: bool8
+    ) -> bool8
+        requires r_start <= cursor && cursor <= r_end && r_end <= code.length
+        terminates by r_end - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let transition_result: bool8 = match cap.failed || r_end < 4u64 {
+            true -> found_any,
+            false ->
+                match cursor > r_end - 4u64 {
+                    true -> found_any,
+                    false -> {
+                        let win: @[u8] = @code[cursor..cursor + 4u64];
+                        let trap_off: u64 = cursor + 2u64;
+                        let next_skip: u64 = cursor + 4u64;
+                        let next_step: u64 = cursor + 1u64;
+                        let is_guarded_ud2: bool8 = win[0u64] >= 0x70u8 && win[0u64] <= 0x7fu8 && win[1u64] == 0x02u8 && win[2u64] == 0x0fu8 && win[3u64] == 0x0bu8;
+                        match is_guarded_ud2 {
+                            true -> {
+                                let pushed: bool8 = |dynamic_buffer|::push_in_place::<|witness|::ObligationEntry>(
+                                    @mutable cap.fn_obligations,
+                                    |witness|::ObligationEntry {
+                                        obligation_id: obl_id,
+                                        kind: |witness|::OBLIGATION_KIND_HARDWARE_TRAP,
+                                        flags: |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
+                                        owner_machine_id: 0u32,
+                                        cert_or_trap_offset: to_rel_u32(cap.fn_start, trap_off),
+                                        psi_op_id: op_id
+                                    }
+                                );
+                                match pushed {
+                                    true -> scan_x86_guarded_pairs(cap, code, r_start, r_end, obl_id, op_id, next_skip, true),
+                                    false -> {
+                                        cap.failed = true;
+                                        true
+                                    }
+                                }
+                            },
+                            false -> scan_x86_guarded_pairs(cap, code, r_start, r_end, obl_id, op_id, next_step, found_any)
+                        }
+                    }
+                }
+        };
+        transition_result
+    }
+}
+
+machine scan_a64_traps_in_range(
+    capture: @mutable PccWitnessCapture,
+    text: @[u8],
+    range_start: u64,
+    range_end: u64,
+    obligation_id: u32,
+    psi_op_id: u32,
+    cursor: u64,
+    found_any: bool8
+) -> bool8
+    requires range_start <= cursor && cursor <= range_end && range_end <= text.length
+    terminates by range_end - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let transition_result: bool8 = match range_end - cursor < 4u64 || capture.failed {
+        true -> found_any,
+        false -> {
+            let word: u32 = |byte_obs|::load_u32_le(text, cursor);
+            match (word & 0xffe0_001fu32) == 0xd420_0000u32 {
+                true -> {
+                    let trap_rel: u32 = to_rel_u32(capture.fn_start, cursor);
+                    let guarded: bool8 = aarch64_trap_is_branch_guarded(text, range_start, cursor);
+                    let flags: u8 = match guarded {
+                        true -> |witness|::OBLIGATION_FLAG_DOMINATING_BRANCH,
+                        false -> 0u8
+                    };
+                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<|witness|::ObligationEntry>(
+                        @mutable capture.fn_obligations,
+                        |witness|::ObligationEntry {
+                            obligation_id: obligation_id,
+                            kind: |witness|::OBLIGATION_KIND_HARDWARE_TRAP,
+                            flags: flags,
+                            owner_machine_id: 0u32,
+                            cert_or_trap_offset: trap_rel,
+                            psi_op_id: psi_op_id
+                        }
+                    );
+                    match pushed {
+                        true -> scan_a64_traps_in_range(capture, text, range_start, range_end, obligation_id, psi_op_id, cursor + 4u64, true),
+                        false -> {
+                            capture.failed = true;
+                            true
+                        }
+                    }
+                },
+                false -> scan_a64_traps_in_range(capture, text, range_start, range_end, obligation_id, psi_op_id, cursor + 4u64, found_any)
+            }
+        }
+    };
+    transition_result
+}
+
+machine push_static_obligation(
+    capture: @mutable PccWitnessCapture,
+    inst: @|bound_ir|::BoundInstructionEntry,
+    is_local_owner: bool8,
+    span_psi_op: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match inst.psi_obligation == 0u32 || capture.failed {
+        true -> {},
+        false -> {
+            let entry: |witness|::ObligationEntry = match is_local_owner {
+                true ->
+                    |witness|::ObligationEntry {
+                        obligation_id: inst.psi_obligation,
+                        kind: |witness|::OBLIGATION_KIND_CHECKED_PSI_STATIC_DISCHARGE,
+                        flags: 0u8,
+                        owner_machine_id: 0u32,
+                        cert_or_trap_offset: MAX_U32_SENTINEL,
+                        psi_op_id: span_psi_op
+                    },
+                false ->
+                    |witness|::ObligationEntry {
+                        obligation_id: inst.psi_obligation,
+                        kind: |witness|::OBLIGATION_KIND_CHECKED_PSI_STATIC_DISCHARGE,
+                        flags: |witness|::OBLIGATION_FLAG_INLINED,
+                        owner_machine_id: inst.psi_owner_machine,
+                        cert_or_trap_offset: MAX_U32_SENTINEL,
+                        psi_op_id: 0u32
+                    }
+            };
+            match |dynamic_buffer|::push_in_place::<|witness|::ObligationEntry>(@mutable capture.fn_obligations, entry) {
+                true -> {},
+                false -> {
+                    capture.failed = true;
+                }
+            };
+        }
+    };
+}
+
+machine push_result_home(
+    capture: @mutable PccWitnessCapture,
+    target_arch: u8,
+    inst: @|bound_ir|::BoundInstructionEntry,
+    rel_start: u32,
+    rel_end: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match inst.psi_result_value == 0u32 || inst.high_result.present || rel_end <= rel_start || capture.failed {
+        true -> {},
+        false ->
+            match inst.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE {
+                true -> {
+                    let pushed_spill: bool8 = |dynamic_buffer|::push_in_place::<|witness|::HomeEntry>(
+                        @mutable capture.fn_homes,
+                        |witness|::HomeEntry {
+                            psi_value_id: inst.psi_result_value,
+                            home_kind: |witness|::HOME_KIND_STACK_SLOT_SCALED8,
+                            home_flags: |witness|::HOME_FLAG_OP_RESULT | |witness|::HOME_FLAG_SPILLED,
+                            reg_or_slot: inst.destination_spill_slot,
+                            live_start: rel_start,
+                            live_end: rel_end
+                        }
+                    );
+                    match pushed_spill {
+                        true -> {},
+                        false -> {
+                            capture.failed = true;
+                        }
+                    };
+                },
+                false -> {
+                    let reg: u8 = inst.destination_preg;
+                    let is_gpr: bool8 = inst.register_class == |machine_forms|::REG_CLASS_GPR64 || inst.register_class == |machine_forms|::REG_CLASS_GPR32;
+                    let is_vec: bool8 = inst.register_class == |machine_forms|::REG_CLASS_VEC128;
+                    let valid_gpr: bool8 = is_gpr && (
+                        match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                            true -> reg < 16u8,
+                            false -> reg < 31u8
+                        }
+                    );
+                    let valid_vec: bool8 = is_vec && reg < 32u8;
+                    match valid_gpr || valid_vec {
+                        false -> {},
+                        true -> {
+                            let kind: u8 = match valid_gpr {
+                                true -> |witness|::HOME_KIND_GPR,
+                                false -> |witness|::HOME_KIND_VECTOR
+                            };
+                            let pushed_reg: bool8 = |dynamic_buffer|::push_in_place::<|witness|::HomeEntry>(
+                                @mutable capture.fn_homes,
+                                |witness|::HomeEntry {
+                                    psi_value_id: inst.psi_result_value,
+                                    home_kind: kind,
+                                    home_flags: |witness|::HOME_FLAG_OP_RESULT,
+                                    reg_or_slot: reg as u16,
+                                    live_start: rel_start,
+                                    live_end: rel_end
+                                }
+                            );
+                            match pushed_reg {
+                                true -> {},
+                                false -> {
+                                    capture.failed = true;
+                                }
+                            };
+                        }
+                    };
+                }
+            }
+    };
+}
+
+machine span_flags_for_inst(
+    inst: @|bound_ir|::BoundInstructionEntry,
+    span_psi_op: u32,
+    saw_trap: bool8
+) -> u16
+    reaches none
+{
+    let f1: u16 = match span_psi_op != 0u32 {
+        true -> |witness|::OP_SPAN_FLAG_BODY_OP,
+        false -> 0u16
+    };
+    let f2: u16 = match inst.opcode == |machine_forms|::OP_CALL_DIRECT || inst.opcode == |machine_forms|::OP_CALL_EXTERNAL {
+        true -> f1 | |witness|::OP_SPAN_FLAG_CALL,
+        false -> f1
+    };
+    let f3: u16 = match inst.opcode == |machine_forms|::OP_CALL_EXTERNAL {
+        true -> f2 | |witness|::OP_SPAN_FLAG_EXTERNAL_FIXUP,
+        false -> f2
+    };
+    let f4: u16 = match saw_trap || inst.trapping_index != 0u16 {
+        true -> f3 | |witness|::OP_SPAN_FLAG_TRAP,
+        false -> f3
+    };
+    transition f4 == 0u16 {
+        true -> |witness|::OP_SPAN_FLAG_SPILL_OR_COPY,
+        false -> f4
+    }
+}
+
+public machine pcc_record_block_body(
+    capture: @mutable PccWitnessCapture,
+    text_store: @[u8],
+    target_arch: u8,
+    block_start: u64,
+    block_end: u64,
+    block_rewritten: bool8,
+    instructions: @[|bound_ir|::BoundInstructionEntry],
+    instruction_ends: @[u64]
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match !capture.active || capture.failed || block_end <= block_start || block_end > text_store.length {
+        true -> {},
+        false ->
+            match block_rewritten || instruction_ends.length != instructions.length {
+                true -> {
+                    let saw_trap: bool8 = match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                        true -> scan_x86_traps_in_range(capture, text_store, block_start, block_end, 0u32, 0u32),
+                        false -> scan_a64_traps_in_range(capture, text_store, block_start, block_end, 0u32, 0u32, block_start, false)
+                    };
+                    let flags: u16 = match saw_trap {
+                        true -> |witness|::OP_SPAN_FLAG_CONTROL | |witness|::OP_SPAN_FLAG_TRAP,
+                        false -> |witness|::OP_SPAN_FLAG_CONTROL
+                    };
+                    push_span_rel(capture, to_rel_u32(capture.fn_start, block_start), to_rel_u32(capture.fn_start, block_end), 0u32, flags);
+                    record_block_static_obligations(capture, instructions, 0u64);
+                },
+                false -> record_per_inst_loop(capture, text_store, target_arch, instructions, instruction_ends, 0u64, block_start)
+            }
+    };
+
+    machine record_block_static_obligations(
+        cap: @mutable PccWitnessCapture,
+        insts: @[|bound_ir|::BoundInstructionEntry],
+        idx: u64
+    )
+        requires idx <= insts.length
+        terminates by insts.length - idx
+        reaches |virtual_memory|::OsPageMemory
+    {
+        match idx < insts.length && !cap.failed {
+            true -> {
+                let inst: @|bound_ir|::BoundInstructionEntry = @insts[idx];
+                let is_local: bool8 = inst.psi_owner_machine == 0u32 || (inst.psi_owner_machine as u64) == cap.fn_machine_id;
+                push_static_obligation(cap, inst, is_local, 0u32);
+                record_block_static_obligations(cap, insts, idx + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine record_per_inst_loop(
+        cap: @mutable PccWitnessCapture,
+        text: @[u8],
+        arch: u8,
+        insts: @[|bound_ir|::BoundInstructionEntry],
+        ends: @[u64],
+        idx: u64,
+        prev_end: u64
+    )
+        requires idx <= insts.length && ends.length == insts.length
+        terminates by insts.length - idx
+        reaches |virtual_memory|::OsPageMemory
+    {
+        match idx < insts.length && !cap.failed {
+            true -> {
+                let inst: @|bound_ir|::BoundInstructionEntry = @insts[idx];
+                let inst_end: u64 = ends[idx];
+                let is_local: bool8 = inst.psi_owner_machine == 0u32 || (inst.psi_owner_machine as u64) == cap.fn_machine_id;
+                let span_psi_op: u32 = match is_local {
+                    true -> inst.psi_operation,
+                    false -> 0u32
+                };
+                let next_end: u64 = match inst_end > prev_end && inst_end <= text.length {
+                    true -> {
+                        let rel_s: u32 = to_rel_u32(cap.fn_start, prev_end);
+                        let rel_e: u32 = to_rel_u32(cap.fn_start, inst_end);
+                        let trap_obl: u32 = match is_local {
+                            true -> inst.psi_obligation,
+                            false -> 0u32
+                        };
+                        let saw_trap: bool8 = match inst.trapping_index != 0u16 {
+                            true ->
+                                match arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                                    true -> scan_x86_traps_in_range(cap, text, prev_end, inst_end, trap_obl, span_psi_op),
+                                    false -> scan_a64_traps_in_range(cap, text, prev_end, inst_end, trap_obl, span_psi_op, prev_end, false)
+                                },
+                            false -> false
+                        };
+                        let flags: u16 = span_flags_for_inst(inst, span_psi_op, saw_trap);
+                        push_span_rel(cap, rel_s, rel_e, span_psi_op, flags);
+                        match is_local {
+                            true -> push_result_home(cap, arch, inst, rel_s, rel_e),
+                            false -> {}
+                        };
+                        inst_end
+                    },
+                    false -> prev_end
+                };
+                push_static_obligation(cap, inst, is_local, span_psi_op);
+                record_per_inst_loop(cap, text, arch, insts, ends, idx + 1u64, next_end)
+            },
+            false -> {}
+        };
+    }
+}
+
+public machine pcc_record_span_control(
+    capture: @mutable PccWitnessCapture,
+    abs_start: u64,
+    abs_end: u64,
+    flags: u16
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match !capture.active || capture.failed || abs_end <= abs_start {
+        true -> {},
+        false -> push_span_rel(capture, to_rel_u32(capture.fn_start, abs_start), to_rel_u32(capture.fn_start, abs_end), 0u32, flags)
+    };
+}
+
+public machine pcc_record_terminator(
+    capture: @mutable PccWitnessCapture,
+    term_start: u64,
+    marks: TerminatorPccMarks
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match !capture.active || capture.failed || marks.term_end <= term_start {
+        true -> {},
+        false ->
+            match marks.is_return_or_exit {
+                true -> {
+                    let s_start: u32 = to_rel_u32(capture.fn_start, term_start);
+                    let e_start: u32 = to_rel_u32(capture.fn_start, marks.epilogue_start);
+                    let e_end: u32 = to_rel_u32(capture.fn_start, marks.epilogue_end);
+                    let t_end: u32 = to_rel_u32(capture.fn_start, marks.term_end);
+                    push_span_rel(capture, s_start, e_start, 0u32, |witness|::OP_SPAN_FLAG_CONTROL);
+                    match e_end > e_start {
+                        true -> {
+                            push_span_rel(capture, e_start, e_end, 0u32, |witness|::OP_SPAN_FLAG_EPILOGUE);
+                            capture.fn_epilogue_count = capture.fn_epilogue_count +| 1u16;
+                        },
+                        false -> {}
+                    };
+                    let exit_flags: u16 = match marks.is_linux_exit_group {
+                        true -> |witness|::OP_SPAN_FLAG_CONTROL | |witness|::OP_SPAN_FLAG_TRAP,
+                        false -> |witness|::OP_SPAN_FLAG_RETURN
+                    };
+                    push_span_rel(capture, e_end, t_end, 0u32, exit_flags);
+                },
+                false -> {
+                    let t_flags: u16 = match marks.is_crash_trap {
+                        true -> |witness|::OP_SPAN_FLAG_TRAP,
+                        false -> |witness|::OP_SPAN_FLAG_CONTROL
+                    };
+                    push_span_rel(capture, to_rel_u32(capture.fn_start, term_start), to_rel_u32(capture.fn_start, marks.term_end), 0u32, t_flags);
+                }
+            }
+    };
+}
+
+public machine pcc_finish_function(
+    capture: @mutable PccWitnessCapture,
+    fn_end: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match !capture.active || capture.failed || fn_end <= capture.fn_start {
+        true -> {},
+        false -> {
+            let code_len: u32 = to_rel_u32(capture.fn_start, fn_end);
+            push_span_rel(capture, capture.fn_cursor, code_len, 0u32, |witness|::OP_SPAN_FLAG_CONTROL);
+            let sec_off: u32 = match capture.fn_start <= MAX_U32_U64 {
+                true -> capture.fn_start as u32,
+                false -> MAX_U32_SENTINEL
+            };
+            let desc: |witness|::FunctionWitnessDescriptor = |witness|::FunctionWitnessDescriptor {
+                machine_id: capture.fn_machine_id,
+                section_offset: sec_off,
+                code_byte_count: code_len,
+                prologue_len: capture.fn_prologue_len,
+                epilogue_count: capture.fn_epilogue_count,
+                committed_frame_bytes: capture.fn_committed_frame,
+                red_zone_bytes: 0u16,
+                stack_probe_touches: capture.fn_probe_touches,
+                callee_saved_gpr_mask: capture.fn_callee_gpr_mask,
+                callee_saved_vec_mask: 0u32,
+                function_flags: capture.fn_flags
+            };
+            let push_err: |witness|::WitnessCodecError = |witness|::witness_builder_push_function(
+                @mutable capture.builder,
+                desc,
+                |dynamic_buffer|::as_slice::<|witness|::OpSpan>(@capture.fn_spans),
+                |dynamic_buffer|::as_slice::<|witness|::HomeEntry>(@capture.fn_homes),
+                |dynamic_buffer|::as_slice::<|witness|::ObligationEntry>(@capture.fn_obligations)
+            );
+            match !(push_err in |witness|::WitnessCodecError::None) {
+                true -> {
+                    capture.failed = true;
+                },
+                false -> {}
+            };
+        }
+    };
+}
+
+public machine pcc_finalize_image(
+    capture: @mutable PccWitnessCapture,
+    patched_text: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match !capture.active || capture.failed {
+        true -> false,
+        false -> {
+            let err: |witness|::WitnessCodecError = |witness|::witness_builder_finish_into(@capture.builder, patched_text, @mutable capture.output_witness);
+            let ok: bool8 = err in |witness|::WitnessCodecError::None;
+            capture.finalized = ok;
+            capture.failed = !ok;
+            ok
+        }
+    };
+    outcome
+}

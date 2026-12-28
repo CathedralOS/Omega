@@ -211,6 +211,10 @@ public data BoundInstructionEntry [copy] {
     call_target_id: u64;
     memory_offset: u32;
     logical_imm_bits: u32;
+    psi_owner_machine: u32;
+    psi_operation: u32;
+    psi_obligation: u32;
+    psi_result_value: u32;
     literal: |literals|::Span;
     high_result: ResultHome;
     // A nonzero extent requests a caller-owned, frame-local result slot.

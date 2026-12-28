@@ -18,6 +18,8 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psiart_to_admitted_input}/psiart_to_admitted_input.omg as admitted_bridge;
 use {psiart_to_admitted_input}/hosted_storage.omg as psiart_storage;
 use canonical_native_pipeline.omg as driver;
+use native_pcc_gate.omg as pcc_gate;
+use {native_pcc_verifier}/psi_extract.omg as pcc_psi;
 use {omega_page_slab}/page_slab.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -508,6 +510,26 @@ machine lower_loaded_rows_into_ad(
     outcome
 }
 
+machine extract_saved_rows_psi_index(
+    artifact_bytes: @[u8],
+    summary: @|scalar_inspection|::ScalarProgram,
+    rows: @mutable SavedRows
+) -> |pcc_psi|::PsiExtractOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let blk_params: @mutable [|scalar_body|::ScalarValue] = |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarValue>(@mutable rows.blocks.slab.tree.lo.lo.a);
+    |pcc_psi|::extract_psi_index_from_inspected_psi_with_policy(
+        artifact_bytes,
+        summary,
+        |dynamic_buffer|::as_slice::<|scalar_inspection|::MachineSummary>(@rows.machines),
+        |dynamic_buffer|::as_slice::<|scalar_body|::ScalarValue>(@rows.parameters),
+        |dynamic_buffer|::as_slice::<|scalar_body|::ScalarOperation>(@rows.operations),
+        |dynamic_buffer|::as_slice::<|scalar_body|::ScalarBlock>(@rows.blocks.block_rows),
+        @blk_params[..],
+        false
+    )
+}
+
 public machine compile_saved_psi(
     artifact_bytes: @[u8],
     request: SavedPsiRequest,
@@ -515,6 +537,23 @@ public machine compile_saved_psi(
     image_output: @mutable [u8],
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> |driver|::CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable empty_text: [u8; 0];
+    mutable empty_wit: [u8; 0];
+    compile_saved_psi_capture_pcc(artifact_bytes, request, workspace, image_output, ids, scratch, @mutable empty_text[..], @mutable empty_wit[..])
+}
+
+public machine compile_saved_psi_capture_pcc(
+    artifact_bytes: @[u8],
+    request: SavedPsiRequest,
+    workspace: @mutable PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace,
+    pcc_text_out: @mutable [u8],
+    pcc_witness_out: @mutable [u8]
 ) -> |driver|::CanonicalNativeResult
     reaches |virtual_memory|::OsPageMemory
 {
@@ -576,27 +615,75 @@ public machine compile_saved_psi(
                                         admitted_operations
                                     )
                             };
-                            // Release inspected PSIART rows immediately after bridge lowering so
-                            // they never overlap with Stages 00..04 native compilation slabs.
-                            release_rows(move rows);
-                            let result: |driver|::CanonicalNativeResult = match lowered.ok {
-                                false -> failed_bridge(lowered.error_code, lowered.error_site, request.selected_profile),
-                                true ->
-                                    |driver|::run_canonical_native_pipeline(
-                                        @workspace.input_program,
-                                        @admitted_types[..],
-                                        @admitted_bindings[..],
-                                        @admitted_arguments[..],
-                                        @admitted_evidence_index[..],
-                                        @admitted_evidence_rows[..],
-                                        @admitted_functions[..],
-                                        @admitted_blocks[..],
-                                        @admitted_operations[..],
-                                        request.selected_profile,
-                                        request.optimizations,
-                                        @mutable workspace.pipeline_workspace,
-                                        image_output
-                                    )
+                            // Extract compact PCC index while inspected rows are live, then release
+                            // inspected PSIART rows immediately so they never overlap with Stages 00..04 slabs.
+                            let result: |driver|::CanonicalNativeResult = match !lowered.ok {
+                                true -> {
+                                    release_rows(move rows);
+                                    failed_bridge(lowered.error_code, lowered.error_site, request.selected_profile)
+                                },
+                                false ->
+                                    match |pcc_gate|::profile_requires_native_pcc(request.selected_profile) {
+                                        false -> {
+                                            release_rows(move rows);
+                                            |driver|::run_canonical_native_pipeline(
+                                                @workspace.input_program,
+                                                @admitted_types[..],
+                                                @admitted_bindings[..],
+                                                @admitted_arguments[..],
+                                                @admitted_evidence_index[..],
+                                                @admitted_evidence_rows[..],
+                                                @admitted_functions[..],
+                                                @admitted_blocks[..],
+                                                @admitted_operations[..],
+                                                request.selected_profile,
+                                                request.optimizations,
+                                                @mutable workspace.pipeline_workspace,
+                                                image_output
+                                            )
+                                        },
+                                        true -> {
+                                            let psi_extract: |pcc_psi|::PsiExtractOutcome = extract_saved_rows_psi_index(
+                                                artifact_bytes,
+                                                @scratch.summary,
+                                                @mutable rows
+                                            );
+                                            release_rows(move rows);
+                                            match psi_extract {
+                                                |pcc_psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } ->
+                                                    |driver|::CanonicalNativeResult {
+                                                        admitted: false,
+                                                        failed_stage: |driver|::STAGE_EMIT,
+                                                        status_code: |driver|::EMIT_REFUSAL_NATIVE_PCC,
+                                                        refusal_site: 2u64,
+                                                        target_profile: request.selected_profile,
+                                                        ..
+                                                    },
+                                                |pcc_psi|::PsiExtractOutcome::Ok { index as checked_psi } -> {
+                                                    let pcc_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline_with_checked_psi(
+                                                        @workspace.input_program,
+                                                        @admitted_types[..],
+                                                        @admitted_bindings[..],
+                                                        @admitted_arguments[..],
+                                                        @admitted_evidence_index[..],
+                                                        @admitted_evidence_rows[..],
+                                                        @admitted_functions[..],
+                                                        @admitted_blocks[..],
+                                                        @admitted_operations[..],
+                                                        request.selected_profile,
+                                                        request.optimizations,
+                                                        @mutable workspace.pipeline_workspace,
+                                                        image_output,
+                                                        @checked_psi,
+                                                        pcc_text_out,
+                                                        pcc_witness_out
+                                                    );
+                                                    |pcc_psi|::psi_index_release(move checked_psi);
+                                                    pcc_res
+                                                }
+                                            }
+                                        }
+                                    }
                             };
                             ad_release(move admitted_buffers);
                             result
@@ -678,25 +765,75 @@ public machine compile_saved_psi_with_ad(
                                         ad_ops
                                     )
                             };
-                            release_rows(move rows);
-                            let result: |driver|::CanonicalNativeResult = match lowered.ok {
-                                false -> failed_bridge(lowered.error_code, lowered.error_site, request.selected_profile),
-                                true ->
-                                    |driver|::run_canonical_native_pipeline(
-                                        @workspace.input_program,
-                                        @admitted_types[..],
-                                        @ad_bindings[..],
-                                        @ad_args[..],
-                                        @admitted_evidence_index[..],
-                                        @admitted_evidence_rows[..],
-                                        @admitted_functions[..],
-                                        @ad_blks[..],
-                                        @ad_ops[..],
-                                        request.selected_profile,
-                                        request.optimizations,
-                                        @mutable workspace.pipeline_workspace,
-                                        image_output
-                                    )
+                            let result: |driver|::CanonicalNativeResult = match !lowered.ok {
+                                true -> {
+                                    release_rows(move rows);
+                                    failed_bridge(lowered.error_code, lowered.error_site, request.selected_profile)
+                                },
+                                false ->
+                                    match |pcc_gate|::profile_requires_native_pcc(request.selected_profile) {
+                                        false -> {
+                                            release_rows(move rows);
+                                            |driver|::run_canonical_native_pipeline(
+                                                @workspace.input_program,
+                                                @admitted_types[..],
+                                                @ad_bindings[..],
+                                                @ad_args[..],
+                                                @admitted_evidence_index[..],
+                                                @admitted_evidence_rows[..],
+                                                @admitted_functions[..],
+                                                @ad_blks[..],
+                                                @ad_ops[..],
+                                                request.selected_profile,
+                                                request.optimizations,
+                                                @mutable workspace.pipeline_workspace,
+                                                image_output
+                                            )
+                                        },
+                                        true -> {
+                                            let psi_extract: |pcc_psi|::PsiExtractOutcome = extract_saved_rows_psi_index(
+                                                artifact_bytes,
+                                                @scratch.summary,
+                                                @mutable rows
+                                            );
+                                            release_rows(move rows);
+                                            match psi_extract {
+                                                |pcc_psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } ->
+                                                    |driver|::CanonicalNativeResult {
+                                                        admitted: false,
+                                                        failed_stage: |driver|::STAGE_EMIT,
+                                                        status_code: |driver|::EMIT_REFUSAL_NATIVE_PCC,
+                                                        refusal_site: 2u64,
+                                                        target_profile: request.selected_profile,
+                                                        ..
+                                                    },
+                                                |pcc_psi|::PsiExtractOutcome::Ok { index as checked_psi } -> {
+                                                    mutable empty_t: [u8; 0];
+                                                    mutable empty_w: [u8; 0];
+                                                    let pcc_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline_with_checked_psi(
+                                                        @workspace.input_program,
+                                                        @admitted_types[..],
+                                                        @ad_bindings[..],
+                                                        @ad_args[..],
+                                                        @admitted_evidence_index[..],
+                                                        @admitted_evidence_rows[..],
+                                                        @admitted_functions[..],
+                                                        @ad_blks[..],
+                                                        @ad_ops[..],
+                                                        request.selected_profile,
+                                                        request.optimizations,
+                                                        @mutable workspace.pipeline_workspace,
+                                                        image_output,
+                                                        @checked_psi,
+                                                        @mutable empty_t[..],
+                                                        @mutable empty_w[..]
+                                                    );
+                                                    |pcc_psi|::psi_index_release(move checked_psi);
+                                                    pcc_res
+                                                }
+                                            }
+                                        }
+                                    }
                             };
                             ad_release(move admitted_buffers);
                             result

@@ -1498,7 +1498,9 @@ machine same_bound_instructions(
             let calls: bool8 = left.call_target_id == right.call_target_id && left.call_arg_start == right.call_arg_start && left.call_arg_count == right.call_arg_count
                 && left.outgoing_bytes == right.outgoing_bytes && left.result_storage_bytes == right.result_storage_bytes && left.reads_flags == right.reads_flags
                 && left.writes_flags == right.writes_flags;
-            match homes && forms && values && calls {
+            let provenance: bool8 = left.psi_owner_machine == right.psi_owner_machine && left.psi_operation == right.psi_operation && left.psi_obligation == right.psi_obligation
+                && left.psi_result_value == right.psi_result_value;
+            match homes && forms && values && calls && provenance {
                 false -> false,
                 true -> same_bound_instructions(actual, actual_instructions, expected, expected_instructions, index + 1)
             }
@@ -1539,7 +1541,11 @@ machine dirty_bound_instruction(
         call_arg_start: 108,
         call_arg_count: 109,
         reads_flags: true,
-        writes_flags: true
+        writes_flags: true,
+        psi_owner_machine: 110u32,
+        psi_operation: 111u32,
+        psi_obligation: 112u32,
+        psi_result_value: 113u32
     };
 }
 

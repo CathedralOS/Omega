@@ -5741,7 +5741,11 @@ machine linear_emit_insts(
                         call_arg_start: 0u16,
                         call_arg_count: 0u16,
                         reads_flags: instruction.reads_flags,
-                        writes_flags: instruction.writes_flags
+                        writes_flags: instruction.writes_flags,
+                        psi_owner_machine: instruction.psi_owner_machine,
+                        psi_operation: instruction.psi_operation,
+                        psi_obligation: instruction.psi_obligation,
+                        psi_result_value: instruction.psi_result_value
                     };
                     linear_release_if_dead(pool_length, last_use, virtual_register_slot, free_mask, left, step_tag);
                     linear_release_if_dead(pool_length, last_use, virtual_register_slot, free_mask, right, step_tag);
@@ -8922,6 +8926,10 @@ machine allocate_with_session(
         row.call_arg_count = argument_count;
         row.reads_flags = instruction.reads_flags;
         row.writes_flags = instruction.writes_flags;
+        row.psi_owner_machine = instruction.psi_owner_machine;
+        row.psi_operation = instruction.psi_operation;
+        row.psi_obligation = instruction.psi_obligation;
+        row.psi_result_value = instruction.psi_result_value;
     }
 
     machine allocate_block_instructions(
