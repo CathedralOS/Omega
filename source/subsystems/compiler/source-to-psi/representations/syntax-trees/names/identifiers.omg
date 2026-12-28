@@ -8,7 +8,7 @@ public const IDENT_KIND_MISSING: u8 = 0u8;
 public const IDENT_KIND_OWNED: u8 = 1u8;
 public const IDENT_KIND_SOURCE_BACKED: u8 = 2u8;
 
-public const IDENT_TEXT_CAP: u64 = 1024u64;
+public const IDENT_TEXT_CAP: u64 = 4096u64;
 const COLON: u8 = 58u8;
 
 public data Identifier [copy] {
