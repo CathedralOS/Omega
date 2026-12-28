@@ -2273,21 +2273,17 @@ public machine test_enum_case_const_generic_arg_typing_twins()
                     crash Trap;
                 },
                 |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as t_init } -> {
-                    mutable typed: |types|::TypedSyntaxSideTable = move t_init;
-                    |declarations|::init_typed_side_table(@resolved, @mutable typed);
-                    |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
-                    _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
-                    _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
-
                     let access: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Access", 0u32);
                     let rw: u32 = declare(@mutable resolved, |symbols|::KIND_VARIANT, access, "ReadWrite", 0u32);
                     let ro: u32 = declare(@mutable resolved, |symbols|::KIND_VARIANT, access, "ReadOnly", 1u32);
                     let with_payload: u32 = declare(@mutable resolved, |symbols|::KIND_VARIANT, access, "WithPayload", 2u32);
+                    let payload_field: u32 = declare(@mutable resolved, |symbols|::KIND_FIELD, with_payload, "value", 0u32);
                     let other: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Other", 1u32);
                     let other_rw: u32 = declare(@mutable resolved, |symbols|::KIND_VARIANT, other, "ReadWrite", 0u32);
                     let region: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Region", 2u32);
                     let mode_param: u32 = declare(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, region, "Mode", 0u32);
-                    check(access != 0 && rw != 0 && ro != 0 && with_payload != 0 && other != 0 && other_rw != 0 && region != 0 && mode_param != 0);
+                    check(access != 0 && rw != 0 && ro != 0 && with_payload != 0 && payload_field != 0 && other != 0 && other_rw != 0 && region != 0
+                        && mode_param != 0);
 
                     // Access is [copy] (unrestricted); Mode is a const generic parameter of type Access.
                     |symbols|::multiplicity_set(@mutable resolved, (access -| 1u32) as u64, |semantics|::MULTIPLICITY_UNRESTRICTED);
@@ -2295,20 +2291,19 @@ public machine test_enum_case_const_generic_arg_typing_twins()
                     |symbols|::multiplicity_set(@mutable resolved, (mode_param -| 1u32) as u64, |semantics|::MULTIPLICITY_UNRESTRICTED);
                     |symbols|::parameter_role_set(@mutable resolved, (mode_param -| 1u32) as u64, |symbols|::PARAMETER_VALUE);
 
-                    let access_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, access, 0u32, 0u32);
-                    let other_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, other, 0u32, 0u32);
-                    |types|::sym_types_set(@mutable typed, (access -| 1u32) as u64, access_ty);
-                    |types|::sym_types_set(@mutable typed, (other -| 1u32) as u64, other_ty);
+                    // Pass-1 init_typed_side_table seeds KIND_DATA and KIND_VARIANT owner types before Pass-2 declaration typing.
+                    mutable typed: |types|::TypedSyntaxSideTable = move t_init;
+                    |declarations|::init_typed_side_table(@resolved, @mutable typed);
+                    |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+                    _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
+
+                    let access_ty: u32 = |declarations|::get_sym_type(@typed, access);
+                    let other_ty: u32 = |declarations|::get_sym_type(@typed, other);
+                    check(access_ty != |types|::TYPE_NONE && other_ty != |types|::TYPE_NONE);
+                    check(|declarations|::get_sym_type(@typed, rw) == access_ty && |declarations|::get_sym_type(@typed, ro) == access_ty);
+                    check(|declarations|::get_sym_type(@typed, with_payload) == access_ty && |declarations|::get_sym_type(@typed, other_rw) == other_ty);
                     |types|::sym_types_set(@mutable typed, (mode_param -| 1u32) as u64, access_ty);
-                    |types|::sym_types_set(@mutable typed, (rw -| 1u32) as u64, access_ty);
-                    |types|::sym_types_set(@mutable typed, (ro -| 1u32) as u64, access_ty);
-                    |types|::sym_types_set(@mutable typed, (with_payload -| 1u32) as u64, access_ty);
-                    |types|::sym_types_set(@mutable typed, (other_rw -| 1u32) as u64, other_ty);
-                    |types|::variant_owner_set(@mutable typed, (rw -| 1u32) as u64, access);
-                    |types|::variant_owner_set(@mutable typed, (ro -| 1u32) as u64, access);
-                    |types|::variant_owner_set(@mutable typed, (with_payload -| 1u32) as u64, access);
-                    |types|::variant_arity_set(@mutable typed, (with_payload -| 1u32) as u64, 1u32);
-                    |types|::variant_owner_set(@mutable typed, (other_rw -| 1u32) as u64, other);
 
                     // 1. named_argument keeps distinct case identities and preserves sum-typed const generic param.
                     let rw_arg: u32 = |declarations|::named_argument(@mutable typed, |symbols|::KIND_VARIANT, rw, access_ty);

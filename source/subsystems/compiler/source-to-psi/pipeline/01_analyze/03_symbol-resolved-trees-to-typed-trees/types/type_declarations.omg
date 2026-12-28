@@ -500,7 +500,51 @@ public machine extend_typed_side_table(
                                                 };
                                                 function_type
                                             },
-                                            false -> builtin_fn_ty
+                                            false ->
+                                                match (kind == |resolved_syntax_side_table|::KIND_VARIANT) {
+                                                    true -> {
+                                                        match slot < resolved.symbol_parent.length {
+                                                            true -> {
+                                                                let parent_symbol: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, slot);
+                                                                match parent_symbol != |resolved_syntax_side_table|::SYMBOL_NONE {
+                                                                    true -> {
+                                                                        let owner_type: u32 = |typed_syntax_side_table|::intern_type(
+                                                                            @mutable typed.pool,
+                                                                            |typed_syntax_side_table|::TY_KIND_DATA,
+                                                                            parent_symbol,
+                                                                            0u32,
+                                                                            0u32
+                                                                        );
+                                                                        match owner_type == |typed_syntax_side_table|::TYPE_NONE {
+                                                                            true ->
+                                                                                |typed_syntax_side_table|::record_refusal(
+                                                                                    typed,
+                                                                                    |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY,
+                                                                                    0u64,
+                                                                                    0u64,
+                                                                                    0u32,
+                                                                                    0u32
+                                                                                ),
+                                                                            false -> {
+                                                                                |typed_syntax_side_table|::sym_types_set(typed, slot, owner_type);
+                                                                                |typed_syntax_side_table|::variant_owner_set(typed, slot, parent_symbol);
+                                                                                |typed_syntax_side_table|::mark_symbol_dirty(
+                                                                                    typed,
+                                                                                    |typed_syntax_side_table|::COLD_VARIANT_OWNER,
+                                                                                    slot
+                                                                                );
+                                                                            }
+                                                                        };
+                                                                    },
+                                                                    false -> {}
+                                                                };
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                        builtin_fn_ty
+                                                    },
+                                                    false -> builtin_fn_ty
+                                                }
                                         }
                                 }
                         }
@@ -1760,6 +1804,7 @@ public machine value_carrier_matches(
 }
 
 machine value_argument_carrier_ok(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     parameter: u32,
     argument: u32
@@ -1787,11 +1832,12 @@ machine value_argument_carrier_ok(
                     (sym - 1u32) as u64
                 ) != 0u32 {
                 true ->
-                    |typed_syntax_side_table|::variant_arity_get(typed, (sym - 1u32) as u64) == 0u32 && value_carrier_matches(
-                        @typed.pool,
-                        parameter,
-                        get_sym_type(typed, sym)
-                    ),
+                    |typed_syntax_side_table|::variant_arity_get(typed, (sym - 1u32) as u64) == 0u32 && |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                        resolved,
+                        sym,
+                        0u32,
+                        |resolved_syntax_side_table|::KIND_FIELD
+                    ) == 0u32 && value_carrier_matches(@typed.pool, parameter, get_sym_type(typed, sym)),
                 false -> value_carrier_matches(@typed.pool, parameter, argument)
             }
         },
@@ -1837,7 +1883,7 @@ machine check_value_param_arguments(
                 ) == |resolved_syntax_side_table|::PARAMETER_VALUE && type_id != |typed_syntax_side_table|::TYPE_NONE {
                 true -> {
                     let parameter: u32 = |typed_syntax_side_table|::sym_types_get(typed, binder - 1u64);
-                    match value_argument_carrier_ok(typed, parameter, type_id) {
+                    match value_argument_carrier_ok(resolved, typed, parameter, type_id) {
                         true -> {},
                         false ->
                             |typed_syntax_side_table|::record_refusal(
@@ -1895,7 +1941,7 @@ public machine check_type_bounds(
                             let required: u8 = binding_multiplicity(|resolved_syntax_side_table|::multiplicity_get(resolved, binder - 1));
                             let actual: u8 = stored_multiplicity(resolved, @typed.pool, type_id, typed.pool.count);
                             let carrier_ok: bool8 = match |resolved_syntax_side_table|::parameter_role_get(resolved, binder - 1) == |resolved_syntax_side_table|::PARAMETER_VALUE {
-                                true -> value_argument_carrier_ok(typed, parameter, type_id),
+                                true -> value_argument_carrier_ok(resolved, typed, parameter, type_id),
                                 false -> true
                             };
                             match carrier_ok && |binding|::type_argument_meets_bounds(required, actual) == |binding|::BIND_OK {
@@ -3083,13 +3129,13 @@ public machine type_domain_declaration(
                 0
             ),
         _ -> {
+            bind_const_parameters(tables, resolved, symbol, declaration.generics.type_parameters, 0, typed);
             let target: u32 = lower_type_reference(tables, resolved, declaration.target_type, typed);
             set_sym_type(typed, symbol, target);
             let subject: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(resolved, symbol, 0, |resolved_syntax_side_table|::KIND_PARAMETER);
             set_sym_type(typed, subject, target);
             retain_access_policy(tables, resolved, declaration.access_policy, symbol, target, typed);
             record_domain_index_params(tables, resolved, symbol, declaration.index_arguments, typed);
-            bind_const_parameters(tables, resolved, symbol, declaration.generics.type_parameters, 0, typed);
             let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, target);
             let policy: u8 = arithmetic_policy(resolved, typed, symbol);
             let domain_slot: u64 = (symbol - 1) as u64;
