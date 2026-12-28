@@ -1,3 +1,4 @@
+use {native_abstract_operations}/operations/calls.omg as call_defs;
 use {native_abstract_operations}/abstract_operation_program.omg;
 
 // A checked recursive component becomes one control-flow graph. Keep
@@ -68,11 +69,65 @@ machine lookup(
 }
 
 // Only fold recursive groups whose every in-group call is a direct tail call
-// (`ADMIT_TERM_RETURN_UNIT`, or `ADMIT_TERM_RETURN_VALUE` returning the call's
-// own scalar result with no multi-field return list, at the final operation of
-// its block with matching parameter count and return signature) and whose
-// combined register space fits below `MAX_ABSTRACT_VREGS`. Non-tail or join-arm
-// recursive groups remain ordinary machine calls.
+// (`ADMIT_TERM_RETURN_UNIT`, `ADMIT_TERM_RETURN_VALUE` returning the call's own
+// scalar or single-field result, or `ADMIT_TERM_RETURN_VALUE` returning the
+// call's exact consecutive multi-field structural result `returned_fields`, at
+// the final operation of its block with matching parameter count and return
+// signature) and whose combined register space fits below `MAX_ABSTRACT_VREGS`.
+// Non-tail or join-arm recursive groups remain ordinary machine calls.
+machine same_result_field_types(
+    scalar_types: @|abstract_operation_program|::ScalarTypePool,
+    source_scalar_types: @[u8],
+    caller_fields: |call_defs|::ScalarTypeSpan,
+    target_fields: |call_defs|::ScalarTypeSpan,
+    field_count: u64,
+    field_index: u64
+) -> bool8
+    requires field_index <= field_count
+    terminates by field_count - field_index
+{
+    let caller_start: u64 = caller_fields.start as u64;
+    let target_start: u64 = target_fields.start as u64;
+    let spans_valid: bool8 = |abstract_operation_program|::scalar_type_span_valid(scalar_types, source_scalar_types, caller_fields) && |abstract_operation_program|::scalar_type_span_valid(
+        scalar_types,
+        source_scalar_types,
+        target_fields
+    );
+    transition {
+        caller_fields.count != target_fields.count || (caller_fields.count as u64) != field_count -> false,
+        field_count == 0u64 -> true,
+        field_index == field_count -> true,
+        !spans_valid || caller_start >= source_scalar_types.length || field_index >= source_scalar_types.length - caller_start || target_start >= source_scalar_types.length || field_index >= source_scalar_types.length - target_start ->
+            false,
+        source_scalar_types[caller_start + field_index] != source_scalar_types[target_start + field_index] -> false,
+        _ -> same_result_field_types(scalar_types, source_scalar_types, caller_fields, target_fields, field_count, field_index + 1u64)
+    }
+}
+
+machine returned_fields_match_call_result(
+    arguments: @|abstract_operation_program|::CallArguments,
+    source_arguments: @[u32],
+    returned_fields: |abstract_operation_program|::CallArgumentSpan,
+    call_result_value_id: u64,
+    field_count: u64,
+    field_index: u64
+) -> bool8
+    requires field_index <= field_count
+    terminates by field_count - field_index
+{
+    let returned_start: u64 = returned_fields.start as u64;
+    transition {
+        field_count == 0u64 || (returned_fields.count as u64) != field_count || call_result_value_id == 0u64 -> false,
+        field_count > |abstract_operation_program|::MAX_ABSTRACT_VREGS || call_result_value_id > |abstract_operation_program|::MAX_ABSTRACT_VREGS - field_count ->
+            false,
+        returned_start > arguments.count || field_count > arguments.count - returned_start || returned_start > source_arguments.length || field_count > source_arguments.length - returned_start ->
+            false,
+        field_index == field_count -> true,
+        (source_arguments[returned_start + field_index] as u64) != call_result_value_id +| field_index -> false,
+        _ -> returned_fields_match_call_result(arguments, source_arguments, returned_fields, call_result_value_id, field_count, field_index + 1u64)
+    }
+}
+
 machine clear_group(
     rows: @mutable [Member],
     function_count: u64,
@@ -189,10 +244,35 @@ machine filter_foldable_groups(
                                 let caller_function: |abstract_operation_program|::AdmittedFunctionInput = source_functions[caller_index];
                                 let target_function: |abstract_operation_program|::AdmittedFunctionInput = source_functions[target];
                                 let same_result: bool8 = caller_function.result_kind == target_function.result_kind && caller_function.result_scalar_type == target_function.result_scalar_type
-                                    && caller_function.result_structural_type == target_function.result_structural_type && caller_function.result_fields.count == target_function.result_fields.count;
-                                let tail_return_ok: bool8 = block_row.terminator_kind == |abstract_operation_program|::ADMIT_TERM_RETURN_UNIT
-                                    || (block_row.terminator_kind == |abstract_operation_program|::ADMIT_TERM_RETURN_VALUE && block_row.returned_fields.count == 0u32
-                                    && (block_row.terminator_value_id as u64) == item.result_value_id);
+                                    && caller_function.result_structural_type == target_function.result_structural_type && same_result_field_types(
+                                    @source.scalar_types,
+                                    source_scalar_types,
+                                    caller_function.result_fields,
+                                    target_function.result_fields,
+                                    caller_function.result_fields.count as u64,
+                                    0u64
+                                );
+                                let tail_return_ok: bool8 = match block_row.terminator_kind {
+                                    |abstract_operation_program|::ADMIT_TERM_RETURN_UNIT ->
+                                        block_row.returned_fields.count == 0u32 && item.result_field_count == 0u32,
+                                    |abstract_operation_program|::ADMIT_TERM_RETURN_VALUE ->
+                                        match block_row.returned_fields.count == 0u32 {
+                                            true ->
+                                                caller_function.result_fields.count <= 1u32 && item.result_field_count <= 1u32 && item.result_value_id != 0u64
+                                                    && (block_row.terminator_value_id as u64) == item.result_value_id,
+                                            false ->
+                                                block_row.terminator_value_id == 0u32 && item.result_value_id != 0u64 && item.result_field_count == block_row.returned_fields.count
+                                                    && caller_function.result_fields.count == block_row.returned_fields.count && returned_fields_match_call_result(
+                                                    @source.arguments,
+                                                    source_arguments,
+                                                    block_row.returned_fields,
+                                                    item.result_value_id,
+                                                    block_row.returned_fields.count as u64,
+                                                    0u64
+                                                )
+                                        },
+                                    _ -> false
+                                };
                                 operation_index + 1u64 == operation_end && item.arguments.count == target_function.parameter_types.count && same_result
                                     && tail_return_ok
                             }
