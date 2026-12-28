@@ -1,0 +1,822 @@
+// Shared private fixture builders, optimization selection helpers, and byte/word
+// verification utilities for `emit_pipeline_test.omg`.
+
+use {compiler_foundation}/optimization-selections/catalog.omg as optimization_catalog;
+use {compiler_foundation}/optimization-selections/selections.omg as optimization_selections;
+use {native_machine_forms}/arithmetic.omg as machine_arithmetic;
+use {native_machine_forms}/opcodes.omg as machine_opcodes;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_program;
+use image/text_buffer.omg;
+use {image_pe}/image_pe.omg as portable_executable;
+use {image_pe}/unwind/records.omg as unwind_records;
+
+public data PeUnwindDecodeBuffers {
+    sections: [|unwind_records|::PeSectionSpan; 4];
+    frames: [|unwind_records|::PeFunctionFrame; 4];
+    saved_registers: [|unwind_records|::PeSavedRegister; 16];
+    epilogue_offsets: [u32; 8];
+    x64_child_registers: [|unwind_records|::X64SavedRegister; 8];
+    epilogue_register_scratch: [|unwind_records|::PeSavedRegister; 8];
+}
+
+public machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine all_optimization_selections(
+) -> |optimization_selections|::OptimizationSelections {
+    |optimization_selections|::OptimizationSelections { mask: |optimization_catalog|::OPT_ALL_MASK }
+}
+
+public machine empty_optimization_selections(
+) -> |optimization_selections|::OptimizationSelections {
+    |optimization_selections|::opt_selections_empty()
+}
+
+public machine single_optimization_selection(
+    optimization_tag: u8
+) -> |optimization_selections|::OptimizationSelections {
+    let tags: [u8; 1] = [optimization_tag];
+    |optimization_selections|::opt_selections_from_tags(@tags[..]).selections
+}
+
+public machine peephole_optimization_selections(
+) -> |optimization_selections|::OptimizationSelections {
+    single_optimization_selection(|optimization_catalog|::OPT_POST_ALLOC_PEEPHOLE)
+}
+
+public machine read_le_u32(
+    bytes: @[u8],
+    byte_offset: u64
+) -> u32
+    requires bytes.length >= 4u64 && byte_offset <= bytes.length - 4u64
+{
+    (bytes[byte_offset] as u32) | ((bytes[byte_offset + 1u64] as u32) << 8u32) | ((bytes[byte_offset + 2u64] as u32) << 16u32) | ((bytes[byte_offset + 3u64] as u32) << 24u32)
+}
+
+public machine read_le_u64(
+    bytes: @[u8],
+    byte_offset: u64
+) -> u64
+    requires bytes.length >= 8u64 && byte_offset <= bytes.length - 8u64
+{
+    (read_le_u32(bytes, byte_offset) as u64) | ((read_le_u32(bytes, byte_offset + 4u64) as u64) << 32u64)
+}
+
+public machine checked_word(
+    bytes: @[u8],
+    byte_offset: u64
+) -> u32
+    crashes? Trap
+{
+    require_ok(bytes.length >= 4u64 && byte_offset <= bytes.length - 4u64);
+    read_le_u32(bytes, byte_offset)
+}
+
+public machine require_word_at(
+    bytes: @[u8],
+    byte_offset: u64,
+    expected_word: u32
+)
+    crashes? Trap
+{
+    require_ok(checked_word(bytes, byte_offset) == expected_word);
+}
+
+public machine require_words_at(
+    bytes: @[u8],
+    start_offset: u64,
+    expected_words: @[u32]
+)
+    crashes? Trap
+{
+    check_word_sequence(bytes, start_offset, expected_words, 0u64);
+
+    machine check_word_sequence(
+        source_bytes: @[u8],
+        byte_offset: u64,
+        words: @[u32],
+        word_index: u64
+    )
+        requires word_index <= words.length
+        terminates by words.length - word_index
+        crashes? Trap
+    {
+        match word_index < words.length {
+            true -> require_word_at(source_bytes, byte_offset, words[word_index]),
+            false -> {}
+        };
+        transition word_index < words.length {
+            false -> {},
+            true -> check_word_sequence(source_bytes, byte_offset +| 4u64, words, word_index + 1u64)
+        }
+    }
+}
+
+machine bytes_match_at(
+    bytes: @[u8],
+    start_offset: u64,
+    expected: @[u8]
+) -> bool8 {
+    match_sequence(bytes, start_offset, expected, 0u64)
+
+    machine match_sequence(
+        source_bytes: @[u8],
+        offset: u64,
+        pattern: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires byte_index <= pattern.length
+        terminates by pattern.length - byte_index
+    {
+        let current_offset: u64 = offset +| byte_index;
+        transition {
+            byte_index == pattern.length -> true,
+            current_offset >= source_bytes.length || source_bytes[current_offset] != pattern[byte_index] -> false,
+            _ -> match_sequence(source_bytes, offset, pattern, byte_index + 1u64)
+        }
+    }
+}
+
+public machine require_bytes_at(
+    bytes: @[u8],
+    start_offset: u64,
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    require_ok(bytes_match_at(bytes, start_offset, expected));
+}
+
+public machine require_elf_magic(
+    image_bytes: @[u8]
+)
+    crashes? Trap
+{
+    let elf_magic: [u8; 4] = [127u8, 69u8, 76u8, 70u8];
+    require_bytes_at(image_bytes, 0u64, @elf_magic[..]);
+}
+
+public machine require_macho_magic(
+    image_bytes: @[u8]
+)
+    crashes? Trap
+{
+    let macho_magic: [u8; 4] = [207u8, 250u8, 237u8, 254u8];
+    require_bytes_at(image_bytes, 0u64, @macho_magic[..]);
+}
+
+public machine require_pe_magic(
+    image_bytes: @[u8]
+)
+    crashes? Trap
+{
+    let pe_magic: [u8; 2] = [77u8, 90u8];
+    require_bytes_at(image_bytes, 0u64, @pe_magic[..]);
+}
+
+public machine bytes_contain_at(
+    haystack: @[u8],
+    needle: @[u8],
+    start_offset: u64
+) -> bool8
+    requires needle.length <= haystack.length, start_offset <= haystack.length - needle.length
+    terminates by haystack.length - start_offset
+{
+    let matched_here: bool8 = match_at_offset(haystack, needle, start_offset, 0u64);
+    let max_start: u64 = haystack.length - needle.length;
+    transition {
+        matched_here -> true,
+        start_offset < max_start && needle.length <= haystack.length && start_offset + 1u64 <= haystack.length - needle.length ->
+            bytes_contain_at(haystack, needle, start_offset + 1u64),
+        _ -> false
+    }
+
+    machine match_at_offset(
+        source_bytes: @[u8],
+        pattern: @[u8],
+        offset: u64,
+        byte_index: u64
+    ) -> bool8
+        requires byte_index <= pattern.length && offset <= source_bytes.length && pattern.length <= source_bytes.length - offset
+        terminates by pattern.length - byte_index
+    {
+        transition {
+            byte_index == pattern.length -> true,
+            source_bytes[offset + byte_index] != pattern[byte_index] -> false,
+            _ -> match_at_offset(source_bytes, pattern, offset, byte_index + 1u64)
+        }
+    }
+}
+
+public machine append_a64_words(
+    code_bytes: @mutable [u8],
+    words: @[u32]
+) -> u64 {
+    append_word_loop(code_bytes, words, 0u64, 0u64)
+
+    machine append_word_loop(
+        destination_bytes: @mutable [u8],
+        instruction_words: @[u32],
+        word_index: u64,
+        write_offset: u64
+    ) -> u64
+        requires word_index <= instruction_words.length
+        terminates by instruction_words.length - word_index
+    {
+        let next_offset: u64 = match word_index < instruction_words.length {
+            true -> |text_buffer|::append_u32_le_text(instruction_words[word_index], write_offset, destination_bytes),
+            false -> write_offset
+        };
+        transition word_index < instruction_words.length {
+            false -> write_offset,
+            true -> append_word_loop(destination_bytes, instruction_words, word_index + 1u64, next_offset)
+        }
+    }
+}
+
+public machine check_arm_slot(
+    image_bytes: @[u8],
+    byte_offset: u64,
+    call_address: u64,
+    expected_slot: u64
+)
+    crashes? Trap
+{
+    require_ok(image_bytes.length >= 12u64 && byte_offset <= image_bytes.length - 12u64 && byte_offset <= 0xFFFFFFFFu64);
+    let page_word: u32 = read_le_u32(image_bytes, byte_offset);
+    let load_word: u32 = read_le_u32(image_bytes, byte_offset + 4u64);
+    require_ok((page_word & 0x9F00001Fu32) == 0x90000010u32 && (load_word & 0xFFC003FFu32) == 0xF9400210u32);
+    require_ok(read_le_u32(image_bytes, byte_offset + 8u64) == 0xD63F0200u32);
+    let page_delta: u64 = ((((page_word >> 5u32) & 0x7FFFFu32) << 2u32) | ((page_word >> 29u32) & 3u32)) as u64;
+    let slot_displacement: u64 = ((load_word >> 10u32) & 4095u32) as u64;
+    let page_base: u64 = call_address & 0xfffffffffffff000u64;
+    require_ok(page_base <= 0x1ffffffffu64 && page_delta <= 0x1fffffu64 && slot_displacement <= 4095u64);
+    require_ok(page_base + page_delta * 4096u64 + slot_displacement * 8u64 == expected_slot);
+}
+
+public machine read_pe_unwind_frames(
+    image_bytes: @[u8],
+    unwind_buffers: @mutable PeUnwindDecodeBuffers
+) -> |unwind_records|::PeReadFramesResult {
+    |portable_executable|::pe_read_pe_function_frames_into(
+        image_bytes,
+        @mutable unwind_buffers.sections[..],
+        @mutable unwind_buffers.frames[..],
+        @mutable unwind_buffers.saved_registers[..],
+        @mutable unwind_buffers.epilogue_offsets[..],
+        @mutable unwind_buffers.x64_child_registers[..],
+        @mutable unwind_buffers.epilogue_register_scratch[..]
+    )
+}
+
+public machine bound_function(
+    machine_identity: u64,
+    entry_block_identity: u64,
+    blocks_start: u64,
+    blocks_count: u64,
+    frame_size_bytes: u64,
+    spill_slot_count: u64,
+    has_calls: bool8
+) -> |bound_program|::BoundFunctionEntry {
+    |bound_program|::BoundFunctionEntry {
+        machine_id: machine_identity,
+        entry_block_id: entry_block_identity,
+        blocks_start: blocks_start,
+        blocks_len: blocks_count,
+        frame_size_bytes: frame_size_bytes,
+        spill_slot_count: spill_slot_count,
+        has_calls: has_calls,
+        ..
+    }
+}
+
+public machine simple_function(
+    machine_identity: u64,
+    entry_block_identity: u64,
+    blocks_start: u64,
+    blocks_count: u64
+) -> |bound_program|::BoundFunctionEntry {
+    bound_function(machine_identity, entry_block_identity, blocks_start, blocks_count, 0u64, 0u64, false)
+}
+
+public machine bound_block(
+    block_identity: u64,
+    first_instruction: u64,
+    instruction_count: u64
+) -> |bound_program|::BoundBlockEntry {
+    |bound_program|::BoundBlockEntry {
+        block_id: block_identity,
+        instructions_start: first_instruction,
+        instructions_len: instruction_count
+    }
+}
+
+public machine return_register(
+    result_register: u8
+) -> |bound_program|::BoundTerminatorEntry {
+    |bound_program|::BoundTerminatorEntry {
+        terminator_kind: |machine_opcodes|::TERM_RETURN_VALUE,
+        condition_preg: result_register,
+        ..
+    }
+}
+
+public machine return_spill_slot(
+    spill_slot: u16
+) -> |bound_program|::BoundTerminatorEntry {
+    |bound_program|::BoundTerminatorEntry {
+        terminator_kind: |machine_opcodes|::TERM_RETURN_VALUE,
+        condition_preg: |bound_program|::PHYS_REG_NONE,
+        condition_spill_slot: spill_slot,
+        ..
+    }
+}
+
+public machine return_unit_terminator(
+) -> |bound_program|::BoundTerminatorEntry {
+    |bound_program|::BoundTerminatorEntry { terminator_kind: |machine_opcodes|::TERM_RETURN_UNIT, .. }
+}
+
+public machine crash_terminator(
+) -> |bound_program|::BoundTerminatorEntry {
+    |bound_program|::BoundTerminatorEntry { terminator_kind: |machine_opcodes|::TERM_CRASH, .. }
+}
+
+public machine jump_to_block(
+    target_block: u64
+) -> |bound_program|::BoundTerminatorEntry {
+    |bound_program|::BoundTerminatorEntry {
+        terminator_kind: |machine_opcodes|::TERM_JUMP,
+        taken_target_block: target_block,
+        ..
+    }
+}
+
+public machine conditional_branch_terminator(
+    condition_register: u8,
+    condition_kind: u64,
+    taken_block: u64,
+    fallthrough_block: u64
+) -> |bound_program|::BoundTerminatorEntry {
+    |bound_program|::BoundTerminatorEntry {
+        terminator_kind: |machine_opcodes|::TERM_COND_BRANCH,
+        condition_preg: condition_register,
+        branch_condition_kind: condition_kind,
+        taken_target_block: taken_block,
+        fallthrough_target_block: fallthrough_block,
+        ..
+    }
+}
+
+public machine fused_compare_branch_terminator(
+    condition_kind: u64,
+    taken_block: u64,
+    fallthrough_block: u64
+) -> |bound_program|::BoundTerminatorEntry {
+    |bound_program|::BoundTerminatorEntry {
+        terminator_kind: |machine_opcodes|::TERM_FUSED_CMP_BRANCH,
+        branch_condition_kind: condition_kind,
+        taken_target_block: taken_block,
+        fallthrough_target_block: fallthrough_block,
+        ..
+    }
+}
+
+public machine test_bit_branch_terminator(
+    condition_register: u8,
+    condition_kind: u64,
+    taken_block: u64,
+    fallthrough_block: u64
+) -> |bound_program|::BoundTerminatorEntry {
+    |bound_program|::BoundTerminatorEntry {
+        terminator_kind: |machine_opcodes|::TERM_TEST_BIT_BRANCH,
+        condition_preg: condition_register,
+        branch_condition_kind: condition_kind,
+        taken_target_block: taken_block,
+        fallthrough_target_block: fallthrough_block,
+        ..
+    }
+}
+
+public machine opcode_instruction(
+    operation_code: u8
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry { opcode: operation_code, .. }
+}
+
+public machine move_immediate(
+    destination_register: u8,
+    immediate_value: u64
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: |machine_opcodes|::OP_MOV_IMM64,
+        destination_preg: destination_register,
+        source_left_preg: |bound_program|::PHYS_REG_NONE,
+        source_right_preg: |bound_program|::PHYS_REG_NONE,
+        immediate_value: immediate_value,
+        ..
+    }
+}
+
+public machine copy_register_instruction(
+    destination_register: u8,
+    source_register: u8
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: |machine_opcodes|::OP_COPY_I64,
+        destination_preg: destination_register,
+        source_left_preg: source_register,
+        ..
+    }
+}
+
+public machine unary_instruction(
+    operation_code: u8,
+    destination_register: u8,
+    source_register: u8,
+    writes_flags: bool8
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: operation_code,
+        destination_preg: destination_register,
+        source_left_preg: source_register,
+        writes_flags: writes_flags,
+        ..
+    }
+}
+
+public machine binary_instruction(
+    operation_code: u8,
+    destination_register: u8,
+    left_register: u8,
+    right_register: u8
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: operation_code,
+        destination_preg: destination_register,
+        source_left_preg: left_register,
+        source_right_preg: right_register,
+        ..
+    }
+}
+
+public machine binary_auxiliary_instruction(
+    operation_code: u8,
+    destination_register: u8,
+    left_register: u8,
+    right_register: u8,
+    auxiliary_kind: u8
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: operation_code,
+        destination_preg: destination_register,
+        source_left_preg: left_register,
+        source_right_preg: right_register,
+        auxiliary_kind: auxiliary_kind,
+        ..
+    }
+}
+
+public machine immediate_instruction(
+    operation_code: u8,
+    destination_register: u8,
+    source_register: u8,
+    immediate_value: u64
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: operation_code,
+        destination_preg: destination_register,
+        source_left_preg: source_register,
+        immediate_value: immediate_value,
+        ..
+    }
+}
+
+public machine immediate_flags_instruction(
+    operation_code: u8,
+    destination_register: u8,
+    source_register: u8,
+    immediate_value: u64
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: operation_code,
+        destination_preg: destination_register,
+        source_left_preg: source_register,
+        immediate_value: immediate_value,
+        writes_flags: true,
+        ..
+    }
+}
+
+public machine shift_immediate_instruction(
+    operation_code: u8,
+    destination_register: u8,
+    source_register: u8,
+    shift_amount: u8,
+    writes_flags: bool8
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: operation_code,
+        destination_preg: destination_register,
+        source_left_preg: source_register,
+        shift_amount: shift_amount,
+        writes_flags: writes_flags,
+        ..
+    }
+}
+
+public machine rotate_right_instruction(
+    destination_register: u8,
+    source_register: u8,
+    shift_amount: u8,
+    width_kind: u8,
+    writes_flags: bool8
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: |machine_opcodes|::OP_ROR_RI,
+        destination_preg: destination_register,
+        source_left_preg: source_register,
+        shift_amount: shift_amount,
+        auxiliary_kind: width_kind,
+        writes_flags: writes_flags,
+        ..
+    }
+}
+
+public machine shifted_alu_instruction(
+    destination_register: u8,
+    left_register: u8,
+    right_register: u8,
+    operation_kind: u8,
+    shift_amount: u8
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: |machine_opcodes|::OP_SHIFTED_ALU_RR,
+        destination_preg: destination_register,
+        source_left_preg: left_register,
+        source_right_preg: right_register,
+        auxiliary_kind: operation_kind,
+        shift_amount: shift_amount,
+        ..
+    }
+}
+
+public machine compare_registers_instruction(
+    left_register: u8,
+    right_register: u8
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: |machine_opcodes|::OP_CMP_RR,
+        destination_preg: |bound_program|::PHYS_REG_NONE,
+        source_left_preg: left_register,
+        source_right_preg: right_register,
+        writes_flags: true,
+        ..
+    }
+}
+
+public machine compare_registers_modified_instruction(
+    left_register: u8,
+    right_register: u8,
+    modifier_kind: u8,
+    shift_amount: u8
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: |machine_opcodes|::OP_CMP_RR,
+        destination_preg: |bound_program|::PHYS_REG_NONE,
+        source_left_preg: left_register,
+        source_right_preg: right_register,
+        auxiliary_kind: modifier_kind,
+        shift_amount: shift_amount,
+        writes_flags: true,
+        ..
+    }
+}
+
+public machine compare_immediate_instruction(
+    source_register: u8,
+    immediate_value: u64,
+    writes_flags: bool8
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: |machine_opcodes|::OP_CMP_RI,
+        destination_preg: |bound_program|::PHYS_REG_NONE,
+        source_left_preg: source_register,
+        immediate_value: immediate_value,
+        writes_flags: writes_flags,
+        ..
+    }
+}
+
+public machine compare_zero_instruction(
+    source_register: u8
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: |machine_opcodes|::OP_CMP_ZERO,
+        destination_preg: |bound_program|::PHYS_REG_NONE,
+        source_left_preg: source_register,
+        writes_flags: true,
+        ..
+    }
+}
+
+public machine test_registers_instruction(
+    left_register: u8,
+    right_register: u8,
+    modifier_kind: u8,
+    shift_amount: u8
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: |machine_opcodes|::OP_TEST_RR,
+        destination_preg: |bound_program|::PHYS_REG_NONE,
+        source_left_preg: left_register,
+        source_right_preg: right_register,
+        auxiliary_kind: modifier_kind,
+        shift_amount: shift_amount,
+        writes_flags: true,
+        ..
+    }
+}
+
+public machine test_immediate_instruction(
+    source_register: u8,
+    immediate_value: u64
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: |machine_opcodes|::OP_TEST_RI,
+        destination_preg: |bound_program|::PHYS_REG_NONE,
+        source_left_preg: source_register,
+        immediate_value: immediate_value,
+        writes_flags: true,
+        ..
+    }
+}
+
+public machine materialize_boolean(
+    destination_register: u8,
+    condition_kind: u8
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: |machine_opcodes|::OP_MAT_BOOL,
+        destination_preg: destination_register,
+        auxiliary_kind: condition_kind,
+        reads_flags: true,
+        ..
+    }
+}
+
+public machine conditional_select_instruction(
+    destination_register: u8,
+    left_register: u8,
+    right_register: u8,
+    condition_kind: u8,
+    variant_kind: u8
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: |machine_opcodes|::OP_CSEL,
+        destination_preg: destination_register,
+        source_left_preg: left_register,
+        source_right_preg: right_register,
+        auxiliary_kind: condition_kind,
+        shift_amount: variant_kind,
+        reads_flags: true,
+        ..
+    }
+}
+
+public machine bit_instruction(
+    destination_register: u8,
+    source_register: u8,
+    width_bits: u8,
+    operation_kind: u8
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: |machine_opcodes|::OP_BIT_OP,
+        destination_preg: destination_register,
+        source_left_preg: source_register,
+        source_right_preg: |bound_program|::PHYS_REG_NONE,
+        shift_amount: width_bits,
+        auxiliary_kind: operation_kind,
+        ..
+    }
+}
+
+public machine bitfield_extract_instruction(
+    operation_code: u8,
+    destination_register: u8,
+    source_register: u8,
+    least_significant_bit: u8,
+    bit_width: u64
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: operation_code,
+        destination_preg: destination_register,
+        source_left_preg: source_register,
+        shift_amount: least_significant_bit,
+        immediate_value: bit_width,
+        ..
+    }
+}
+
+public machine float_instruction(
+    destination_register: u8,
+    left_register: u8,
+    right_register: u8,
+    operation_kind: u8
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: |machine_opcodes|::OP_SCALAR_FLOAT,
+        destination_preg: destination_register,
+        source_left_preg: left_register,
+        source_right_preg: right_register,
+        auxiliary_kind: operation_kind,
+        ..
+    }
+}
+
+public machine load_memory_instruction(
+    destination_register: u8,
+    base_register: u8,
+    memory_offset: u32,
+    width_bytes: u8
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: |machine_opcodes|::OP_LOAD_MEM,
+        destination_preg: destination_register,
+        source_left_preg: base_register,
+        memory_offset: memory_offset,
+        memory_width_bytes: width_bytes,
+        ..
+    }
+}
+
+public machine store_memory_instruction(
+    base_register: u8,
+    value_register: u8,
+    memory_offset: u32,
+    width_bytes: u8
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: |machine_opcodes|::OP_STORE_MEM,
+        source_left_preg: base_register,
+        source_right_preg: value_register,
+        memory_offset: memory_offset,
+        memory_width_bytes: width_bytes,
+        ..
+    }
+}
+
+public machine saturating_integer_instruction(
+    destination_register: u8,
+    left_register: u8,
+    right_register: u8,
+    operation_kind: u8,
+    carrier_kind: u8
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: |machine_opcodes|::OP_SATURATING_INTEGER,
+        destination_preg: destination_register,
+        source_left_preg: left_register,
+        source_right_preg: right_register,
+        writes_flags: true,
+        saturating: |machine_arithmetic|::SaturatingForm { operation: operation_kind, carrier: carrier_kind },
+        ..
+    }
+}
+
+public machine direct_call_instruction(
+    destination_register: u8,
+    target_machine_identity: u64
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: |machine_opcodes|::OP_CALL_DIRECT,
+        destination_preg: destination_register,
+        call_target_id: target_machine_identity,
+        ..
+    }
+}
+
+public machine external_call_instruction(
+    destination_register: u8,
+    target_import_identity: u64,
+    argument_count: u16
+) -> |bound_program|::BoundInstructionEntry {
+    |bound_program|::BoundInstructionEntry {
+        opcode: |machine_opcodes|::OP_CALL_EXTERNAL,
+        destination_preg: destination_register,
+        call_target_id: target_import_identity,
+        call_arg_count: argument_count,
+        ..
+    }
+}
