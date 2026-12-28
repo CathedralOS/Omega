@@ -6,6 +6,7 @@ use verification/oracle_bitstream/bitstream.omg as bits;
 use verification/oracle_bitstream/compact_terms.omg as terms;
 use verification/oracle_bitstream/synthesis.omg as synth;
 use verification/oracle_bitstream/oracle_codec.omg as oracle;
+use verification/oracle_bitstream/prop_pool.omg;
 
 public trait OracleBitstreamTests {
     machine run()
@@ -357,6 +358,23 @@ machine test_oracle_proof_roundtrip_and_negative_twins()
     require_true(imp_val.ok && imp_val.node_count == 3u64);
 }
 
+machine test_pool_epoch_wrap()
+    crashes? Trap
+{
+    mutable pool: |prop_pool|::PropositionBytePool;
+    pool.epoch = 65534u32;
+    pool.count = 1u32;
+    pool.buckets[0] = 65537u32;
+    pool.buckets[3] = 65537u32;
+    pool.buckets[4] = 65537u32;
+    pool.buckets[16383] = 65537u32;
+    |prop_pool|::prop_pool_reset(@mutable pool);
+    require_true(pool.epoch == 65535u32 && pool.count == 0u32 && pool.buckets[0] == 65537u32);
+    |prop_pool|::prop_pool_reset(@mutable pool);
+    require_true(pool.epoch == 1u32 && pool.count == 0u32);
+    require_true(pool.buckets[0] == 0u32 && pool.buckets[3] == 0u32 && pool.buckets[4] == 0u32 && pool.buckets[16383] == 0u32);
+}
+
 public machine run()
     satisfies OracleBitstreamTests::run
     crashes? Trap
@@ -365,4 +383,5 @@ public machine run()
     test_hybrid_pool_and_hypothesis_refs();
     test_compact_terms_and_canonicality();
     test_oracle_proof_roundtrip_and_negative_twins();
+    test_pool_epoch_wrap();
 }

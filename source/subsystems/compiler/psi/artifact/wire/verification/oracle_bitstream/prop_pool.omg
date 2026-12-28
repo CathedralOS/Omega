@@ -182,20 +182,24 @@ public machine prop_pool_reset(
         requires index <= buckets.length
         terminates by buckets.length - index
     {
-        match {
+        let next: u64 = match {
             buckets.length >= 4u64 && index <= buckets.length - 4u64 -> {
                 buckets[index] = 0u32;
                 buckets[index + 1u64] = 0u32;
                 buckets[index + 2u64] = 0u32;
                 buckets[index + 3u64] = 0u32;
-                clear_buckets(buckets, index + 4u64)
+                index + 4u64
             },
             index < buckets.length -> {
                 buckets[index] = 0u32;
-                clear_buckets(buckets, index + 1u64)
+                index + 1u64
             },
-            _ -> {}
+            _ -> index
         };
+        transition index == buckets.length {
+            true -> {},
+            false -> clear_buckets(buckets, next)
+        }
     }
 }
 
