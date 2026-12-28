@@ -10451,7 +10451,19 @@ machine same_guard_receiver(
 ) -> bool8 {
     let prior: u32 = eg_peel_borrow_or_load(program, receiver);
     let current: u32 = eg_peel_borrow_or_load(program, argument);
-    |projections|::same_path_with_types(program, facts, history, prior, current, field as u64, 16u64)
+    let direct_path: bool8 = |projections|::same_path_with_types(program, facts, history, prior, current, field as u64, 16u64) || |projections|::same_path_with_types(
+        program,
+        facts,
+        history,
+        receiver,
+        argument,
+        field as u64,
+        16u64
+    );
+    let prior_row: |ir|::LoweredInst = instruction(program, prior);
+    let same_immutable_value: bool8 = prior != 0u32 && prior == current && |types|::type_kind(@facts.pool, prior_row.type_id as u32) != |types|::TY_KIND_REFERENCE
+        && (prior_row.op == |ir|::OP_CALL || prior_row.op == |ir|::OP_STRUCT_INIT || prior_row.op == |ir|::OP_CASE_INIT || prior_row.op == |ir|::OP_BLOCK_PARAM);
+    direct_path || same_immutable_value
 }
 
 machine eg_same_value_or_field(
@@ -10803,6 +10815,451 @@ machine eg_branch_proves_ordered(
     }
 }
 
+data EgOrderEdge [copy] {
+    low_expr: u32;
+    high_expr: u32;
+    carrier: u32;
+    strict: bool8;
+}
+
+data EgReachedExpr [copy] {
+    expr_id: u32;
+    carrier: u32;
+    strict: bool8;
+}
+
+machine eg_same_expr_node(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    left_expr: u32,
+    right_expr: u32
+) -> bool8 {
+    let left_peeled: u32 = eg_peel_widening(program, facts, left_expr);
+    let right_peeled: u32 = eg_peel_widening(program, facts, right_expr);
+    let left_inst: |ir|::LoweredInst = instruction(program, left_peeled);
+    let right_inst: |ir|::LoweredInst = instruction(program, right_peeled);
+    let left_local: u32 = |bounds|::stable_local(program, left_peeled);
+    let right_local: u32 = |bounds|::stable_local(program, right_peeled);
+    let same_local: bool8 = left_local != 0u32 && left_local == right_local;
+    let same_col_len: bool8 = left_inst.op == |ir|::OP_COLLECTION_LENGTH && right_inst.op == |ir|::OP_COLLECTION_LENGTH && (left_inst.arg_a == right_inst.arg_a
+        || (stable_window_collection_local(program, facts, left_inst.arg_a) != 0u32 && stable_window_collection_local(program, facts, left_inst.arg_a) == stable_window_collection_local(
+        program,
+        facts,
+        right_inst.arg_a
+    )));
+    let same_field: bool8 = left_inst.op == |ir|::OP_FIELD_READ && right_inst.op == |ir|::OP_FIELD_READ && left_inst.imm_u64 == 0u64 && right_inst.imm_u64 == 0u64
+        && left_inst.arg_b == right_inst.arg_b && left_inst.arg_b < 65535u32 && (same_guard_receiver(
+        program,
+        facts,
+        history,
+        left_inst.arg_b + 1u32,
+        left_inst.arg_a,
+        right_inst.arg_a
+    ) || |eg_ext|::eg_same_receiver_path(program, facts, left_inst.arg_a, right_inst.arg_a, 4u8));
+    left_peeled != 0u32 && right_peeled != 0u32 && (left_peeled == right_peeled || same_local || same_col_len || same_field)
+}
+
+// Prove `low <= up` (or `low < up` when `need_strict`) by transitive closure
+// over dominating positive (`&&`) and negative (`||`) comparison conjuncts on
+// the same non-float integer carrier (up to 8 hops).
+machine eg_branch_proves_ordered_transitive(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    low_arg: u32,
+    low_field: u32,
+    low_len: bool8,
+    up_arg: u32,
+    up_field: u32,
+    up_len: bool8,
+    need_strict: bool8
+) -> bool8 {
+    mutable edges: [EgOrderEdge; 64];
+    let after_pos: u64 = collect_set(program, facts, branches, positive, true, 0u64, positive.limit, @mutable edges[..], 0u64);
+    let edge_count: u64 = collect_set(program, facts, branches, negative, false, 0u64, negative.limit, @mutable edges[..], after_pos);
+    let outcome: bool8 = match edge_count == 0u64 || edge_count > 64u64 {
+        true -> false,
+        false -> {
+            mutable reached: [EgReachedExpr; 64];
+            let seed_count: u64 = seed_reached(program, facts, history, @edges[..edge_count], 0u64, low_arg, low_field, low_len, @mutable reached[..], 0u64);
+            match seed_count == 0u64 || seed_count > 64u64 {
+                true -> false,
+                false ->
+                    reached_matches_target(program, facts, history, @reached[..seed_count], 0u64, up_arg, up_field, up_len, need_strict) || relax_rounds(
+                        program,
+                        facts,
+                        history,
+                        @edges[..edge_count],
+                        @mutable reached[..],
+                        seed_count,
+                        up_arg,
+                        up_field,
+                        up_len,
+                        need_strict,
+                        8u64
+                    )
+            }
+        }
+    };
+    outcome
+
+    machine push_edge(
+        edges: @mutable [EgOrderEdge],
+        count: u64,
+        low_expr: u32,
+        high_expr: u32,
+        carrier: u32,
+        strict: bool8
+    ) -> u64
+        requires count <= edges.length
+        ensures result <= edges.length
+    {
+        let outcome: u64 = match count < edges.length {
+            true -> {
+                edges[count] = EgOrderEdge {
+                    low_expr: low_expr,
+                    high_expr: high_expr,
+                    carrier: carrier,
+                    strict: strict
+                };
+                count + 1u64
+            },
+            false -> count
+        };
+        outcome
+    }
+
+    machine collect_atom(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        operation: u8,
+        arg_a: u32,
+        arg_b: u32,
+        truth: bool8,
+        edges: @mutable [EgOrderEdge],
+        count: u64
+    ) -> u64
+        requires count <= edges.length
+        ensures result <= edges.length
+    {
+        let carrier_a: u32 = |bounds|::unwrap_integer_carrier(facts, instruction(program, arg_a).type_id as u32);
+        let carrier_b: u32 = |bounds|::unwrap_integer_carrier(facts, instruction(program, arg_b).type_id as u32);
+        let carrier_ok: bool8 = arg_a != 0u32 && arg_b != 0u32 && carrier_a != |types|::TYPE_NONE && carrier_a == carrier_b;
+        let outcome: u64 = match !carrier_ok {
+            true -> count,
+            false ->
+                match {
+                    (truth && operation == |ir|::OP_LE) || (!truth && operation == |ir|::OP_GT) -> push_edge(edges, count, arg_a, arg_b, carrier_a, false),
+                    (truth && operation == |ir|::OP_LT) || (!truth && operation == |ir|::OP_GE) -> push_edge(edges, count, arg_a, arg_b, carrier_a, true),
+                    (truth && operation == |ir|::OP_GE) || (!truth && operation == |ir|::OP_LT) -> push_edge(edges, count, arg_b, arg_a, carrier_a, false),
+                    (truth && operation == |ir|::OP_GT) || (!truth && operation == |ir|::OP_LE) -> push_edge(edges, count, arg_b, arg_a, carrier_a, true),
+                    (truth && operation == |ir|::OP_EQ) || (!truth && operation == |ir|::OP_NE) -> {
+                        let first: u64 = push_edge(edges, count, arg_a, arg_b, carrier_a, false);
+                        push_edge(edges, first, arg_b, arg_a, carrier_a, false)
+                    },
+                    _ -> count
+                }
+        };
+        outcome
+    }
+
+    machine drain_collect(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        stack: @mutable [EgConjunctItem],
+        stack_count: u64,
+        fuel: u64,
+        edges: @mutable [EgOrderEdge],
+        edge_count: u64
+    ) -> u64
+        requires edge_count <= edges.length
+        ensures result <= edges.length
+        terminates by fuel
+    {
+        let outcome: u64 = match stack_count == 0u64 || fuel == 0u64 || stack_count > stack.length || edge_count >= edges.length {
+            true -> edge_count,
+            false -> {
+                let item: EgConjunctItem = stack[stack_count - 1u64];
+                let rest: u64 = stack_count - 1u64;
+                let init: u32 = |bounds|::unique_immutable_init(program, item.expr_id);
+                let inst: |ir|::LoweredInst = instruction(program, init);
+                match {
+                    inst.op == |ir|::OP_LOG_NOT && inst.arg_a != 0u32 && rest < stack.length -> {
+                        stack[rest] = EgConjunctItem { expr_id: inst.arg_a, truth: !item.truth };
+                        drain_collect(program, facts, stack, rest + 1u64, fuel - 1u64, edges, edge_count)
+                    },
+                    ((item.truth && inst.op == |ir|::OP_LOG_AND) || (!item.truth && inst.op == |ir|::OP_LOG_OR)) && inst.arg_a != 0u32 && inst.arg_b != 0u32 && rest + 1u64 < stack.length -> {
+                        stack[rest] = EgConjunctItem { expr_id: inst.arg_a, truth: item.truth };
+                        stack[rest + 1u64] = EgConjunctItem { expr_id: inst.arg_b, truth: item.truth };
+                        drain_collect(program, facts, stack, rest + 2u64, fuel - 1u64, edges, edge_count)
+                    },
+                    _ -> {
+                        let next_count: u64 = collect_atom(program, facts, inst.op, inst.arg_a, inst.arg_b, item.truth, edges, edge_count);
+                        drain_collect(program, facts, stack, rest, fuel - 1u64, edges, next_count)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine collect_set(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        branches: @[|bounds|::Branch],
+        set: @|bounds|::BlockSet,
+        truth: bool8,
+        slot: u64,
+        limit: u64,
+        edges: @mutable [EgOrderEdge],
+        edge_count: u64
+    ) -> u64
+        requires slot <= limit && edge_count <= edges.length
+        ensures result <= edges.length
+        terminates by limit - slot
+    {
+        let outcome: u64 = match slot >= limit || slot >= branches.length || edge_count >= edges.length {
+            true -> edge_count,
+            false -> {
+                let next_count: u64 = match |bounds|::has_block(set, slot) {
+                    false -> edge_count,
+                    true -> {
+                        let branch_row: |bounds|::Branch = branches[slot];
+                        let after_direct: u64 = collect_atom(
+                            program,
+                            facts,
+                            branch_row.op,
+                            branch_row.left_value,
+                            branch_row.right_value,
+                            truth,
+                            edges,
+                            edge_count
+                        );
+                        mutable stack: [EgConjunctItem; 16];
+                        let seeded: u64 = eg_seed_branch(branch_row, truth, @mutable stack[..]);
+                        match seeded > 0u64 {
+                            true -> drain_collect(program, facts, @mutable stack[..], seeded, 32u64, edges, after_direct),
+                            false -> after_direct
+                        }
+                    }
+                };
+                collect_set(program, facts, branches, set, truth, slot + 1u64, limit, edges, next_count)
+            }
+        };
+        outcome
+    }
+
+    machine record_reached(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        reached: @mutable [EgReachedExpr],
+        reached_count: u64,
+        expr_id: u32,
+        carrier: u32,
+        strict: bool8
+    ) -> u64
+        requires reached_count <= reached.length
+        ensures result <= reached.length
+    {
+        let existing: u64 = find_existing(program, facts, history, @reached[..reached_count], 0u64, expr_id, carrier);
+        let outcome: u64 = match {
+            existing < reached_count -> {
+                match strict && !reached[existing].strict {
+                    true -> {
+                        reached[existing].strict = true;
+                    },
+                    false -> {}
+                };
+                reached_count
+            },
+            reached_count < reached.length -> {
+                reached[reached_count] = EgReachedExpr { expr_id: expr_id, carrier: carrier, strict: strict };
+                reached_count + 1u64
+            },
+            _ -> reached_count
+        };
+        outcome
+
+        machine find_existing(
+            program: @|ir|::LoweredProgram,
+            facts: @|types|::LoweredTypes,
+            history: @|projections|::History,
+            items: @[EgReachedExpr],
+            index: u64,
+            expr_id: u32,
+            carrier: u32
+        ) -> u64
+            requires index <= items.length
+            ensures result <= items.length
+            terminates by items.length - index
+        {
+            let outcome: u64 = match index >= items.length {
+                true -> items.length,
+                false ->
+                    match items[index].carrier == carrier && eg_same_expr_node(program, facts, history, items[index].expr_id, expr_id) {
+                        true -> index,
+                        false -> find_existing(program, facts, history, items, index + 1u64, expr_id, carrier)
+                    }
+            };
+            outcome
+        }
+    }
+
+    machine seed_reached(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        edges: @[EgOrderEdge],
+        index: u64,
+        low_arg: u32,
+        low_field: u32,
+        low_len: bool8,
+        reached: @mutable [EgReachedExpr],
+        reached_count: u64
+    ) -> u64
+        requires index <= edges.length && reached_count <= reached.length
+        ensures result <= reached.length
+        terminates by edges.length - index
+    {
+        let outcome: u64 = match index >= edges.length {
+            true -> reached_count,
+            false -> {
+                let edge: EgOrderEdge = edges[index];
+                let next_count: u64 = match eg_same_value_or_field(program, facts, history, edge.low_expr, low_arg, low_field, low_len) {
+                    true -> record_reached(program, facts, history, reached, reached_count, edge.high_expr, edge.carrier, edge.strict),
+                    false -> reached_count
+                };
+                seed_reached(program, facts, history, edges, index + 1u64, low_arg, low_field, low_len, reached, next_count)
+            }
+        };
+        outcome
+    }
+
+    machine reached_matches_target(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        items: @[EgReachedExpr],
+        index: u64,
+        up_arg: u32,
+        up_field: u32,
+        up_len: bool8,
+        need_strict: bool8
+    ) -> bool8
+        requires index <= items.length
+        terminates by items.length - index
+    {
+        let outcome: bool8 = match index >= items.length {
+            true -> false,
+            false -> {
+                let item: EgReachedExpr = items[index];
+                match (!need_strict || item.strict) && eg_same_value_or_field(program, facts, history, item.expr_id, up_arg, up_field, up_len) {
+                    true -> true,
+                    false -> reached_matches_target(program, facts, history, items, index + 1u64, up_arg, up_field, up_len, need_strict)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine relax_for_node(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        edges: @[EgOrderEdge],
+        edge_index: u64,
+        source_node: EgReachedExpr,
+        reached: @mutable [EgReachedExpr],
+        reached_count: u64
+    ) -> u64
+        requires edge_index <= edges.length && reached_count <= reached.length
+        ensures result <= reached.length
+        terminates by edges.length - edge_index
+    {
+        let outcome: u64 = match edge_index >= edges.length {
+            true -> reached_count,
+            false -> {
+                let edge: EgOrderEdge = edges[edge_index];
+                let next_count: u64 = match edge.carrier == source_node.carrier && eg_same_expr_node(
+                        program,
+                        facts,
+                        history,
+                        source_node.expr_id,
+                        edge.low_expr
+                    ) {
+                    true -> record_reached(program, facts, history, reached, reached_count, edge.high_expr, edge.carrier, source_node.strict || edge.strict),
+                    false -> reached_count
+                };
+                relax_for_node(program, facts, history, edges, edge_index + 1u64, source_node, reached, next_count)
+            }
+        };
+        outcome
+    }
+
+    machine relax_all_nodes(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        edges: @[EgOrderEdge],
+        reached: @mutable [EgReachedExpr],
+        node_index: u64,
+        snapshot_count: u64,
+        reached_count: u64
+    ) -> u64
+        requires node_index <= snapshot_count && snapshot_count <= reached_count && reached_count <= reached.length
+        ensures result <= reached.length
+        terminates by snapshot_count - node_index
+    {
+        let outcome: u64 = match node_index >= snapshot_count {
+            true -> reached_count,
+            false -> {
+                let source_node: EgReachedExpr = reached[node_index];
+                let next_count: u64 = relax_for_node(program, facts, history, edges, 0u64, source_node, reached, reached_count);
+                let safe_count: u64 = match next_count >= snapshot_count {
+                    true -> next_count,
+                    false -> snapshot_count
+                };
+                relax_all_nodes(program, facts, history, edges, reached, node_index + 1u64, snapshot_count, safe_count)
+            }
+        };
+        outcome
+    }
+
+    machine relax_rounds(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        edges: @[EgOrderEdge],
+        reached: @mutable [EgReachedExpr],
+        reached_count: u64,
+        up_arg: u32,
+        up_field: u32,
+        up_len: bool8,
+        need_strict: bool8,
+        rounds_left: u64
+    ) -> bool8
+        requires reached_count <= reached.length
+        terminates by rounds_left
+    {
+        let outcome: bool8 = match rounds_left == 0u64 {
+            true -> false,
+            false -> {
+                let next_count: u64 = relax_all_nodes(program, facts, history, edges, reached, 0u64, reached_count, reached_count);
+                match reached_matches_target(program, facts, history, @reached[..next_count], 0u64, up_arg, up_field, up_len, need_strict) {
+                    true -> true,
+                    false -> relax_rounds(program, facts, history, edges, reached, next_count, up_arg, up_field, up_len, need_strict, rounds_left - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
 machine ordered_extra_holds(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -10844,6 +11301,20 @@ machine ordered_extra_holds(
                 branches,
                 negative,
                 false,
+                low_arg,
+                lower.field,
+                lower.is_length,
+                up_arg,
+                upper.field,
+                upper.is_length,
+                false
+            ) || eg_branch_proves_ordered_transitive(
+                program,
+                facts,
+                history,
+                branches,
+                positive,
+                negative,
                 low_arg,
                 lower.field,
                 lower.is_length,
@@ -12444,7 +12915,22 @@ machine sub_const_upper_extra_holds(
                 upper.field,
                 upper.is_length,
                 delta
-            ) || scu_scan(program, facts, history, verdict, branches, negative, false, v_arg, value.field, u_arg, upper.field, upper.is_length, delta));
+            ) || scu_scan(program, facts, history, verdict, branches, negative, false, v_arg, value.field, u_arg, upper.field, upper.is_length, delta)
+                || (delta == 1u64 && eg_branch_proves_ordered_transitive(
+                program,
+                facts,
+                history,
+                branches,
+                positive,
+                negative,
+                v_arg,
+                value.field,
+                false,
+                u_arg,
+                upper.field,
+                upper.is_length,
+                true
+            )));
             let fixed_u: |checks|::Interval = match !iv_ok && upper.is_length && upper.field == 0u32 {
                 true -> eg_fixed_array_len_iv(program, facts, u_arg),
                 false -> |checks|::Interval { .. }
@@ -13659,7 +14145,22 @@ machine length_bound_extra_holds(
                 collection.field,
                 true,
                 strict
-            ) || eg_branch_proves_ordered(program, facts, history, branches, negative, false, v_arg, value.field, false, c_arg, collection.field, true, strict);
+            ) || eg_branch_proves_ordered(program, facts, history, branches, negative, false, v_arg, value.field, false, c_arg, collection.field, true, strict)
+                || eg_branch_proves_ordered_transitive(
+                program,
+                facts,
+                history,
+                branches,
+                positive,
+                negative,
+                v_arg,
+                value.field,
+                false,
+                c_arg,
+                collection.field,
+                true,
+                strict
+            );
             let can_inherit_length_bound: bool8 = !br_ok && caller_machine_idx != 0u32 && entry_field_current(program, facts, history, v_arg, value.field)
                 && entry_field_current(program, facts, history, c_arg, collection.field);
             let caller_ok: bool8 = can_inherit_length_bound && caller_lb_holds(
