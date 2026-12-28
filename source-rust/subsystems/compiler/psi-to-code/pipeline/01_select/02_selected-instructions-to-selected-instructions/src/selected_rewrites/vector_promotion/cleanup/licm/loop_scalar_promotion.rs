@@ -39,8 +39,6 @@ use selected_instructions::{
 use semantic_vocabulary::PlaceId;
 use terminal_psi::StructuralAccess;
 
-const MAX_PROMOTED_SCALAR_FIELDS_PER_LOOP: usize = 6;
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct FieldKey {
     root: LicmPtrRoot,
@@ -1406,13 +1404,6 @@ pub(super) fn promote_loop_scalar_fields(
                 continue;
             }
 
-            viable.sort_by(|lhs, rhs| {
-                (rhs.load_count + rhs.store_count)
-                    .cmp(&(lhs.load_count + lhs.store_count))
-                    .then_with(|| lhs.key.total_offset.cmp(&rhs.key.total_offset))
-                    .then_with(|| lhs.key.width.cmp(&rhs.key.width))
-            });
-
             let peak_gpr = pressure_scratch.compute_loop_peak_class_live(
                 function,
                 LoopPressureInputs {
@@ -1426,12 +1417,20 @@ pub(super) fn promote_loop_scalar_fields(
                     block_params_csr,
                 },
             );
-            let gpr_headroom = allocatable_gprs
-                .saturating_sub(peak_gpr.saturating_add(reserve))
-                .min(MAX_PROMOTED_SCALAR_FIELDS_PER_LOOP);
+            // Charge one live GPR per field for the entire loop, even when
+            // later copy folding can shorten its lifetime. The machine capacity
+            // already excludes reserved units and aliases on this target.
+            let gpr_headroom = allocatable_gprs.saturating_sub(peak_gpr.saturating_add(reserve));
             if gpr_headroom == 0 {
                 continue;
             }
+            viable.sort_by_key(|field| {
+                (
+                    std::cmp::Reverse(field.load_count + field.store_count),
+                    field.key.total_offset,
+                    field.key.width,
+                )
+            });
             viable.truncate(gpr_headroom);
             let selected = viable;
             let num_fields = selected.len();
@@ -1883,4 +1882,190 @@ pub(super) fn promote_loop_scalar_fields(
     }
 
     total_changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::selected_rewrites::vector_promotion::fixtures::*;
+    use semantic_vocabulary::{MachineId, StructuralTypeId};
+    use target::NativeTarget;
+    use target_vocabulary::LegalizedStructuralContract;
+
+    fn promote_fields(target: NativeTarget, defer_stores: bool) -> Vec<u32> {
+        let environment =
+            register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let general = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+        let vector = environment
+            .constraint(keys.packed_load_128.unwrap())
+            .unwrap()
+            .operands[1]
+            .class;
+        let instruction = |id, kind, key, registers: &[VirtualRegisterId]| {
+            let row = environment.constraint(key).unwrap();
+            instruction_from_constraint_row(
+                SelectedInstructionId(id),
+                kind,
+                key,
+                plain_register_operands(row, registers),
+                row,
+            )
+        };
+        let pointer = VirtualRegisterId(0);
+        let place = PlaceId::new(1).unwrap();
+        let mut registers = vec![structural_parameter_register(
+            pointer,
+            general,
+            u64_scalar_type(),
+            place,
+            0,
+        )];
+        let mut body = Vec::new();
+        let mut stores = Vec::new();
+        for field in 0..16 {
+            let byte_offset = field * 8;
+            let load_id = field * 3;
+            let loaded = VirtualRegisterId(2 * field + 1);
+            let updated = VirtualRegisterId(2 * field + 2);
+            for (register, id) in [(loaded, load_id), (updated, load_id + 1)] {
+                registers.push(scratch_virtual_register(
+                    register,
+                    general,
+                    u64_scalar_type(),
+                    SelectedInstructionId(id),
+                    1,
+                ));
+            }
+            body.push(instruction(
+                load_id,
+                SelectedInstructionKind::Load64 { byte_offset },
+                keys.load64.unwrap(),
+                &[pointer, loaded],
+            ));
+            body.push(instruction(
+                load_id + 1,
+                SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
+                keys.add_i64_immediate,
+                &[loaded, updated],
+            ));
+            let store = instruction(
+                load_id + 2,
+                SelectedInstructionKind::Store {
+                    byte_offset,
+                    byte_size: 8,
+                },
+                keys.store.unwrap(),
+                &[pointer, updated],
+            );
+            if defer_stores {
+                stores.push(store);
+            } else {
+                body.push(store);
+            }
+        }
+        body.extend(stores);
+        // The last field is hottest. Even a constrained bank should select it first.
+        let condition = VirtualRegisterId(33);
+        registers.push(scratch_virtual_register(
+            condition,
+            general,
+            u64_scalar_type(),
+            SelectedInstructionId(48),
+            1,
+        ));
+        body.push(instruction(
+            48,
+            SelectedInstructionKind::Load64 { byte_offset: 120 },
+            keys.load64.unwrap(),
+            &[pointer, condition],
+        ));
+        body.push(instruction(
+            49,
+            SelectedInstructionKind::CompareI64Zero,
+            keys.compare_i64_zero,
+            &[condition],
+        ));
+        let mut contracts = empty_contracts(MachineId::new(1).unwrap(), registers);
+        contracts.structural = Some(LegalizedStructuralContract {
+            parameters: vec![legalized_structural_parameter(
+                place,
+                0,
+                StructuralTypeId::new(1).unwrap(),
+                StructuralAccess::MutableBorrow,
+            )]
+            .into(),
+            result: None,
+            structural_types: Default::default(),
+            structural_places: Default::default(),
+            entry_claims: Default::default(),
+            block_entry_claims: Default::default(),
+            published_service_ceiling: Default::default(),
+        });
+        let mut function = SelectedFunction {
+            contracts: std::sync::Arc::new(contracts),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![
+                block_from_raw_ids(0, 1, vec![], jump_to(50, keys.jump, 1, 2, 1)),
+                block_from_raw_ids(
+                    1,
+                    2,
+                    body,
+                    SelectedTerminator::ConditionalBranch {
+                        instruction: instruction(
+                            51,
+                            SelectedInstructionKind::ConditionalBranchNonZero,
+                            keys.conditional_branch,
+                            &[],
+                        ),
+                        when_nonzero: successor_from_raw_ids(1, 2, 2),
+                        when_zero: successor_from_raw_ids(2, 3, 3),
+                    },
+                ),
+                block_from_raw_ids(
+                    2,
+                    3,
+                    vec![],
+                    return_unit_terminator(52, keys.return_unit, 4),
+                ),
+            ]
+            .into(),
+        };
+        super::super::hoist_loop_invariants(&mut function, &environment, vector, |_| 0, |_| false);
+        let promoted: Vec<_> = function.blocks[0]
+            .instructions
+            .iter()
+            .filter_map(|instruction| {
+                scalar_load_width_and_offset(&instruction.kind).map(|(offset, _)| offset)
+            })
+            .collect();
+        let stored_offsets = |block: usize| {
+            function.blocks[block]
+                .instructions
+                .iter()
+                .filter_map(|instruction| {
+                    scalar_store_width_and_offset(&instruction.kind).map(|(offset, _)| offset)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(stored_offsets(2), promoted);
+        let remaining = stored_offsets(1);
+        assert_eq!(remaining.len() + promoted.len(), 16);
+        assert!(remaining.iter().all(|offset| !promoted.contains(offset)));
+        promoted
+    }
+
+    #[test]
+    fn promotes_sixteen_fields_with_headroom_and_prioritizes_hot_fields_under_pressure() {
+        let arm = promote_fields(NativeTarget::macos_arm64(), false);
+        assert_eq!(arm.len(), 16);
+        let x86 = promote_fields(NativeTarget::linux_x64(), false);
+        assert!(x86.len() < arm.len());
+        assert_eq!(x86.first(), Some(&120));
+    }
+
+    #[test]
+    fn simultaneously_live_updates_leave_no_x86_registers_for_promotion() {
+        assert!(promote_fields(NativeTarget::linux_x64(), true).is_empty());
+    }
 }

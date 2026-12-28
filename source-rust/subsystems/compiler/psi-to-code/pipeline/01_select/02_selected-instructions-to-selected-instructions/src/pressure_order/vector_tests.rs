@@ -103,7 +103,7 @@ fn filter(target: NativeTarget, width: u16, taps: u32) -> SelectedFunction {
     function
 }
 
-fn schedule(function: &mut SelectedFunction, target: NativeTarget, width: u16) -> usize {
+pub(super) fn schedule(function: &mut SelectedFunction, target: NativeTarget, width: u16) -> usize {
     let environment = baseline_target_register_environment(target).unwrap();
     let features = match width {
         512 => X86FeatureSet::from_feature(X86TargetFeature::Avx512bw),
@@ -178,10 +178,10 @@ fn evaluate(function: &SelectedFunction, width: u16) -> (Vec<u32>, Vec<u8>) {
 #[test]
 fn packed_filters_release_taps_in_load_order() {
     for (target, width, limit) in [
-        (NativeTarget::linux_x64(), 128, 16),
-        (NativeTarget::linux_x64(), 256, 16),
+        (NativeTarget::linux_x64(), 128, 14),
+        (NativeTarget::linux_x64(), 256, 14),
         (NativeTarget::linux_x64(), 512, 32),
-        (NativeTarget::macos_arm64(), 128, 32),
+        (NativeTarget::macos_arm64(), 128, 30),
     ] {
         let mut fits = filter(target, width, limit - 1);
         let original = fits.clone();
@@ -209,6 +209,36 @@ fn packed_filters_release_taps_in_load_order() {
         );
         assert_eq!(evaluate(&function, width), expected);
         assert!(function.ids_are_positions());
+    }
+}
+
+#[test]
+fn mixed_function_with_many_registers_can_reduce_scalar_pressure() {
+    let target = NativeTarget::linux_x64();
+    let mut function = in_loop(load_fold(), target);
+    // Selection may retain unused IDs after rewrites. A single vector
+    // register must not hide a scalar overflow in this loop.
+    let mut register = filter(target, 128, 2).virtual_registers[1].clone();
+    while function.virtual_registers.len() <= 1024 {
+        register.id = VirtualRegisterId(function.virtual_registers.len() as u32);
+        function.virtual_registers.push(register.clone());
+    }
+    let peak = cost(&function).peak;
+    assert_eq!(schedule(&mut function, target, 128), 1);
+    assert!(cost(&function).peak < peak);
+}
+
+#[test]
+fn pressure_schedule_preserves_loop_loads_and_results_across_both_vector_banks() {
+    for (target, width, limit) in [
+        (NativeTarget::linux_x64(), 256, 14),
+        (NativeTarget::macos_arm64(), 128, 30),
+    ] {
+        let mut function = in_loop(filter(target, width, limit), target);
+        let expected = evaluate(&function, width);
+        assert_eq!(schedule(&mut function, target, width), 1);
+        assert_eq!(evaluate(&function, width), expected);
+        assert!(cost(&function).peak <= limit as usize + 1);
     }
 }
 

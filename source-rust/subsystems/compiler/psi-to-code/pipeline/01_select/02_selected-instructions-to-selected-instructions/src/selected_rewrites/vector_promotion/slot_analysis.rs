@@ -1,4 +1,3 @@
-const MAX_TRACKED_SLOT_BYTES: usize = 512;
 // Local-slot escape analysis and dead edge-transfer structural-binding cleanup
 // for `vector_promotion`, identifying local frame slots safe for register
 // promotion and clearing stale structural bindings once their slots go dead.
@@ -179,7 +178,10 @@ impl SlotScratch {
             // escape and edge checks before forwarding their virtual registers.
             let candidate =
                 candidate || (size == 16 && matches!(slot, LocalStorageSlotId::WideScalar { .. }));
-            if !candidate || size == 0 || size > MAX_TRACKED_SLOT_BYTES {
+            // Size is only a bounds check. Pointer facts store one offset per
+            // derived register and dead-store liveness splits ranges at actual
+            // access endpoints. Neither table has an entry for every byte.
+            if !candidate || size == 0 {
                 escaped_buf.push(slot);
             }
         }
@@ -216,7 +218,8 @@ impl SlotScratch {
                     )) => {
                         touched_slots_buf.push(s);
                         let size = slot_sizes.get(&s).copied().unwrap_or(0);
-                        if (byte_offset as usize) > size
+                        if size == 0
+                            || (byte_offset as usize) > size
                             || inst.operands.len() != 1
                             || multi_def_vregs.contains(&inst.operands[0].virtual_register)
                         {
@@ -234,7 +237,11 @@ impl SlotScratch {
                     )) => {
                         touched_slots_buf.push(s);
                         let size = slot_sizes.get(&s).copied().unwrap_or(0);
-                        if (byte_offset as usize).saturating_add(usize::from(byte_width)) > size {
+                        if byte_width == 0
+                            || (byte_offset as usize)
+                                .checked_add(usize::from(byte_width))
+                                .is_none_or(|end| end > size)
+                        {
                             escaped_buf.push(s);
                         }
                     }
@@ -427,10 +434,11 @@ impl SlotScratch {
                                 const_vregs
                                     .get(inst.operands[1].virtual_register.0)
                                     .copied()
+                                    .and_then(|length| usize::try_from(length).ok())
                                     .is_some_and(|len| {
                                         len > 0
                                             && (off as usize)
-                                                .checked_add(len as usize)
+                                                .checked_add(len)
                                                 .is_some_and(|end| end <= size)
                                     })
                             }
@@ -933,6 +941,98 @@ mod ptr_escape_worklist_tests {
     // promotion and clearing stale structural bindings once their slots go dead.
 
     use super::*;
+
+    #[test]
+    fn sparse_slot_access_accepts_the_last_word_and_rejects_overrun_or_escape() {
+        use super::super::fixtures::*;
+        use selected_instructions::{SelectedLocalStorageSlot, StackSlotReason};
+        use semantic_vocabulary::{MachineId, OperationId, PlaceId};
+
+        let environment = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_x64(),
+        )
+        .unwrap();
+        let keys = environment.selected_keys();
+        let slot = LocalStorageSlotId::Structural {
+            operation: OperationId::new(1).unwrap(),
+            place: PlaceId::new(1).unwrap(),
+        };
+        let pointer = VirtualRegisterId(0);
+        let loaded = VirtualRegisterId(1);
+        let instruction = |id, kind, key, registers: &[VirtualRegisterId]| {
+            let row = environment.constraint(key).unwrap();
+            instruction_from_constraint_row(
+                SelectedInstructionId(id),
+                kind,
+                key,
+                plain_register_operands(row, registers),
+                row,
+            )
+        };
+        let mut scratch = SlotScratch::default();
+        for byte_size in [1024, 2048, 1 << 30] {
+            let mut sizes = SlotMap::new();
+            sizes.insert(slot, byte_size as usize);
+            let mut contracts = empty_contracts(MachineId::new(1).unwrap(), Vec::new());
+            contracts
+                .local_storage_slots
+                .push(SelectedLocalStorageSlot {
+                    id: slot,
+                    byte_size,
+                    alignment: 8,
+                    reason: StackSlotReason::for_test_slot(slot),
+                });
+            let mut function = SelectedFunction {
+                contracts: std::sync::Arc::new(contracts),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![block_from_raw_ids(
+                    0,
+                    1,
+                    vec![
+                        instruction(
+                            0,
+                            SelectedInstructionKind::FrameAddress {
+                                slot: FrameStorageSlotId::Local(slot),
+                                byte_offset: byte_size - 16,
+                            },
+                            keys.frame_address.unwrap(),
+                            &[pointer],
+                        ),
+                        instruction(
+                            1,
+                            SelectedInstructionKind::Load64 { byte_offset: 8 },
+                            keys.load64.unwrap(),
+                            &[pointer, loaded],
+                        ),
+                    ],
+                    return_unit_terminator(2, keys.return_unit, 1),
+                )]
+                .into(),
+            };
+            let mut non_escaping = |function: &SelectedFunction| {
+                scratch
+                    .analyze(function, &sizes, &collect_multi_def_vregs(function))
+                    .non_escaping_slots
+                    .contains(&slot)
+            };
+            assert!(non_escaping(&function));
+            function.blocks[0].instructions[1].kind =
+                SelectedInstructionKind::Load64 { byte_offset: 9 };
+            assert!(!non_escaping(&function));
+            // Publishing the pointer as a stored value escapes even if the
+            // destination itself is the last in-bounds word.
+            function.blocks[0].instructions[1] = instruction(
+                1,
+                SelectedInstructionKind::Store {
+                    byte_offset: 8,
+                    byte_size: 8,
+                },
+                keys.store.unwrap(),
+                &[pointer, pointer],
+            );
+            assert!(!non_escaping(&function));
+        }
+    }
 
     #[test]
     fn local_ptr_escape_worklist_handles_deep_reverse_chains_multidef_and_oob() {

@@ -1,9 +1,10 @@
-// Full unrolling of tiny constant-bound counted loops (`trip_count` in `2..=8`)
-// for `vector_promotion`, replacing linear call-free loop bodies with straight-line
-// iterations so downstream passes see constant induction values per iteration.
+// Full unrolling of constant-bound counted loops for `vector_promotion`.
+// Linear, call-free iterations expose constant induction values to cleanup.
+// Bound the entire expansion and its live values across the exit edge.
 
 use super::strength_reduce::compute_flags_live_on_entry;
 use super::*;
+use selected_instruction_analyses::loop_optimization::legality::LoopVectorBank;
 use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{
     SelectedAddressBase, SelectedCaseDispatchSource, SelectedCasePayloadTransport,
@@ -11,17 +12,13 @@ use selected_instructions::{
 };
 
 const MIN_UNROLL_TRIP_COUNT: usize = 2;
-const MAX_UNROLL_TRIP_COUNT: usize = 8;
-const MAX_UNROLL_BODY_BLOCKS: usize = 4;
-const MAX_UNROLL_BODY_INSTRUCTIONS: usize = 24;
-const MAX_UNROLL_EXPANDED_INSTRUCTIONS: usize = 96;
+const UNROLL_INSTRUCTION_BUDGET: usize = 192;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BoundComparison {
     UnsignedLessThan,
     UnsignedLessOrEqual,
     SignedLessThan,
-    SignedLessOrEqual,
 }
 
 #[derive(Clone, Copy)]
@@ -216,53 +213,28 @@ fn compute_exact_trip_count(
     if step_value == 0 {
         return None;
     }
-    match comparison {
+    // The distance can span the full signed domain, or 2^64 for an
+    // inclusive bound. Compute it once even for enormous constant loops.
+    let distance = match comparison {
         BoundComparison::UnsignedLessThan | BoundComparison::UnsignedLessOrEqual => {
-            let start = integer_value_as_unsigned(start_value)?;
-            let limit = integer_value_as_unsigned(limit_value)?;
-            let inclusive = comparison == BoundComparison::UnsignedLessOrEqual;
-            let mut current = start;
-            let mut count = 0usize;
-            while if inclusive {
-                current <= limit
-            } else {
-                current < limit
-            } {
-                count += 1;
-                if count > MAX_UNROLL_TRIP_COUNT {
-                    return None;
-                }
-                current = current.checked_add(step_value)?;
-            }
-            if count < MIN_UNROLL_TRIP_COUNT {
-                return None;
-            }
-            Some((count, IntegerValue::Unsigned(u128::from(current))))
+            i128::from(integer_value_as_unsigned(limit_value)?)
+                - i128::from(integer_value_as_unsigned(start_value)?)
         }
-        BoundComparison::SignedLessThan | BoundComparison::SignedLessOrEqual => {
-            let start = integer_value_as_signed(start_value)?;
-            let limit = integer_value_as_signed(limit_value)?;
-            let step = i64::try_from(step_value).ok()?;
-            let inclusive = comparison == BoundComparison::SignedLessOrEqual;
-            let mut current = start;
-            let mut count = 0usize;
-            while if inclusive {
-                current <= limit
-            } else {
-                current < limit
-            } {
-                count += 1;
-                if count > MAX_UNROLL_TRIP_COUNT {
-                    return None;
-                }
-                current = current.checked_add(step)?;
-            }
-            if count < MIN_UNROLL_TRIP_COUNT {
-                return None;
-            }
-            Some((count, IntegerValue::Signed(i128::from(current))))
+        BoundComparison::SignedLessThan => {
+            i64::try_from(step_value).ok()?;
+            i128::from(integer_value_as_signed(limit_value)?)
+                - i128::from(integer_value_as_signed(start_value)?)
         }
+    };
+    let inclusive = comparison == BoundComparison::UnsignedLessOrEqual;
+    let span = u128::try_from(distance + i128::from(inclusive)).ok()?;
+    let count = usize::try_from(span.div_ceil(u128::from(step_value))).ok()?;
+    if count < MIN_UNROLL_TRIP_COUNT {
+        return None;
     }
+    // A positive step is monotone only if the very last increment fits.
+    let final_value = iteration_induction_value(comparison, start_value, step_value, count)?;
+    Some((count, final_value))
 }
 
 fn iteration_induction_value(
@@ -279,12 +251,11 @@ fn iteration_induction_value(
                 start.checked_add(offset)?,
             )))
         }
-        BoundComparison::SignedLessThan | BoundComparison::SignedLessOrEqual => {
+        BoundComparison::SignedLessThan => {
             let start = integer_value_as_signed(start_value)?;
-            let signed_offset = i64::try_from(offset).ok()?;
-            Some(IntegerValue::Signed(i128::from(
-                start.checked_add(signed_offset)?,
-            )))
+            let value = i128::from(start) + i128::from(offset);
+            i64::try_from(value).ok()?;
+            Some(IntegerValue::Signed(value))
         }
     }
 }
@@ -492,6 +463,191 @@ fn remap_successor_arguments(
     }
 }
 
+/// Collect only the registers live into the exit block, including values
+/// untouched by the loop which still occupy a register across every iteration.
+/// Walk backwards from upward-exposed uses to definitions, one value at a
+/// time. Scratch space is linear in operand occurrences and CFG size.
+fn exit_live_in(
+    function: &SelectedFunction,
+    predecessors: &[Vec<usize>],
+    block_index_by_id: &StampMap<usize>,
+    exit: SelectedBlockId,
+) -> Option<Vec<VirtualRegisterId>> {
+    let exit_index = *block_index_by_id.get(exit.0)?;
+    let mut parameters = vec![Vec::new(); function.blocks.len()];
+    for block in &function.blocks {
+        for edge in terminator_successors(&block.terminator) {
+            let destination = *block_index_by_id.get(edge.block.0)?;
+            successor_registers(edge, |role, register| {
+                if matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter) {
+                    parameters[destination].push(register);
+                }
+            });
+        }
+    }
+    let mut references = Vec::new();
+    let mut defined = StampSet::new();
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        defined.clear();
+        for &parameter in &parameters[block_index] {
+            if defined.insert(parameter.0) {
+                references.push((parameter, block_index, RegisterOperandAccess::Def));
+            }
+        }
+        for instruction in block_instructions(block) {
+            for register in instruction.vreg_uses() {
+                if !defined.contains(register.0) {
+                    references.push((register, block_index, RegisterOperandAccess::Use));
+                }
+            }
+            for register in instruction.vreg_defs() {
+                if defined.insert(register.0) {
+                    references.push((register, block_index, RegisterOperandAccess::Def));
+                }
+            }
+        }
+        for edge in terminator_successors(&block.terminator) {
+            successor_registers(edge, |role, register| {
+                if matches!(
+                    role,
+                    EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
+                ) && !defined.contains(register.0)
+                {
+                    references.push((register, block_index, RegisterOperandAccess::Use));
+                }
+            });
+        }
+    }
+
+    references.sort_unstable_by_key(|reference| reference.0);
+    let mut live = Vec::new();
+    let mut visited = vec![None; function.blocks.len()];
+    let mut pending = Vec::new();
+    for sites in references.chunk_by(|left, right| left.0 == right.0) {
+        let register = sites[0].0;
+        pending.clear();
+        for &(_, block_index, access) in sites {
+            // A block may both read an incoming value and then replace it.
+            // Start at that use, but never propagate through the definition.
+            if access.reads() {
+                pending.push(block_index);
+            }
+            visited[block_index] = Some(register);
+        }
+        while let Some(block_index) = pending.pop() {
+            if block_index == exit_index {
+                live.push(register);
+                break;
+            }
+            for &predecessor in &predecessors[block_index] {
+                if visited[predecessor] != Some(register) {
+                    visited[predecessor] = Some(register);
+                    pending.push(predecessor);
+                }
+            }
+        }
+    }
+    Some(live)
+}
+
+/// Simulate the proposed straight-line instruction stream, including the
+/// final values of loop-carried parameters on and beyond the exit edge.
+fn expansion_fits(
+    instructions: &[SelectedInstruction],
+    live_out: &[(VirtualRegisterId, RegisterClassId)],
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    gpr_class: RegisterClassId,
+) -> bool {
+    let (general_limit, vector_limit) =
+        crate::pressure_order::scheduling_limits(environment.target());
+    let (general_units, vector_units) =
+        LoopVectorBank::Baseline.capacities(environment.physical(), environment.reservations());
+    let limits = [
+        general_limit.min(general_units),
+        vector_limit.min(vector_units),
+    ];
+    let vector_classes = [
+        keys.packed_load_128,
+        keys.packed_load_256,
+        keys.packed_load_512,
+    ]
+    .map(|key| Some(environment.constraint(key?)?.operands.get(1)?.class));
+    let mut live = StampMap::new();
+    let mut counts = [0u16; 2];
+    let add_live =
+        |live: &mut StampMap<usize>, counts: &mut [u16; 2], register: VirtualRegisterId, class| {
+            let bank = if class == gpr_class {
+                0
+            } else if vector_classes.contains(&Some(class)) {
+                1
+            } else {
+                return false;
+            };
+            if let Some(previous) = live.insert(register.0, bank) {
+                return previous == bank;
+            }
+            counts[bank] += 1;
+            counts[bank] <= limits[bank]
+        };
+    for &(register, class) in live_out {
+        if !add_live(&mut live, &mut counts, register, class) {
+            return false;
+        }
+    }
+
+    let mut cost = 0;
+    for instruction in instructions.iter().rev() {
+        // Cleanup removes dead, pure induction steps whose only consumer
+        // was the back edge. Charge the materialization that replaces them.
+        let dead_add = matches!(
+            instruction.kind,
+            SelectedInstructionKind::WrappingAddI64
+                | SelectedInstructionKind::WrappingAddI64Immediate { .. }
+        ) && instruction.implicit_defs.is_empty()
+            && instruction.clobbers.is_empty()
+            && instruction
+                .vreg_defs()
+                .all(|register| !live.contains_key(register.0));
+        if !dead_add {
+            cost += 1;
+            if cost > UNROLL_INSTRUCTION_BUDGET {
+                return false;
+            }
+        }
+        for operand in &instruction.operands {
+            if operand.access.writes()
+                && !add_live(
+                    &mut live,
+                    &mut counts,
+                    operand.virtual_register,
+                    operand.class,
+                )
+            {
+                return false;
+            }
+        }
+        for register in instruction.vreg_defs() {
+            if let Some(bank) = live.remove(register.0) {
+                counts[bank] -= 1;
+            }
+        }
+        for operand in &instruction.operands {
+            if operand.access.reads()
+                && !add_live(
+                    &mut live,
+                    &mut counts,
+                    operand.virtual_register,
+                    operand.class,
+                )
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 pub(super) fn unroll_tiny_constant_loops(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -509,8 +665,9 @@ pub(super) fn unroll_tiny_constant_loops(
     };
 
     let mut any_changed = false;
-    // Allow up to 4 passes so nested tiny loops can unroll inner-to-outer.
-    for _pass in 0..4 {
+    // Each successful rewrite deletes at least one body block. Recompute
+    // predecessor and definition facts before considering another loop.
+    loop {
         let mut block_index_by_id: StampMap<usize> = StampMap::with_capacity(function.blocks.len());
         for (index, block) in function.blocks.iter().enumerate() {
             block_index_by_id.insert(block.id.0, index);
@@ -527,7 +684,7 @@ pub(super) fn unroll_tiny_constant_loops(
         }
 
         // Fast CFG pre-check: only build `OriginInstructionIndex` and register
-        // tables if at least one non-entry 2-predecessor header has a short
+        // tables if at least one non-entry 2-predecessor header has a
         // single-predecessor body chain looping back to it.
         let has_candidate_loop = (0..function.blocks.len()).any(|header_idx| {
             let header_id = function.blocks[header_idx].id;
@@ -547,7 +704,7 @@ pub(super) fn unroll_tiny_constant_loops(
                 }
                 let mut current_block = body_start;
                 let mut expected_pred = header_idx;
-                for _ in 0..MAX_UNROLL_BODY_BLOCKS {
+                for _ in 0..function.blocks.len() {
                     if predecessors[current_block].len() != 1
                         || predecessors[current_block][0] != expected_pred
                     {
@@ -650,7 +807,7 @@ pub(super) fn unroll_tiny_constant_loops(
             }
         }
 
-        let mut next_inst_id = function
+        let first_instruction = function
             .blocks
             .iter()
             .flat_map(|block| {
@@ -664,7 +821,7 @@ pub(super) fn unroll_tiny_constant_loops(
             })
             .max()
             .map_or(0, |max_id| max_id + 1);
-        let mut next_vreg_id = function
+        let first_new_vreg_id = function
             .virtual_registers
             .iter()
             .map(|reg| reg.id.0)
@@ -673,6 +830,8 @@ pub(super) fn unroll_tiny_constant_loops(
 
         let mut unrolled_this_pass = false;
         let mut removed_blocks = vec![false; function.blocks.len()];
+        let mut body_members = StampSet::new();
+        let mut body_indices = Vec::new();
 
         'header_loop: for header_idx in 0..function.blocks.len() {
             if removed_blocks[header_idx] {
@@ -709,19 +868,23 @@ pub(super) fn unroll_tiny_constant_loops(
             }
 
             // Walk the linear body chain `body_start -> ... -> latch -> header`.
-            let mut body_indices: Vec<usize> = Vec::with_capacity(MAX_UNROLL_BODY_BLOCKS);
+            body_members.clear();
+            body_indices.clear();
             let mut current_block_index = body_start_idx;
             let mut expected_pred = header_idx;
+            let mut body_instruction_count = 0;
             loop {
-                if body_indices.len() >= MAX_UNROLL_BODY_BLOCKS
-                    || removed_blocks[current_block_index]
-                    || body_indices.contains(&current_block_index)
+                if !body_members.insert(function.blocks[current_block_index].id.0)
                     || predecessors[current_block_index].len() != 1
                     || predecessors[current_block_index][0] != expected_pred
                 {
                     continue 'header_loop;
                 }
                 let cur_block = &function.blocks[current_block_index];
+                body_instruction_count += cur_block.instructions.len();
+                if body_instruction_count > UNROLL_INSTRUCTION_BUDGET / MIN_UNROLL_TRIP_COUNT {
+                    continue 'header_loop;
+                }
                 if function
                     .boundary_settlements
                     .iter()
@@ -772,7 +935,9 @@ pub(super) fn unroll_tiny_constant_loops(
             } else {
                 continue;
             };
-            if preheader_index == header_idx || body_indices.contains(&preheader_index) {
+            if preheader_index == header_idx
+                || body_members.contains(function.blocks[preheader_index].id.0)
+            {
                 continue;
             }
 
@@ -872,6 +1037,14 @@ pub(super) fn unroll_tiny_constant_loops(
             ) else {
                 continue;
             };
+            // Include every cloned row (even copies) in the expansion bound
+            // before allocating or iterating. Check any additional induction
+            // materializations against the same budget after remapping.
+            if body_instruction_count == 0
+                || body_instruction_count > UNROLL_INSTRUCTION_BUDGET / trip_count
+            {
+                continue;
+            }
 
             // Coordinate with `SelectedLoopOptimization`: defer tiny constant-bound
             // 128-bit vector loops that can be widened to 256-bit AVX2 so early full
@@ -882,18 +1055,6 @@ pub(super) fn unroll_tiny_constant_loops(
                 trip_count,
                 environment,
             ) {
-                continue;
-            }
-
-            // Check total instruction budget and body instruction legality.
-            let body_instruction_count: usize = body_indices
-                .iter()
-                .map(|&block_index| function.blocks[block_index].instructions.len())
-                .sum();
-            if body_instruction_count == 0
-                || body_instruction_count > MAX_UNROLL_BODY_INSTRUCTIONS
-                || body_instruction_count * trip_count > MAX_UNROLL_EXPANDED_INSTRUCTIONS
-            {
                 continue;
             }
 
@@ -1011,7 +1172,7 @@ pub(super) fn unroll_tiny_constant_loops(
             // Ensure no body-defined vreg is used outside `body_indices` (except
             // via `back_edge_ref.bindings`, which is on `latch_idx`).
             for (blk_idx, block) in function.blocks.iter().enumerate() {
-                if removed_blocks[blk_idx] || body_indices.contains(&blk_idx) {
+                if removed_blocks[blk_idx] || body_members.contains(block.id.0) {
                     continue;
                 }
                 for inst in &block.instructions {
@@ -1140,11 +1301,6 @@ pub(super) fn unroll_tiny_constant_loops(
                 .cloned()
                 .collect();
 
-            // Clone body instructions and terminators before mutating `function`.
-            let cloned_body_blocks: Vec<Vec<SelectedInstruction>> = body_indices
-                .iter()
-                .map(|&block_index| function.blocks[block_index].instructions.clone())
-                .collect();
             let mut merged_jump_prov =
                 terminator_instruction(&function.blocks[header_idx].terminator)
                     .provenance
@@ -1171,7 +1327,8 @@ pub(super) fn unroll_tiny_constant_loops(
             let mut new_mem_accesses: Vec<SelectedMemoryAccess> =
                 Vec::with_capacity(body_mem_accesses.len() * trip_count);
             let mut new_vregs: Vec<VirtualRegister> = Vec::new();
-            let first_new_vreg_id = next_vreg_id;
+            let mut next_vreg_id = first_new_vreg_id;
+            let mut next_inst_id = first_instruction;
 
             // `current_param_values` maps each header BlockParameter to its value
             // entering the current iteration. On iteration 0, each parameter maps
@@ -1245,8 +1402,8 @@ pub(super) fn unroll_tiny_constant_loops(
                 }
 
                 let mut instruction_id_remap: StampMap<SelectedInstructionId> = StampMap::new();
-                for block_insts in &cloned_body_blocks {
-                    for orig_inst in block_insts {
+                for &block_index in &body_indices {
+                    for orig_inst in &function.blocks[block_index].instructions {
                         let new_inst_id = SelectedInstructionId(next_inst_id);
                         next_inst_id += 1;
                         instruction_id_remap.insert(orig_inst.id.0, new_inst_id);
@@ -1312,66 +1469,24 @@ pub(super) fn unroll_tiny_constant_loops(
             // Build final remap for exit edge and post-loop uses of header parameters.
             // Materialize the final induction value if `induction_register` is used on
             // the exit edge or anywhere outside the loop.
-            let mut iv_used_after_loop = false;
-            successor_registers(exit_edge_ref, |role, reg| {
+            let Some(mut live_on_exit) = exit_live_in(
+                function,
+                &predecessors,
+                &block_index_by_id,
+                branch_match.exit_block,
+            ) else {
+                continue 'header_loop;
+            };
+            successor_registers(exit_edge_ref, |role, register| {
                 if matches!(
                     role,
                     EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
-                ) && reg == branch_match.induction_register
-                {
-                    iv_used_after_loop = true;
+                ) {
+                    live_on_exit.push(register);
                 }
             });
-            if !iv_used_after_loop {
-                'scan_iv: for (blk_idx, block) in function.blocks.iter().enumerate() {
-                    if blk_idx == header_idx
-                        || removed_blocks[blk_idx]
-                        || body_indices.contains(&blk_idx)
-                    {
-                        continue;
-                    }
-                    for inst in &block.instructions {
-                        if inst.operands.iter().any(|operand| {
-                            !matches!(operand.access, RegisterOperandAccess::Def)
-                                && operand.virtual_register == branch_match.induction_register
-                        }) {
-                            iv_used_after_loop = true;
-                            break 'scan_iv;
-                        }
-                    }
-                    if terminator_instruction(&block.terminator)
-                        .operands
-                        .iter()
-                        .any(|operand| {
-                            !matches!(operand.access, RegisterOperandAccess::Def)
-                                && operand.virtual_register == branch_match.induction_register
-                        })
-                    {
-                        iv_used_after_loop = true;
-                        break 'scan_iv;
-                    }
-                    for succ in terminator_successors(&block.terminator) {
-                        successor_registers(succ, |role, reg| {
-                            if matches!(
-                                role,
-                                EdgeRegister::Argument
-                                    | EdgeRegister::Structural
-                                    | EdgeRegister::Case
-                            ) && reg == branch_match.induction_register
-                            {
-                                iv_used_after_loop = true;
-                            }
-                        });
-                        if iv_used_after_loop {
-                            break 'scan_iv;
-                        }
-                    }
-                }
-            }
-
-            if iv_used_after_loop {
+            if live_on_exit.contains(&branch_match.induction_register) {
                 let final_iv_register = VirtualRegisterId(next_vreg_id);
-                next_vreg_id += 1;
                 let final_iv_inst_id = SelectedInstructionId(next_inst_id);
                 next_inst_id += 1;
                 new_vregs.push(VirtualRegister {
@@ -1552,7 +1667,7 @@ pub(super) fn unroll_tiny_constant_loops(
                 for (blk_idx, block) in function.blocks.iter().enumerate() {
                     if blk_idx == header_idx
                         || removed_blocks[blk_idx]
-                        || body_indices.contains(&blk_idx)
+                        || body_members.contains(block.id.0)
                     {
                         continue;
                     }
@@ -1566,8 +1681,21 @@ pub(super) fn unroll_tiny_constant_loops(
                 remap_successor_arguments(&mut new_exit_edge, &post_loop_remap);
             }
 
+            let mut live_out = Vec::with_capacity(live_on_exit.len());
+            for original in live_on_exit {
+                let Some(&position) = vreg_meta.get(original.0) else {
+                    continue 'header_loop;
+                };
+                live_out.push((
+                    remap_register(original, &post_loop_remap),
+                    function.virtual_registers[position].class,
+                ));
+            }
+            if !expansion_fits(&unrolled_insts, &live_out, environment, keys, gpr64_class) {
+                continue 'header_loop;
+            }
+
             let jump_inst_id = SelectedInstructionId(next_inst_id);
-            next_inst_id += 1;
 
             // Commit the transformation to `function`.
             function.virtual_registers.extend(new_vregs);
@@ -1889,6 +2017,188 @@ mod tests {
                 blocks: SelectedBlocks::from(vec![entry, header, body, exit]),
             }
         }
+    }
+
+    impl LoopFixture {
+        fn counted_body(&self, limit: u128, instruction_count: u32) -> SelectedFunction {
+            let mut function = self.build_loop_with_header_bound(false);
+            function.blocks[1].instructions[0].kind = SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(limit),
+            };
+            let step = function.blocks[2].instructions.pop().unwrap();
+            let mut accumulator = 5;
+            for index in 0..instruction_count - 2 {
+                let destination = 8 + index;
+                let instruction = 12 + index;
+                function
+                    .virtual_registers
+                    .push(self.vreg(destination, scratch_origin(instruction, 2)));
+                function.blocks[2].instructions.push(self.inst(
+                    instruction,
+                    SelectedInstructionKind::WrappingAddI64,
+                    self.keys.add_i64,
+                    &[
+                        VirtualRegisterId(accumulator),
+                        VirtualRegisterId(2),
+                        VirtualRegisterId(destination),
+                    ],
+                ));
+                accumulator = destination;
+            }
+            function.blocks[2].instructions.push(step);
+            let SelectedTerminator::Jump { successor, .. } = &mut function.blocks[2].terminator
+            else {
+                unreachable!()
+            };
+            successor.bindings[1] = self.binding(accumulator, 3);
+            function
+        }
+
+        fn unroll(&self, function: &mut SelectedFunction) -> bool {
+            unroll_tiny_constant_loops(function, &self.env, &self.keys, self.gpr_class)
+        }
+    }
+
+    #[test]
+    fn unrolls_by_total_cost_across_trip_counts_and_body_sizes() {
+        let fixture = LoopFixture::new();
+        for (trips, body_size) in [(16, 12), (4, 32), (31, 3)] {
+            let mut function = fixture.counted_body(trips, body_size);
+            assert!(fixture.unroll(&mut function));
+            let additions = function
+                .blocks
+                .iter()
+                .flat_map(|block| &block.instructions)
+                .filter(|instruction| instruction.kind == SelectedInstructionKind::WrappingAddI64)
+                .count();
+            assert_eq!(additions as u128, trips * u128::from(body_size - 1));
+            assert_eq!(
+                selected_instructions::invariants::verify_selected_function_invariants(&function),
+                Ok(())
+            );
+        }
+        for (trips, body_size) in [(16, 13), (4, 49), (u128::from(u64::MAX), 2)] {
+            let mut function = fixture.counted_body(trips, body_size);
+            let original = function.clone();
+            assert!(!fixture.unroll(&mut function));
+            assert_eq!(function, original);
+        }
+    }
+
+    #[test]
+    fn flattened_jump_chain_costs_only_its_instructions() {
+        let fixture = LoopFixture::new();
+        let mut function = fixture.counted_body(16, 6);
+        let mut blocks: Vec<_> = function.blocks.iter().cloned().collect();
+        for block_id in 4..=7 {
+            let previous = if block_id == 4 {
+                2
+            } else {
+                block_id as usize - 1
+            };
+            let remaining = blocks[previous].instructions.split_off(1);
+            let backedge = std::mem::replace(
+                &mut blocks[previous].terminator,
+                SelectedTerminator::Jump {
+                    instruction: fixture.inst(
+                        20 + block_id,
+                        SelectedInstructionKind::Jump,
+                        fixture.keys.jump,
+                        &[],
+                    ),
+                    successor: fixture.succ(
+                        block_id,
+                        u64::from(block_id) + 1,
+                        u64::from(block_id) + 2,
+                        Vec::new(),
+                    ),
+                },
+            );
+            blocks.push(block_from_raw_ids(
+                block_id,
+                u64::from(block_id) + 1,
+                remaining,
+                backedge,
+            ));
+        }
+        function.blocks = SelectedBlocks::from(blocks);
+        assert!(fixture.unroll(&mut function));
+        assert_eq!(function.blocks.len(), 2);
+    }
+
+    #[test]
+    fn live_through_values_can_exhaust_the_register_budget() {
+        let fixture = LoopFixture::new();
+        let mut function = fixture.counted_body(16, 8);
+        let mut accumulator = VirtualRegisterId(3);
+        for index in 0..29 {
+            let input = 14 + index;
+            let output = 43 + index;
+            function
+                .virtual_registers
+                .push(fixture.vreg(input, scratch_origin(30 + index, 0)));
+            function.blocks[0].instructions.push(fixture.inst(
+                30 + index,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(u128::from(index)),
+                },
+                fixture.keys.materialize_i64,
+                &[VirtualRegisterId(input)],
+            ));
+            function.blocks[3].instructions.push(fixture.inst(
+                60 + index,
+                SelectedInstructionKind::WrappingAddI64,
+                fixture.keys.add_i64,
+                &[
+                    accumulator,
+                    VirtualRegisterId(input),
+                    VirtualRegisterId(output),
+                ],
+            ));
+            accumulator = VirtualRegisterId(output);
+        }
+        for index in 0..29 {
+            function
+                .virtual_registers
+                .push(fixture.vreg(43 + index, scratch_origin(60 + index, 2)));
+        }
+        selected_instructions::terminator_instruction_mut(&mut function.blocks[3].terminator)
+            .operands[0]
+            .virtual_register = accumulator;
+        let original = function.clone();
+        assert!(!fixture.unroll(&mut function));
+        assert_eq!(function, original);
+    }
+
+    #[test]
+    fn trip_count_rejects_last_step_wrap_in_both_domains() {
+        assert!(
+            compute_exact_trip_count(
+                BoundComparison::UnsignedLessOrEqual,
+                IntegerValue::Unsigned(u128::from(u64::MAX - 15)),
+                IntegerValue::Unsigned(u128::from(u64::MAX)),
+                1,
+            )
+            .is_none()
+        );
+        assert!(
+            compute_exact_trip_count(
+                BoundComparison::SignedLessThan,
+                IntegerValue::Signed(i128::from(i64::MAX - 31)),
+                IntegerValue::Signed(i128::from(i64::MAX)),
+                2,
+            )
+            .is_none()
+        );
+        assert_eq!(
+            compute_exact_trip_count(
+                BoundComparison::SignedLessThan,
+                IntegerValue::Signed(-30),
+                IntegerValue::Signed(1),
+                2,
+            ),
+            Some((16, IntegerValue::Signed(2)))
+        );
     }
 
     #[test]
