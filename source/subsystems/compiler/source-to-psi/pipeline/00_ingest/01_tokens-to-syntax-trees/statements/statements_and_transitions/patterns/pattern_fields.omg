@@ -10,6 +10,7 @@ use {psi_tokens}/token_stream.omg as text;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {source_parser_patterns}/fields.omg as pattern;
 use {syntax_trees_text}/expressions/values.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Issue [copy] {
     case MissingBrace;
@@ -36,9 +37,11 @@ machine append(
     selector: |semantics|::PatternSelector,
     member: |ids|::Identifier,
     action: |values|::MatchFieldAction
-) -> bool8 {
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     let slot: u32 = table.match_field_count;
-    let outcome: bool8 = match slot < 4294967295u32 && (slot as u64) < table.match_fields.length {
+    let outcome: bool8 = match slot < 4294967294u32 && |values|::ensure_match_field_len(table, (slot as u64) + 1u64) {
         false -> false,
         true -> {
             |values|::expr_match_fields_set(
@@ -64,7 +67,9 @@ public machine positional(
     opening: |input|::ParserCursor,
     generation: u32,
     table: @mutable |values|::ExpressionTable
-) -> Result {
+) -> Result
+    reaches |virtual_memory|::OsPageMemory
+{
     let parsed: |pos|::PositionalPatternResult = |pos|::append_positional_pattern(
         stream,
         source,
@@ -109,12 +114,14 @@ public machine named(
     opening: |input|::ParserCursor,
     generation: u32,
     table: @mutable |values|::ExpressionTable
-) -> Result {
+) -> Result
+    reaches |virtual_memory|::OsPageMemory
+{
     let first: u64 = table.match_field_count as u64;
-    let capacity: u64 = table.match_fields.length;
+    let fuel: u64 = (opening.end as u64) -| (opening.pos as u64);
     let outcome: Result = match |input|::cursor_code(stream, opening) == |input|::PUNCT_LEFT_BRACE {
         false -> Result::Refused { issue: Issue::MissingBrace, site: opening },
-        true -> fields(source, stream, |input|::cursor_advance(stream, opening), generation, table, first, capacity)
+        true -> fields(source, stream, |input|::cursor_advance(stream, opening), generation, table, first, fuel)
     };
     outcome
 }
@@ -128,6 +135,7 @@ machine fields(
     first: u64,
     remaining: u64
 ) -> Result
+    reaches |virtual_memory|::OsPageMemory
     terminates by remaining
 {
     let code: u8 = |input|::cursor_code(stream, cursor);
@@ -175,7 +183,9 @@ machine field(
     generation: u32,
     table: @mutable |values|::ExpressionTable,
     first: u64
-) -> Result {
+) -> Result
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: Result = match |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { .. } -> Result::ExpectedIdentifier { site: cursor },
         |input|::IdentifierResult::Taken { member, rest } -> {

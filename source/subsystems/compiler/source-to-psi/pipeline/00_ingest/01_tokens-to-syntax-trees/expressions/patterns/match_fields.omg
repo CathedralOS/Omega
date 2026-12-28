@@ -237,8 +237,10 @@ public machine publish(
     let base: u32 = table.match_field_count;
     let used: u64 = base as u64;
     let items: @[|values|::TableMatchField] = |dynamic_buffer|::as_slice::<|values|::TableMatchField>(@pending.items);
-    let outcome: bool8 = match first <= end && end <= items.length && used <= table.match_fields.length && end - first <= table.match_fields.length - used
-            && end - first <= 4294967295u64 - used {
+    let outcome: bool8 = match first <= end && end <= items.length && used <= 4294967294u64 && end - first <= 4294967294u64 - used && |values|::ensure_match_field_len(
+            table,
+            used + (end - first)
+        ) && used <= table.match_fields.length && end - first <= table.match_fields.length - used {
         false -> false,
         true -> {
             let expression_count: u64 = table.count;
@@ -369,15 +371,15 @@ public machine bind_row(
     frame: @mutable |arms|::Frame,
     offset: u64
 ) -> bool8
-    requires offset <= |values|::MATCH_ARM_CAPACITY
-    terminates by |values|::MATCH_ARM_CAPACITY - offset
+    requires offset <= 4294967295u64
+    terminates by 4294967295u64 - offset
 {
     let first: u64 = frame.row_start as u64;
     let subject: u64 = frame.subjects.start.arena_index as u64;
     let outcome: bool8 = match {
         offset == (frame.subjects.count as u64) -> true,
         subject + offset > 4294967295 -> false,
-        offset >= |values|::MATCH_ARM_CAPACITY || first == 0 || subject == 0 || first + offset - 1 >= table.patterns.length -> false,
+        first == 0 || subject == 0 || first + offset - 1 >= table.patterns.length -> false,
         _ -> {
             let component: |values|::MatchPattern = |values|::expr_patterns_get(table, first + offset - 1);
             let bound: bool8 = match component {
