@@ -37,8 +37,18 @@ Inside an ordinary Omega machine, a nested `asm machine` is a
 body. Declare it after the executable statements and call it by name. It has
 its own entry, signature, contract and checked exits. Pass runtime operands
 explicitly, including writable destinations. Nesting captures no locals or
-registers. Inlining must preserve the observable effects, order, proof
-obligations and calling constraints of a separately checked call.
+registers.
+
+By default, an `asm machine` is semantic rather than byte-exact. The compiler
+owns prologue, epilogue, register allocation, and instruction realization, may
+optimize, coalesce, or eliminate dead instructions (including dead `nop`
+instructions), and chooses whether to inline a direct call or emit an
+out-of-line call under the same rules as an ordinary `machine`. Taking
+`address_of` requires an addressable realization without preventing direct calls
+from being inlined elsewhere. Inlining must preserve the observable effects,
+order, proof obligations, and calling constraints of a separately checked call.
+For exact 1:1 authored instruction emission, declare the [`verbatim`](#verbatim-assembly)
+clause.
 
 Within an assembly body, nested assembly machines are local continuations,
 not fresh ABI entries. Entering one along a local edge neither allocates a frame
@@ -57,12 +67,13 @@ a nested declaration simply because the preceding source ends. Instructions use
 | `transition -> next;` | Checked fall-through to the physically adjacent local block, emitting no transfer instruction. |
 | `jmp target;` | Direct branch to a visible local continuation, including sibling edges and backedges. |
 | Conditional jump followed by `transition -> next;` | One conditional terminator: the instruction names the taken edge, and the transition names the adjacent not-taken edge. |
-| A catalog-defined return or other exit | Checked completion under the enclosing entry/exit plan, or the contracted environment exit. |
+| Implicit normal completion at `}` | Checked normal completion of the enclosing machine on a straight-line body or terminal leaf block, with compiler-owned epilogue and return (or direct continuation when inlined). |
+| A catalog-defined return or other exit | Explicit checked completion (`ret;`) under the enclosing entry/exit plan, or the contracted hardware/environment exit (`iretq;`, `sysretq;`, etc.). |
 
 A conditional jump must be its block's final native instruction, immediately
 followed by its `transition` with no intervening or trailing statements. An
-unconditional transfer or return ends the block immediately. There is no `else`
-suffix and no implicit successor.
+unconditional transfer or explicit exit ends the block immediately. There is no
+`else` suffix and no implicit fall-through into a nested or sibling block.
 
 ```omega
 asm machine drain(count: u32)
@@ -89,7 +100,6 @@ registers ecx = count
     asm machine done
     requires ecx == 0
     {
-        ret;
     }
 }
 ```
@@ -104,8 +114,16 @@ moves, prologues, or hidden setup on that edge. The backend may relax or elide
 an actual `jmp` where semantics allow without weakening `transition`'s
 zero-instruction guarantee.
 
-Every path must end in a checked transfer or exit. Reaching the closing
-brace cannot return to the caller.
+On an ordinary `asm machine` (and on a non-exact-control `verbatim`
+`asm machine`), reaching the closing brace `}` of a block with no trailing
+transfer is a checked normal return from the enclosing machine—provided the
+block declares no nested local continuations that would require an explicit
+control edge. Blocks that declare nested local continuations must end with an
+explicit transfer (`transition -> next;`, `jmp target;`, or a conditional jump
+with `transition -> next;`) or explicit exit; control never falls through
+implicitly into a nested or sibling block. Exact-control entries reject implicit
+`}` completion and must end in an explicit hardware exit (`ret;`, `iretq;`,
+`sysretq;`, or a checked jump).
 
 ## Contracts and clobbers
 
@@ -176,11 +194,12 @@ Explicit working-register choices must obey instruction and state constraints.
 
 There is no `outputs result = register` clause. The signature defines the
 logical result, and the calling plan defines every physical result location. At
-a checked `ret`, the implementation proves initialization and validity of every
-result component, plus postconditions, ownership dispositions, stack state, and
-preserved registers. Results may use zero or more registers or an indirect
-destination; a two-field record need not return in two registers. Authorized
-writes through parameters stay separate effects.
+a checked `ret;` or implicit normal completion at `}`, the implementation proves
+initialization and validity of every result component, plus postconditions,
+ownership dispositions, stack state, and preserved registers. Results may use
+zero or more registers or an indirect destination; a two-field record need not
+return in two registers. Authorized writes through parameters stay separate
+effects.
 
 For example, Microsoft x64 returns a 16-byte C-layout record via a
 caller-supplied buffer whose hidden pointer arrives in `rcx`, with writable
@@ -194,6 +213,56 @@ Whole-machine assembly does not promise zero generated entry/exit code.
 Exact-control entries must account for their full validated entry, stack,
 restoration, and exit contract; no uncontracted prologue, spill, or epilogue is
 allowed. Using physical registers never grants control of a caller’s ABI.
+
+<a id="verbatim-assembly"></a>
+
+## Verbatim assembly
+
+Declaring the `verbatim` clause on an `asm machine` instructs the compiler to
+emit the exact authored instruction sequence 1:1 without instruction rewriting,
+substitution, reordering, or dead-code elimination:
+
+```omega
+public asm machine padded_increment(value: u32) -> u32
+    verbatim
+    registers eax = value
+{
+    nop;
+    add eax, 1;
+}
+```
+
+- **Assembly-only clause:** `verbatim` is valid only on `asm machine`
+  declarations and rejects on ordinary `machine` declarations.
+- **Exact static emission:** Every authored instruction in a `verbatim` body
+  survives optimization and lowers in source order under deterministic canonical
+  encoding (for example, `nop;` emits a literal `0x90` byte on x86-64 rather
+  than being eliminated as dead code). Published native code is verified after
+  emission and linking to confirm that every `verbatim` body preserves its exact
+  authored instruction sequence.
+- **Orthogonal to inlining:** `verbatim` governs the authored instruction
+  sequence, not call-versus-inline placement. A `verbatim` `asm machine` that
+  completes normally at `}` may still be inlined or emitted out-of-line by the
+  compiler: when inlined, the exact authored instructions are spliced intact at
+  the call site; when called out-of-line, compiler-owned prologue, epilogue,
+  and return code may surround the verbatim body without altering the authored
+  instructions inside it.
+- **Exact-control entries:** On an exact-control hardware or naked entry (such
+  as an IDT, `SYSCALL`, or interrupt stub carrying an explicit `iretq;`,
+  `sysretq;`, or naked `ret;` exit under an exact-control entry plan), no
+  compiler-synthesized prologue, epilogue, spill, or hidden `registers`-binding
+  move is permitted. Any calling-plan mismatch or `registers` initialization
+  that would require unauthored instructions rejects, and implicit `}`
+  completion is disallowed.
+- **Full verification preserved:** `verbatim` disables instruction rewriting and
+  elision inside the body, never Omega's instruction catalog, proof, ownership,
+  CPU-feature, authority, or termination verification.
+- **Separate from executable mutation:** `verbatim` promises exact static
+  emission, not runtime self-modification. Callers and optimizers may continue
+  to rely on an immutable `verbatim` machine's verified contract without
+  deoptimization cost. Runtime executable mutation belongs to an explicit
+  Build-admitted unsafe capability paired with an opaque boundary so callers
+  never assume the target body remains immutable across mutations.
 
 ## Generics, slices and tracked storage
 
@@ -311,7 +380,6 @@ asm machine add_i32x8_avx2(left: @[i32; 8], right: @[i32; 8], output: @mutable [
 requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     vpaddd_i32x8 $output, left, right;
-    ret;
 }
 
 // Runtime dispatch in a default build (crash-free):
@@ -328,7 +396,6 @@ asm machine add_i32x8_or_trap(left: @[i32; 8], right: @[i32; 8], output: @mutabl
 crashes? Trap !|x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
     vpaddd_i32x8 $output, left, right;
-    ret;
 }
 ```
 
