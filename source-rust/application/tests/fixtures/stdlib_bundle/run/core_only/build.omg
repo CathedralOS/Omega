@@ -1,0 +1,7 @@
+use main.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "core_only" };
+}

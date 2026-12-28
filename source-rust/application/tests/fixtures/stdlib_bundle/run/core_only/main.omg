@@ -1,0 +1,10 @@
+use {omega}/language/core/collections/slice.omg as slices;
+
+public machine compare(
+    left: @[u8],
+    right: @[u8]
+) -> i8
+    reaches none
+{
+    |slices|::bytes_compare(left, right)
+}

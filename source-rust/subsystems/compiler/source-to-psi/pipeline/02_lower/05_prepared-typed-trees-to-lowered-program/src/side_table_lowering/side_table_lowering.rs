@@ -584,6 +584,8 @@ pub enum SideTableEntryScope {
     /// Like `Auto` when `sources` includes a user Build file, and
     /// `PrimaryFile` otherwise (used for product and conformance compilations).
     ProductOrPrimaryFile,
+    /// Include closed runtime declarations from the captured toolchain.
+    StdlibInventory,
     /// Lower only `input.entry_specialization` without seeding uncalled
     /// peers in the primary source file.
     Specialization,
@@ -668,6 +670,7 @@ pub struct SideTableLoweredOutput {
 }
 
 enum EntryScope {
+    StdlibInventory,
     PrimaryFile,
     Specialization,
     Initializer(syntax_trees::item::ItemHandle),
@@ -713,6 +716,7 @@ pub fn lower_side_table_bodies(
     let mut owned_initializer_roots: Vec<u32> = Vec::new();
     let (scope, roots): (EntryScope, &[u32]) = match entry_scope {
         SideTableEntryScope::Auto => (input.entry_scope(), extra_root_symbols),
+        SideTableEntryScope::StdlibInventory => (EntryScope::StdlibInventory, extra_root_symbols),
         SideTableEntryScope::PrimaryFile => (EntryScope::PrimaryFile, extra_root_symbols),
         SideTableEntryScope::ProductOrPrimaryFile => {
             let has_user_build_source = sources.is_some_and(|map| {

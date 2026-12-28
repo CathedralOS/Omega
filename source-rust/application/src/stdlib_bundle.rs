@@ -1,8 +1,9 @@
 //! Explicit emission of shipped Format 330 bundled `omega::` stdlib `.psi`
 //! artifacts (`<out>/build/<pkg>.psi` and `<out>/product/<target>/<pkg>.psi`).
 //!
-//! Invoked explicitly by release/build tooling (`emit_stdlib_psi` example and
-//! `xtask release-bundle`). Always compiles fresh from `source/library`, binds
+//! Run the `emit_stdlib_psi` example to emit per-package Build and Product
+//! artifacts and a target-specific core Product. Each emission reads live
+//! sources from `source/library`, binds
 //! every artifact with `compiler_identity::compiler_identity()` + live BLAKE3
 //! `source_digest` + whole-file BLAKE3, writes atomically, and self-verifies
 //! each emitted file via zero-copy `MappedPsiFile::open`.
@@ -68,6 +69,12 @@ fn emit_stdlib_bundle_inner(
 ) -> Result<EmittedStdlibBundle, String> {
     let library_root = package_compilation::toolchain_library::root()?;
     let catalog = stdlib_bundle::bundled_package_entries(&library_root)?;
+    if catalog
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("core"))
+    {
+        return Err("bundled package name `core` is reserved for the toolchain mount".into());
+    }
     let compiler_id = compiler_identity::compiler_identity();
 
     let mut build_artifacts = Vec::new();
@@ -182,40 +189,74 @@ fn emit_stdlib_bundle_inner(
         Default::default(),
     )?;
     let core_tree = core_captured.tree();
+    // Core is a toolchain mount. Open an ordinary entryless package that
+    // imports its runtime modules, so their identities are the same as in a
+    // consumer. This also keeps core-only proofs out of unrelated packages.
+    let core_package = scratch.path().join("core");
+    std::fs::create_dir(&core_package).map_err(|error| error.to_string())?;
+    let core_build = core_package.join("build.omg");
+    std::fs::write(
+        &core_build,
+        "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"stdlib_core\" }; }\n",
+    ).map_err(|error| error.to_string())?;
+    std::fs::write(
+        core_package.join("main.omg"),
+        include_str!("stdlib_bundle/core.omg"),
+    )
+    .map_err(|error| error.to_string())?;
 
     for &target in targets {
         let target_name = target.target_name();
-        for (package_name, directory) in &catalog {
+        let products = std::iter::once(("core", None)).chain(
+            catalog
+                .iter()
+                .map(|(name, directory)| (name.as_str(), Some(directory))),
+        );
+        for (package_name, directory) in products {
             package_manager::project::clear_in_process_bundled_records();
-            let package_dir = library_root.join(directory);
-            let build_omg = package_dir.join("build.omg");
-            if !build_omg.is_file() {
-                continue;
-            }
-            let pkg_captured = package_compilation::toolchain_library::capture_member(
-                &library_root,
-                directory,
-                Default::default(),
-            )?;
+            let (planned, package_tree) = if let Some(directory) = directory {
+                if !library_root.join(directory).join("build.omg").is_file() {
+                    continue;
+                }
+                let captured = package_compilation::toolchain_library::capture_member(
+                    &library_root,
+                    directory,
+                    Default::default(),
+                )?;
+                let product = package_manager::project::open_bundled_package_whole_product(
+                    package_name,
+                    target,
+                    scratch.path(),
+                )
+                .map_err(|rows| diagnostics::join_messages(&rows))?;
+                (
+                    std::rc::Rc::new(product),
+                    std::sync::Arc::clone(captured.tree()),
+                )
+            } else {
+                let product = package_manager::project::open_product(
+                    &core_build,
+                    target,
+                    true,
+                    &scratch.path().join("core-session"),
+                    None,
+                )
+                .map_err(|rows| diagnostics::join_messages(&rows))?;
+                (product, std::sync::Arc::clone(core_tree))
+            };
             let source_digest = stdlib_bundle::bundled_product_source_digest(
                 package_name,
                 target_name,
-                pkg_captured.tree(),
+                &package_tree,
                 core_tree,
             );
-            let planned = package_manager::project::open_bundled_package_whole_product(
-                package_name,
-                target,
-                scratch.path(),
-            )
-            .map_err(|rows| diagnostics::join_messages(&rows))?;
-
             let stage = planned
                 .product_stage(&[target])
                 .map_err(|rows| diagnostics::join_messages(&rows))?;
             let session = source_compiler::ProofSession::new(compiler_id, None)
                 .with_source_digest(source_digest);
             let mut source = stage.source();
+            source.product.policy.include_core_runtime = directory.is_none();
             let targets_slice = [target_name];
             source.product.calling_targets = &targets_slice;
             source.product.realization_targets = &targets_slice;
@@ -250,7 +291,7 @@ fn emit_stdlib_bundle_inner(
             }
             product_artifacts.push((
                 target_name.to_owned(),
-                package_name.clone(),
+                package_name.to_owned(),
                 destination,
                 bytes.len(),
             ));

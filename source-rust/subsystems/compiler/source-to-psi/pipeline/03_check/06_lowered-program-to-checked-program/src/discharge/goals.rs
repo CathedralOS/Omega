@@ -1426,8 +1426,11 @@ pub(crate) fn decide_indexed_discharged(
     let concerns = Construct::Obligation(obligation);
     let proofs = verified_goals.and_then(|cache| cache.proofs.as_ref());
     let candidate_seal = proofs.and_then(|proofs| proofs.candidate(id, obligation, &goal));
+    // When recording, consult already verified goals before adding another
+    // premise-free certificate. The cold path omits those redundant rows.
     if let (Some(proofs), Some(seal)) = (proofs, candidate_seal)
         && seal.has_no_hypotheses()
+        && !(proofs.records_output() && matches!(seal_mode, EvidenceMode::None))
     {
         knowledge.check_bad_rows(graph, tables, id, concerns, point)?;
         let cache = verified_goals.filter(|_| matches!(seal_mode, EvidenceMode::None));

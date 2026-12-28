@@ -156,6 +156,9 @@ use policy::{declarations, retained_application};
 /// Policy declarations and execution records returned by the Build.
 #[derive(Clone, Default)]
 pub struct ProductPolicyInputs<'a> {
+    /// Explicit distribution emission requests the captured core runtime as
+    /// declaration roots, independently of any consuming package.
+    pub include_core_runtime: bool,
     /// Package owning the executed Build source.
     pub activation_owner: Option<semantic_vocabulary::PackageKeyIdentity>,
     /// Direct grants for Build files retained alongside the Product.

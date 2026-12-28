@@ -2,6 +2,8 @@
 
 [Discharge](src/discharge/discharge.rs) ranks active machines before candidates for proof reuse. It checks up to 256 machines per wave and restores machine order for refusals and proof seals. A reuse candidate must still match the current proof inputs. [Write-frame validation](../../../../psi/semantics/src/storage/regions/borrowed_storage/write_frames.rs) uses the same traversal for source admission and received artifacts.
 
+[The proof ledger](src/discharge/ledger.rs) keeps every certificate span with the same nominal machine identity. Nested declarations can share a local name, and an obligation can move when the program changes. Discharge tries the live ordinal first. A shifted candidate must match the goal and take the live evidence identity. The checker resolves the premises at the current program point and verifies the proof in the kernel. With timings enabled, `[stdlib]` separates candidate matches, verified hits and machines that still needed search. A partial hit contributes to both of the last two counts.
+
 [Publication](src/publication/publication.rs) computes Product branch warnings while proof tables are available. Build execution discards these optional warnings. A caller that requests deferred warnings retains the inputs needed to compute them later.
 
 [Examination](src/verdict/examination.rs) includes lowered calling requests in

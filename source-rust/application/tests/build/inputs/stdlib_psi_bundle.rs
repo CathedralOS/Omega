@@ -297,6 +297,68 @@ fn shipped_format_330_stdlib_psi_verifies_accelerates_and_fails_closed() {
         "Pass 2 reused + rechecked must equal total: {warm_pass2}"
     );
 
+    // Use two absent destinations. An existing --emit-psi output would supply
+    // a same-program prior and hide failures in the shipped bundle path.
+    let emit = |source: &str, label: &str, bundle: &std::ffi::OsStr| {
+        let path = scratch.path().join(format!("{label}.psi"));
+        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .current_dir(&root)
+            .env("OMEGA_STDLIB_PSI_DIR", bundle)
+            .args(["--timings", "--emit-psi"])
+            .arg(&path)
+            .arg(root.join(source))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{report}");
+        let pass = find_tier6a_pass(&report, 1);
+        let bytes = fs::read(path).unwrap();
+        assert!(CanonicalTerminalArtifact::decode_proof_ledger(&bytes).is_some());
+        (bytes, parse_metric(pass, "reused"))
+    };
+    let core_only = "source-rust/application/tests/fixtures/stdlib_bundle/run/core_only/build.omg";
+    for (name, source) in [
+        (
+            "bubble",
+            "samples/programs/algorithms/bubble_sort/build.omg",
+        ),
+        ("standalone", core_only),
+    ] {
+        let (cold_bytes, cold_reused) =
+            emit(source, &format!("{name}-cold"), std::ffi::OsStr::new("off"));
+        let (bundled_bytes, bundled_reused) =
+            emit(source, &format!("{name}-bundled"), stdlib_dir.as_os_str());
+        assert_eq!(cold_reused, 0);
+        assert!(bundled_reused > 0, "{name} did not reuse any proofs");
+        assert!(
+            cold_bytes == bundled_bytes,
+            "bundled proof selection changed the published Psi bytes for {name}"
+        );
+    }
+
+    // The core-only consumer uses no catalog package. Its only available
+    // proofs must come from the target's core ledger.
+    let broken_core = scratch.path().join("broken-core");
+    let core_path = package_compilation::stdlib_bundle::stdlib_product_psi_path(
+        &stdlib_dir,
+        target_name,
+        "core",
+    );
+    let copy = package_compilation::stdlib_bundle::stdlib_product_psi_path(
+        &broken_core,
+        target_name,
+        "core",
+    );
+    fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    let mut bytes = fs::read(&core_path).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    fs::write(copy, bytes).unwrap();
+    let (after_tamper, reused) = emit(core_only, "broken", broken_core.as_os_str());
+    assert_eq!(reused, 0);
+    assert!(after_tamper == fs::read(scratch.path().join("standalone-cold.psi")).unwrap());
+
     // Zero implicit caches: TEMP stays empty and shipped stdlib dir is untouched.
     assert!(
         collect_relative_files(&temp_dir).is_empty(),

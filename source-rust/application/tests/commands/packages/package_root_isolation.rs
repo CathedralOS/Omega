@@ -1,8 +1,8 @@
 // We verify that the public CLI isolates package locks, target sections, and
 // acceptance pins per project root.
 use super::{
-    application_manifest_with_dependencies, assert_omega_with_library_succeeds, package_manifest,
-    project, run_omega_with_library,
+    application_manifest_with_dependencies, assert_omega_with_library_succeeds, project,
+    run_omega_with_library,
 };
 
 use platform_custody::temporary_directory::TemporaryDirectory;
@@ -199,7 +199,7 @@ fn offline_local_packages_supply_each_roots_native_output() {
         "linux_x86_64",
         "build.omg",
     ];
-    let dependency_build = package_manifest("marker");
+    let dependency_build = super::package_manifest("marker");
     for (root_directory, marker) in [(&first_root, b'A'), (&second_root, b'B')] {
         project::write(
             root_directory,
