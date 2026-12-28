@@ -578,7 +578,7 @@ public machine can_default_payload(
     }
 }
 
-machine zero_available(
+public machine zero_available(
     pool: @|types|::TypePool,
     program: @|lowered_program|::LoweredProgram,
     value: u32,
