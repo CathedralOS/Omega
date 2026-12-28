@@ -33,6 +33,8 @@ pub(super) struct Examined {
 pub(super) struct ExamineOptions<'a> {
     pub(super) retention: crate::discharge::DischargeRetention,
     pub(super) pass_one_reuse: crate::PassOneDischargeReuse<'a>,
+    pub(super) capture_lowered_inputs:
+        Option<&'a mut arena::IdTable<MachineId, terminal_check_tables::MachineTables>>,
     pub(super) proof_session: Option<&'a crate::ProofSession>,
     pub(super) verified_prelude: Option<crate::publication::VerifiedPreludeRequest<'a>>,
     pub(super) policy: crate::ProofWorkPolicy,
@@ -43,6 +45,7 @@ impl Default for ExamineOptions<'_> {
         Self {
             retention: crate::discharge::DischargeRetention::RetainAll,
             pass_one_reuse: crate::PassOneDischargeReuse::None,
+            capture_lowered_inputs: None,
             proof_session: None,
             verified_prelude: None,
             policy: crate::ProofWorkPolicy::default(),
@@ -68,6 +71,7 @@ pub(super) fn examine(
     let ExamineOptions {
         retention,
         pass_one_reuse,
+        capture_lowered_inputs,
         proof_session,
         verified_prelude,
         policy,
@@ -199,6 +203,13 @@ pub(super) fn examine(
     {
         let _phase = monitor.handle().phase("owned_cleanup");
         crate::owned_cleanup::materialize(&mut elaboration).map_err(fall_back_or_defect)?;
+    }
+    if let Some(lowered_inputs) = capture_lowered_inputs {
+        // Capture the lowered machine tables after deterministic source-side
+        // owned-cleanup materialization (before any private inference or proof
+        // discharge), so Pass 2's in-place optimization sees cleanup invocation
+        // rows matching `elaboration.module` and `elaboration.sources`.
+        *lowered_inputs = elaboration.tables.machines.clone();
     }
     let mut formation_refusals = Vec::new();
     let reuse_for_prepare = match &pass_one_reuse {

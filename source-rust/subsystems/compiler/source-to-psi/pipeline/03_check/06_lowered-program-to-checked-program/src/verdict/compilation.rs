@@ -411,6 +411,7 @@ pub(crate) fn rejudge_optimized_closure(
                     crate::PassOneDischargeReuse::None,
                     crate::PassOneDischargeReuse::Reuse,
                 ),
+                capture_lowered_inputs: None,
                 proof_session,
                 verified_prelude: None,
                 policy,
@@ -548,11 +549,6 @@ pub(crate) fn judge_compilation_judgment(
                 &examined_witnesses,
             );
             let carried = carried(&closure, &forms, &witnesses, &prepared.specializations);
-            if retain_reuse {
-                // Values, places, edges, roots, invocations and obligations are
-                // copy-on-write. No body, source map or inferred fact is copied.
-                lowered_inputs = closure.tables.machines.clone();
-            }
             let retention = if options.retain_all {
                 crate::discharge::DischargeRetention::RetainAll
             } else {
@@ -578,6 +574,7 @@ pub(crate) fn judge_compilation_judgment(
                 ExamineOptions {
                     retention,
                     pass_one_reuse: reuse_mode,
+                    capture_lowered_inputs: retain_reuse.then_some(&mut lowered_inputs),
                     proof_session,
                     verified_prelude,
                     policy,

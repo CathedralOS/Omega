@@ -1264,6 +1264,73 @@ machine pause() suspends? {}
             "invalid program must still be rejected by Stage 06 verdict"
         );
     }
+
+    #[test]
+    fn post_optimization_check_preserves_materialized_owned_cleanup_invocations() {
+        use ::optimization::{PsiOptimization, PsiOptimizationSelections};
+
+        let valid_source = "
+            use {omega}/language/core/memory/layout.omg;
+            use {omega}/language/core/types/reflect.omg;
+
+            data Counter {
+                value: u64;
+            }
+
+            data Resource<'view>
+                access |layout|::DroppedBy<|reflect|::callable(drop_resource)> {
+                dropped: @'view mutable Counter;
+                valid: u64;
+                value: u64;
+            }
+
+            machine drop_resource(resource: Resource)
+                requires resource.valid == 1u64 {
+                let { dropped, valid, value as _ } = move resource;
+                dropped.value = valid;
+            }
+
+            machine exercise(dropped: @mutable Counter) -> u64
+                ensures result <= 50u64 {
+                let outcome: Resource = Resource { dropped: dropped, valid: 1u64, value: 30u64 };
+                outcome.value
+            }
+
+            machine entry() -> u64 {
+                mutable dropped: Counter = Counter { value: 0u64 };
+                let result: u64 = exercise(@mutable dropped);
+                result
+            }
+        ";
+        let selections =
+            PsiOptimizationSelections::new([PsiOptimization::ControlFlowCleanup]).unwrap();
+        judge_publication(
+            crate::SideTableTestCompilation::from_elaboration(
+                crate::test_pipeline::lower_entry_with_core(valid_source),
+            ),
+            PublicationJudgmentRequest {
+                selections: selections.clone(),
+                ..Default::default()
+            },
+        )
+        .expect("owned cleanup with requires must pass Pass 1, optimization, and Pass 2 recheck");
+
+        // Negative twin: violating the owned cleanup `requires` contract must still be refused.
+        let invalid_source = valid_source.replace("valid: 1u64", "valid: 0u64");
+        assert!(
+            judge_publication(
+                crate::SideTableTestCompilation::from_elaboration(
+                    crate::test_pipeline::lower_entry_with_core(&invalid_source)
+                ),
+                PublicationJudgmentRequest {
+                    selections,
+                    ..Default::default()
+                },
+            )
+            .is_err(),
+            "unproved owned cleanup requires contract must remain refused"
+        );
+    }
 }
 
 // Deduplicates spanned diagnostics while preserving first-seen order via lazy open-addressed lookup.
