@@ -1198,13 +1198,90 @@ fn check_vector_bank(
     Ok(())
 }
 
+fn encode_packed_store_128_streaming(
+    physical: &ValidatedPhysicalRegisterModel,
+    byte_offset: u32,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    use super::emit::{append_base_displacement, modrm, rex};
+    check_alt(physical, alternative, Family::PackedStore128Streaming)?;
+    let &[base_operand, vector_operand] = operands else {
+        return Err(Error::OperandCountMismatch);
+    };
+    if !byte_offset.is_multiple_of(16) {
+        return Err(Error::EncodedFormMismatch);
+    }
+    let disp = i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
+    let base = resolve_gpr(physical, base_operand)?;
+    let vector = resolve_xmm(physical, vector_operand)?;
+    if vector >= 16 {
+        return Err(Error::EncodedFormMismatch);
+    }
+    let mut nt_bytes = Vec::with_capacity(10);
+    nt_bytes.push(0x66);
+    let prefix = rex(false, vector, 0, base);
+    if prefix != 0x40 {
+        nt_bytes.push(prefix);
+    }
+    nt_bytes.extend_from_slice(&[0x0f, 0xe7]);
+    append_base_displacement(&mut nt_bytes, vector, base, disp);
+
+    let mut unaligned_bytes = Vec::with_capacity(10);
+    unaligned_bytes.push(0xf3);
+    if prefix != 0x40 {
+        unaligned_bytes.push(prefix);
+    }
+    unaligned_bytes.extend_from_slice(&[0x0f, 0x7f]);
+    append_base_displacement(&mut unaligned_bytes, vector, base, disp);
+
+    // Since `byte_offset % 16 == 0`, `(base + byte_offset) & 0xf == base & 0xf`.
+    // Emit `testb $0xf, base_lo; jnz unaligned; movntdq [base+disp], xmm; jmp done; movdqu [base+disp], xmm`.
+    // Ordering `sfence` is hoisted out of loops by Stage `01_select/02` (`x86_forms.rs`).
+    let mut bytes = Vec::with_capacity(8 + nt_bytes.len() + unaligned_bytes.len());
+    bytes.extend_from_slice(&[rex(false, 0, 0, base), 0xf6, modrm(3, 0, base), 0x0f]);
+    bytes.extend_from_slice(&[0x75, (nt_bytes.len() + 2) as u8]);
+    bytes.extend_from_slice(&nt_bytes);
+    bytes.extend_from_slice(&[0xeb, unaligned_bytes.len() as u8]);
+    bytes.extend_from_slice(&unaligned_bytes);
+
+    let condition_flags_units = super::request_validation::canonical_view_tables()
+        .condition_flags_units
+        .clone();
+    Ok(ValidatedX86_64SelectedFormEncoding {
+        bytes,
+        footprint: X86_64SelectedFormFootprint {
+            register_reads: vec![base_operand, vector_operand],
+            register_writes: Vec::new(),
+            writes_rflags: true,
+            encoded: MachineEncodedEffects {
+                external_operand_reads: vec![0, 1],
+                external_operand_writes: Vec::new(),
+                implicit_state: selected_instructions::ImplicitMachineState::None,
+                implicit_unit_uses: Vec::new(),
+                implicit_unit_defs: Vec::new(),
+                implicit_unit_clobbers: condition_flags_units,
+                memory: MemEff::PackedVectorStoreBytesV1 {
+                    pointer_operand: 0,
+                    byte_count: 16,
+                },
+                stack: MachineEncodedStackEffect::UnchangedV1,
+                trap: Trap::MayArchitecturalFaultV1,
+                control: MachineEncodedControlEffect::FallThroughV1,
+            },
+        },
+    })
+}
+
 pub(super) fn try_encode(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Option<Result<ValidatedX86_64SelectedFormEncoding, Error>> {
-    let encoded = if let Some(transfer) = VectorTransfer::for_kind(kind).transpose() {
+    let encoded = if let Kind::PackedStore128Streaming { byte_offset } = kind {
+        encode_packed_store_128_streaming(physical, byte_offset, alternative, operands)
+    } else if let Some(transfer) = VectorTransfer::for_kind(kind).transpose() {
         transfer
             .and_then(|transfer| encode_vector_transfer(physical, transfer, alternative, operands))
     } else {

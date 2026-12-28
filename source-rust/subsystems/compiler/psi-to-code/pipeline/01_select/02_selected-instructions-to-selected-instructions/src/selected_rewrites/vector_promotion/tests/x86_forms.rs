@@ -1053,3 +1053,148 @@ fn popcnt_promotes_both_widths_under_direct_implied_or_dominating_features() {
         );
     }
 }
+
+#[test]
+fn x86_streaming_store_hoists_sfence_out_of_loops_and_ignores_prefetch() {
+    use selected_instructions::{MemoryFenceKind, RegisterOperation};
+
+    let target = NativeTarget::linux_x64();
+    let environment = register_environment::baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let general = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let vector = environment
+        .constraint(keys.packed_load_128.unwrap())
+        .unwrap()
+        .operands[1]
+        .class;
+    let row = |id, kind, constraint, regs: &[VirtualRegisterId]| {
+        instruction(
+            SelectedInstructionId(id),
+            kind,
+            environment.constraint(constraint).unwrap(),
+            regs,
+        )
+    };
+    let successor = |block| SelectedSuccessor {
+        role: SelectedSuccessorRole::Semantic,
+        psi_edge: Some(EdgeId::new(1).unwrap()),
+        block: SelectedBlockId(block),
+        source_target: BlockId::new(u64::from(block) + 1).unwrap(),
+        bindings: Vec::new(),
+        structural_bindings: Vec::new(),
+        structural_case: None,
+        work: Vec::new(),
+    };
+    let pointer = VirtualRegisterId(0);
+    let vector_value = VirtualRegisterId(1);
+    let counter = VirtualRegisterId(2);
+    let mut function = base_function(
+        vec![],
+        vec![
+            make_vreg(pointer, general, SelectedInstructionId(0), 0),
+            make_vreg(vector_value, vector, SelectedInstructionId(1), 0),
+            make_vreg(counter, general, SelectedInstructionId(2), 0),
+        ],
+        vec![
+            row(
+                0,
+                Kind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(0),
+                },
+                keys.materialize_i64,
+                &[pointer],
+            ),
+            row(
+                1,
+                Kind::PackedMaterializeZero,
+                keys.packed_materialize_zero.unwrap(),
+                &[vector_value],
+            ),
+            row(
+                2,
+                Kind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(4),
+                },
+                keys.materialize_i64,
+                &[counter],
+            ),
+        ],
+        SelectedInstructionId(10),
+        keys.return_unit,
+    );
+    let exit_term = std::mem::replace(
+        &mut function.blocks[0].terminator,
+        SelectedTerminator::Jump {
+            instruction: row(3, Kind::Jump, keys.jump, &[]),
+            successor: successor(1),
+        },
+    );
+    // Block 1: streaming loop body with PrefetchRead + PackedStore128Streaming, branching back to 1 or exiting to 2.
+    function.blocks.push(SelectedBlock {
+        id: SelectedBlockId(1),
+        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+        instructions: vec![
+            row(
+                4,
+                Kind::RegisterAccess {
+                    operation: RegisterOperation::PrefetchRead { streaming: false },
+                },
+                keys.prefetch_read.unwrap(),
+                &[pointer],
+            ),
+            row(
+                5,
+                Kind::PackedStore128Streaming { byte_offset: 0 },
+                keys.packed_store_128_streaming.unwrap(),
+                &[pointer, vector_value],
+            ),
+            row(6, Kind::CompareI64Zero, keys.compare_i64_zero, &[counter]),
+        ],
+        terminator: SelectedTerminator::ConditionalBranch {
+            instruction: row(
+                7,
+                Kind::ConditionalBranchNonZero,
+                keys.conditional_branch,
+                &[],
+            ),
+            when_nonzero: successor(1),
+            when_zero: successor(2),
+        },
+    });
+    // Block 2: loop exit returning immediately.
+    function.blocks.push(SelectedBlock {
+        id: SelectedBlockId(2),
+        origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+        instructions: Vec::new(),
+        terminator: exit_term,
+    });
+
+    let mut plan = selected_instructions::test_support::placeholder_plan(1);
+    let input = Arc::make_mut(&mut plan);
+    input.target = target;
+    input.contracts = Arc::new(native_contracts(target, input.entry));
+    input.functions = vec![function].into();
+
+    assert!(select_x86_forms(&mut plan, &environment).unwrap());
+    let sfence = Kind::RegisterAccess {
+        operation: RegisterOperation::MemoryFence(MemoryFenceKind::Store),
+    };
+    let count_sfence = |block_index: usize| {
+        plan.functions[0].blocks[block_index]
+            .instructions
+            .iter()
+            .filter(|instruction| instruction.kind == sfence)
+            .count()
+    };
+    assert_eq!(count_sfence(0), 0, "entry block needs no sfence");
+    assert_eq!(
+        count_sfence(1),
+        0,
+        "streaming loop body must stay sfence-free"
+    );
+    assert_eq!(
+        count_sfence(2),
+        1,
+        "loop exit must emit one sfence before Return"
+    );
+}

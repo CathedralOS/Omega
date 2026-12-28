@@ -607,8 +607,11 @@ impl SelectedInstructionKind {
             | Self::Load8 { .. }
             | Self::Load16 { .. }
             | Self::Load32 { .. } => READ_MEM,
+            Self::PackedStore128Streaming { .. } => InstructionEffect {
+                touches_flags: true,
+                ..WRITE_MEM
+            },
             Self::PackedStore128 { .. }
-            | Self::PackedStore128Streaming { .. }
             | Self::PackedStore64 { .. }
             | Self::PackedStore32 { .. }
             | Self::PackedStore128Pair { .. }

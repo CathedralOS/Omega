@@ -321,6 +321,48 @@ pub(crate) fn bulk(
             provenance,
         );
     }
+    if streaming
+        && byte_size == 32
+        && builder.allow_vector128_copy
+        && let (Some(load), Some(store)) = (
+            builder.constraints.packed_load_128,
+            builder.constraints.packed_store_128_streaming,
+        )
+    {
+        let mut load_half = |offset: u32| {
+            let input_offset = from
+                .byte_offset
+                .checked_add(offset)
+                .ok_or_else(SelectedInstructionError::custody)?;
+            let value = vector128_transport_register(builder, load, from.place, input_offset)?;
+            access(builder, origin, &from, offset, 16, Written::None)?;
+            builder.emit(
+                SelectedInstructionKind::PackedLoad128 {
+                    byte_offset: offset,
+                },
+                load,
+                &[source, value],
+                provenance.clone(),
+            )?;
+            Ok::<_, SelectedInstructionError>(value)
+        };
+        let lower = load_half(0)?;
+        let upper = load_half(16)?;
+        access(builder, origin, &to, 0, 16, Written::Structural)?;
+        builder.emit(
+            SelectedInstructionKind::PackedStore128Streaming { byte_offset: 0 },
+            store,
+            &[destination, lower],
+            provenance.clone(),
+        )?;
+        access(builder, origin, &to, 16, 16, Written::Structural)?;
+        return builder.emit(
+            SelectedInstructionKind::PackedStore128Streaming { byte_offset: 16 },
+            store,
+            &[destination, upper],
+            provenance,
+        );
+    }
     let count = transport_register(builder, to.place, 0)?;
     builder.emit_materialize_i64(
         IntegerValue::Unsigned(u128::from(byte_size)),

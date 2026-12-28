@@ -100,6 +100,7 @@ pub(in crate::post_alloc_opt) fn promote_legacy_sse_to_vex(
             scratch.clear();
             if try_promote_legacy_broadcast_gpr(&row.bytes, allow_avx2, &mut scratch)
                 || try_promote_copied_shift(&row.bytes, &mut scratch)
+                || try_promote_streaming_store_128(&row.bytes, &mut scratch)
                 || try_promote_single_legacy_sse(&row.bytes, &mut scratch)
             {
                 row.bytes.clear();
@@ -655,6 +656,94 @@ fn try_promote_legacy_broadcast_gpr(
             output_bytes.push(0x00);
         }
     }
+    true
+}
+
+/// Promotes the multi-instruction x86-64 `PackedStore128Streaming` span:
+/// `testb $0xf, base_lo; jnz +rel8; movntdq [base+disp], xmm; jmp +rel8; movdqu [base+disp], xmm`
+/// to use VEX-128 `vmovntdq` and `vmovdqu` so AVX/AVX2 loops never incur an
+/// AVX-SSE transition stall.
+fn try_promote_streaming_store_128(bytes: &[u8], output_bytes: &mut Vec<u8>) -> bool {
+    if bytes.len() < 16 || bytes.len() > 28 {
+        return false;
+    }
+    let &[rex_test, 0xf6, modrm_test, 0x0f, 0x75, jnz_rel, ..] = bytes else {
+        return false;
+    };
+    if !matches!(rex_test, 0x40 | 0x41) || !(0xc0..=0xc7).contains(&modrm_test) || jnz_rel < 6 {
+        return false;
+    }
+    let nt_len = usize::from(jnz_rel) - 2;
+    let nt_start = 6;
+    let nt_end = nt_start + nt_len;
+    if nt_end + 2 > bytes.len() || bytes[nt_end] != 0xeb {
+        return false;
+    }
+    let unaligned_len = usize::from(bytes[nt_end + 1]);
+    let unaligned_start = nt_end + 2;
+    if unaligned_len < 4 || unaligned_start + unaligned_len != bytes.len() {
+        return false;
+    }
+    fn parse_legacy_store(
+        slice: &[u8],
+        expected_prefix: u8,
+        expected_opcode: u8,
+    ) -> Option<(u8, u8, u8, &[u8])> {
+        if *slice.first()? != expected_prefix {
+            return None;
+        }
+        let mut cursor = 1usize;
+        let mut rex = 0u8;
+        if let Some(&candidate) = slice.get(cursor)
+            && (candidate & 0xf0) == 0x40
+        {
+            if (candidate & 0x08) != 0 {
+                return None;
+            }
+            rex = candidate;
+            cursor += 1;
+        }
+        if slice.get(cursor..cursor + 2) != Some(&[0x0f, expected_opcode]) {
+            return None;
+        }
+        cursor += 2;
+        let operand_len = modrm_operand_len(slice, cursor)?;
+        if cursor + operand_len != slice.len() {
+            return None;
+        }
+        let modrm = slice[cursor];
+        // Must be a memory store and not RIP-relative.
+        if (modrm >> 6) == 3 || ((modrm >> 6) == 0 && (modrm & 7) == 5) {
+            return None;
+        }
+        Some(((rex >> 2) & 1, (rex >> 1) & 1, rex & 1, &slice[cursor..]))
+    }
+    let Some((nt_r, nt_x, nt_b, nt_tail)) =
+        parse_legacy_store(&bytes[nt_start..nt_end], 0x66, 0xe7)
+    else {
+        return false;
+    };
+    let Some((un_r, un_x, un_b, un_tail)) =
+        parse_legacy_store(&bytes[unaligned_start..], 0xf3, 0x7f)
+    else {
+        return false;
+    };
+
+    let mut vex_nt = Vec::with_capacity(10);
+    push_vex_prefix(&mut vex_nt, 1, 1, false, false, nt_r, nt_x, nt_b, 0);
+    vex_nt.push(0xe7);
+    vex_nt.extend_from_slice(nt_tail);
+
+    let mut vex_unaligned = Vec::with_capacity(10);
+    push_vex_prefix(&mut vex_unaligned, 1, 2, false, false, un_r, un_x, un_b, 0);
+    vex_unaligned.push(0x7f);
+    vex_unaligned.extend_from_slice(un_tail);
+
+    output_bytes.extend_from_slice(&bytes[..4]);
+    output_bytes.extend_from_slice(&[0x75, (vex_nt.len() + 2) as u8]);
+    output_bytes.extend_from_slice(&vex_nt);
+    output_bytes.extend_from_slice(&[0xeb, vex_unaligned.len() as u8]);
+    output_bytes.extend_from_slice(&vex_unaligned);
     true
 }
 
@@ -1320,5 +1409,59 @@ mod tests {
         ));
         assert_eq!(fragment.blocks[0].instructions[1].bytes, rip_rel_movups);
         assert_eq!(fragment.blocks[0].instructions[2].bytes, rex_r_shift);
+    }
+
+    #[test]
+    fn streaming_store_128_promotes_both_arms_to_vex_with_updated_branch_offsets() {
+        let avx1_anchor = vec![0xc5, 0xfc, 0x58, 0xc1];
+        // Low regs (`rax`, `xmm0`, disp=0): 16B -> 16B (2-byte VEX for both arms)
+        let low_legacy = vec![
+            0x40, 0xf6, 0xc0, 0x0f, 0x75, 0x06, 0x66, 0x0f, 0xe7, 0x00, 0xeb, 0x04, 0xf3, 0x0f,
+            0x7f, 0x00,
+        ];
+        // High regs (`r12`, `xmm15`, disp=256): 28B -> 28B (3-byte VEX for both arms)
+        let high_legacy = vec![
+            0x41, 0xf6, 0xc4, 0x0f, 0x75, 0x0c, 0x66, 0x45, 0x0f, 0xe7, 0xbc, 0x24, 0x00, 0x01,
+            0x00, 0x00, 0xeb, 0x0a, 0xf3, 0x45, 0x0f, 0x7f, 0xbc, 0x24, 0x00, 0x01, 0x00, 0x00,
+        ];
+        // High XMM + low GPR (`rax`, `xmm8`, disp=0): legacy 18B -> VEX 16B (rel8 shrinks 7->6 and 5->4)
+        let mixed_legacy = vec![
+            0x40, 0xf6, 0xc0, 0x0f, 0x75, 0x07, 0x66, 0x44, 0x0f, 0xe7, 0x00, 0xeb, 0x05, 0xf3,
+            0x44, 0x0f, 0x7f, 0x00,
+        ];
+        let mut fragment = make_fragment(vec![vec![
+            avx1_anchor,
+            low_legacy,
+            high_legacy,
+            mixed_legacy,
+        ]]);
+        let successors = SuccessorGraph::from_edges(&[&[]]);
+        assert!(promote_legacy_sse_to_vex(
+            &mut fragment,
+            &successors,
+            None,
+            false
+        ));
+        assert_eq!(
+            fragment.blocks[0].instructions[1].bytes,
+            vec![
+                0x40, 0xf6, 0xc0, 0x0f, 0x75, 0x06, 0xc5, 0xf9, 0xe7, 0x00, 0xeb, 0x04, 0xc5, 0xfa,
+                0x7f, 0x00,
+            ]
+        );
+        assert_eq!(
+            fragment.blocks[0].instructions[2].bytes,
+            vec![
+                0x41, 0xf6, 0xc4, 0x0f, 0x75, 0x0c, 0xc4, 0x41, 0x79, 0xe7, 0xbc, 0x24, 0x00, 0x01,
+                0x00, 0x00, 0xeb, 0x0a, 0xc4, 0x41, 0x7a, 0x7f, 0xbc, 0x24, 0x00, 0x01, 0x00, 0x00,
+            ]
+        );
+        assert_eq!(
+            fragment.blocks[0].instructions[3].bytes,
+            vec![
+                0x40, 0xf6, 0xc0, 0x0f, 0x75, 0x06, 0xc5, 0x79, 0xe7, 0x00, 0xeb, 0x04, 0xc5, 0x7a,
+                0x7f, 0x00,
+            ]
+        );
     }
 }
