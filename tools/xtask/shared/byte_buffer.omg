@@ -1,0 +1,934 @@
+// Shared abort-on-OOM dynamic byte buffer and byte-slice utilities for `tools/xtask`.
+// Wraps `{system}/virtual_memory/dynamic_buffer.omg` and delegates core byte-slice
+// comparisons/searches to `{omega}/language/core/collections/slice.omg`.
+
+use {omega}/language/core/collections/slice.omg as slice_operations;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public data ByteBuffer [linear] {
+    storage: |dynamic_buffer|::DynamicBuffer<u8>;
+}
+
+public data ByteSpan [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data ParsedU64 [copy] {
+    case Invalid;
+    case Ok(value: u64);
+}
+
+public data ParsedI64 [copy] {
+    case Invalid;
+    case Ok(value: i64);
+}
+
+public data ParsedU128 [copy] {
+    case Invalid;
+    case Ok(value: u128);
+}
+
+const MAX_U64_VALUE: u64 = 18446744073709551615u64;
+const MAX_I64_MAGNITUDE: u64 = 9223372036854775807u64;
+const MIN_I64_MAGNITUDE: u64 = 9223372036854775808u64;
+const MAX_U128_VALUE: u128 = 340282366920938463463374607431768211455u128;
+const LOWERCASE_HEX_DIGITS: [u8; 16] = "0123456789abcdef";
+
+// --- ByteBuffer lifecycle, in-place writers, and move-through writers (abort on OOM) ---
+
+public machine buffer_create(
+    initial_capacity: u64
+) -> ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let capacity: u64 = max_u64(initial_capacity, 64u64);
+    let allocated: |dynamic_buffer|::CreateOutcome<u8> = |dynamic_buffer|::allocate::<u8>(capacity);
+    transition move allocated {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Abort;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> ByteBuffer { storage: move buffer }
+    }
+}
+
+public machine buffer_from_bytes(
+    source_bytes: @[u8]
+) -> ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    buffer_push_bytes(buffer_create(source_bytes.length), source_bytes)
+}
+
+public machine buffer_append_byte(
+    buffer: @mutable ByteBuffer,
+    byte_value: u8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let ok: bool8 = |dynamic_buffer|::push_in_place::<u8>(@mutable buffer.storage, byte_value);
+    transition ok {
+        true -> {},
+        false -> {
+            crash Abort;
+        }
+    }
+}
+
+public machine buffer_append_bytes(
+    buffer: @mutable ByteBuffer,
+    source_bytes: @[u8]
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let ok: bool8 = |dynamic_buffer|::extend_bytes_in_place(@mutable buffer.storage, source_bytes);
+    transition ok {
+        true -> {},
+        false -> {
+            crash Abort;
+        }
+    }
+}
+
+public machine buffer_append_u128(
+    buffer: @mutable ByteBuffer,
+    value: u128
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    mutable digits: [u8; 44];
+    let digit_count: u64 = format_u128_decimal(value, @mutable digits[..]);
+    buffer_append_bytes(buffer, @digits[0..digit_count]);
+}
+
+public machine buffer_append_u64(
+    buffer: @mutable ByteBuffer,
+    value: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    buffer_append_u128(buffer, value as u128);
+}
+
+public machine buffer_append_i64(
+    buffer: @mutable ByteBuffer,
+    value: i64
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let is_negative: bool8 = value < 0i64;
+    let magnitude: u64 = match is_negative {
+        false -> value as u64,
+        true ->
+            match value == -9223372036854775808i64 {
+                true -> MIN_I64_MAGNITUDE,
+                false -> (0i64 - value) as u64
+            }
+    };
+    match is_negative {
+        true -> buffer_append_byte(buffer, 45u8),
+        false -> {}
+    };
+    buffer_append_u64(buffer, magnitude);
+}
+
+public machine buffer_append_hex_lower(
+    buffer: @mutable ByteBuffer,
+    source_bytes: @[u8]
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    append_hex_step(buffer, source_bytes, 0u64);
+
+    machine append_hex_step(
+        target: @mutable ByteBuffer,
+        bytes: @[u8],
+        byte_index: u64
+    )
+        requires byte_index <= bytes.length
+        terminates by bytes.length - byte_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        match byte_index >= bytes.length {
+            true -> {},
+            false -> {
+                let current_byte: u8 = bytes[byte_index];
+                let pair: [u8; 2] = [
+                    LOWERCASE_HEX_DIGITS[(current_byte >> 4u8) as u64],
+                    LOWERCASE_HEX_DIGITS[(current_byte & 15u8) as u64]
+                ];
+                buffer_append_bytes(target, @pair[..]);
+            }
+        };
+        transition byte_index >= bytes.length {
+            true -> {},
+            false -> append_hex_step(target, bytes, byte_index + 1u64)
+        }
+    }
+}
+
+public machine buffer_append_json_escaped(
+    buffer: @mutable ByteBuffer,
+    source_bytes: @[u8]
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    buffer_append_byte(buffer, 34u8);
+    escape_step(buffer, source_bytes, 0u64);
+    buffer_append_byte(buffer, 34u8);
+
+    machine escape_step(
+        target: @mutable ByteBuffer,
+        bytes: @[u8],
+        byte_index: u64
+    )
+        requires byte_index <= bytes.length
+        terminates by bytes.length - byte_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        match byte_index >= bytes.length {
+            true -> {},
+            false -> {
+                let current_byte: u8 = bytes[byte_index];
+                let named_escape: @[u8] = match current_byte {
+                    34u8 -> "\\\"",
+                    92u8 -> "\\\\",
+                    8u8 -> "\\b",
+                    12u8 -> "\\f",
+                    10u8 -> "\\n",
+                    13u8 -> "\\r",
+                    9u8 -> "\\t",
+                    _ -> ""
+                };
+                match named_escape.length > 0u64 {
+                    true -> buffer_append_bytes(target, named_escape),
+                    false ->
+                        match current_byte < 32u8 {
+                            true -> {
+                                let escaped: [u8; 6] = [
+                                    92u8,
+                                    117u8,
+                                    48u8,
+                                    48u8,
+                                    LOWERCASE_HEX_DIGITS[(current_byte >> 4u8) as u64],
+                                    LOWERCASE_HEX_DIGITS[(current_byte & 15u8) as u64]
+                                ];
+                                buffer_append_bytes(target, @escaped[..]);
+                            },
+                            false -> buffer_append_byte(target, current_byte)
+                        }
+                };
+            }
+        };
+        transition byte_index >= bytes.length {
+            true -> {},
+            false -> escape_step(target, bytes, byte_index + 1u64)
+        }
+    }
+}
+
+public machine buffer_push_byte(
+    buffer: ByteBuffer,
+    byte_value: u8
+) -> ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    mutable updated: ByteBuffer = move buffer;
+    buffer_append_byte(@mutable updated, byte_value);
+    move updated
+}
+
+public machine buffer_push_bytes(
+    buffer: ByteBuffer,
+    source_bytes: @[u8]
+) -> ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    mutable updated: ByteBuffer = move buffer;
+    buffer_append_bytes(@mutable updated, source_bytes);
+    move updated
+}
+
+public machine buffer_push_u64(
+    buffer: ByteBuffer,
+    value: u64
+) -> ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    mutable updated: ByteBuffer = move buffer;
+    buffer_append_u64(@mutable updated, value);
+    move updated
+}
+
+public machine buffer_push_i64(
+    buffer: ByteBuffer,
+    value: i64
+) -> ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    mutable updated: ByteBuffer = move buffer;
+    buffer_append_i64(@mutable updated, value);
+    move updated
+}
+
+public machine buffer_push_u128(
+    buffer: ByteBuffer,
+    value: u128
+) -> ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    mutable updated: ByteBuffer = move buffer;
+    buffer_append_u128(@mutable updated, value);
+    move updated
+}
+
+public machine buffer_push_hex_lower(
+    buffer: ByteBuffer,
+    source_bytes: @[u8]
+) -> ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    mutable updated: ByteBuffer = move buffer;
+    buffer_append_hex_lower(@mutable updated, source_bytes);
+    move updated
+}
+
+public machine buffer_push_repeated(
+    buffer: ByteBuffer,
+    byte_value: u8,
+    repeat_count: u64
+) -> ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    mutable updated: ByteBuffer = move buffer;
+    repeat_step(@mutable updated, byte_value, repeat_count);
+    move updated
+
+    machine repeat_step(
+        target: @mutable ByteBuffer,
+        fill_byte: u8,
+        remaining: u64
+    )
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false -> buffer_append_byte(target, fill_byte)
+        };
+        transition remaining == 0u64 {
+            true -> {},
+            false -> repeat_step(target, fill_byte, remaining - 1u64)
+        }
+    }
+}
+
+public machine buffer_push_json_escaped(
+    buffer: ByteBuffer,
+    source_bytes: @[u8]
+) -> ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    mutable updated: ByteBuffer = move buffer;
+    buffer_append_json_escaped(@mutable updated, source_bytes);
+    move updated
+}
+
+public machine buffer_join2(
+    first: @[u8],
+    second: @[u8]
+) -> ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    mutable created: ByteBuffer = buffer_create(first.length +| second.length);
+    buffer_append_bytes(@mutable created, first);
+    buffer_append_bytes(@mutable created, second);
+    move created
+}
+
+public machine buffer_join3(
+    first: @[u8],
+    second: @[u8],
+    third: @[u8]
+) -> ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    buffer_push_bytes(buffer_join2(first, second), third)
+}
+
+public machine buffer_join4(
+    first: @[u8],
+    second: @[u8],
+    third: @[u8],
+    fourth: @[u8]
+) -> ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    buffer_push_bytes(buffer_join3(first, second, third), fourth)
+}
+
+public machine buffer_as_bytes<'view>(
+    buffer: @'view ByteBuffer
+) -> @'view [u8]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<u8>(@buffer.storage)
+}
+
+public machine buffer_length(
+    buffer: @ByteBuffer
+) -> u64
+    reaches none
+{
+    |dynamic_buffer|::len::<u8>(@buffer.storage)
+}
+
+public machine buffer_is_empty(
+    buffer: @ByteBuffer
+) -> bool8
+    reaches none
+{
+    |dynamic_buffer|::is_empty::<u8>(@buffer.storage)
+}
+
+public machine buffer_clear(
+    buffer: @mutable ByteBuffer
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<u8>(@mutable buffer.storage);
+}
+
+public machine buffer_truncate(
+    buffer: @mutable ByteBuffer,
+    new_length: u64
+)
+    reaches none
+{
+    |dynamic_buffer|::truncate::<u8>(@mutable buffer.storage, new_length);
+}
+
+public machine buffer_release(
+    buffer: ByteBuffer
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ByteBuffer { storage } = move buffer;
+    |dynamic_buffer|::release::<u8>(move storage);
+}
+
+// --- Pure decimal formatting ---
+
+public machine format_u128_decimal(
+    value: u128,
+    destination: @mutable [u8]
+) -> u64
+    requires destination.length >= 44u64
+    ensures result <= 44u64
+    reaches none
+{
+    let digit_count: u64 = match value == 0u128 {
+        true -> {
+            destination[0] = 48u8;
+            1u64
+        },
+        false -> {
+            mutable reversed: [u8; 44];
+            let written: u64 = extract_digits(value, @mutable reversed[..], 0u64);
+            reverse_copy(@reversed[..], destination, written, 0u64);
+            written
+        }
+    };
+    digit_count
+
+    machine extract_digits(
+        remaining: u128,
+        reversed: @mutable [u8],
+        written: u64
+    ) -> u64
+        requires reversed.length >= 44u64 && written <= 40u64
+        ensures result <= 40u64
+        terminates by 40u64 - written
+        reaches none
+    {
+        let final_count: u64 = match remaining == 0u128 || written == 40u64 {
+            true -> written,
+            false -> {
+                reversed[written] = ((remaining % 10u128) as u8) +| 48u8;
+                extract_digits(remaining / 10u128, reversed, written + 1u64)
+            }
+        };
+        final_count
+    }
+
+    machine reverse_copy(
+        source: @[u8],
+        target: @mutable [u8],
+        digit_count: u64,
+        position: u64
+    )
+        requires source.length >= 44u64 && target.length >= 44u64 && digit_count <= 40u64 && position <= digit_count
+        terminates by digit_count - position
+        reaches none
+    {
+        match position >= digit_count {
+            true -> {},
+            false -> {
+                target [position] = source[digit_count - 1u64 - position];
+            }
+        };
+        transition position >= digit_count {
+            true -> {},
+            false -> reverse_copy(source, target, digit_count, position + 1u64)
+        }
+    }
+}
+
+// --- Pure byte-slice helpers ---
+
+public machine min_u64(
+    left: u64,
+    right: u64
+) -> u64
+    ensures result <= left && result <= right
+    reaches none
+{
+    transition left <= right {
+        true -> left,
+        false -> right
+    }
+}
+
+public machine max_u64(
+    left: u64,
+    right: u64
+) -> u64
+    ensures result >= left && result >= right
+    reaches none
+{
+    transition left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+public machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool8
+    reaches none
+{
+    |slice_operations|::bytes_equal(left, right)
+}
+
+public machine bytes_compare(
+    left: @[u8],
+    right: @[u8]
+) -> i8
+    reaches none
+{
+    |slice_operations|::bytes_compare(left, right)
+}
+
+public machine bytes_starts_with(
+    haystack: @[u8],
+    prefix: @[u8]
+) -> bool8
+    reaches none
+{
+    |slice_operations|::bytes_starts_with(haystack, prefix)
+}
+
+public machine bytes_ends_with(
+    haystack: @[u8],
+    suffix: @[u8]
+) -> bool8
+    reaches none
+{
+    |slice_operations|::bytes_ends_with(haystack, suffix)
+}
+
+public machine find_byte(
+    bytes: @[u8],
+    target_byte: u8
+) -> u64
+    ensures result <= bytes.length
+    reaches none
+{
+    |slice_operations|::find_byte(bytes, target_byte, 0u64)
+}
+
+public machine find_byte_from(
+    bytes: @[u8],
+    target_byte: u8,
+    start_offset: u64
+) -> u64
+    requires start_offset <= bytes.length
+    ensures result >= start_offset && result <= bytes.length
+    reaches none
+{
+    |slice_operations|::find_byte(bytes, target_byte, start_offset)
+}
+
+public machine rfind_byte(
+    bytes: @[u8],
+    target_byte: u8
+) -> u64
+    ensures result <= bytes.length
+    reaches none
+{
+    scan_backward(bytes, target_byte, bytes.length)
+
+    machine scan_backward(
+        source: @[u8],
+        needle: u8,
+        remaining: u64
+    ) -> u64
+        requires remaining <= source.length
+        ensures result <= source.length
+        terminates by remaining
+        reaches none
+    {
+        let found: u64 = match remaining == 0u64 {
+            true -> source.length,
+            false -> {
+                let candidate_index: u64 = remaining - 1u64;
+                match source[candidate_index] == needle {
+                    true -> candidate_index,
+                    false -> scan_backward(source, needle, candidate_index)
+                }
+            }
+        };
+        found
+    }
+}
+
+public machine find_bytes_from(
+    haystack: @[u8],
+    needle: @[u8],
+    start_offset: u64
+) -> u64
+    requires start_offset <= haystack.length
+    ensures result >= start_offset && result <= haystack.length
+    reaches none
+{
+    let found: u64 = match needle.length == 0u64 {
+        true -> start_offset,
+        false ->
+            match needle.length > haystack.length || start_offset > haystack.length - needle.length {
+                true -> haystack.length,
+                false -> {
+                    let hit: u64 = scan_needle(haystack, needle, start_offset, haystack.length - needle.length);
+                    match hit >= start_offset {
+                        true -> hit,
+                        false -> haystack.length
+                    }
+                }
+            }
+    };
+    found
+
+    machine scan_needle(
+        source: @[u8],
+        pattern: @[u8],
+        cursor: u64,
+        last_start: u64
+    ) -> u64
+        requires pattern.length > 0u64 && pattern.length <= source.length && last_start <= source.length - pattern.length && cursor <= source.length
+        ensures result <= source.length
+        terminates by source.length - cursor
+        reaches none
+    {
+        let outcome: u64 = match cursor > last_start {
+            true -> source.length,
+            false -> {
+                let next_hit: u64 = |slice_operations|::find_byte(source, pattern[0], cursor);
+                match next_hit <= last_start && next_hit <= source.length - pattern.length {
+                    false -> source.length,
+                    true ->
+                        match |slice_operations|::bytes_equal(@source[next_hit..next_hit + pattern.length], pattern) {
+                            true -> next_hit,
+                            false -> scan_needle(source, pattern, next_hit + 1u64, last_start)
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine find_bytes(
+    haystack: @[u8],
+    needle: @[u8]
+) -> u64
+    ensures result <= haystack.length
+    reaches none
+{
+    find_bytes_from(haystack, needle, 0u64)
+}
+
+public machine bytes_contains(
+    haystack: @[u8],
+    needle: @[u8]
+) -> bool8
+    reaches none
+{
+    needle.length == 0u64 || find_bytes_from(haystack, needle, 0u64) < haystack.length
+}
+
+public machine is_ascii_whitespace(
+    byte_value: u8
+) -> bool8
+    reaches none
+{
+    byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8
+}
+
+public machine is_ascii_digit(
+    byte_value: u8
+) -> bool8
+    reaches none
+{
+    byte_value >= 48u8 && byte_value <= 57u8
+}
+
+public machine is_ascii_hex_digit(
+    byte_value: u8
+) -> bool8
+    reaches none
+{
+    (byte_value >= 48u8 && byte_value <= 57u8) || (byte_value >= 65u8 && byte_value <= 70u8) || (byte_value >= 97u8 && byte_value <= 102u8)
+}
+
+public machine is_ascii_ident_start(
+    byte_value: u8
+) -> bool8
+    reaches none
+{
+    (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 97u8 && byte_value <= 122u8) || byte_value == 95u8
+}
+
+public machine is_ascii_ident_continue(
+    byte_value: u8
+) -> bool8
+    reaches none
+{
+    is_ascii_ident_start(byte_value) || is_ascii_digit(byte_value)
+}
+
+machine skip_trailing_whitespace(
+    source: @[u8],
+    floor_offset: u64,
+    ceiling_offset: u64
+) -> u64
+    requires floor_offset <= ceiling_offset && ceiling_offset <= source.length
+    ensures result >= floor_offset && result <= source.length
+    terminates by ceiling_offset - floor_offset
+    reaches none
+{
+    let outcome: u64 = match ceiling_offset <= floor_offset {
+        true -> floor_offset,
+        false ->
+            match is_ascii_whitespace(source[ceiling_offset - 1u64]) {
+                true -> skip_trailing_whitespace(source, floor_offset, ceiling_offset - 1u64),
+                false -> ceiling_offset
+            }
+    };
+    outcome
+}
+
+public machine skip_ascii_whitespace(
+    bytes: @[u8],
+    start_offset: u64
+) -> u64
+    requires start_offset <= bytes.length
+    ensures result >= start_offset && result <= bytes.length
+    terminates by bytes.length - start_offset
+    reaches none
+{
+    let next_offset: u64 = match start_offset >= bytes.length {
+        true -> bytes.length,
+        false ->
+            match is_ascii_whitespace(bytes[start_offset]) {
+                true -> skip_ascii_whitespace(bytes, start_offset + 1u64),
+                false -> start_offset
+            }
+    };
+    next_offset
+}
+
+public machine trim_ascii_span(
+    bytes: @[u8]
+) -> ByteSpan
+    ensures result.start <= result.end && result.end <= bytes.length
+    reaches none
+{
+    let trimmed_start: u64 = skip_ascii_whitespace(bytes, 0u64);
+    ByteSpan {
+        start: trimmed_start,
+        end: skip_trailing_whitespace(bytes, trimmed_start, bytes.length)
+    }
+}
+
+public machine trim_ascii_bytes<'view>(
+    bytes: @'view [u8]
+) -> @'view [u8]
+    reaches none
+{
+    let span: ByteSpan = trim_ascii_span(bytes);
+    @bytes[span.start..span.end]
+}
+
+public machine trim_ascii_end_bytes<'view>(
+    bytes: @'view [u8]
+) -> @'view [u8]
+    reaches none
+{
+    @bytes[0..skip_trailing_whitespace(bytes, 0u64, bytes.length)]
+}
+
+public machine next_line_span(
+    text: @[u8],
+    start_offset: u64
+) -> ByteSpan
+    requires start_offset <= text.length
+    ensures result.start == start_offset && result.start <= result.end && result.end <= text.length
+    reaches none
+{
+    let newline_offset: u64 = |slice_operations|::find_byte(text, 10u8, start_offset);
+    let line_end: u64 = match newline_offset > start_offset && text[newline_offset - 1u64] == 13u8 {
+        true -> newline_offset - 1u64,
+        false -> newline_offset
+    };
+    ByteSpan { start: start_offset, end: line_end }
+}
+
+public machine next_delimited_span(
+    text: @[u8],
+    start_offset: u64,
+    delimiter: u8
+) -> ByteSpan
+    requires start_offset <= text.length
+    ensures result.start == start_offset && result.start <= result.end && result.end <= text.length
+    reaches none
+{
+    ByteSpan {
+        start: start_offset,
+        end: |slice_operations|::find_byte(text, delimiter, start_offset)
+    }
+}
+
+public machine parse_u128_decimal(
+    bytes: @[u8]
+) -> ParsedU128
+    reaches none
+{
+    transition bytes.length == 0u64 {
+        true -> ParsedU128::Invalid,
+        false -> accumulate_u128(bytes, 0u64, 0u128)
+    }
+
+    machine accumulate_u128(
+        source: @[u8],
+        cursor: u64,
+        accumulator: u128
+    ) -> ParsedU128
+        requires cursor <= source.length
+        terminates by source.length - cursor
+        reaches none
+    {
+        let outcome: ParsedU128 = match cursor >= source.length {
+            true -> ParsedU128::Ok { value: accumulator },
+            false -> {
+                let current_byte: u8 = source[cursor];
+                match current_byte >= 48u8 && current_byte <= 57u8 {
+                    false -> ParsedU128::Invalid,
+                    true -> {
+                        let digit: u128 = (current_byte - 48u8) as u128;
+                        match accumulator >(MAX_U128_VALUE - digit) / 10u128 {
+                            true -> ParsedU128::Invalid,
+                            false -> accumulate_u128(source, cursor + 1u64, (accumulator *| 10u128) +| digit)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine parse_u64_decimal(
+    bytes: @[u8]
+) -> ParsedU64
+    reaches none
+{
+    let parsed: ParsedU128 = parse_u128_decimal(bytes);
+    let outcome: ParsedU64 = match parsed {
+        ParsedU128::Invalid -> ParsedU64::Invalid,
+        ParsedU128::Ok { value } ->
+            match value <= (MAX_U64_VALUE as u128) {
+                true -> ParsedU64::Ok { value: value as u64 },
+                false -> ParsedU64::Invalid
+            }
+    };
+    outcome
+}
+
+public machine parse_i64_decimal(
+    bytes: @[u8]
+) -> ParsedI64
+    reaches none
+{
+    let outcome: ParsedI64 = match bytes.length == 0u64 {
+        true -> ParsedI64::Invalid,
+        false -> {
+            let is_negative: bool8 = bytes[0] == 45u8;
+            let digit_start: u64 = match is_negative || bytes[0] == 43u8 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            match parse_u64_decimal(@bytes[digit_start..bytes.length]) {
+                ParsedU64::Invalid -> ParsedI64::Invalid,
+                ParsedU64::Ok { value as magnitude } ->
+                    match is_negative {
+                        true ->
+                            match {
+                                magnitude == MIN_I64_MAGNITUDE -> ParsedI64::Ok { value: -9223372036854775808i64 },
+                                magnitude <= MAX_I64_MAGNITUDE -> ParsedI64::Ok { value: 0i64 - (magnitude as i64) },
+                                _ -> ParsedI64::Invalid
+                            },
+                        false ->
+                            match magnitude <= MAX_I64_MAGNITUDE {
+                                true -> ParsedI64::Ok { value: magnitude as i64 },
+                                false -> ParsedI64::Invalid
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}

@@ -37,6 +37,8 @@ machine build(
     ];
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system, @allowed[..]);
+    let shared: DependencyDescription = |dependency|::from_source(Source::Path { location: "../shared" });
+    _ = |dependency|::add(builder, shared, @allowed[..]);
 
     Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::WindowsX86_64Platform>(builder, windows_x86_64);
     Build::select_provider::<|host_platform|::HostPlatform, |host_platform|::WindowsArm64Platform>(builder, windows_arm64);

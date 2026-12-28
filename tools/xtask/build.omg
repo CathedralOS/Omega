@@ -113,6 +113,7 @@ machine build(
         Build::service::<|filesystem_authority|::FilesystemNamespaceMutation>(builder),
         Build::service::<|filesystem_authority|::DirectoryEnumeration>(builder)
     ];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "shared" }), @x5_allowed[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "samples" }), @x5_allowed[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "status" }), @x5_allowed[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "qualify" }), @x5_allowed[..]);

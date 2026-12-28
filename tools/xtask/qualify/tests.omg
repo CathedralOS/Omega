@@ -2,10 +2,11 @@ use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_samples}/foundation/byte_text.omg;
 use {xtask_samples}/foundation/page_arena.omg;
+use {xtask_shared}/byte_buffer.omg as shared_bytes;
+use {xtask_shared}/optimization_inventory.omg as inventory_audit;
 use arithmetic.omg;
 use bridge.omg;
 use dag_reports.omg;
-use inventory_audit.omg;
 use optimizer.omg;
 use producer_pin.omg;
 use qualify.omg;
@@ -578,16 +579,13 @@ machine test_inventory_audit_positive()
     crashes? Abort
 {
     let sample_code: @[u8] = "const X: u64 = 1u64; // line comment\n/* block /* nested? */ */ const Y: @[u8] = \"// keep\";\n";
-    let strip_ok: bool8 = match |inventory_audit|::strip_omega_comments(sample_code) {
-        |page_arena|::ArenaOpenOutcome::Failed -> false,
-        |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
-            let stripped: @[u8] = arena_slice(@arena);
-            let matched: bool8 = !|byte_text|::contains_bytes(stripped, "line comment") && |byte_text|::contains_bytes(stripped, "\"// keep\"")
-                && |byte_text|::contains_bytes(stripped, "const X: u64 = 1u64;");
-            |page_arena|::arena_close(move arena);
-            matched
-        }
-    };
+    let stripped_buffer: |shared_bytes|::ByteBuffer = |inventory_audit|::strip_omega_comments(sample_code);
+    let stripped: @[u8] = |shared_bytes|::buffer_as_bytes(@stripped_buffer);
+    let strip_ok: bool8 = !|byte_text|::contains_bytes(stripped, "line comment") && |byte_text|::contains_bytes(stripped, "\"// keep\"") && |byte_text|::contains_bytes(
+        stripped,
+        "const X: u64 = 1u64;"
+    );
+    |shared_bytes|::buffer_release(move stripped_buffer);
     let rejected_bad_tables: bool8 = !|inventory_audit|::validate_catalog_and_rules_strict("| Exact rule | Phase |\n", "const OPT_COUNT: u64 = 0u64;");
     let phase_ok: bool8 = |inventory_audit|::phase_code_from_name("Psi") == 0u8 && |inventory_audit|::phase_code_from_name("FunctionRelativeLayout") == 7u8
         && |inventory_audit|::phase_code_from_name("UnknownPhase") == 255u8;
@@ -1065,15 +1063,15 @@ machine verify_synthetic_77_rule_inventory(
                                                 catalog_bytes,
                                                 rust_bytes
                                             ) {
-                                            |page_arena|::ArenaOpenOutcome::Failed -> false,
-                                            |page_arena|::ArenaOpenOutcome::Ready { arena as json_arena } -> {
-                                                let json_slice: @[u8] = arena_slice(@json_arena);
+                                            |inventory_audit|::InventoryJsonOutcome::Failed -> false,
+                                            |inventory_audit|::InventoryJsonOutcome::Ready { json_bytes } -> {
+                                                let json_slice: @[u8] = |shared_bytes|::buffer_as_bytes(@json_bytes);
                                                 let json_valid: bool8 = |byte_text|::contains_bytes(json_slice, "\"scope\":\"Build selection metadata only\"")
                                                     && |byte_text|::contains_bytes(json_slice, "\"tag\":1") && |byte_text|::contains_bytes(
                                                     json_slice,
                                                     "\"tag\":77"
                                                 );
-                                                |page_arena|::arena_close(move json_arena);
+                                                |shared_bytes|::buffer_release(move json_bytes);
                                                 json_valid
                                             }
                                         };

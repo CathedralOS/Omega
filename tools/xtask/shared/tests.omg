@@ -1,0 +1,337 @@
+// Unit tests for `tools/xtask/shared` (`xtask_shared`):
+// - `SharedPureTests::run`: `ByteBuffer`, `TextList`, `StringSet`, `StringMap`,
+//   `sha256`, `json_codec`, lexical path normalization, and `optimization_inventory`.
+// - `SharedHostTests::run`: `host_io` file I/O and recursive directory walking
+//   in an isolated private filesystem.
+
+use byte_buffer.omg;
+use host_io.omg;
+use json_codec.omg;
+use optimization_inventory.omg;
+use sha256.omg;
+use text_list.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait SharedPureTests {
+    machine run()
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory;
+}
+
+public trait SharedHostTests {
+    machine run()
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+    reaches none
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_byte_buffer_and_slice_helpers()
+    satisfies SharedPureTests::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    let initial: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(8u64);
+    let step_label: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(move initial, "count=");
+    let step_unsigned: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_u64(move step_label, 123456789u64);
+    let step_negative_label: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(move step_unsigned, ",neg=");
+    let step_negative: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_i64(move step_negative_label, -42i64);
+    let step_minimum_label: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(move step_negative, ",min=");
+    let step_minimum: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_i64(move step_minimum_label, -9223372036854775808i64);
+    let step_pad_label: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(move step_minimum, ",pad=");
+    let step_pad: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_repeated(move step_pad_label, 42u8, 3u64);
+    let step_string_label: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(move step_pad, ",str=");
+    let final_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_json_escaped(move step_string_label, "a\"b\\c\n\t");
+    let expected: @[u8] = "count=123456789,neg=-42,min=-9223372036854775808,pad=***,str=\"a\\\"b\\\\c\\n\\t\"";
+    require_true(|byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@final_buffer), expected));
+    |byte_buffer|::buffer_release(move final_buffer);
+
+    let joined: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join4("a", "-", "b", "-c");
+    require_true(|byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@joined), "a-b-c"));
+    |byte_buffer|::buffer_release(move joined);
+
+    require_true(|byte_buffer|::bytes_starts_with("omega_shared", "omega"));
+    require_true(|byte_buffer|::bytes_ends_with("omega_shared", "shared"));
+    require_true(|byte_buffer|::bytes_contains("alpha beta gamma", "beta"));
+    require_true(!|byte_buffer|::bytes_contains("alpha beta gamma", "delta"));
+    require_true(|byte_buffer|::find_byte("abc/def/ghi", 47u8) == 3u64);
+    require_true(|byte_buffer|::rfind_byte("abc/def/ghi", 47u8) == 7u64);
+    require_true(|byte_buffer|::bytes_equal(|byte_buffer|::trim_ascii_bytes(" \t hello \r\n"), "hello"));
+
+    let parsed_u64_ok: bool8 = match |byte_buffer|::parse_u64_decimal("18446744073709551615") {
+        |byte_buffer|::ParsedU64::Ok { value } -> value == 18446744073709551615u64,
+        |byte_buffer|::ParsedU64::Invalid -> false
+    };
+    let parsed_u64_overflow: bool8 = match |byte_buffer|::parse_u64_decimal("18446744073709551616") {
+        |byte_buffer|::ParsedU64::Invalid -> true,
+        |byte_buffer|::ParsedU64::Ok { value as _ } -> false
+    };
+    let parsed_i64_minimum: bool8 = match |byte_buffer|::parse_i64_decimal("-9223372036854775808") {
+        |byte_buffer|::ParsedI64::Ok { value } -> value == -9223372036854775808i64,
+        |byte_buffer|::ParsedI64::Invalid -> false
+    };
+    let parsed_u128_ok: bool8 = match |byte_buffer|::parse_u128_decimal("340282366920938463463374607431768211455") {
+        |byte_buffer|::ParsedU128::Ok { value } -> value == 340282366920938463463374607431768211455u128,
+        |byte_buffer|::ParsedU128::Invalid -> false
+    };
+    let parsed_u128_overflow: bool8 = match |byte_buffer|::parse_u128_decimal("340282366920938463463374607431768211456") {
+        |byte_buffer|::ParsedU128::Invalid -> true,
+        |byte_buffer|::ParsedU128::Ok { value as _ } -> false
+    };
+    require_true(parsed_u64_ok && parsed_u64_overflow && parsed_i64_minimum && parsed_u128_ok && parsed_u128_overflow);
+}
+
+public machine test_text_list_sort_dedup_set_and_map()
+    satisfies SharedPureTests::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_list: |text_list|::TextList = |text_list|::text_list_create();
+    let with_delta: |text_list|::TextList = |text_list|::text_list_push(move empty_list, "delta");
+    let with_alpha_first: |text_list|::TextList = |text_list|::text_list_push(move with_delta, "alpha");
+    let with_charlie: |text_list|::TextList = |text_list|::text_list_push(move with_alpha_first, "charlie");
+    let with_alpha_duplicate: |text_list|::TextList = |text_list|::text_list_push(move with_charlie, "alpha");
+    let with_bravo: |text_list|::TextList = |text_list|::text_list_push(move with_alpha_duplicate, "bravo");
+    let sorted: |text_list|::TextList = |text_list|::text_list_sort(move with_bravo);
+    let deduplicated: |text_list|::TextList = |text_list|::text_list_dedup_sorted(move sorted);
+    require_true(|text_list|::text_list_count(@deduplicated) == 4u64);
+    require_true(|byte_buffer|::bytes_equal(|text_list|::text_list_at(@deduplicated, 0u64), "alpha"));
+    require_true(|byte_buffer|::bytes_equal(|text_list|::text_list_at(@deduplicated, 1u64), "bravo"));
+    require_true(|byte_buffer|::bytes_equal(|text_list|::text_list_at(@deduplicated, 2u64), "charlie"));
+    require_true(|byte_buffer|::bytes_equal(|text_list|::text_list_at(@deduplicated, 3u64), "delta"));
+    require_true(|text_list|::text_list_contains(@deduplicated, "charlie"));
+    require_true(!|text_list|::text_list_contains(@deduplicated, "echo"));
+    |text_list|::text_list_release(move deduplicated);
+
+    mutable unique_set: |text_list|::StringSet = |text_list|::string_set_create();
+    let _inserted_keys: bool8 = insert_many_keys(@mutable unique_set, 0u64, 40u64);
+    require_true(|text_list|::string_set_count(@unique_set) == 40u64);
+    require_true(!|text_list|::string_set_insert(@mutable unique_set, "key_17"));
+    require_true(|text_list|::string_set_contains(@unique_set, "key_0"));
+    require_true(|text_list|::string_set_contains(@unique_set, "key_39"));
+    require_true(!|text_list|::string_set_contains(@unique_set, "key_40"));
+    |text_list|::string_set_release(move unique_set);
+
+    mutable table: |text_list|::StringMap = |text_list|::string_map_create();
+    |text_list|::string_map_set(@mutable table, "lang", "omega");
+    |text_list|::string_map_set(@mutable table, "ir", "psi");
+    |text_list|::string_map_set(@mutable table, "lang", "omega-v2");
+    require_true(|text_list|::string_map_count(@table) == 2u64);
+    let language_matches: bool8 = match |text_list|::string_map_get(@table, "lang") {
+        |text_list|::StringMapLookup::Missing -> false,
+        |text_list|::StringMapLookup::Found { value } -> |byte_buffer|::bytes_equal(value, "omega-v2")
+    };
+    let missing_confirmed: bool8 = match |text_list|::string_map_get(@table, "absent") {
+        |text_list|::StringMapLookup::Missing -> true,
+        |text_list|::StringMapLookup::Found { value as _ } -> false
+    };
+    |text_list|::string_map_release(move table);
+    require_true(language_matches && missing_confirmed);
+
+    machine insert_many_keys(
+        target_set: @mutable |text_list|::StringSet,
+        key_index: u64,
+        limit: u64
+    ) -> bool8
+        requires key_index <= limit
+        terminates by limit - key_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+        crashes? Trap
+    {
+        let finished: bool8 = match key_index >= limit {
+            true -> true,
+            false -> {
+                let key_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_u64(|byte_buffer|::buffer_from_bytes("key_"), key_index);
+                let inserted: bool8 = |text_list|::string_set_insert(target_set, |byte_buffer|::buffer_as_bytes(@key_buffer));
+                |byte_buffer|::buffer_release(move key_buffer);
+                require_true(inserted);
+                insert_many_keys(target_set, key_index + 1u64, limit)
+            }
+        };
+        finished
+    }
+}
+
+public machine test_sha256_vectors_and_streaming()
+    satisfies SharedPureTests::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_hex: |byte_buffer|::ByteBuffer = |sha256|::sha256_hex("");
+    require_true(|byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@empty_hex), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+    |byte_buffer|::buffer_release(move empty_hex);
+
+    let abc_hex: |byte_buffer|::ByteBuffer = |sha256|::sha256_hex("abc");
+    require_true(|byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@abc_hex), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    |byte_buffer|::buffer_release(move abc_hex);
+
+    mutable stream: |sha256|::Sha256Stream = |sha256|::sha256_stream_create();
+    |sha256|::sha256_stream_update(@mutable stream, "abcdbcdecdefdefgefghfghighijhijk");
+    |sha256|::sha256_stream_update(@mutable stream, "ijkljklmklmnlmnomnopnopq");
+    let streamed_hex: |byte_buffer|::ByteBuffer = |sha256|::sha256_stream_finish_hex(move stream);
+    require_true(|byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@streamed_hex), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"));
+    |byte_buffer|::buffer_release(move streamed_hex);
+}
+
+public machine test_json_codec_parse_query_and_write()
+    satisfies SharedPureTests::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    let sample: @[u8] = "{\"name\":\"hi\\n\\u0041\\uD83D\\uDE00\",\"count\":42,\"signed\":-7,\"active\":true,\"items\":[10,20,30]}";
+    require_true(|json_codec|::json_validate(sample));
+    require_true(!|json_codec|::json_validate("{\"broken\": [1, 2, ]}"));
+    require_true(!|json_codec|::json_validate("{\"trailing\": 1} extra"));
+
+    let root: |json_codec|::JsonSpan = |json_codec|::json_value_span(sample, 0u64);
+    let name_span: |json_codec|::JsonSpan = |json_codec|::json_find_object_field(sample, root, "name");
+    let decoded_ok: bool8 = match |json_codec|::json_decode_string(sample, name_span) {
+        |json_codec|::JsonStringOutcome::Invalid -> false,
+        |json_codec|::JsonStringOutcome::Ok { decoded } -> {
+            let expected: [u8; 8] = [104u8, 105u8, 10u8, 65u8, 240u8, 159u8, 152u8, 128u8];
+            let matched: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@decoded), @expected[..]);
+            |byte_buffer|::buffer_release(move decoded);
+            matched
+        }
+    };
+    let count_span: |json_codec|::JsonSpan = |json_codec|::json_find_object_field(sample, root, "count");
+    let count_ok: bool8 = match |json_codec|::json_parse_u64(sample, count_span) {
+        |byte_buffer|::ParsedU64::Ok { value } -> value == 42u64,
+        |byte_buffer|::ParsedU64::Invalid -> false
+    };
+    let signed_span: |json_codec|::JsonSpan = |json_codec|::json_find_object_field(sample, root, "signed");
+    let signed_ok: bool8 = match |json_codec|::json_parse_i64(sample, signed_span) {
+        |byte_buffer|::ParsedI64::Ok { value } -> value == -7i64,
+        |byte_buffer|::ParsedI64::Invalid -> false
+    };
+    let active_span: |json_codec|::JsonSpan = |json_codec|::json_find_object_field(sample, root, "active");
+    let active_ok: bool8 = match |json_codec|::json_parse_bool(sample, active_span) {
+        |json_codec|::JsonBoolOutcome::Ok { value } -> value,
+        |json_codec|::JsonBoolOutcome::Invalid -> false
+    };
+    let items_span: |json_codec|::JsonSpan = |json_codec|::json_find_object_field(sample, root, "items");
+    let items_length_ok: bool8 = |json_codec|::json_array_length(sample, items_span) == 3u64;
+    let second_element: |json_codec|::JsonSpan = |json_codec|::json_array_element_at(sample, items_span, 1u64);
+    let second_element_ok: bool8 = match |json_codec|::json_parse_u64(sample, second_element) {
+        |byte_buffer|::ParsedU64::Ok { value } -> value == 20u64,
+        |byte_buffer|::ParsedU64::Invalid -> false
+    };
+    require_true(decoded_ok && count_ok && signed_ok && active_ok && items_length_ok && second_element_ok);
+
+    let json_open: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes("{");
+    let json_with_string: |byte_buffer|::ByteBuffer = |json_codec|::json_push_string_field(move json_open, "k", "v", false);
+    let json_with_number: |byte_buffer|::ByteBuffer = |json_codec|::json_push_u64_field(move json_with_string, "n", 9u64, true);
+    let json_with_bool: |byte_buffer|::ByteBuffer = |json_codec|::json_push_bool_field(move json_with_number, "ok", false, true);
+    let json_with_null: |byte_buffer|::ByteBuffer = |json_codec|::json_push_null_field(move json_with_bool, "none", true);
+    let json_closed: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_byte(move json_with_null, 125u8);
+    require_true(|byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@json_closed), "{\"k\":\"v\",\"n\":9,\"ok\":false,\"none\":null}"));
+    |byte_buffer|::buffer_release(move json_closed);
+}
+
+public machine test_lexical_path_and_inventory_tables()
+    satisfies SharedPureTests::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    let joined: |byte_buffer|::ByteBuffer = |host_io|::path_join("/repo/tools/", "/xtask/shared");
+    require_true(|byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@joined), "/repo/tools/xtask/shared"));
+    |byte_buffer|::buffer_release(move joined);
+
+    let normalized_posix: |byte_buffer|::ByteBuffer = |host_io|::normalize_lexical_path("/a/b/../c/./d//e");
+    require_true(|byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@normalized_posix), "/a/c/d/e"));
+    |byte_buffer|::buffer_release(move normalized_posix);
+
+    let normalized_windows: |byte_buffer|::ByteBuffer = |host_io|::normalize_lexical_path("a\\b\\..\\c");
+    require_true(|byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@normalized_windows), "a/c"));
+    |byte_buffer|::buffer_release(move normalized_windows);
+
+    require_true(|optimization_inventory|::OPTIMIZATION_TOTAL_COUNT == 77u64);
+    require_true(|optimization_inventory|::OPTIMIZATION_PSI_COUNT == 9u64);
+    require_true(|optimization_inventory|::OPTIMIZATION_DEFAULT_COUNT == 28u64);
+    require_true(|byte_buffer|::bytes_equal(|optimization_inventory|::expected_variant_name(1u64), "ControlFlowCleanup"));
+    require_true(|byte_buffer|::bytes_equal(|optimization_inventory|::expected_variant_name(77u64), "SelectedLoopOptimization"));
+    require_true(|optimization_inventory|::expected_variant_tag("SelectedLoopOptimization") == 77u64);
+    require_true(|optimization_inventory|::expected_default_enabled(1u64));
+    require_true(!|optimization_inventory|::expected_default_enabled(7u64));
+}
+
+public machine test_host_io_roundtrip_and_recursive_walk()
+    satisfies SharedHostTests::run
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+{
+    require_true(blocks? |host_io|::ensure_directory("walk_root/sub/nested"));
+    require_true(blocks? |host_io|::path_is_directory("walk_root/sub/nested"));
+    let wrote_alpha: bool8 = match blocks? |host_io|::write_whole_file("walk_root/alpha.omg", "hello omega") {
+        |host_io|::FileWriteOutcome::Ok -> true,
+        |host_io|::FileWriteOutcome::Failed { kind as _ } -> false
+    };
+    let wrote_beta: bool8 = match blocks? |host_io|::write_whole_file("walk_root/sub/nested/beta.omg", "nested") {
+        |host_io|::FileWriteOutcome::Ok -> true,
+        |host_io|::FileWriteOutcome::Failed { kind as _ } -> false
+    };
+    let wrote_notes: bool8 = match blocks? |host_io|::write_whole_file("walk_root/sub/notes.txt", "skip me") {
+        |host_io|::FileWriteOutcome::Ok -> true,
+        |host_io|::FileWriteOutcome::Failed { kind as _ } -> false
+    };
+    require_true(wrote_alpha && wrote_beta && wrote_notes);
+    require_true(blocks? |host_io|::path_exists("walk_root/alpha.omg"));
+    require_true(blocks? |host_io|::path_is_file("walk_root/alpha.omg"));
+
+    let read_ok: bool8 = match blocks? |host_io|::read_whole_file("walk_root/alpha.omg") {
+        |host_io|::FileReadOutcome::Ok { contents } -> {
+            let matched: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@contents), "hello omega");
+            |byte_buffer|::buffer_release(move contents);
+            matched
+        },
+        |host_io|::FileReadOutcome::Missing -> false,
+        |host_io|::FileReadOutcome::Failed { kind as _ } -> false
+    };
+    let missing_ok: bool8 = match blocks? |host_io|::read_whole_file("walk_root/does_not_exist.omg") {
+        |host_io|::FileReadOutcome::Missing -> true,
+        |host_io|::FileReadOutcome::Failed { kind as _ } -> false,
+        |host_io|::FileReadOutcome::Ok { contents } -> {
+            |byte_buffer|::buffer_release(move contents);
+            false
+        }
+    };
+    require_true(read_ok && missing_ok);
+
+    let omega_files: |text_list|::TextList = blocks? |host_io|::collect_files_with_extension("walk_root", ".omg");
+    require_true(|text_list|::text_list_count(@omega_files) == 2u64);
+    require_true(|byte_buffer|::bytes_equal(|text_list|::text_list_at(@omega_files, 0u64), "walk_root/alpha.omg"));
+    require_true(|byte_buffer|::bytes_equal(|text_list|::text_list_at(@omega_files, 1u64), "walk_root/sub/nested/beta.omg"));
+    |text_list|::text_list_release(move omega_files);
+}

@@ -5,7 +5,6 @@ use dependencies.omg;
 use evaluated.omg;
 use linear_pipeline.omg;
 use native_stages.omg;
-use optimization_inventory.omg;
 use package_dirs.omg;
 use paths.omg;
 use runtime.omg;
@@ -14,6 +13,8 @@ use source_packages_contracts.omg;
 use source_pipeline.omg;
 use subsystems_rules.omg;
 use x4_tests_helpers.omg;
+use {xtask_shared}/optimization_inventory.omg;
+use {xtask_shared}/text_list.omg as shared_text_list;
 
 use {omega}/language/core/authority/process_authority.omg;
 use {system}/virtual_memory/pages.omg;
@@ -1244,14 +1245,42 @@ machine run_check_contents(
     terminates?
     reaches |virtual_memory|::OsPageMemory
 {
+    let shared_violations: |shared_text_list|::TextList = |optimization_inventory|::audit_canonical_contents(catalog_bytes, rules_bytes, rust_bytes);
     let outcome: |dependencies|::ViolationList = match |dependencies|::violations_create() {
         |dependencies|::ViolationCreateOutcome::Failed -> {
+            |shared_text_list|::text_list_release(move shared_violations);
             crash Trap;
         },
         |dependencies|::ViolationCreateOutcome::Ok { list } ->
-            |x4_tests_helpers|::require_ok_violations(|optimization_inventory|::check_contents(catalog_bytes, rules_bytes, rust_bytes, move list))
+            copy_shared_violations(@shared_violations, 0u64, |shared_text_list|::text_list_count(@shared_violations), move list)
     };
-    outcome
+    |shared_text_list|::text_list_release(move shared_violations);
+    move outcome
+
+    machine copy_shared_violations(
+        source: @|shared_text_list|::TextList,
+        entry_index: u64,
+        total_count: u64,
+        destination: |dependencies|::ViolationList
+    ) -> |dependencies|::ViolationList
+        requires entry_index <= total_count
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let copied: |dependencies|::ViolationList = match entry_index >= total_count {
+            true -> move destination,
+            false -> {
+                let pushed: |dependencies|::ViolationList = |x4_tests_helpers|::require_ok_violations(|dependencies|::violations_push(
+                    move destination,
+                    |shared_text_list|::text_list_at(source, entry_index)
+                ));
+                copy_shared_violations(source, entry_index + 1u64, total_count, move pushed)
+            }
+        };
+        move copied
+    }
 }
 
 public machine run_evaluated_tsv_tests()
