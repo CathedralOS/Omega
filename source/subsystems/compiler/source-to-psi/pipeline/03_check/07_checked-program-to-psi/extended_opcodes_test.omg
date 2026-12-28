@@ -32,6 +32,7 @@ use production/machines/machine_order.omg as order;
 use {wire}/numerics/intrinsics.omg as ni;
 use production/publication/places/indexed_access.omg;
 use production/publication/places/atomic_access.omg;
+use production/publication/places/native_borrows.omg;
 use production/values/field_projection.omg as projection;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as decl_tags;
@@ -5366,4 +5367,691 @@ public machine test_128bit_narrowing_exact_cast_twins()
             |typed_table|::lowered_types_release(move types);
         }
     };
+}
+
+// Positive and fail-closed negative twins for OP_BORROW_AT:
+// - single typed reference (wire tag 145) from `address` -> affine TAG_REFERENCE
+//   with SEG_REFERENT projection in `value_places`,
+// - bounded native slice (wire tag 158) from `u64` base + `u64` count -> affine
+//   borrowed byte view or element view;
+// rejects wrong operand types, write-only borrows, slice/count mismatch, and
+// non-reference destinations.
+public machine test_borrow_at_and_bounded_slice_twins()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+
+    types.pool.count = 36u32;
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U8, |typed_table|::TY_KIND_INT, 0u32, 8u32);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U32, |typed_table|::TY_KIND_INT, 0u32, 32u32);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U64, |typed_table|::TY_KIND_INT, 0u32, 64u32);
+    // 20 = @u64, 21 = @mutable u64, 22 = @write u64
+    seed_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_REFERENCE, |typed_table|::TYPE_U64, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(@mutable types, 21u32, |typed_table|::TY_KIND_REFERENCE, |typed_table|::TYPE_U64, |typed_table|::REF_ACCESS_MUTABLE);
+    seed_pool_type(@mutable types, 22u32, |typed_table|::TY_KIND_REFERENCE, |typed_table|::TYPE_U64, |typed_table|::REF_ACCESS_WRITE_ONLY);
+    // 23 = [u8], 24 = @[u8], 25 = @mutable [u8], 26 = @write [u8]
+    seed_pool_type(@mutable types, 23u32, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U8, 0u32);
+    seed_pool_type(@mutable types, 24u32, |typed_table|::TY_KIND_REFERENCE, 23u32, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(@mutable types, 25u32, |typed_table|::TY_KIND_REFERENCE, 23u32, |typed_table|::REF_ACCESS_MUTABLE);
+    seed_pool_type(@mutable types, 26u32, |typed_table|::TY_KIND_REFERENCE, 23u32, |typed_table|::REF_ACCESS_WRITE_ONLY);
+    // 27 = [u64], 28 = @[u64], 29 = @mutable [u64]
+    seed_pool_type(@mutable types, 27u32, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U64, 0u32);
+    seed_pool_type(@mutable types, 28u32, |typed_table|::TY_KIND_REFERENCE, 27u32, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(@mutable types, 29u32, |typed_table|::TY_KIND_REFERENCE, 27u32, |typed_table|::REF_ACCESS_MUTABLE);
+
+    // Seed operands: slot 0 = address (val 1), slot 1 = u64 base (val 2),
+    // slot 2 = u64 count (val 3), slot 3 = u32 bad count (val 4).
+    |arenas_mod|::set_val_remap(@mutable arenas, 0u64, 1u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 0u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_ADDRESS));
+    |arenas_mod|::set_val_remap(@mutable arenas, 1u64, 2u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 1u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U64));
+    |arenas_mod|::set_val_remap(@mutable arenas, 2u64, 3u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 2u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U64));
+    |arenas_mod|::set_val_remap(@mutable arenas, 3u64, 4u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 3u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U32));
+
+    // Positive twin 1: shared reference OP_BORROW_AT (@u64 from address) emits tag 145.
+    let st_shared_ref: |block_state|::MachineBlockState = |native_borrows|::emit_borrow_at_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW_AT,
+            type_id: 20u32,
+            arg_a: 1u32,
+            ..
+        },
+        4u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st_shared_ref.error_code == |publisher|::CANONICAL_PUB_OK && st_shared_ref.next_op_id == 2u64 && st_shared_ref.next_value_id == 10u64);
+    check(workspace.input.struct_op_count == 1u64 && workspace.input.struct_op_result_count == 1u64);
+    check(workspace.input.struct_ops[0].op_tag == |extended_operation_encoding|::OP_BORROW_AT && workspace.input.struct_ops[0].id_a == 1u64 && workspace.input.struct_ops[0].id_b == 0u64
+        && workspace.input.struct_ops[0].result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL);
+    check(workspace.input.struct_op_results[0].multiplicity == |decl_tags|::MULTIPLICITY_AFFINE);
+    check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[0]));
+    let shared_ref_place: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 4u64);
+    check(shared_ref_place.id == 1u64 && shared_ref_place.access == |decl_tags|::ACCESS_SHARED_BORROW && |returned_borrow|::is_referent_place(
+        shared_ref_place,
+        @workspace.input
+    ));
+
+    // Positive twin 2: mutable reference OP_BORROW_AT (@mutable u64 from address) emits tag 145.
+    let st_mut_ref: |block_state|::MachineBlockState = |native_borrows|::emit_borrow_at_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW_AT,
+            type_id: 21u32,
+            arg_a: 1u32,
+            ..
+        },
+        5u64,
+        st_shared_ref,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st_mut_ref.error_code == |publisher|::CANONICAL_PUB_OK && st_mut_ref.next_op_id == 3u64);
+    check(workspace.input.struct_ops[1].op_tag == |extended_operation_encoding|::OP_BORROW_AT && workspace.input.struct_ops[1].id_a == 1u64);
+    check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[1]));
+    let mut_ref_place: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 5u64);
+    check(mut_ref_place.id == 2u64 && mut_ref_place.access == |decl_tags|::ACCESS_MUTABLE_BORROW && |returned_borrow|::is_referent_place(
+        mut_ref_place,
+        @workspace.input
+    ));
+
+    // Positive twin 3: shared byte slice OP_BORROW_AT (@[u8] from u64 base + u64 count) emits tag 158.
+    let st_byte_slice: |block_state|::MachineBlockState = |native_borrows|::emit_borrow_at_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW_AT,
+            type_id: 24u32,
+            arg_a: 2u32,
+            arg_b: 3u32,
+            ..
+        },
+        6u64,
+        st_mut_ref,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st_byte_slice.error_code == |publisher|::CANONICAL_PUB_OK && st_byte_slice.next_op_id == 4u64);
+    check(workspace.input.struct_ops[2].op_tag == |extended_operation_encoding|::OP_BORROW_AT_BOUNDED_SLICE && workspace.input.struct_ops[2].id_a == 2u64
+        && workspace.input.struct_ops[2].id_b == 3u64);
+    check(workspace.input.struct_op_results[2].multiplicity == |decl_tags|::MULTIPLICITY_AFFINE);
+    check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[2]));
+    let byte_slice_place: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 6u64);
+    check(byte_slice_place.id == 3u64 && byte_slice_place.access == |decl_tags|::ACCESS_SHARED_BORROW && byte_slice_place.seg_count == 0u32);
+
+    // Positive twin 4: mutable scalar slice OP_BORROW_AT (@mutable [u64] from u64 base + u64 count) emits tag 158.
+    let st_elem_slice: |block_state|::MachineBlockState = |native_borrows|::emit_borrow_at_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW_AT,
+            type_id: 29u32,
+            arg_a: 2u32,
+            arg_b: 3u32,
+            ..
+        },
+        7u64,
+        st_byte_slice,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st_elem_slice.error_code == |publisher|::CANONICAL_PUB_OK && st_elem_slice.next_op_id == 5u64);
+    check(workspace.input.struct_ops[3].op_tag == |extended_operation_encoding|::OP_BORROW_AT_BOUNDED_SLICE && workspace.input.struct_ops[3].id_a == 2u64
+        && workspace.input.struct_ops[3].id_b == 3u64);
+    check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[3]));
+    let elem_slice_place: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 7u64);
+    check(elem_slice_place.id == 4u64 && elem_slice_place.access == |decl_tags|::ACCESS_MUTABLE_BORROW && elem_slice_place.seg_count == 0u32);
+
+    // Negative twin 1: single borrow with u64 instead of address fails closed.
+    check(|native_borrows|::emit_borrow_at_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW_AT,
+            type_id: 20u32,
+            arg_a: 2u32,
+            ..
+        },
+        8u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Negative twin 2: bounded slice borrow with address base instead of u64 fails closed.
+    check(|native_borrows|::emit_borrow_at_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW_AT,
+            type_id: 24u32,
+            arg_a: 1u32,
+            arg_b: 3u32,
+            ..
+        },
+        8u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Negative twin 3: bounded slice borrow with u32 count instead of u64 fails closed.
+    check(|native_borrows|::emit_borrow_at_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW_AT,
+            type_id: 24u32,
+            arg_a: 2u32,
+            arg_b: 4u32,
+            ..
+        },
+        8u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Negative twin 4: write-only reference (@write u64) and write-only slice (@write [u8]) fail closed.
+    check(|native_borrows|::emit_borrow_at_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW_AT,
+            type_id: 22u32,
+            arg_a: 1u32,
+            ..
+        },
+        8u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    check(|native_borrows|::emit_borrow_at_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW_AT,
+            type_id: 26u32,
+            arg_a: 2u32,
+            arg_b: 3u32,
+            ..
+        },
+        8u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Negative twin 5: slice/count arity mismatch and non-reference result fail closed.
+    check(|native_borrows|::emit_borrow_at_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW_AT,
+            type_id: 20u32,
+            arg_a: 1u32,
+            arg_b: 3u32,
+            ..
+        },
+        8u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    check(|native_borrows|::emit_borrow_at_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW_AT,
+            type_id: 24u32,
+            arg_a: 2u32,
+            ..
+        },
+        8u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    check(|native_borrows|::emit_borrow_at_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW_AT,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: 1u32,
+            ..
+        },
+        8u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    |arenas_mod|::release(move arenas);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+// Positive and fail-closed negative twins for OP_UPGRADE_MUTABILITY (wire tag 146):
+// upgrades shared references (projected BorrowAt/returned reference, direct
+// TAG_REFERENCE place, or plain @T parameter), borrowed byte slices, element views,
+// and canonical bare slices into affine mutable equivalents; rejects already-mutable
+// sources, non-mutable destinations, referent/geometry mismatches, and stray fields.
+public machine test_upgrade_mutability_twins()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+
+    types.pool.count = 36u32;
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U8, |typed_table|::TY_KIND_INT, 0u32, 8u32);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U32, |typed_table|::TY_KIND_INT, 0u32, 32u32);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U64, |typed_table|::TY_KIND_INT, 0u32, 64u32);
+    // 20 = @u64, 21 = @mutable u64, 22 = @mutable u32
+    seed_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_REFERENCE, |typed_table|::TYPE_U64, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(@mutable types, 21u32, |typed_table|::TY_KIND_REFERENCE, |typed_table|::TYPE_U64, |typed_table|::REF_ACCESS_MUTABLE);
+    seed_pool_type(@mutable types, 22u32, |typed_table|::TY_KIND_REFERENCE, |typed_table|::TYPE_U32, |typed_table|::REF_ACCESS_MUTABLE);
+    // 23 = [u8], 24 = @[u8], 25 = @mutable [u8]
+    seed_pool_type(@mutable types, 23u32, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U8, 0u32);
+    seed_pool_type(@mutable types, 24u32, |typed_table|::TY_KIND_REFERENCE, 23u32, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(@mutable types, 25u32, |typed_table|::TY_KIND_REFERENCE, 23u32, |typed_table|::REF_ACCESS_MUTABLE);
+    // 27 = [u64], 28 = @[u64], 29 = @mutable [u64]
+    seed_pool_type(@mutable types, 27u32, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U64, 0u32);
+    seed_pool_type(@mutable types, 28u32, |typed_table|::TY_KIND_REFERENCE, 27u32, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(@mutable types, 29u32, |typed_table|::TY_KIND_REFERENCE, 27u32, |typed_table|::REF_ACCESS_MUTABLE);
+
+    // Seed instructions:
+    // 0: address param, 1: u64 base, 2: u64 count,
+    // 3: OP_BORROW_AT @u64 (projected SEG_REFERENT),
+    // 4: OP_BORROW_AT @[u8],
+    // 5: OP_BORROW_AT @[u64],
+    // 6: plain @u64 param (no SEG_REFERENT),
+    // 7: canonical bare @[u64] param (!has_target_access),
+    // 8: OP_BORROW_AT @mutable u64 (already mutable, for negative twin).
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredInst>(@mutable program.insts, 18u64));
+    let insts_mut: @mutable [|lowered_program|::LoweredInst] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::LoweredInst>(@mutable program.insts);
+    match insts_mut.length >= 18u64 {
+        true -> {
+            insts_mut[0] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: |typed_table|::TYPE_ADDRESS,
+                arg_a: 1u32,
+                ..
+            };
+            insts_mut[1] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: |typed_table|::TYPE_U64,
+                arg_a: 2u32,
+                ..
+            };
+            insts_mut[2] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: |typed_table|::TYPE_U64,
+                arg_a: 3u32,
+                ..
+            };
+            insts_mut[3] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_BORROW_AT,
+                type_id: 20u32,
+                arg_a: 1u32,
+                ..
+            };
+            insts_mut[4] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_BORROW_AT,
+                type_id: 24u32,
+                arg_a: 2u32,
+                arg_b: 3u32,
+                ..
+            };
+            insts_mut[5] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_BORROW_AT,
+                type_id: 28u32,
+                arg_a: 2u32,
+                arg_b: 3u32,
+                ..
+            };
+            insts_mut[6] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: 20u32,
+                arg_a: 4u32,
+                ..
+            };
+            insts_mut[7] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: 28u32,
+                arg_a: 5u32,
+                ..
+            };
+            insts_mut[8] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_BORROW_AT,
+                type_id: 21u32,
+                arg_a: 1u32,
+                ..
+            };
+            program.inst_count = 18u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    |arenas_mod|::set_val_remap(@mutable arenas, 0u64, 1u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 0u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_ADDRESS));
+    |arenas_mod|::set_val_remap(@mutable arenas, 1u64, 2u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 1u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U64));
+    |arenas_mod|::set_val_remap(@mutable arenas, 2u64, 3u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 2u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U64));
+
+    // Produce slots 3, 4, 5, 8 via emit_borrow_at_op so all backing places & types are canonical.
+    let st3: |block_state|::MachineBlockState = |native_borrows|::emit_borrow_at_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::insts_at(@program, 3u64),
+        3u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st3.error_code == |publisher|::CANONICAL_PUB_OK);
+    let st4: |block_state|::MachineBlockState = |native_borrows|::emit_borrow_at_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::insts_at(@program, 4u64),
+        4u64,
+        st3,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st4.error_code == |publisher|::CANONICAL_PUB_OK);
+    let st5: |block_state|::MachineBlockState = |native_borrows|::emit_borrow_at_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::insts_at(@program, 5u64),
+        5u64,
+        st4,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st5.error_code == |publisher|::CANONICAL_PUB_OK);
+    let st8: |block_state|::MachineBlockState = |native_borrows|::emit_borrow_at_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::insts_at(@program, 8u64),
+        8u64,
+        st5,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st8.error_code == |publisher|::CANONICAL_PUB_OK);
+
+    // Seed slot 6 (plain @u64 parameter place holding referent storage u64) and
+    // slot 7 (canonical bare slice parameter place holding !has_target_access [u64]).
+    let u64_storage: u64 = |arenas_mod|::value_places_at(@arenas, 3u64).storage;
+    let bare_u64_slice_storage: u64 = |collection_views|::declare_scalar_slice(@types, 28u32, @mutable arenas.storage_types, @mutable workspace.input);
+    check(u64_storage != 0u64 && bare_u64_slice_storage != 0u64);
+    |arenas_mod|::set_value_places(@mutable arenas, 6u64, |projection|::Place { id: 50u64, storage: u64_storage, access: |decl_tags|::ACCESS_SHARED_BORROW,.. });
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        7u64,
+        |projection|::Place {
+            id: 51u64,
+            storage: bare_u64_slice_storage,
+            access: |decl_tags|::ACCESS_SHARED_BORROW,
+            ..
+        }
+    );
+
+    // Positive twin 1: upgrade SEG_REFERENT-projected @u64 (slot 3, 1-based 4) -> @mutable u64 (1 op, tag 146).
+    check(st8.next_op_id == 5u64 && workspace.input.struct_op_count == 4u64);
+    let st_upg1: |block_state|::MachineBlockState = |native_borrows|::emit_upgrade_mutability_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_UPGRADE_MUTABILITY,
+            type_id: 21u32,
+            arg_a: 4u32,
+            ..
+        },
+        9u64,
+        st8,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st_upg1.error_code == |publisher|::CANONICAL_PUB_OK && st_upg1.next_op_id == 6u64);
+    check(workspace.input.struct_op_count == 5u64);
+    check(workspace.input.struct_ops[4].op_tag == |extended_operation_encoding|::OP_UPGRADE_MUTABILITY && workspace.input.struct_ops[4].count_a == 1u32);
+    check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[4]));
+    let upg1_place: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 9u64);
+    check(upg1_place.id != 0u64 && upg1_place.access == |decl_tags|::ACCESS_MUTABLE_BORROW && |returned_borrow|::is_referent_place(upg1_place, @workspace.input));
+
+    // Positive twin 2: upgrade plain @u64 parameter (slot 6, 1-based 7) -> @mutable u64 (materializes ref + tag 146).
+    let st_upg2: |block_state|::MachineBlockState = |native_borrows|::emit_upgrade_mutability_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_UPGRADE_MUTABILITY,
+            type_id: 21u32,
+            arg_a: 7u32,
+            ..
+        },
+        10u64,
+        st_upg1,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st_upg2.error_code == |publisher|::CANONICAL_PUB_OK && st_upg2.next_op_id == 8u64);
+    check(workspace.input.struct_op_count == 7u64);
+    check(workspace.input.struct_ops[6].op_tag == |extended_operation_encoding|::OP_UPGRADE_MUTABILITY);
+    check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[6]));
+    check(|arenas_mod|::value_places_at(@arenas, 10u64).access == |decl_tags|::ACCESS_MUTABLE_BORROW);
+
+    // Positive twin 3: upgrade @[u8] (slot 4, 1-based 5) -> @mutable [u8].
+    let st_upg3: |block_state|::MachineBlockState = |native_borrows|::emit_upgrade_mutability_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_UPGRADE_MUTABILITY,
+            type_id: 25u32,
+            arg_a: 5u32,
+            ..
+        },
+        11u64,
+        st_upg2,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st_upg3.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.struct_op_count == 8u64 && workspace.input.struct_ops[7].op_tag == |extended_operation_encoding|::OP_UPGRADE_MUTABILITY);
+    check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[7]));
+    check(|arenas_mod|::value_places_at(@arenas, 11u64).access == |decl_tags|::ACCESS_MUTABLE_BORROW);
+
+    // Positive twin 4: upgrade @[u64] (slot 5, 1-based 6) -> @mutable [u64].
+    let st_upg4: |block_state|::MachineBlockState = |native_borrows|::emit_upgrade_mutability_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_UPGRADE_MUTABILITY,
+            type_id: 29u32,
+            arg_a: 6u32,
+            ..
+        },
+        12u64,
+        st_upg3,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st_upg4.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.struct_op_count == 9u64 && workspace.input.struct_ops[8].op_tag == |extended_operation_encoding|::OP_UPGRADE_MUTABILITY);
+    check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[8]));
+    check(|arenas_mod|::value_places_at(@arenas, 12u64).access == |decl_tags|::ACCESS_MUTABLE_BORROW);
+
+    // Positive twin 5: upgrade canonical bare slice @[u64] (slot 7, 1-based 8) -> @mutable [u64].
+    let st_upg5: |block_state|::MachineBlockState = |native_borrows|::emit_upgrade_mutability_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_UPGRADE_MUTABILITY,
+            type_id: 29u32,
+            arg_a: 8u32,
+            ..
+        },
+        13u64,
+        st_upg4,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st_upg5.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.struct_op_count == 10u64 && workspace.input.struct_ops[9].op_tag == |extended_operation_encoding|::OP_UPGRADE_MUTABILITY);
+    check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[9]));
+    check(|arenas_mod|::value_places_at(@arenas, 13u64).access == |decl_tags|::ACCESS_MUTABLE_BORROW);
+
+    // Negative twin 1: upgrading an already-mutable reference (slot 8, 1-based 9) fails closed.
+    check(|native_borrows|::emit_upgrade_mutability_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_UPGRADE_MUTABILITY,
+            type_id: 21u32,
+            arg_a: 9u32,
+            ..
+        },
+        14u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Negative twin 2: non-mutable result (@u64 -> @u64) fails closed.
+    check(|native_borrows|::emit_upgrade_mutability_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_UPGRADE_MUTABILITY,
+            type_id: 20u32,
+            arg_a: 4u32,
+            ..
+        },
+        14u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Negative twin 3: referent mismatch (@u64 -> @mutable u32) fails closed.
+    check(|native_borrows|::emit_upgrade_mutability_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_UPGRADE_MUTABILITY,
+            type_id: 22u32,
+            arg_a: 4u32,
+            ..
+        },
+        14u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Negative twin 4: slice geometry mismatch (@[u8] -> @mutable [u64]) fails closed.
+    check(|native_borrows|::emit_upgrade_mutability_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_UPGRADE_MUTABILITY,
+            type_id: 29u32,
+            arg_a: 5u32,
+            ..
+        },
+        14u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Negative twin 5: reference-to-slice mismatch (@u64 -> @mutable [u64]) fails closed.
+    check(|native_borrows|::emit_upgrade_mutability_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_UPGRADE_MUTABILITY,
+            type_id: 29u32,
+            arg_a: 4u32,
+            ..
+        },
+        14u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Negative twin 6: stray arg_b fails closed.
+    check(|native_borrows|::emit_upgrade_mutability_op(
+        @resolved,
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_UPGRADE_MUTABILITY,
+            type_id: 21u32,
+            arg_a: 4u32,
+            arg_b: 1u32,
+            ..
+        },
+        14u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    |arenas_mod|::release(move arenas);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
 }

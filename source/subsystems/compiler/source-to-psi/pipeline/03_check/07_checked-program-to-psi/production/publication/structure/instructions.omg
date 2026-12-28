@@ -19,6 +19,7 @@ use production/values/collection_views.omg;
 use production/stored_views.omg as views;
 use production/publication/places/indexed_access.omg;
 use production/publication/places/atomic_access.omg;
+use production/publication/places/native_borrows.omg;
 use production/machines/machine_results.omg;
 use production/values/constructors.omg;
 use production/values/index_evidence.omg;
@@ -541,10 +542,34 @@ machine emit_one_inst(
             apply_next_state(state, next);
         },
         |lowered_ir|::OP_BORROW_AT -> {
-            state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_OP;
+            workspace.value_places_dirty = true;
+            let current: |block_state|::MachineBlockState = $state;
+            let next: |block_state|::MachineBlockState = |native_borrows|::emit_borrow_at_op(
+                resolved,
+                typed,
+                program,
+                original,
+                instruction_slot,
+                current,
+                workspace,
+                arenas
+            );
+            apply_next_state(state, next);
         },
         |lowered_ir|::OP_UPGRADE_MUTABILITY -> {
-            state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_OP;
+            workspace.value_places_dirty = true;
+            let current: |block_state|::MachineBlockState = $state;
+            let next: |block_state|::MachineBlockState = |native_borrows|::emit_upgrade_mutability_op(
+                resolved,
+                typed,
+                program,
+                original,
+                instruction_slot,
+                current,
+                workspace,
+                arenas
+            );
+            apply_next_state(state, next);
         },
         |lowered_ir|::OP_DECOMPOSE -> {
             let type_id: u32 = original.type_id as u32;

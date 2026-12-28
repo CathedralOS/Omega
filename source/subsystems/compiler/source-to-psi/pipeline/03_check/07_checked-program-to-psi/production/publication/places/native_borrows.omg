@@ -1,0 +1,509 @@
+use production/values/index_evidence.omg;
+use publish_canonical_psiart.omg as publisher;
+use production/publication/translation_arenas.omg as arenas_mod;
+use production/publication/structure/block_state.omg;
+use production/publication/values/value_bindings.omg;
+use production/storage_types.omg as storage;
+use production/machines/machine_results.omg;
+use production/values/field_projection.omg as projection;
+use production/values/returned_borrow.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {lowered_program_names}/publication_facts.omg as resolved_table;
+use {lowered_program_names}/lowered_types.omg as typed_table;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+
+// Finds the published structural type ID for an existing structural place ID
+// (either an operation result in `structural_places` or a machine parameter in
+// `structural_params`). Returns 0 if not found.
+machine published_place_structural_type(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    place_id: u64
+) -> u64 {
+    let from_places: u64 = scan_places(input, place_id, 0u64);
+    let outcome: u64 = match from_places != 0u64 {
+        true -> from_places,
+        false -> scan_params(input, place_id, 0u64)
+    };
+    outcome
+
+    machine scan_places(
+        input: @|canonical_publish|::CanonicalPublishInput,
+        target_place: u64,
+        index: u64
+    ) -> u64
+        terminates by input.struct_op_result_count -| index
+    {
+        let outcome: u64 = match {
+            index >= input.struct_op_result_count || index >= input.struct_op_results.length -> 0u64,
+            input.struct_op_results[index].place_id == target_place -> input.struct_op_results[index].structural_type,
+            _ -> scan_places(input, target_place, index + 1u64)
+        };
+        outcome
+    }
+
+    machine scan_params(
+        input: @|canonical_publish|::CanonicalPublishInput,
+        target_place: u64,
+        index: u64
+    ) -> u64
+        terminates by input.structural_param_count -| index
+    {
+        let outcome: u64 = match {
+            index >= input.structural_param_count || index >= input.structural_params.length -> 0u64,
+            input.structural_params[index].place_id == target_place -> input.structural_params[index].structural_type,
+            _ -> scan_params(input, target_place, index + 1u64)
+        };
+        outcome
+    }
+}
+
+machine is_shared_reference_type_for(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    storage_id: u64,
+    expected_referent: u64
+) -> bool8 {
+    let outcome: bool8 = match storage_id == 0u64 || storage_id > input.structural_type_count || storage_id > input.structural_types.length {
+        true -> false,
+        false -> {
+            let row: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[storage_id - 1u64];
+            row.id == storage_id && row.shape_tag == |type_wire|::TAG_REFERENCE && row.target_type == expected_referent && row.has_target_access
+                && row.target_access == |declaration|::ACCESS_SHARED_BORROW
+        }
+    };
+    outcome
+}
+
+machine place_ends_with_referent(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    place: |projection|::Place
+) -> bool8 {
+    let count: u64 = place.seg_count as u64;
+    let first: u64 = place.first_seg as u64;
+    let outcome: bool8 = match count == 0u64 || first >= input.path_seg_count || count > input.path_seg_count - first || first >= input.path_segs.length
+            || count > input.path_segs.length - first {
+        true -> false,
+        false -> {
+            let last_index: u64 = first + (count - 1u64);
+            match last_index < input.path_segs.length {
+                true -> input.path_segs[last_index].tag == |declaration|::SEG_REFERENT,
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `source-rust/` `mutability_upgrade_shapes_match` for element views
+// and byte-sequence views: preserves exact geometry (element type or bounded
+// capacity) while upgrading access from SharedBorrow (declared or occurrence)
+// to explicit MutableBorrow.
+machine upgrade_view_shapes_match(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    source_storage: u64,
+    source_access: u8,
+    dest_storage: u64
+) -> bool8 {
+    let outcome: bool8 = match {
+        source_storage == 0u64 || source_storage > input.structural_type_count || source_storage > input.structural_types.length -> false,
+        dest_storage == 0u64 || dest_storage > input.structural_type_count || dest_storage > input.structural_types.length -> false,
+        _ -> {
+            let src: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[source_storage - 1u64];
+            let dst: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[dest_storage - 1u64];
+            let effective_source_access: u8 = match src.has_target_access {
+                true -> src.target_access,
+                false -> source_access
+            };
+            let dest_mutable: bool8 = dst.has_target_access && dst.target_access == |declaration|::ACCESS_MUTABLE_BORROW;
+            let geometry_ok: bool8 = match {
+                src.shape_tag == |type_wire|::TAG_ELEMENT_VIEW && dst.shape_tag == |type_wire|::TAG_ELEMENT_VIEW ->
+                    src.target_type != 0u64 && src.target_type == dst.target_type,
+                src.shape_tag == |type_wire|::TAG_BYTE_SEQUENCE && dst.shape_tag == |type_wire|::TAG_BYTE_SEQUENCE ->
+                    src.target_type == 0u64 && dst.target_type == 0u64 && src.array_length == dst.array_length,
+                _ -> false
+            };
+            src.id == source_storage && dst.id == dest_storage && geometry_ok && effective_source_access == |declaration|::ACCESS_SHARED_BORROW
+                && dest_mutable
+        }
+    };
+    outcome
+}
+
+// Lowers OP_BORROW_AT to wire tag 145 (single typed reference from `address`)
+// or wire tag 158 (bounded native slice from `u64` base and `u64` element count).
+public machine emit_borrow_at_op(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    instruction: |lowered_ir|::LoweredInst,
+    inst_slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let result_type_id: u32 = instruction.type_id as u32;
+    let is_ref: bool8 = |typed_table|::type_kind(@typed.pool, result_type_id) == |typed_table|::TY_KIND_REFERENCE;
+    let wire_access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, result_type_id));
+    let access_ok: bool8 = wire_access == |declaration|::ACCESS_SHARED_BORROW || wire_access == |declaration|::ACCESS_MUTABLE_BORROW;
+    let referent_type_id: u32 = |typed_table|::type_data_a(@typed.pool, result_type_id);
+    let is_slice: bool8 = |typed_table|::type_kind(@typed.pool, referent_type_id) == |typed_table|::TY_KIND_SLICE;
+    let has_count: bool8 = instruction.arg_b != 0u32;
+    let outcome: |block_state|::MachineBlockState = match {
+        instruction.arg_a == 0u32 || instruction.imm_u64 != 0u64 || instruction.selection != 0u32 || !is_ref || !access_ok -> invalid,
+        has_count != is_slice -> invalid,
+        !has_count -> {
+            let address_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), instruction.arg_a);
+            let address_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_a);
+            match address_id != 0u64 && |scalar_body|::same_type(address_type, |scalar_body|::address_type()) {
+                false -> invalid,
+                true -> {
+                    let shape: |machine_results|::Shape = |machine_results|::describe(
+                        resolved,
+                        typed,
+                        program,
+                        result_type_id,
+                        @mutable arenas.storage_types,
+                        @mutable workspace.input
+                    );
+                    match shape.storage == 0u64 || shape.referent == 0u64 || shape.access != wire_access {
+                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
+                        false -> {
+                            let place_id: u64 = |canonical_publish|::push_borrow_at(@mutable workspace.input, state.next_op_id, shape.storage, address_id);
+                            match place_id == 0u64 {
+                                true ->
+                                    match workspace.input.exhausted {
+                                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                        false -> invalid
+                                    },
+                                false -> {
+                                    let projected: |projection|::Place = |returned_borrow|::project(
+                                        @mutable workspace.input,
+                                        place_id,
+                                        shape.referent,
+                                        wire_access
+                                    );
+                                    match projected.id == 0u64 {
+                                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                        false -> {
+                                            |arenas_mod|::set_value_places(arenas, inst_slot, projected);
+                                            |block_state|::block_state_with_op_and_value(
+                                                state,
+                                                |block_state|::increment_u64_clamped(state.next_op_id),
+                                                state.next_value_id
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {
+            let base_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), instruction.arg_a);
+            let base_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_a);
+            let count_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), instruction.arg_b);
+            let count_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_b);
+            let u64_scalar: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+            match base_id != 0u64 && count_id != 0u64 && |scalar_body|::same_type(base_type, u64_scalar) && |scalar_body|::same_type(count_type, u64_scalar) {
+                false -> invalid,
+                true -> {
+                    let shape: |machine_results|::Shape = |machine_results|::describe(
+                        resolved,
+                        typed,
+                        program,
+                        result_type_id,
+                        @mutable arenas.storage_types,
+                        @mutable workspace.input
+                    );
+                    match shape.storage == 0u64 || shape.referent != 0u64 || shape.access != wire_access {
+                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
+                        false -> {
+                            let place_id: u64 = |canonical_publish|::push_borrow_at_slice(
+                                @mutable workspace.input,
+                                state.next_op_id,
+                                shape.storage,
+                                base_id,
+                                count_id
+                            );
+                            match place_id == 0u64 {
+                                true ->
+                                    match workspace.input.exhausted {
+                                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                        false -> invalid
+                                    },
+                                false -> {
+                                    |arenas_mod|::set_value_places(
+                                        arenas,
+                                        inst_slot,
+                                        |projection|::Place { id: place_id, storage: shape.storage, access: wire_access, .. }
+                                    );
+                                    |block_state|::block_state_with_op_and_value(
+                                        state,
+                                        |block_state|::increment_u64_clamped(state.next_op_id),
+                                        state.next_value_id
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Lowers OP_UPGRADE_MUTABILITY to wire tag 146 (UpgradeMutability): upgrades a
+// shared reference or typed slice/byte view into an affine mutable reference or
+// view of the exact same referent or geometry.
+public machine emit_upgrade_mutability_op(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    instruction: |lowered_ir|::LoweredInst,
+    inst_slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let source_one_based: u64 = instruction.arg_a as u64;
+    let outcome: |block_state|::MachineBlockState = match {
+        source_one_based == 0u64 || source_one_based > inst_slot || source_one_based > program.insts.length || instruction.arg_b != 0u32 || instruction.imm_u64 != 0u64 || instruction.selection != 0u32 ->
+            invalid,
+        _ -> {
+            let source_index: u64 = source_one_based - 1u64;
+            let source_type_id: u32 = |lowered_ir|::insts_at(program, source_index).type_id as u32;
+            let result_type_id: u32 = instruction.type_id as u32;
+            let source_is_shared_ref: bool8 = |typed_table|::type_kind(@typed.pool, source_type_id) == |typed_table|::TY_KIND_REFERENCE && |typed_table|::type_data_b(
+                @typed.pool,
+                source_type_id
+            ) == |typed_table|::REF_ACCESS_SHARED;
+            let result_is_mutable_ref: bool8 = |typed_table|::type_kind(@typed.pool, result_type_id) == |typed_table|::TY_KIND_REFERENCE && |typed_table|::type_data_b(
+                @typed.pool,
+                result_type_id
+            ) == |typed_table|::REF_ACCESS_MUTABLE;
+            let same_referent: bool8 = |typed_table|::type_data_a(@typed.pool, source_type_id) == |typed_table|::type_data_a(@typed.pool, result_type_id);
+            let source_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, source_index);
+            match !source_is_shared_ref || !result_is_mutable_ref || !same_referent || source_place.id == 0u64 || source_place.access != |declaration|::ACCESS_SHARED_BORROW {
+                true -> invalid,
+                false -> {
+                    let dest_shape: |machine_results|::Shape = |machine_results|::describe(
+                        resolved,
+                        typed,
+                        program,
+                        result_type_id,
+                        @mutable arenas.storage_types,
+                        @mutable workspace.input
+                    );
+                    match dest_shape.storage == 0u64 || dest_shape.access != |declaration|::ACCESS_MUTABLE_BORROW {
+                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
+                        false ->
+                            match dest_shape.referent != 0u64 {
+                                true -> emit_reference_upgrade(inst_slot, source_place, dest_shape, state, workspace, arenas),
+                                false -> emit_view_upgrade(inst_slot, source_place, dest_shape, state, workspace, arenas)
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine emit_reference_upgrade(
+        slot: u64,
+        source_place: |projection|::Place,
+        dest_shape: |machine_results|::Shape,
+        current_state: |block_state|::MachineBlockState,
+        ws: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+        stage_arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+    ) -> |block_state|::MachineBlockState {
+        let invalid_state: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+        let direct_ref: bool8 = is_shared_reference_type_for(@ws.input, source_place.storage, dest_shape.referent);
+        let ends_referent: bool8 = !direct_ref && source_place.storage == dest_shape.referent && place_ends_with_referent(@ws.input, source_place);
+        let plain_referent: bool8 = !direct_ref && !ends_referent && source_place.storage == dest_shape.referent;
+        let outcome: |block_state|::MachineBlockState = match {
+            direct_ref || ends_referent -> {
+                let arg_seg_count: u32 = match ends_referent {
+                    true -> source_place.seg_count -| 1u32,
+                    false -> source_place.seg_count
+                };
+                let root_ref_ok: bool8 = match ends_referent && arg_seg_count == 0u32 {
+                    true -> is_shared_reference_type_for(@ws.input, published_place_structural_type(@ws.input, source_place.id), dest_shape.referent),
+                    false -> true
+                };
+                match !root_ref_ok {
+                    true -> invalid_state,
+                    false -> {
+                        let path_start: u64 = |index_evidence|::operand(@mutable ws.input, source_place.first_seg, arg_seg_count);
+                        match path_start >= |canonical_publish|::CANONICAL_MAX_PATH_SEGS {
+                            true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                            false -> {
+                                let result_place_id: u64 = |canonical_publish|::push_upgrade_mutability(
+                                    @mutable ws.input,
+                                    current_state.next_op_id,
+                                    dest_shape.storage,
+                                    |canonical_publish|::PublishedStructArg {
+                                        place_id: source_place.id,
+                                        access: |declaration|::ACCESS_SHARED_BORROW,
+                                        first_seg: path_start as u32,
+                                        seg_count: arg_seg_count
+                                    }
+                                );
+                                finish_reference_upgrade(slot, result_place_id, dest_shape.referent, current_state.next_op_id, current_state, ws, stage_arenas)
+                            }
+                        }
+                    }
+                }
+            },
+            plain_referent -> {
+                let shared_ref_storage: u64 = |canonical_publish|::reference_type(@mutable ws.input, dest_shape.referent, |declaration|::ACCESS_SHARED_BORROW);
+                let path_start: u64 = |index_evidence|::operand(@mutable ws.input, source_place.first_seg, source_place.seg_count);
+                match {
+                    shared_ref_storage == 0u64 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
+                    path_start >= |canonical_publish|::CANONICAL_MAX_PATH_SEGS -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                    _ -> {
+                        let arg: |canonical_publish|::PublishedStructArg = |canonical_publish|::PublishedStructArg {
+                            place_id: source_place.id,
+                            access: |declaration|::ACCESS_SHARED_BORROW,
+                            first_seg: path_start as u32,
+                            seg_count: source_place.seg_count
+                        };
+                        let temp_ref_place_id: u64 = match source_place.seg_count == 0u32 {
+                            true -> |canonical_publish|::establish_reference(@mutable ws.input, current_state.next_op_id, shared_ref_storage, arg),
+                            false -> |canonical_publish|::establish_projected_reference(@mutable ws.input, current_state.next_op_id, shared_ref_storage, arg)
+                        };
+                        match temp_ref_place_id == 0u64 {
+                            true ->
+                                match ws.input.exhausted {
+                                    true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                    false -> invalid_state
+                                },
+                            false -> {
+                                let upgrade_op_id: u64 = |block_state|::increment_u64_clamped(current_state.next_op_id);
+                                let result_place_id: u64 = |canonical_publish|::push_upgrade_mutability(
+                                    @mutable ws.input,
+                                    upgrade_op_id,
+                                    dest_shape.storage,
+                                    |canonical_publish|::PublishedStructArg {
+                                        place_id: temp_ref_place_id,
+                                        access: |declaration|::ACCESS_SHARED_BORROW,
+                                        ..
+                                    }
+                                );
+                                finish_reference_upgrade(slot, result_place_id, dest_shape.referent, upgrade_op_id, current_state, ws, stage_arenas)
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> invalid_state
+        };
+        outcome
+    }
+
+    machine finish_reference_upgrade(
+        slot: u64,
+        result_place_id: u64,
+        referent_storage: u64,
+        emitted_op_id: u64,
+        current_state: |block_state|::MachineBlockState,
+        ws: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+        stage_arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+    ) -> |block_state|::MachineBlockState {
+        let outcome: |block_state|::MachineBlockState = match result_place_id == 0u64 {
+            true ->
+                match ws.input.exhausted {
+                    true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                    false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND)
+                },
+            false -> {
+                let projected: |projection|::Place = |returned_borrow|::project(
+                    @mutable ws.input,
+                    result_place_id,
+                    referent_storage,
+                    |declaration|::ACCESS_MUTABLE_BORROW
+                );
+                match projected.id == 0u64 {
+                    true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                    false -> {
+                        |arenas_mod|::set_value_places(stage_arenas, slot, projected);
+                        |block_state|::block_state_with_op_and_value(
+                            current_state,
+                            |block_state|::increment_u64_clamped(emitted_op_id),
+                            current_state.next_value_id
+                        )
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine emit_view_upgrade(
+        slot: u64,
+        source_place: |projection|::Place,
+        dest_shape: |machine_results|::Shape,
+        current_state: |block_state|::MachineBlockState,
+        ws: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+        stage_arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+    ) -> |block_state|::MachineBlockState {
+        let outcome: |block_state|::MachineBlockState = match !upgrade_view_shapes_match(
+                @ws.input,
+                source_place.storage,
+                source_place.access,
+                dest_shape.storage
+            ) {
+            true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+            false -> {
+                let path_start: u64 = |index_evidence|::operand(@mutable ws.input, source_place.first_seg, source_place.seg_count);
+                match path_start >= |canonical_publish|::CANONICAL_MAX_PATH_SEGS {
+                    true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                    false -> {
+                        let result_place_id: u64 = |canonical_publish|::push_upgrade_mutability(
+                            @mutable ws.input,
+                            current_state.next_op_id,
+                            dest_shape.storage,
+                            |canonical_publish|::PublishedStructArg {
+                                place_id: source_place.id,
+                                access: |declaration|::ACCESS_SHARED_BORROW,
+                                first_seg: path_start as u32,
+                                seg_count: source_place.seg_count
+                            }
+                        );
+                        match result_place_id == 0u64 {
+                            true ->
+                                match ws.input.exhausted {
+                                    true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                    false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND)
+                                },
+                            false -> {
+                                |arenas_mod|::set_value_places(
+                                    stage_arenas,
+                                    slot,
+                                    |projection|::Place {
+                                        id: result_place_id,
+                                        storage: dest_shape.storage,
+                                        access: |declaration|::ACCESS_MUTABLE_BORROW,
+                                        ..
+                                    }
+                                );
+                                |block_state|::block_state_with_op_and_value(
+                                    current_state,
+                                    |block_state|::increment_u64_clamped(current_state.next_op_id),
+                                    current_state.next_value_id
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
