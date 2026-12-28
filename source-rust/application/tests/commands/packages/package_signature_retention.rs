@@ -1449,3 +1449,86 @@ public machine entry(value: u64) -> u64 { value }
         "expected private declaration refusal, got:\n{diagnostic}"
     );
 }
+
+#[test]
+fn retains_boolean_predicate_equality_and_rejects_private_nested_predicates() {
+    let update = [
+        "packages",
+        "update",
+        "--offline",
+        "--target",
+        "windows_x86_64",
+    ];
+    let positive = project::stage(
+        "pkgrev-bool-eq-pos",
+        &[
+            ("build.omg", PACKAGE_BUILD),
+            (
+                "main.omg",
+                r#"machine private_address_fits_u32(raw_address: u64) -> bool8
+    ensures result == (raw_address != 0u64 && raw_address <= 4294967295u64)
+{
+    raw_address != 0u64 && raw_address <= 4294967295u64
+}
+
+public machine address_fits_u32(raw_address: u64) -> bool8
+    ensures result == (raw_address != 0u64 && raw_address <= 4294967295u64)
+{
+    private_address_fits_u32(raw_address)
+}
+
+public machine is_nonzero(raw_address: u64) -> bool8
+    ensures result == !(raw_address == 0u64)
+{
+    let outcome: bool8 = match raw_address == 0u64 {
+        true -> false,
+        false -> true,
+    };
+    outcome
+}
+
+public machine differs_from_zero(raw_address: u64) -> bool8
+    ensures result != (raw_address == 0u64)
+{
+    let outcome: bool8 = match raw_address == 0u64 {
+        true -> false,
+        false -> true,
+    };
+    outcome
+}
+"#,
+            ),
+        ],
+    );
+    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
+    assert!(accepted, "{diagnostic}");
+
+    let negative = project::stage(
+        "pkgrev-bool-eq-neg",
+        &[
+            ("build.omg", PACKAGE_BUILD),
+            (
+                "main.omg",
+                r#"machine private_in_range(raw_address: u64) -> bool8 {
+    raw_address <= 4294967295u64
+}
+
+public machine leaks_private_predicate(raw_address: u64, flag: bool8) -> bool8
+    requires flag == (raw_address != 0u64 && private_in_range(raw_address))
+{
+    flag
+}
+"#,
+            ),
+        ],
+    );
+    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
+    assert!(
+        !accepted,
+        "public boolean equality contract referencing private machine must fail closed"
+    );
+    assert!(
+        diagnostic.contains("package review cannot retain"),
+        "expected package review refusal, got:\n{diagnostic}"
+    );
+}

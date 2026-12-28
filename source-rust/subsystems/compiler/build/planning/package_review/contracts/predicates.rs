@@ -782,7 +782,51 @@ impl<'a> Scope<'a> {
         let operand = |handle, expected| {
             use numeric_literals::FloatFormat;
             use review_evidence::record::PackageReviewFloatLiteral;
-            let ExpressionNode::Float(spelling) = syntax.ast.expressions.expression(handle) else {
+            let expression_node = syntax.ast.expressions.expression(handle);
+            let ExpressionNode::Float(spelling) = expression_node else {
+                if matches!(operator, Comparison::Equal | Comparison::NotEqual)
+                    && match expression_node {
+                        ExpressionNode::Unary(unary) => unary.operator == UnaryOperator::LogicalNot,
+                        ExpressionNode::Binary(nested) => matches!(
+                            nested.operator,
+                            BinaryOperator::And
+                                | BinaryOperator::Or
+                                | BinaryOperator::Equal
+                                | BinaryOperator::NotEqual
+                                | BinaryOperator::Less
+                                | BinaryOperator::LessOrEqual
+                                | BinaryOperator::Greater
+                                | BinaryOperator::GreaterOrEqual
+                        ),
+                        ExpressionNode::Match(_)
+                        | ExpressionNode::Block(_)
+                        | ExpressionNode::SavedSubject(_)
+                        | ExpressionNode::ArrayLiteral(_)
+                        | ExpressionNode::Atomic(_)
+                        | ExpressionNode::Boolean(_)
+                        | ExpressionNode::Cast(_)
+                        | ExpressionNode::Call(_)
+                        | ExpressionNode::Float(_)
+                        | ExpressionNode::UndeterminedNaN(_)
+                        | ExpressionNode::Indexed(_)
+                        | ExpressionNode::Integer(_)
+                        | ExpressionNode::Membership(_)
+                        | ExpressionNode::Member(_)
+                        | ExpressionNode::Borrow(_)
+                        | ExpressionNode::Name { .. }
+                        | ExpressionNode::Range(_)
+                        | ExpressionNode::RequirementBinding(_)
+                        | ExpressionNode::StructLiteral(_)
+                        | ExpressionNode::String(_)
+                        | ExpressionNode::TypeExpression(_)
+                        | ExpressionNode::ZeroValue(_) => false,
+                    }
+                {
+                    return Ok((
+                        self.predicate(declarations, handle, depth + 1)?,
+                        OperandType::Boolean,
+                    ));
+                }
                 return self.arithmetic_operand(declarations, handle, depth + 1);
             };
             let literal = spelling
