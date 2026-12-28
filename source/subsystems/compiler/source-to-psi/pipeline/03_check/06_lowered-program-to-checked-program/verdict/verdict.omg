@@ -8,6 +8,7 @@
 
 use {stage06_verdict_checks}/verdict.omg as vc_verdict;
 use verdict_planning.omg;
+use pass_two_reuse.omg;
 
 public machine verdict_checks_reference_end_reason(
     error_kind: u8
@@ -79,4 +80,11 @@ public machine verdict_checks_boundary_execution_admitted(
     sub_op: u8
 ) -> bool8 {
     |vc_verdict|::verdict_boundary_execution_admitted(execution_kind, sub_op)
+}
+
+public machine verdict_validate_pass_one_snapshot(
+    pass1_row: @|pass_two_reuse|::PassOneSnapshotRow,
+    pass2_row: @|pass_two_reuse|::PassOneSnapshotRow
+) -> bool8 {
+    |pass_two_reuse|::validate_pass_one_snapshot(pass1_row, pass2_row)
 }

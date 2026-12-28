@@ -4,6 +4,65 @@ use {stage06_proof_search}/translation.omg as graph;
 use {stage06_proof_search}/fact_tables.omg as tables;
 use {stage06_proof_search}/prove_combinators.omg as search;
 
+// Proof DAG kernel rule tags (strictly exhaustive; any unknown tag fails closed).
+public const PROOF_RULE_ASSUMPTION: u8 = 0u8;
+public const PROOF_RULE_AXIOM: u8 = 1u8;
+public const PROOF_RULE_TRUTH_INTRO: u8 = 2u8;
+public const PROOF_RULE_REFLEXIVITY: u8 = 3u8;
+public const PROOF_RULE_SYMMETRY: u8 = 4u8;
+public const PROOF_RULE_TRANSITIVITY: u8 = 5u8;
+public const PROOF_RULE_CONJUNCTION_INTRO: u8 = 6u8;
+public const PROOF_RULE_CONJUNCTION_ELIM_LEFT: u8 = 7u8;
+public const PROOF_RULE_CONJUNCTION_ELIM_RIGHT: u8 = 8u8;
+public const PROOF_RULE_MODUS_PONENS: u8 = 9u8;
+public const PROOF_RULE_FALSEHOOD_ELIM: u8 = 10u8;
+public const PROOF_RULE_DISJUNCTION_INTRO_LEFT: u8 = 11u8;
+public const PROOF_RULE_DISJUNCTION_INTRO_RIGHT: u8 = 12u8;
+public const PROOF_RULE_BOOLEAN_INVERSION: u8 = 13u8;
+public const PROOF_RULE_PREDICATE_DENOTATION: u8 = 14u8;
+
+// One node in a flat topologically ordered proof DAG (`child_a < self`,
+// `child_b < self`). Zero heap allocations and zero recursive `Box` trees.
+public data ProofDagNode [copy] {
+    rule: u8;
+    conclusion_prop: u32;
+    child_a: u32;
+    child_b: u32;
+    hypothesis_slot: u32;
+}
+
+// Records a proven `negated_value = !inner_value` (`BooleanNot`) definition
+// from the lowered IR so Pass 2 branch polarity inversion can unwrap
+// `neg == false` / `neg == true` against live `inner == true` / `inner == false`.
+public data BooleanInversionDef [copy] {
+    negated_value: u32;
+    inner_value: u32;
+}
+
+// Records a predicate denotation binding `bool_value == truth_value <-> predicate_prop`.
+public data PredicateDenotationBinding [copy] {
+    bool_value: u32;
+    truth_value: bool8;
+    predicate_prop: u32;
+}
+
+public data GraftOutcome [copy] {
+    ok: bool8;
+    root_node: u32;
+    out_node_count: u32;
+}
+
+data BoolEqualityQuery [copy] {
+    matched: bool8;
+    bool_subject: u32;
+    bool_value: bool8;
+}
+
+data TransitiveRelOutcome [copy] {
+    ok: bool8;
+    kind: u64;
+}
+
 machine reset(
     cells: @mutable [|graph|::Cell],
     remaining: u64
@@ -110,4 +169,1189 @@ public machine verify(
         }
     };
     outcome
+}
+
+// Extracts `term == true` or `term == false` from a `PROP_EQUAL` node where
+// either operand is a canonical boolean literal term (`ORIGIN_BOOL_LITERAL`).
+machine inspect_bool_equality(
+    cells: @[|graph|::Cell],
+    prop_count: u32,
+    prop_id: u32
+) -> BoolEqualityQuery {
+    let limit: u64 = prop_count as u64;
+    let slot: u64 = prop_id as u64;
+    let outcome: BoolEqualityQuery = match limit > cells.length || slot >= limit {
+        true -> BoolEqualityQuery {
+                matched: false,
+                bool_subject: |graph|::INVALID,
+                bool_value: false
+            },
+        false -> {
+            let eq_node: |graph|::Node = cells[slot].node;
+            match eq_node.kind == |tables|::PROP_EQUAL && eq_node.left.offset == 0i64 && eq_node.right.offset == 0i64 {
+                false -> BoolEqualityQuery {
+                        matched: false,
+                        bool_subject: |graph|::INVALID,
+                        bool_value: false
+                    },
+                true -> {
+                    let left_slot: u64 = eq_node.left.subject as u64;
+                    let right_slot: u64 = eq_node.right.subject as u64;
+                    match left_slot >= limit || right_slot >= limit {
+                        true -> BoolEqualityQuery {
+                                matched: false,
+                                bool_subject: |graph|::INVALID,
+                                bool_value: false
+                            },
+                        false -> {
+                            let left_term: |graph|::Node = cells[left_slot].node;
+                            let right_term: |graph|::Node = cells[right_slot].node;
+                            match {
+                                right_term.kind == |graph|::TERM && right_term.key.origin == |goals|::ORIGIN_BOOL_LITERAL && right_term.key.field <= 1u32 && left_term.kind == |graph|::TERM ->
+                                    BoolEqualityQuery {
+                                        matched: true,
+                                        bool_subject: left_term.key.root,
+                                        bool_value: right_term.key.field == 1u32
+                                    },
+                                left_term.kind == |graph|::TERM && left_term.key.origin == |goals|::ORIGIN_BOOL_LITERAL && left_term.key.field <= 1u32 && right_term.kind == |graph|::TERM ->
+                                    BoolEqualityQuery {
+                                        matched: true,
+                                        bool_subject: right_term.key.root,
+                                        bool_value: left_term.key.field == 1u32
+                                    },
+                                _ -> BoolEqualityQuery {
+                                        matched: false,
+                                        bool_subject: |graph|::INVALID,
+                                        bool_value: false
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine find_boolean_inversion_inner(
+    inversion_defs: @[BooleanInversionDef],
+    inversion_count: u32,
+    negated_value: u32
+) -> u32 {
+    let limit: u64 = inversion_count as u64;
+    transition limit > inversion_defs.length {
+        true -> |graph|::INVALID,
+        false -> scan_inversions(inversion_defs, limit, negated_value, 0u64)
+    }
+
+    machine scan_inversions(
+        inversion_defs: @[BooleanInversionDef],
+        limit: u64,
+        negated_value: u32,
+        cursor: u64
+    ) -> u32
+        requires limit <= inversion_defs.length && cursor <= limit
+        terminates by limit - cursor
+    {
+        let found: u32 = match cursor < limit {
+            false -> |graph|::INVALID,
+            true ->
+                match inversion_defs[cursor].negated_value == negated_value {
+                    true -> inversion_defs[cursor].inner_value,
+                    false -> scan_inversions(inversion_defs, limit, negated_value, cursor + 1u64)
+                }
+        };
+        found
+    }
+}
+
+machine has_boolean_inversion_pair(
+    inversion_defs: @[BooleanInversionDef],
+    inversion_count: u32,
+    negated_value: u32,
+    inner_value: u32
+) -> bool8 {
+    let found_inner: u32 = find_boolean_inversion_inner(inversion_defs, inversion_count, negated_value);
+    found_inner != |graph|::INVALID && found_inner == inner_value
+}
+
+machine compose_transitive_relation(
+    first_kind: u64,
+    second_kind: u64
+) -> TransitiveRelOutcome {
+    let outcome: TransitiveRelOutcome = match first_kind {
+        |tables|::PROP_EQUAL ->
+            match second_kind {
+                |tables|::PROP_EQUAL -> TransitiveRelOutcome { ok: true, kind: |tables|::PROP_EQUAL },
+                |tables|::PROP_LESS_THAN -> TransitiveRelOutcome { ok: true, kind: |tables|::PROP_LESS_THAN },
+                |tables|::PROP_LESS_OR_EQUAL -> TransitiveRelOutcome { ok: true, kind: |tables|::PROP_LESS_OR_EQUAL },
+                _ -> TransitiveRelOutcome { ok: false, kind: 0u64 }
+            },
+        |tables|::PROP_LESS_THAN ->
+            match second_kind {
+                |tables|::PROP_EQUAL -> TransitiveRelOutcome { ok: true, kind: |tables|::PROP_LESS_THAN },
+                |tables|::PROP_LESS_THAN -> TransitiveRelOutcome { ok: true, kind: |tables|::PROP_LESS_THAN },
+                |tables|::PROP_LESS_OR_EQUAL -> TransitiveRelOutcome { ok: true, kind: |tables|::PROP_LESS_THAN },
+                _ -> TransitiveRelOutcome { ok: false, kind: 0u64 }
+            },
+        |tables|::PROP_LESS_OR_EQUAL ->
+            match second_kind {
+                |tables|::PROP_EQUAL -> TransitiveRelOutcome { ok: true, kind: |tables|::PROP_LESS_OR_EQUAL },
+                |tables|::PROP_LESS_THAN -> TransitiveRelOutcome { ok: true, kind: |tables|::PROP_LESS_THAN },
+                |tables|::PROP_LESS_OR_EQUAL -> TransitiveRelOutcome { ok: true, kind: |tables|::PROP_LESS_OR_EQUAL },
+                _ -> TransitiveRelOutcome { ok: false, kind: 0u64 }
+            },
+        |tables|::PROP_MATH_EQUAL ->
+            match second_kind {
+                |tables|::PROP_MATH_EQUAL -> TransitiveRelOutcome { ok: true, kind: |tables|::PROP_MATH_EQUAL },
+                |tables|::PROP_MATH_LESS_THAN -> TransitiveRelOutcome { ok: true, kind: |tables|::PROP_MATH_LESS_THAN },
+                |tables|::PROP_MATH_LESS_OR_EQUAL -> TransitiveRelOutcome { ok: true, kind: |tables|::PROP_MATH_LESS_OR_EQUAL },
+                _ -> TransitiveRelOutcome { ok: false, kind: 0u64 }
+            },
+        |tables|::PROP_MATH_LESS_THAN ->
+            match second_kind {
+                |tables|::PROP_MATH_EQUAL -> TransitiveRelOutcome { ok: true, kind: |tables|::PROP_MATH_LESS_THAN },
+                |tables|::PROP_MATH_LESS_THAN -> TransitiveRelOutcome { ok: true, kind: |tables|::PROP_MATH_LESS_THAN },
+                |tables|::PROP_MATH_LESS_OR_EQUAL -> TransitiveRelOutcome { ok: true, kind: |tables|::PROP_MATH_LESS_THAN },
+                _ -> TransitiveRelOutcome { ok: false, kind: 0u64 }
+            },
+        |tables|::PROP_MATH_LESS_OR_EQUAL ->
+            match second_kind {
+                |tables|::PROP_MATH_EQUAL -> TransitiveRelOutcome { ok: true, kind: |tables|::PROP_MATH_LESS_OR_EQUAL },
+                |tables|::PROP_MATH_LESS_THAN -> TransitiveRelOutcome { ok: true, kind: |tables|::PROP_MATH_LESS_THAN },
+                |tables|::PROP_MATH_LESS_OR_EQUAL -> TransitiveRelOutcome { ok: true, kind: |tables|::PROP_MATH_LESS_OR_EQUAL },
+                _ -> TransitiveRelOutcome { ok: false, kind: 0u64 }
+            },
+        _ -> TransitiveRelOutcome { ok: false, kind: 0u64 }
+    };
+    outcome
+}
+
+// Independently verifies a flat topologically ordered `ProofDagNode` certificate
+// against dominating live assumptions/axioms and `goal_prop`. Fails closed on
+// cyclic/forward edges, unknown rule tags, role mismatches, or rule violations.
+public machine verify_proof_dag(
+    cells: @[|graph|::Cell],
+    prop_count: u32,
+    nodes: @[ProofDagNode],
+    node_count: u32,
+    root_node: u32,
+    goal_prop: u32,
+    live_cells: @[|graph|::Cell],
+    live_prop_count: u32,
+    live_rows: @[|knowledge|::IndexedRow],
+    live_row_count: u32,
+    point: |knowledge|::UsePoint,
+    doms: @[|knowledge|::DominanceInterval],
+    inversion_defs: @[BooleanInversionDef],
+    inversion_count: u32,
+    predicate_bindings: @[PredicateDenotationBinding],
+    predicate_binding_count: u32
+) -> bool8 {
+    let nodes_len: u64 = node_count as u64;
+    let props_len: u64 = prop_count as u64;
+    let live_props_len: u64 = live_prop_count as u64;
+    let live_rows_len: u64 = live_row_count as u64;
+    let root_slot: u64 = root_node as u64;
+    let outcome: bool8 = match {
+        node_count == 0u32 -> false,
+        nodes_len > nodes.length || props_len > cells.length -> false,
+        live_props_len > live_cells.length || live_rows_len > live_rows.length -> false,
+        root_slot >= nodes_len -> false,
+        (inversion_count as u64) > inversion_defs.length || (predicate_binding_count as u64) > predicate_bindings.length -> false,
+        _ -> {
+            let root_matches: bool8 = |goals|::proposition_equal(
+                cells,
+                prop_count,
+                nodes[root_slot].conclusion_prop,
+                live_cells,
+                live_prop_count,
+                goal_prop,
+                64u32
+            );
+            match root_matches {
+                false -> false,
+                true ->
+                    check_all_nodes(
+                        cells,
+                        prop_count,
+                        nodes,
+                        nodes_len,
+                        live_cells,
+                        live_prop_count,
+                        live_rows,
+                        live_row_count,
+                        point,
+                        doms,
+                        inversion_defs,
+                        inversion_count,
+                        predicate_bindings,
+                        predicate_binding_count,
+                        0u64
+                    )
+            }
+        }
+    };
+    outcome
+
+    machine has_predicate_denotation(
+        cells: @[|graph|::Cell],
+        prop_count: u32,
+        bindings: @[PredicateDenotationBinding],
+        binding_count: u32,
+        bool_value: u32,
+        truth_value: bool8,
+        expected_prop: u32
+    ) -> bool8 {
+        let limit: u64 = binding_count as u64;
+        transition limit > bindings.length {
+            true -> false,
+            false -> scan_pred(cells, prop_count, bindings, limit, bool_value, truth_value, expected_prop, 0u64)
+        }
+
+        machine scan_pred(
+            cells: @[|graph|::Cell],
+            prop_count: u32,
+            bindings: @[PredicateDenotationBinding],
+            limit: u64,
+            bool_value: u32,
+            truth_value: bool8,
+            expected_prop: u32,
+            cursor: u64
+        ) -> bool8
+            requires limit <= bindings.length && cursor <= limit
+            terminates by limit - cursor
+        {
+            let matched: bool8 = match cursor < limit {
+                false -> false,
+                true -> {
+                    let entry: PredicateDenotationBinding = bindings[cursor];
+                    let hit: bool8 = entry.bool_value == bool_value && entry.truth_value == truth_value && |goals|::proposition_equal(
+                        cells,
+                        prop_count,
+                        entry.predicate_prop,
+                        cells,
+                        prop_count,
+                        expected_prop,
+                        64u32
+                    );
+                    match hit {
+                        true -> true,
+                        false -> scan_pred(cells, prop_count, bindings, limit, bool_value, truth_value, expected_prop, cursor + 1u64)
+                    }
+                }
+            };
+            matched
+        }
+    }
+
+    machine check_all_nodes(
+        cells: @[|graph|::Cell],
+        prop_count: u32,
+        nodes: @[ProofDagNode],
+        nodes_len: u64,
+        live_cells: @[|graph|::Cell],
+        live_prop_count: u32,
+        live_rows: @[|knowledge|::IndexedRow],
+        live_row_count: u32,
+        point: |knowledge|::UsePoint,
+        doms: @[|knowledge|::DominanceInterval],
+        inversion_defs: @[BooleanInversionDef],
+        inversion_count: u32,
+        predicate_bindings: @[PredicateDenotationBinding],
+        predicate_binding_count: u32,
+        node_index: u64
+    ) -> bool8
+        requires nodes_len <= nodes.length && node_index <= nodes_len
+        requires (prop_count as u64) <= cells.length
+        requires (live_prop_count as u64) <= live_cells.length
+        requires (live_row_count as u64) <= live_rows.length
+        terminates by nodes_len - node_index
+    {
+        let valid: bool8 = match node_index < nodes_len {
+            false -> true,
+            true -> {
+                let current_node: ProofDagNode = nodes[node_index];
+                let step_ok: bool8 = verify_single_node(
+                    cells,
+                    prop_count,
+                    nodes,
+                    node_index,
+                    current_node,
+                    live_cells,
+                    live_prop_count,
+                    live_rows,
+                    live_row_count,
+                    point,
+                    doms,
+                    inversion_defs,
+                    inversion_count,
+                    predicate_bindings,
+                    predicate_binding_count
+                );
+                match step_ok {
+                    false -> false,
+                    true ->
+                        check_all_nodes(
+                            cells,
+                            prop_count,
+                            nodes,
+                            nodes_len,
+                            live_cells,
+                            live_prop_count,
+                            live_rows,
+                            live_row_count,
+                            point,
+                            doms,
+                            inversion_defs,
+                            inversion_count,
+                            predicate_bindings,
+                            predicate_binding_count,
+                            node_index + 1u64
+                        )
+                }
+            }
+        };
+        valid
+    }
+
+    machine verify_single_node(
+        cells: @[|graph|::Cell],
+        prop_count: u32,
+        nodes: @[ProofDagNode],
+        node_index: u64,
+        current_node: ProofDagNode,
+        live_cells: @[|graph|::Cell],
+        live_prop_count: u32,
+        live_rows: @[|knowledge|::IndexedRow],
+        live_row_count: u32,
+        point: |knowledge|::UsePoint,
+        doms: @[|knowledge|::DominanceInterval],
+        inversion_defs: @[BooleanInversionDef],
+        inversion_count: u32,
+        predicate_bindings: @[PredicateDenotationBinding],
+        predicate_binding_count: u32
+    ) -> bool8
+        requires node_index < nodes.length
+        requires (prop_count as u64) <= cells.length
+        requires (live_prop_count as u64) <= live_cells.length
+        requires (live_row_count as u64) <= live_rows.length
+    {
+        let conc_slot: u64 = current_node.conclusion_prop as u64;
+        let props_len: u64 = prop_count as u64;
+        let valid: bool8 = match conc_slot >= props_len {
+            true -> false,
+            false -> {
+                let conc_node: |graph|::Node = cells[conc_slot].node;
+                match {
+                    current_node.rule == PROOF_RULE_ASSUMPTION -> {
+                        let row_slot: u64 = current_node.hypothesis_slot as u64;
+                        match row_slot < (live_row_count as u64) {
+                            false -> false,
+                            true -> {
+                                let row: |knowledge|::IndexedRow = live_rows[row_slot];
+                                row.flags == 0u8 && |knowledge|::visible(row, point, doms) && |goals|::proposition_equal(
+                                    cells,
+                                    prop_count,
+                                    current_node.conclusion_prop,
+                                    live_cells,
+                                    live_prop_count,
+                                    row.prop,
+                                    64u32
+                                )
+                            }
+                        }
+                    },
+                    current_node.rule == PROOF_RULE_AXIOM -> {
+                        let row_slot: u64 = current_node.hypothesis_slot as u64;
+                        match row_slot < (live_row_count as u64) {
+                            false -> false,
+                            true -> {
+                                let row: |knowledge|::IndexedRow = live_rows[row_slot];
+                                row.flags == |knowledge|::ROW_AXIOM && |knowledge|::visible(row, point, doms) && |goals|::proposition_equal(
+                                    cells,
+                                    prop_count,
+                                    current_node.conclusion_prop,
+                                    live_cells,
+                                    live_prop_count,
+                                    row.prop,
+                                    64u32
+                                )
+                            }
+                        }
+                    },
+                    current_node.rule == PROOF_RULE_TRUTH_INTRO -> conc_node.kind == |tables|::PROP_TRUTH,
+                    current_node.rule == PROOF_RULE_REFLEXIVITY ->
+                        (conc_node.kind == |tables|::PROP_EQUAL || conc_node.kind == |tables|::PROP_MATH_EQUAL || conc_node.kind == |tables|::PROP_LESS_OR_EQUAL
+                            || conc_node.kind == |tables|::PROP_MATH_LESS_OR_EQUAL) && conc_node.left.offset == conc_node.right.offset && |goals|::proposition_equal(
+                            cells,
+                            prop_count,
+                            conc_node.left.subject,
+                            cells,
+                            prop_count,
+                            conc_node.right.subject,
+                            64u32
+                        ),
+                    current_node.rule == PROOF_RULE_SYMMETRY -> {
+                        let child_slot: u64 = current_node.child_a as u64;
+                        match child_slot < node_index {
+                            false -> false,
+                            true -> {
+                                let premise_prop: u32 = nodes[child_slot].conclusion_prop;
+                                let premise_slot: u64 = premise_prop as u64;
+                                match premise_slot < props_len && premise_slot < cells.length {
+                                    false -> false,
+                                    true -> {
+                                        let premise_node: |graph|::Node = cells[premise_slot].node;
+                                        (conc_node.kind == |tables|::PROP_EQUAL || conc_node.kind == |tables|::PROP_MATH_EQUAL) && premise_node.kind == conc_node.kind
+                                            && premise_node.left.offset == conc_node.right.offset && premise_node.right.offset == conc_node.left.offset
+                                            && |goals|::proposition_equal(
+                                            cells,
+                                            prop_count,
+                                            premise_node.left.subject,
+                                            cells,
+                                            prop_count,
+                                            conc_node.right.subject,
+                                            64u32
+                                        ) && |goals|::proposition_equal(
+                                            cells,
+                                            prop_count,
+                                            premise_node.right.subject,
+                                            cells,
+                                            prop_count,
+                                            conc_node.left.subject,
+                                            64u32
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    current_node.rule == PROOF_RULE_TRANSITIVITY -> {
+                        let left_child: u64 = current_node.child_a as u64;
+                        let right_child: u64 = current_node.child_b as u64;
+                        match left_child < node_index && right_child < node_index {
+                            false -> false,
+                            true -> {
+                                let first_slot: u64 = nodes[left_child].conclusion_prop as u64;
+                                let second_slot: u64 = nodes[right_child].conclusion_prop as u64;
+                                match first_slot < props_len && first_slot < cells.length && second_slot < props_len && second_slot < cells.length {
+                                    false -> false,
+                                    true -> {
+                                        let first_rel: |graph|::Node = cells[first_slot].node;
+                                        let second_rel: |graph|::Node = cells[second_slot].node;
+                                        let composed: TransitiveRelOutcome = compose_transitive_relation(first_rel.kind, second_rel.kind);
+                                        composed.ok && composed.kind == conc_node.kind && first_rel.right.offset == second_rel.left.offset && first_rel.left.offset == conc_node.left.offset
+                                            && second_rel.right.offset == conc_node.right.offset && |goals|::proposition_equal(
+                                            cells,
+                                            prop_count,
+                                            first_rel.right.subject,
+                                            cells,
+                                            prop_count,
+                                            second_rel.left.subject,
+                                            64u32
+                                        ) && |goals|::proposition_equal(
+                                            cells,
+                                            prop_count,
+                                            first_rel.left.subject,
+                                            cells,
+                                            prop_count,
+                                            conc_node.left.subject,
+                                            64u32
+                                        ) && |goals|::proposition_equal(
+                                            cells,
+                                            prop_count,
+                                            second_rel.right.subject,
+                                            cells,
+                                            prop_count,
+                                            conc_node.right.subject,
+                                            64u32
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    current_node.rule == PROOF_RULE_CONJUNCTION_INTRO -> {
+                        let left_child: u64 = current_node.child_a as u64;
+                        let right_child: u64 = current_node.child_b as u64;
+                        match left_child < node_index && right_child < node_index && conc_node.kind == |tables|::PROP_CONJUNCTION {
+                            false -> false,
+                            true ->
+                                |goals|::proposition_equal(
+                                    cells,
+                                    prop_count,
+                                    nodes[left_child].conclusion_prop,
+                                    cells,
+                                    prop_count,
+                                    conc_node.left.subject,
+                                    64u32
+                                ) && |goals|::proposition_equal(
+                                    cells,
+                                    prop_count,
+                                    nodes[right_child].conclusion_prop,
+                                    cells,
+                                    prop_count,
+                                    conc_node.right.subject,
+                                    64u32
+                                )
+                        }
+                    },
+                    current_node.rule == PROOF_RULE_CONJUNCTION_ELIM_LEFT -> {
+                        let child_slot: u64 = current_node.child_a as u64;
+                        match child_slot < node_index {
+                            false -> false,
+                            true -> {
+                                let conj_slot: u64 = nodes[child_slot].conclusion_prop as u64;
+                                match conj_slot < props_len && conj_slot < cells.length {
+                                    false -> false,
+                                    true -> {
+                                        let conj_node: |graph|::Node = cells[conj_slot].node;
+                                        conj_node.kind == |tables|::PROP_CONJUNCTION && |goals|::proposition_equal(
+                                            cells,
+                                            prop_count,
+                                            conj_node.left.subject,
+                                            cells,
+                                            prop_count,
+                                            current_node.conclusion_prop,
+                                            64u32
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    current_node.rule == PROOF_RULE_CONJUNCTION_ELIM_RIGHT -> {
+                        let child_slot: u64 = current_node.child_a as u64;
+                        match child_slot < node_index {
+                            false -> false,
+                            true -> {
+                                let conj_slot: u64 = nodes[child_slot].conclusion_prop as u64;
+                                match conj_slot < props_len && conj_slot < cells.length {
+                                    false -> false,
+                                    true -> {
+                                        let conj_node: |graph|::Node = cells[conj_slot].node;
+                                        conj_node.kind == |tables|::PROP_CONJUNCTION && |goals|::proposition_equal(
+                                            cells,
+                                            prop_count,
+                                            conj_node.right.subject,
+                                            cells,
+                                            prop_count,
+                                            current_node.conclusion_prop,
+                                            64u32
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    current_node.rule == PROOF_RULE_MODUS_PONENS -> {
+                        let imp_child: u64 = current_node.child_a as u64;
+                        let ant_child: u64 = current_node.child_b as u64;
+                        match imp_child < node_index && ant_child < node_index {
+                            false -> false,
+                            true -> {
+                                let imp_slot: u64 = nodes[imp_child].conclusion_prop as u64;
+                                match imp_slot < props_len && imp_slot < cells.length {
+                                    false -> false,
+                                    true -> {
+                                        let imp_node: |graph|::Node = cells[imp_slot].node;
+                                        imp_node.kind == |tables|::PROP_IMPLICATION && |goals|::proposition_equal(
+                                            cells,
+                                            prop_count,
+                                            imp_node.left.subject,
+                                            cells,
+                                            prop_count,
+                                            nodes[ant_child].conclusion_prop,
+                                            64u32
+                                        ) && |goals|::proposition_equal(
+                                            cells,
+                                            prop_count,
+                                            imp_node.right.subject,
+                                            cells,
+                                            prop_count,
+                                            current_node.conclusion_prop,
+                                            64u32
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    current_node.rule == PROOF_RULE_FALSEHOOD_ELIM -> {
+                        let child_slot: u64 = current_node.child_a as u64;
+                        match child_slot < node_index {
+                            false -> false,
+                            true -> {
+                                let false_slot: u64 = nodes[child_slot].conclusion_prop as u64;
+                                match false_slot < props_len && false_slot < cells.length {
+                                    true -> cells[false_slot].node.kind == |tables|::PROP_FALSEHOOD,
+                                    false -> false
+                                }
+                            }
+                        }
+                    },
+                    current_node.rule == PROOF_RULE_DISJUNCTION_INTRO_LEFT -> {
+                        let child_slot: u64 = current_node.child_a as u64;
+                        child_slot < node_index && conc_node.kind == |tables|::PROP_DISJUNCTION && |goals|::proposition_equal(
+                            cells,
+                            prop_count,
+                            nodes[child_slot].conclusion_prop,
+                            cells,
+                            prop_count,
+                            conc_node.left.subject,
+                            64u32
+                        )
+                    },
+                    current_node.rule == PROOF_RULE_DISJUNCTION_INTRO_RIGHT -> {
+                        let child_slot: u64 = current_node.child_a as u64;
+                        child_slot < node_index && conc_node.kind == |tables|::PROP_DISJUNCTION && |goals|::proposition_equal(
+                            cells,
+                            prop_count,
+                            nodes[child_slot].conclusion_prop,
+                            cells,
+                            prop_count,
+                            conc_node.right.subject,
+                            64u32
+                        )
+                    },
+                    current_node.rule == PROOF_RULE_BOOLEAN_INVERSION -> {
+                        let child_slot: u64 = current_node.child_a as u64;
+                        match child_slot < node_index {
+                            false -> false,
+                            true -> {
+                                let premise_bool: BoolEqualityQuery = inspect_bool_equality(cells, prop_count, nodes[child_slot].conclusion_prop);
+                                let conc_bool: BoolEqualityQuery = inspect_bool_equality(cells, prop_count, current_node.conclusion_prop);
+                                premise_bool.matched && conc_bool.matched && premise_bool.bool_value != conc_bool.bool_value && (has_boolean_inversion_pair(
+                                    inversion_defs,
+                                    inversion_count,
+                                    conc_bool.bool_subject,
+                                    premise_bool.bool_subject
+                                ) || has_boolean_inversion_pair(inversion_defs, inversion_count, premise_bool.bool_subject, conc_bool.bool_subject))
+                            }
+                        }
+                    },
+                    current_node.rule == PROOF_RULE_PREDICATE_DENOTATION -> {
+                        let child_slot: u64 = current_node.child_a as u64;
+                        match child_slot < node_index {
+                            false -> false,
+                            true -> {
+                                let premise_bool: BoolEqualityQuery = inspect_bool_equality(cells, prop_count, nodes[child_slot].conclusion_prop);
+                                premise_bool.matched && has_predicate_denotation(
+                                    cells,
+                                    prop_count,
+                                    predicate_bindings,
+                                    predicate_binding_count,
+                                    premise_bool.bool_subject,
+                                    premise_bool.bool_value,
+                                    current_node.conclusion_prop
+                                )
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        };
+        valid
+    }
+}
+
+// Finds a dominating live row (assumption or axiom) proving `target_value == expected_bool`.
+// Returns `|graph|::INVALID` if absent; sets `out_is_axiom` when matched.
+machine find_live_bool_row(
+    live_cells: @[|graph|::Cell],
+    live_prop_count: u32,
+    live_rows: @[|knowledge|::IndexedRow],
+    live_row_count: u32,
+    point: |knowledge|::UsePoint,
+    doms: @[|knowledge|::DominanceInterval],
+    target_value: u32,
+    expected_bool: bool8,
+    out_is_axiom: @mutable bool8
+) -> u32 {
+    let limit: u64 = live_row_count as u64;
+    transition limit > live_rows.length || (live_prop_count as u64) > live_cells.length {
+        true -> |graph|::INVALID,
+        false -> scan_bool_rows(live_cells, live_prop_count, live_rows, limit, point, doms, target_value, expected_bool, out_is_axiom, 0u64)
+    }
+
+    machine scan_bool_rows(
+        live_cells: @[|graph|::Cell],
+        live_prop_count: u32,
+        live_rows: @[|knowledge|::IndexedRow],
+        limit: u64,
+        point: |knowledge|::UsePoint,
+        doms: @[|knowledge|::DominanceInterval],
+        target_value: u32,
+        expected_bool: bool8,
+        out_is_axiom: @mutable bool8,
+        row_index: u64
+    ) -> u32
+        requires limit <= live_rows.length && row_index <= limit
+        terminates by limit - row_index
+    {
+        let found: u32 = match row_index < limit {
+            false -> |graph|::INVALID,
+            true -> {
+                let row: |knowledge|::IndexedRow = live_rows[row_index];
+                let valid_role: bool8 = row.flags == 0u8 || row.flags == |knowledge|::ROW_AXIOM;
+                let row_visible: bool8 = valid_role && |knowledge|::visible(row, point, doms);
+                let bool_eq: BoolEqualityQuery = match row_visible {
+                    true -> inspect_bool_equality(live_cells, live_prop_count, row.prop),
+                    false -> BoolEqualityQuery {
+                            matched: false,
+                            bool_subject: |graph|::INVALID,
+                            bool_value: false
+                        }
+                };
+                match bool_eq.matched && bool_eq.bool_subject == target_value && bool_eq.bool_value == expected_bool && row_index < 4294967295u64 {
+                    true -> {
+                        $out_is_axiom = row.flags == |knowledge|::ROW_AXIOM;
+                        row_index as u32
+                    },
+                    false ->
+                        scan_bool_rows(live_cells, live_prop_count, live_rows, limit, point, doms, target_value, expected_bool, out_is_axiom, row_index + 1u64)
+                }
+            }
+        };
+        found
+    }
+}
+
+machine rule_uses_child_a(
+    rule: u8
+) -> bool8 {
+    transition {
+        rule == PROOF_RULE_SYMMETRY -> true,
+        rule == PROOF_RULE_TRANSITIVITY -> true,
+        rule == PROOF_RULE_CONJUNCTION_INTRO -> true,
+        rule == PROOF_RULE_CONJUNCTION_ELIM_LEFT -> true,
+        rule == PROOF_RULE_CONJUNCTION_ELIM_RIGHT -> true,
+        rule == PROOF_RULE_MODUS_PONENS -> true,
+        rule == PROOF_RULE_FALSEHOOD_ELIM -> true,
+        rule == PROOF_RULE_DISJUNCTION_INTRO_LEFT -> true,
+        rule == PROOF_RULE_DISJUNCTION_INTRO_RIGHT -> true,
+        rule == PROOF_RULE_BOOLEAN_INVERSION -> true,
+        rule == PROOF_RULE_PREDICATE_DENOTATION -> true,
+        _ -> false
+    }
+}
+
+machine rule_uses_child_b(
+    rule: u8
+) -> bool8 {
+    transition {
+        rule == PROOF_RULE_TRANSITIVITY -> true,
+        rule == PROOF_RULE_CONJUNCTION_INTRO -> true,
+        rule == PROOF_RULE_MODUS_PONENS -> true,
+        _ -> false
+    }
+}
+
+// Pass 2 DAG-memoized live-subproof and boolean polarity inversion grafting.
+// Mirrors Rust `#29537` `graft_live_subproofs`:
+// 1. Short-circuits any node whose conclusion is directly live as a dominating
+//    assumption or axiom (dropping folded-away dead equalities).
+// 2. Unwraps stale `neg == b` assumptions into live `inner == !b` +
+//    `PROOF_RULE_BOOLEAN_INVERSION` when `neg = !inner` is proven in
+//    `inversion_defs` (failing closed if only opposite polarity `inner == b`
+//    is live or `inner == !b` is missing!).
+// 3. Memoizes every input node in `memo_out_node[0..in_node_count]` in strict
+//    bottom-up topological order so DAGs never expand exponentially.
+public machine graft_live_subproofs(
+    cert_cells: @[|graph|::Cell],
+    cert_prop_count: u32,
+    in_nodes: @[ProofDagNode],
+    in_node_count: u32,
+    in_root: u32,
+    live_cells: @[|graph|::Cell],
+    live_prop_count: u32,
+    live_rows: @[|knowledge|::IndexedRow],
+    live_row_count: u32,
+    point: |knowledge|::UsePoint,
+    doms: @[|knowledge|::DominanceInterval],
+    inversion_defs: @[BooleanInversionDef],
+    inversion_count: u32,
+    predicate_bindings: @[PredicateDenotationBinding],
+    predicate_binding_count: u32,
+    out_cells: @mutable [|graph|::Cell],
+    out_prop_count: @mutable u32,
+    out_nodes: @mutable [ProofDagNode],
+    memo_out_node: @mutable [u32]
+) -> GraftOutcome {
+    let in_len: u64 = in_node_count as u64;
+    let cert_len: u64 = cert_prop_count as u64;
+    let live_len: u64 = live_prop_count as u64;
+    let outcome: GraftOutcome = match {
+        in_node_count == 0u32 -> GraftOutcome { ok: false, root_node: |graph|::INVALID, out_node_count: 0u32 },
+        in_len > in_nodes.length || in_len > memo_out_node.length -> GraftOutcome { ok: false, root_node: |graph|::INVALID, out_node_count: 0u32 },
+        (in_root as u64) >= in_len -> GraftOutcome { ok: false, root_node: |graph|::INVALID, out_node_count: 0u32 },
+        cert_len > cert_cells.length || cert_len > out_cells.length -> GraftOutcome { ok: false, root_node: |graph|::INVALID, out_node_count: 0u32 },
+        live_len > live_cells.length || (live_row_count as u64) > live_rows.length ->
+            GraftOutcome { ok: false, root_node: |graph|::INVALID, out_node_count: 0u32 },
+        (inversion_count as u64) > inversion_defs.length || (predicate_binding_count as u64) > predicate_bindings.length ->
+            GraftOutcome { ok: false, root_node: |graph|::INVALID, out_node_count: 0u32 },
+        _ -> {
+            copy_cells(cert_cells, out_cells, cert_len, 0u64);
+            $out_prop_count = cert_prop_count;
+            mutable emitted_count: u32 = 0u32;
+            let grafted_ok: bool8 = graft_loop(
+                cert_cells,
+                cert_prop_count,
+                in_nodes,
+                in_len,
+                live_cells,
+                live_prop_count,
+                live_rows,
+                live_row_count,
+                point,
+                doms,
+                inversion_defs,
+                inversion_count,
+                out_cells,
+                out_prop_count,
+                out_nodes,
+                memo_out_node,
+                @mutable emitted_count,
+                0u64
+            );
+            let root_mapped: u32 = memo_out_node[in_root as u64];
+            match grafted_ok && root_mapped != |graph|::INVALID {
+                true -> GraftOutcome {
+                        ok: true,
+                        root_node: root_mapped,
+                        out_node_count: emitted_count
+                    },
+                false -> GraftOutcome { ok: false, root_node: |graph|::INVALID, out_node_count: 0u32 }
+            }
+        }
+    };
+    outcome
+
+    machine copy_cells(
+        source: @[|graph|::Cell],
+        destination: @mutable [|graph|::Cell],
+        limit: u64,
+        cursor: u64
+    )
+        requires limit <= source.length && limit <= destination.length && cursor <= limit
+        terminates by limit - cursor
+    {
+        match cursor < limit {
+            false -> {},
+            true -> {
+                destination[cursor] = source[cursor];
+                copy_cells(source, destination, limit, cursor + 1u64)
+            }
+        };
+    }
+
+    machine emit_node(
+        out_nodes: @mutable [ProofDagNode],
+        emitted_count: @mutable u32,
+        node: ProofDagNode
+    ) -> u32 {
+        let current_count: u32 = $emitted_count;
+        let slot: u64 = current_count as u64;
+        let result_id: u32 = match slot >= out_nodes.length || current_count == |graph|::INVALID {
+            true -> |graph|::INVALID,
+            false -> {
+                out_nodes[slot] = node;
+                $emitted_count = current_count + 1u32;
+                current_count
+            }
+        };
+        result_id
+    }
+
+    machine append_raw_cell(
+        out_cells: @mutable [|graph|::Cell],
+        out_prop_count: @mutable u32,
+        node: |graph|::Node
+    ) -> u32 {
+        let current_count: u32 = $out_prop_count;
+        let slot: u64 = current_count as u64;
+        let result_id: u32 = match slot >= out_cells.length || current_count == |graph|::INVALID {
+            true -> |graph|::INVALID,
+            false -> {
+                out_cells[slot] = |graph|::Cell { node: node, .. };
+                $out_prop_count = current_count + 1u32;
+                current_count
+            }
+        };
+        result_id
+    }
+
+    // Copies a live `PROP_EQUAL(term, term)` proposition (zero recursion).
+    machine copy_live_bool_eq_prop(
+        live_cells: @[|graph|::Cell],
+        live_prop_count: u32,
+        live_prop: u32,
+        out_cells: @mutable [|graph|::Cell],
+        out_prop_count: @mutable u32
+    ) -> u32 {
+        let live_limit: u64 = live_prop_count as u64;
+        let live_slot: u64 = live_prop as u64;
+        let outcome: u32 = match live_limit > live_cells.length || live_slot >= live_limit {
+            true -> |graph|::INVALID,
+            false -> {
+                let eq_node: |graph|::Node = live_cells[live_slot].node;
+                let left_slot: u64 = eq_node.left.subject as u64;
+                let right_slot: u64 = eq_node.right.subject as u64;
+                match eq_node.kind != |tables|::PROP_EQUAL || left_slot >= live_limit || right_slot >= live_limit {
+                    true -> |graph|::INVALID,
+                    false -> {
+                        let left_term: |graph|::Node = live_cells[left_slot].node;
+                        let right_term: |graph|::Node = live_cells[right_slot].node;
+                        match left_term.kind != |graph|::TERM || right_term.kind != |graph|::TERM {
+                            true -> |graph|::INVALID,
+                            false -> {
+                                let new_left: u32 = append_raw_cell(out_cells, out_prop_count, left_term);
+                                let new_right: u32 = match new_left == |graph|::INVALID {
+                                    true -> |graph|::INVALID,
+                                    false -> append_raw_cell(out_cells, out_prop_count, right_term)
+                                };
+                                match new_left == |graph|::INVALID || new_right == |graph|::INVALID {
+                                    true -> |graph|::INVALID,
+                                    false ->
+                                        append_raw_cell(
+                                            out_cells,
+                                            out_prop_count,
+                                            |graph|::Node {
+                                                kind: eq_node.kind,
+                                                width: eq_node.width,
+                                                key: eq_node.key,
+                                                left: |graph|::Endpoint { subject: new_left, offset: eq_node.left.offset },
+                                                right: |graph|::Endpoint { subject: new_right, offset: eq_node.right.offset }
+                                            }
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine graft_loop(
+        cert_cells: @[|graph|::Cell],
+        cert_prop_count: u32,
+        in_nodes: @[ProofDagNode],
+        in_len: u64,
+        live_cells: @[|graph|::Cell],
+        live_prop_count: u32,
+        live_rows: @[|knowledge|::IndexedRow],
+        live_row_count: u32,
+        point: |knowledge|::UsePoint,
+        doms: @[|knowledge|::DominanceInterval],
+        inversion_defs: @[BooleanInversionDef],
+        inversion_count: u32,
+        out_cells: @mutable [|graph|::Cell],
+        out_prop_count: @mutable u32,
+        out_nodes: @mutable [ProofDagNode],
+        memo_out_node: @mutable [u32],
+        emitted_count: @mutable u32,
+        node_index: u64
+    ) -> bool8
+        requires in_len > 0u64 && in_len <= in_nodes.length && in_len <= memo_out_node.length && node_index <= in_len
+        requires (live_row_count as u64) <= live_rows.length
+        terminates by in_len - node_index
+    {
+        let step_ok: bool8 = match node_index < in_len {
+            false -> true,
+            true -> {
+                let current_node: ProofDagNode = in_nodes[node_index];
+                let live_asm_row: u32 = |goals|::find_live_hypothesis_row(
+                    cert_cells,
+                    cert_prop_count,
+                    current_node.conclusion_prop,
+                    live_cells,
+                    live_prop_count,
+                    live_rows,
+                    live_row_count,
+                    point,
+                    doms,
+                    false
+                );
+                let live_axm_row: u32 = match live_asm_row == |graph|::INVALID {
+                    true ->
+                        |goals|::find_live_hypothesis_row(
+                            cert_cells,
+                            cert_prop_count,
+                            current_node.conclusion_prop,
+                            live_cells,
+                            live_prop_count,
+                            live_rows,
+                            live_row_count,
+                            point,
+                            doms,
+                            true
+                        ),
+                    false -> |graph|::INVALID
+                };
+                let mapped_id: u32 = match {
+                    live_asm_row != |graph|::INVALID ->
+                        emit_node(
+                            out_nodes,
+                            emitted_count,
+                            ProofDagNode {
+                                rule: PROOF_RULE_ASSUMPTION,
+                                conclusion_prop: current_node.conclusion_prop,
+                                child_a: |graph|::INVALID,
+                                child_b: |graph|::INVALID,
+                                hypothesis_slot: live_asm_row
+                            }
+                        ),
+                    live_axm_row != |graph|::INVALID ->
+                        emit_node(
+                            out_nodes,
+                            emitted_count,
+                            ProofDagNode {
+                                rule: PROOF_RULE_AXIOM,
+                                conclusion_prop: current_node.conclusion_prop,
+                                child_a: |graph|::INVALID,
+                                child_b: |graph|::INVALID,
+                                hypothesis_slot: live_axm_row
+                            }
+                        ),
+                    current_node.rule == PROOF_RULE_ASSUMPTION || current_node.rule == PROOF_RULE_AXIOM -> {
+                        let bool_eq: BoolEqualityQuery = inspect_bool_equality(cert_cells, cert_prop_count, current_node.conclusion_prop);
+                        let inner_value: u32 = match bool_eq.matched {
+                            true -> find_boolean_inversion_inner(inversion_defs, inversion_count, bool_eq.bool_subject),
+                            false -> |graph|::INVALID
+                        };
+                        match inner_value == |graph|::INVALID {
+                            true -> |graph|::INVALID,
+                            false -> {
+                                let required_inner_bool: bool8 = !bool_eq.bool_value;
+                                mutable matched_is_axiom: bool8 = false;
+                                let inner_row: u32 = find_live_bool_row(
+                                    live_cells,
+                                    live_prop_count,
+                                    live_rows,
+                                    live_row_count,
+                                    point,
+                                    doms,
+                                    inner_value,
+                                    required_inner_bool,
+                                    @mutable matched_is_axiom
+                                );
+                                match inner_row == |graph|::INVALID || (inner_row as u64) >= (live_row_count as u64) {
+                                    true -> |graph|::INVALID,
+                                    false -> {
+                                        let inner_live_prop: u32 = live_rows[inner_row as u64].prop;
+                                        let copied_inner_prop: u32 = copy_live_bool_eq_prop(
+                                            live_cells,
+                                            live_prop_count,
+                                            inner_live_prop,
+                                            out_cells,
+                                            out_prop_count
+                                        );
+                                        match copied_inner_prop == |graph|::INVALID {
+                                            true -> |graph|::INVALID,
+                                            false -> {
+                                                let leaf_rule: u8 = match matched_is_axiom {
+                                                    true -> PROOF_RULE_AXIOM,
+                                                    false -> PROOF_RULE_ASSUMPTION
+                                                };
+                                                let inner_node_id: u32 = emit_node(
+                                                    out_nodes,
+                                                    emitted_count,
+                                                    ProofDagNode {
+                                                        rule: leaf_rule,
+                                                        conclusion_prop: copied_inner_prop,
+                                                        child_a: |graph|::INVALID,
+                                                        child_b: |graph|::INVALID,
+                                                        hypothesis_slot: inner_row
+                                                    }
+                                                );
+                                                match inner_node_id == |graph|::INVALID {
+                                                    true -> |graph|::INVALID,
+                                                    false ->
+                                                        emit_node(
+                                                            out_nodes,
+                                                            emitted_count,
+                                                            ProofDagNode {
+                                                                rule: PROOF_RULE_BOOLEAN_INVERSION,
+                                                                conclusion_prop: current_node.conclusion_prop,
+                                                                child_a: inner_node_id,
+                                                                child_b: |graph|::INVALID,
+                                                                hypothesis_slot: 0u32
+                                                            }
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> {
+                        let needs_a: bool8 = rule_uses_child_a(current_node.rule);
+                        let needs_b: bool8 = rule_uses_child_b(current_node.rule);
+                        let a_slot: u64 = current_node.child_a as u64;
+                        let b_slot: u64 = current_node.child_b as u64;
+                        let children_valid: bool8 = (!needs_a || (a_slot < node_index && memo_out_node[a_slot] != |graph|::INVALID)) && (!needs_b
+                            || (b_slot < node_index && memo_out_node[b_slot] != |graph|::INVALID));
+                        match !children_valid {
+                            true -> |graph|::INVALID,
+                            false -> {
+                                let remapped_a: u32 = match needs_a && a_slot < node_index {
+                                    true -> memo_out_node[a_slot],
+                                    false -> |graph|::INVALID
+                                };
+                                let remapped_b: u32 = match needs_b && b_slot < node_index {
+                                    true -> memo_out_node[b_slot],
+                                    false -> |graph|::INVALID
+                                };
+                                emit_node(
+                                    out_nodes,
+                                    emitted_count,
+                                    ProofDagNode {
+                                        rule: current_node.rule,
+                                        conclusion_prop: current_node.conclusion_prop,
+                                        child_a: remapped_a,
+                                        child_b: remapped_b,
+                                        hypothesis_slot: current_node.hypothesis_slot
+                                    }
+                                )
+                            }
+                        }
+                    }
+                };
+                memo_out_node[node_index] = mapped_id;
+                let continue_ok: bool8 = (mapped_id != |graph|::INVALID) || (node_index != (in_len - 1u64));
+                match continue_ok {
+                    false -> false,
+                    true ->
+                        graft_loop(
+                            cert_cells,
+                            cert_prop_count,
+                            in_nodes,
+                            in_len,
+                            live_cells,
+                            live_prop_count,
+                            live_rows,
+                            live_row_count,
+                            point,
+                            doms,
+                            inversion_defs,
+                            inversion_count,
+                            out_cells,
+                            out_prop_count,
+                            out_nodes,
+                            memo_out_node,
+                            emitted_count,
+                            node_index + 1u64
+                        )
+                }
+            }
+        };
+        step_ok
+    }
 }

@@ -1,0 +1,2608 @@
+// Stage 06 `.psi`-native Section 6 (`PSIALN\0\0` rev 4) + Section 4
+// (`PSIOEVD\0` v3) modular proof reuse for Pass 1 and Pass 2.
+//
+// 1:1 port of Rust `discharge/ledger.rs` + `psi/artifact/wire/src/proof_ledger.rs`
+// (PRs `#29384`, `#29419`, `#29537`, `#29611`):
+// - Zero disk caches (`wiki/spec/build/compiler_storage.md#modular-proof-reuse`).
+// - Strictly `PSIALN\0\0` rev 4 (rejects rev <= 3) and `PSIOEVD\0` v3 (rejects
+//   marker <= 2) with full 32-byte `abi_hash` and zero dual paths.
+// - Contract-closure dirty propagation: body-only edits propagate only along
+//   transitive `body_rev`; ABI edits propagate along direct `abi_rev` and
+//   transitive `body_rev`, stopping at callers whose own ABI did not change.
+// - Colliding `(machine_id, obligation_id)` seals with distinct goals are dropped
+//   fail-closed while unique obligations survive.
+// - Pass 2 reuses Pass 1 in-memory verified seals first, lazy prior Section 4
+//   post-opt seals for Pass 1-clean machines (with `record_output = false`), and
+//   DAG-memoized live-subproof / polarity-inversion grafting before falling back
+//   to fresh proof search.
+
+use {omega}/language/core/cryptography/blake3.omg;
+use {wire}/codec_bytes.omg as codec;
+use {omega_arena}/csr_table.omg as csr;
+use {omega_arena}/epoch_marks.omg as epochs;
+use {psi_artifact_codec}/proof_ledger.omg as codec_ledger;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_wire}/delta_admission.omg as delta;
+use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
+use {stage06_proof_search}/translation.omg as graph;
+use goals.omg;
+use knowledge_index.omg as knowledge;
+use verification.omg;
+
+public const PROOF_LEDGER_REVISION: u32 = 4u32;
+public const PROOF_LEDGER_HEADER_LEN: u64 = 146u64;
+public const PROOF_LEDGER_TRAILER_LEN: u64 = 32u64;
+public const PROOF_LEDGER_MIN_LEN: u64 = 178u64;
+
+public const OBLIGATION_EVIDENCE_MARKER: u16 = 3u16;
+public const OBLIGATION_EVIDENCE_HEADER_LEN: u64 = 44u64;
+
+public const CHECK_MODE_STANDARD: u8 = 0u8;
+public const CHECK_MODE_FLOOR_ONLY: u8 = 1u8;
+public const CHECK_MODE_VERIFY_FRESH: u8 = 2u8;
+
+public const LEDGER_STATUS_OK: u8 = 0u8;
+public const LEDGER_ERR_TOO_SHORT: u8 = 1u8;
+public const LEDGER_ERR_BAD_MAGIC: u8 = 2u8;
+public const LEDGER_ERR_BAD_REVISION: u8 = 3u8;
+public const LEDGER_ERR_BAD_TRAILER: u8 = 4u8;
+public const LEDGER_ERR_BAD_IDENTITY_FLAG: u8 = 5u8;
+public const LEDGER_ERR_ZERO_IDENTITY_BLOCK: u8 = 6u8;
+public const LEDGER_ERR_COMPILER_MISMATCH: u8 = 7u8;
+public const LEDGER_ERR_DECLARATIONS_MISMATCH: u8 = 8u8;
+public const LEDGER_ERR_VOCAB_MISMATCH: u8 = 9u8;
+public const LEDGER_ERR_FINGERPRINT_MISMATCH: u8 = 10u8;
+public const LEDGER_ERR_COUNT_MISMATCH: u8 = 11u8;
+public const LEDGER_ERR_ZERO_DIGEST: u8 = 12u8;
+public const LEDGER_ERR_MALFORMED_GRAPH: u8 = 13u8;
+public const LEDGER_ERR_BAD_PUBLICATION_PAYLOAD: u8 = 14u8;
+public const LEDGER_ERR_BUFFER_TOO_SMALL: u8 = 15u8;
+public const LEDGER_ERR_TRAILING_BYTES: u8 = 16u8;
+
+public const SEAL_ORIGIN_PRIOR_LEDGER: u8 = 0u8;
+public const SEAL_ORIGIN_STDLIB_MAPPED: u8 = 1u8;
+public const SEAL_ORIGIN_PASS1_MEMORY: u8 = 2u8;
+public const SEAL_ORIGIN_SECTION4_POSTOPT: u8 = 3u8;
+
+public const VERIFY_MISS: u8 = 0u8;
+public const VERIFY_HIT_PASS1_LEDGER: u8 = 1u8;
+public const VERIFY_HIT_STDLIB: u8 = 2u8;
+public const VERIFY_HIT_PASS2_FROM_PASS1: u8 = 3u8;
+public const VERIFY_HIT_PASS2_FROM_SECTION4: u8 = 4u8;
+public const VERIFY_HIT_PASS2_GRAFTED: u8 = 5u8;
+
+public data MachineKey = |codec_ledger|::MachineKey;
+
+public data LedgerHeader [copy] {
+    status: u8;
+    machine_count: u32;
+    compiler_binary_identity: [u8; 32];
+    declarations_digest: [u8; 32];
+    source_digest: [u8; 32];
+    vocabulary_marker: u16;
+    program_fingerprint: [u8; 32];
+    is_stdlib_mapped: bool8;
+}
+
+public data ModeALedgerParse [copy] {
+    header: LedgerHeader;
+    has_identity_hashes: bool8;
+    abi_rev_header: |csr|::CsrHeader;
+    body_rev_header: |csr|::CsrHeader;
+}
+
+public data LedgerWriteOutcome [copy] {
+    status: u8;
+    written: u64;
+}
+
+public data Section4EvidenceView [copy] {
+    status: u8;
+    evidence_offset: u64;
+    evidence_len: u64;
+    vocabulary_marker: u16;
+    program_fingerprint: [u8; 32];
+}
+
+public data DirtyPropagationOutcome [copy] {
+    full_recheck: bool8;
+    dirty_count: u32;
+    clean_count: u32;
+    status: u8;
+}
+
+public data SealIndexEntry [copy] {
+    machine_id: u32;
+    obligation_id: u32;
+    goal_digest: [u8; 32];
+    seal_digest: [u8; 32];
+    dag_node_start: u32;
+    dag_node_count: u32;
+    dag_root_rel: u32;
+    prop_cell_start: u32;
+    prop_cell_count: u32;
+    goal_prop_rel: u32;
+    assumption_start: u32;
+    assumption_count: u32;
+    axiom_start: u32;
+    axiom_count: u32;
+    origin_kind: u8;
+}
+
+public data StdlibMachineEntry [copy] {
+    identity_hash: [u8; 32];
+    abi_hash: [u8; 32];
+    content_sha256: [u8; 32];
+    source_digest: [u8; 32];
+    stdlib_machine_id: u32;
+}
+
+public data ReuseCounters [copy] {
+    candidate_lookups: u64;
+    reused_obligations: u64;
+    replayed_from_pass1: u64;
+    replayed_from_section4: u64;
+    grafted_pass2: u64;
+    stdlib_reused: u64;
+    rejected_tampered: u64;
+    rejected_missing_hypothesis: u64;
+    rejected_dag_invalid: u64;
+}
+
+public data PassOneSession [copy] {
+    active: bool8;
+    check_mode: u8;
+    machine_count: u32;
+    dirty_count: u32;
+    clean_count: u32;
+    seal_count: u32;
+    stdlib_count: u32;
+    counters: ReuseCounters;
+}
+
+public data PassTwoSession [copy] {
+    active: bool8;
+    check_mode: u8;
+    record_output: bool8;
+    machine_count: u32;
+    pass1_seal_count: u32;
+    section4_seal_count: u32;
+    section4_verified: bool8;
+    counters: ReuseCounters;
+}
+
+data UlebReadResult [copy] {
+    ok: bool8;
+    value: u32;
+    next_pos: u64;
+}
+
+data GraphDecodeResult [copy] {
+    ok: bool8;
+    next_pos: u64;
+    header: |csr|::CsrHeader;
+}
+
+public machine zero_digest(
+) -> [u8; 32] {
+    mutable zeros: [u8; 32];
+    zeros
+}
+
+machine sat_inc_u64(
+    value: u64
+) -> u64 {
+    transition value < 18446744073709551615u64 {
+        true -> value + 1u64,
+        false -> value
+    }
+}
+
+public machine digest_is_zero(
+    digest: @[u8; 32]
+) -> bool8 {
+    scan_zero(digest, 0u64)
+
+    machine scan_zero(
+        digest: @[u8; 32],
+        byte_index: u64
+    ) -> bool8
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        let all_zero: bool8 = match byte_index < 32u64 {
+            false -> true,
+            true ->
+                match digest[byte_index] != 0u8 {
+                    true -> false,
+                    false -> scan_zero(digest, byte_index + 1u64)
+                }
+        };
+        all_zero
+    }
+}
+
+public machine digest_equal(
+    left_digest: @[u8; 32],
+    right_digest: @[u8; 32]
+) -> bool8 {
+    compare_bytes(left_digest, right_digest, 0u64)
+
+    machine compare_bytes(
+        left_digest: @[u8; 32],
+        right_digest: @[u8; 32],
+        byte_index: u64
+    ) -> bool8
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        let equal: bool8 = match byte_index < 32u64 {
+            false -> true,
+            true ->
+                match left_digest[byte_index] != right_digest[byte_index] {
+                    true -> false,
+                    false -> compare_bytes(left_digest, right_digest, byte_index + 1u64)
+                }
+        };
+        equal
+    }
+}
+
+machine read_digest_at(
+    bytes: @[u8],
+    offset: u64
+) -> [u8; 32]
+    requires bytes.length >= 32u64 && offset <= bytes.length - 32u64
+{
+    let end_offset: u64 = offset + 32u64;
+    let window: @[u8] = @bytes[offset..end_offset];
+    mutable out: [u8; 32];
+    copy_digest_bytes(window, @mutable out, 0u64);
+    out
+
+    machine copy_digest_bytes(
+        window: @[u8],
+        out: @mutable [u8; 32],
+        byte_index: u64
+    )
+        requires window.length >= 32u64 && byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        match byte_index < 32u64 {
+            false -> {},
+            true -> {
+                out[byte_index] = window[byte_index];
+                copy_digest_bytes(window, out, byte_index + 1u64)
+            }
+        };
+    }
+}
+
+machine match_magic_8(
+    bytes: @[u8],
+    offset: u64,
+    magic: @[u8]
+) -> bool8 {
+    let ok: bool8 = match magic.length != 8u64 || bytes.length < 8u64 || offset > bytes.length - 8u64 {
+        true -> false,
+        false ->
+            bytes[offset] == magic[0u64] && bytes[offset + 1u64] == magic[1u64] && bytes[offset + 2u64] == magic[2u64] && bytes[offset + 3u64] == magic[3u64]
+                && bytes[offset + 4u64] == magic[4u64] && bytes[offset + 5u64] == magic[5u64] && bytes[offset + 6u64] == magic[6u64] && bytes[offset + 7u64] == magic[7u64]
+    };
+    ok
+}
+
+// Computes the canonical 32-byte machine identity hash matching Rust
+// `proof_ledger::compute_machine_identity_hash`:
+// `BLAKE3("omega-psi-machine-identity-v1\0" || u64_le(machine.len) || machine
+//   || u64_le(state.len) || state || (1 || commitment | 0))`.
+// Returns `[0u8; 32]` when `machine_name` is empty.
+public machine compute_machine_identity_hash(
+    machine_name: @[u8],
+    state_name: @[u8],
+    has_specialization: bool8,
+    specialization_commitment: @[u8; 32]
+) -> [u8; 32] {
+    let outcome: [u8; 32] = match machine_name.length == 0u64 {
+        true -> zero_digest(),
+        false -> {
+            mutable hasher: |blake3|::Hasher;
+            |blake3|::reset(@mutable hasher);
+            |blake3|::update_slice(@mutable hasher, "omega-psi-machine-identity-v1\0");
+            let machine_len_bytes: [u8; 8] = |codec|::u64_to_le_bytes(machine_name.length);
+            |blake3|::update_slice(@mutable hasher, @machine_len_bytes[..]);
+            |blake3|::update_slice(@mutable hasher, machine_name);
+            let state_len_bytes: [u8; 8] = |codec|::u64_to_le_bytes(state_name.length);
+            |blake3|::update_slice(@mutable hasher, @state_len_bytes[..]);
+            |blake3|::update_slice(@mutable hasher, state_name);
+            match has_specialization {
+                true -> {
+                    |blake3|::update_byte(@mutable hasher, 1u8);
+                    |blake3|::update_slice(@mutable hasher, @specialization_commitment[..]);
+                },
+                false -> {
+                    |blake3|::update_byte(@mutable hasher, 0u8);
+                }
+            };
+            |blake3|::finalize(@hasher)
+        }
+    };
+    outcome
+}
+
+// Verifies the `PSIALN\0\0` magic, exact revision 4, minimum length, and
+// trailing 32-byte BLAKE3 commitment over `artifact[..len - 32]`.
+public machine verify_psialn_v4_commitment(
+    artifact: @[u8]
+) -> u8 {
+    let outcome: u8 = match artifact.length < PROOF_LEDGER_MIN_LEN {
+        true -> LEDGER_ERR_TOO_SHORT,
+        false ->
+            match !match_magic_8(artifact, 0u64, "PSIALN\0\0") {
+                true -> LEDGER_ERR_BAD_MAGIC,
+                false -> {
+                    let rev_opt: |codec|::OptU32 = |codec|::u32_at(artifact, 8u64);
+                    match !rev_opt.some || rev_opt.value != PROOF_LEDGER_REVISION {
+                        true -> LEDGER_ERR_BAD_REVISION,
+                        false -> {
+                            let body_len: u64 = artifact.length - PROOF_LEDGER_TRAILER_LEN;
+                            mutable hasher: |blake3|::Hasher;
+                            |blake3|::reset(@mutable hasher);
+                            |blake3|::update_slice(@mutable hasher, @artifact[0u64..body_len]);
+                            let expected_trailer: [u8; 32] = |blake3|::finalize(@hasher);
+                            let stored_trailer: [u8; 32] = read_digest_at(artifact, body_len);
+                            match digest_equal(@expected_trailer, @stored_trailer) {
+                                true -> LEDGER_STATUS_OK,
+                                false -> LEDGER_ERR_BAD_TRAILER
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Verifies the commitment and parses the 146-byte `PSIALN\0\0` rev 4 header.
+public machine parse_psialn_v4_header(
+    artifact: @[u8]
+) -> LedgerHeader {
+    let zeros: [u8; 32] = zero_digest();
+    let commit_status: u8 = verify_psialn_v4_commitment(artifact);
+    let outcome: LedgerHeader = match commit_status != LEDGER_STATUS_OK || artifact.length < PROOF_LEDGER_MIN_LEN {
+        true ->
+            LedgerHeader {
+                status: commit_status,
+                machine_count: 0u32,
+                compiler_binary_identity: zeros,
+                declarations_digest: zeros,
+                source_digest: zeros,
+                vocabulary_marker: 0u16,
+                program_fingerprint: zeros,
+                is_stdlib_mapped: false
+            },
+        false -> {
+            let count_opt: |codec|::OptU32 = |codec|::u32_at(artifact, 12u64);
+            let vocab_opt: |codec|::OptU16 = |codec|::u16_at(artifact, 112u64);
+            let compiler_id: [u8; 32] = read_digest_at(artifact, 16u64);
+            let decl_digest: [u8; 32] = read_digest_at(artifact, 48u64);
+            let src_digest: [u8; 32] = read_digest_at(artifact, 80u64);
+            let prog_fp: [u8; 32] = read_digest_at(artifact, 114u64);
+            let is_stdlib: bool8 = !digest_is_zero(@src_digest);
+            LedgerHeader {
+                status: LEDGER_STATUS_OK,
+                machine_count: count_opt.value,
+                compiler_binary_identity: compiler_id,
+                declarations_digest: decl_digest,
+                source_digest: src_digest,
+                vocabulary_marker: vocab_opt.value,
+                program_fingerprint: prog_fp,
+                is_stdlib_mapped: is_stdlib
+            }
+        }
+    };
+    outcome
+}
+
+machine write_uleb128_u32(
+    out: @mutable [u8],
+    position: u64,
+    value: u32
+) -> |codec|::WriteResult {
+    write_step(out, position, value, 5u32)
+
+    machine write_step(
+        out: @mutable [u8],
+        position: u64,
+        remaining: u32,
+        budget: u32
+    ) -> |codec|::WriteResult
+        terminates by budget
+    {
+        let outcome: |codec|::WriteResult = match budget == 0u32 || position >= out.length {
+            true -> |codec|::WriteResult { ok: false, next_pos: position },
+            false -> {
+                let low_seven: u8 = (remaining & 127u32) as u8;
+                let next_remaining: u32 = remaining >> 7u8;
+                match next_remaining == 0u32 {
+                    true -> {
+                        out[position] = low_seven;
+                        |codec|::WriteResult { ok: true, next_pos: position + 1u64 }
+                    },
+                    false -> {
+                        out[position] = low_seven | 128u8;
+                        write_step(out, position + 1u64, next_remaining, budget - 1u32)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine read_uleb128_u32(
+    bytes: @[u8],
+    position: u64,
+    limit: u64
+) -> UlebReadResult
+    requires limit <= bytes.length
+{
+    read_step(bytes, position, limit, 0u32, 0u8, 5u32)
+
+    machine read_step(
+        bytes: @[u8],
+        position: u64,
+        limit: u64,
+        accumulator: u32,
+        shift_bits: u8,
+        budget: u32
+    ) -> UlebReadResult
+        requires limit <= bytes.length
+        terminates by budget
+    {
+        let outcome: UlebReadResult = match budget == 0u32 || position >= limit {
+            true -> UlebReadResult { ok: false, value: 0u32, next_pos: position },
+            false -> {
+                let raw_byte: u8 = bytes[position];
+                let payload_bits: u8 = raw_byte & 127u8;
+                let has_more: bool8 = (raw_byte & 128u8) != 0u8;
+                let overflow_fifth: bool8 = shift_bits == 28u8 && (payload_bits > 15u8 || has_more);
+                let non_minimal: bool8 = shift_bits > 0u8 && !has_more && payload_bits == 0u8;
+                let payload_u32: u32 = payload_bits as u32;
+                match overflow_fifth || non_minimal || shift_bits > 28u8 {
+                    true -> UlebReadResult { ok: false, value: 0u32, next_pos: position },
+                    false -> {
+                        let shifted: u32 = match {
+                            shift_bits == 0u8 -> payload_u32,
+                            shift_bits == 7u8 -> payload_u32 << 7u8,
+                            shift_bits == 14u8 -> payload_u32 << 14u8,
+                            shift_bits == 21u8 -> payload_u32 << 21u8,
+                            shift_bits == 28u8 && payload_u32 <= 15u32 -> payload_u32 << 28u8,
+                            _ -> 0u32
+                        };
+                        let shift_valid: bool8 = shift_bits == 0u8 || shift_bits == 7u8 || shift_bits == 14u8 || shift_bits == 21u8 || (shift_bits == 28u8
+                            && payload_u32 <= 15u32);
+                        let next_acc: u32 = accumulator | shifted;
+                        match !shift_valid {
+                            true -> UlebReadResult { ok: false, value: 0u32, next_pos: position },
+                            false ->
+                                match !has_more {
+                                    true -> UlebReadResult { ok: true, value: next_acc, next_pos: position + 1u64 },
+                                    false -> read_step(bytes, position + 1u64, limit, next_acc, shift_bits + 7u8, budget - 1u32)
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine encode_delta_graph(
+    out: @mutable [u8],
+    position: u64,
+    machine_count: u32,
+    header: |csr|::CsrHeader,
+    offsets: @[u32],
+    items: @[u32]
+) -> |codec|::WriteResult {
+    let count_u64: u64 = machine_count as u64;
+    let item_limit: u64 = header.item_count as u64;
+    transition header.row_count != machine_count || (count_u64 + 1u64) > offsets.length || item_limit > items.length {
+        true -> |codec|::WriteResult { ok: false, next_pos: position },
+        false -> encode_rows(out, position, count_u64, offsets, items, item_limit, 0u64)
+    }
+
+    machine encode_rows(
+        out: @mutable [u8],
+        position: u64,
+        count_u64: u64,
+        offsets: @[u32],
+        items: @[u32],
+        item_limit: u64,
+        row_index: u64
+    ) -> |codec|::WriteResult
+        requires count_u64 < 4294967296u64 && (count_u64 + 1u64) <= offsets.length && item_limit <= items.length && row_index <= count_u64
+        terminates by count_u64 - row_index
+    {
+        let res: |codec|::WriteResult = match row_index < count_u64 {
+            false -> |codec|::WriteResult { ok: true, next_pos: position },
+            true -> {
+                let row_start: u64 = offsets[row_index] as u64;
+                let row_end: u64 = offsets[row_index + 1u64] as u64;
+                match row_start > row_end || row_end > item_limit || (row_end - row_start) > 4294967295u64 {
+                    true -> |codec|::WriteResult { ok: false, next_pos: position },
+                    false -> {
+                        let degree: u32 = (row_end - row_start) as u32;
+                        let deg_write: |codec|::WriteResult = write_uleb128_u32(out, position, degree);
+                        match !deg_write.ok {
+                            true -> deg_write,
+                            false -> {
+                                let edges_write: |codec|::WriteResult = encode_row_edges(out, deg_write.next_pos, items, row_start, row_end, 0u32, false);
+                                match !edges_write.ok {
+                                    true -> edges_write,
+                                    false -> encode_rows(out, edges_write.next_pos, count_u64, offsets, items, item_limit, row_index + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        res
+    }
+
+    machine encode_row_edges(
+        out: @mutable [u8],
+        position: u64,
+        items: @[u32],
+        cursor: u64,
+        row_end: u64,
+        prev_target: u32,
+        has_prev: bool8
+    ) -> |codec|::WriteResult
+        requires row_end <= items.length && cursor <= row_end
+        terminates by row_end - cursor
+    {
+        let res: |codec|::WriteResult = match cursor < row_end {
+            false -> |codec|::WriteResult { ok: true, next_pos: position },
+            true -> {
+                let target: u32 = items[cursor];
+                match has_prev && target <= prev_target {
+                    true -> |codec|::WriteResult { ok: false, next_pos: position },
+                    false -> {
+                        let delta: u32 = match has_prev {
+                            true -> target -prev_target - 1u32,
+                            false -> target
+                        };
+                        let written_delta: |codec|::WriteResult = write_uleb128_u32(out, position, delta);
+                        match !written_delta.ok {
+                            true -> written_delta,
+                            false -> encode_row_edges(out, written_delta.next_pos, items, cursor + 1u64, row_end, target, true)
+                        }
+                    }
+                }
+            }
+        };
+        res
+    }
+}
+
+machine decode_delta_graph(
+    bytes: @[u8],
+    position: u64,
+    body_limit: u64,
+    machine_count: u32,
+    out_offsets: @mutable [u32],
+    out_items: @mutable [u32]
+) -> GraphDecodeResult
+    requires body_limit <= bytes.length
+{
+    let empty_hdr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 0u32, item_count: 0u32 };
+    let count_u64: u64 = machine_count as u64;
+    let outcome: GraphDecodeResult = match (count_u64 + 1u64) > out_offsets.length {
+        true -> GraphDecodeResult { ok: false, next_pos: position, header: empty_hdr },
+        false -> {
+            out_offsets[0u64] = 0u32;
+            decode_rows(bytes, position, body_limit, machine_count, count_u64, out_offsets, out_items, 0u64, 0u32)
+        }
+    };
+    outcome
+
+    machine decode_rows(
+        bytes: @[u8],
+        position: u64,
+        body_limit: u64,
+        machine_count: u32,
+        count_u64: u64,
+        out_offsets: @mutable [u32],
+        out_items: @mutable [u32],
+        row_index: u64,
+        item_cursor: u32
+    ) -> GraphDecodeResult
+        requires body_limit <= bytes.length && count_u64 < 4294967296u64 && (count_u64 + 1u64) <= out_offsets.length && row_index <= count_u64
+        terminates by count_u64 - row_index
+    {
+        let empty_hdr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 0u32, item_count: 0u32 };
+        let res: GraphDecodeResult = match row_index < count_u64 {
+            false -> GraphDecodeResult {
+                    ok: true,
+                    next_pos: position,
+                    header: |csr|::CsrHeader { row_count: machine_count, item_count: item_cursor }
+                },
+            true -> {
+                let deg_read: UlebReadResult = read_uleb128_u32(bytes, position, body_limit);
+                let degree: u32 = deg_read.value;
+                match !deg_read.ok || degree > machine_count {
+                    true -> GraphDecodeResult { ok: false, next_pos: position, header: empty_hdr },
+                    false -> {
+                        mutable next_item: u32 = item_cursor;
+                        let edge_res: UlebReadResult = decode_row_edges(
+                            bytes,
+                            deg_read.next_pos,
+                            body_limit,
+                            machine_count,
+                            out_items,
+                            @mutable next_item,
+                            degree,
+                            0u32,
+                            false
+                        );
+                        match !edge_res.ok {
+                            true -> GraphDecodeResult { ok: false, next_pos: position, header: empty_hdr },
+                            false -> {
+                                out_offsets[row_index + 1u64] = next_item;
+                                decode_rows(bytes, edge_res.next_pos, body_limit, machine_count, count_u64, out_offsets, out_items, row_index + 1u64, next_item)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        res
+    }
+
+    machine decode_row_edges(
+        bytes: @[u8],
+        position: u64,
+        body_limit: u64,
+        machine_count: u32,
+        out_items: @mutable [u32],
+        item_cursor: @mutable u32,
+        remaining: u32,
+        prev_target: u32,
+        has_prev: bool8
+    ) -> UlebReadResult
+        requires body_limit <= bytes.length
+        terminates by remaining
+    {
+        let res: UlebReadResult = match remaining == 0u32 {
+            true -> UlebReadResult { ok: true, value: 0u32, next_pos: position },
+            false -> {
+                let delta_read: UlebReadResult = read_uleb128_u32(bytes, position, body_limit);
+                let current_item: u32 = $item_cursor;
+                match !delta_read.ok || (current_item as u64) >= out_items.length || current_item == 4294967295u32 {
+                    true -> UlebReadResult { ok: false, value: 0u32, next_pos: position },
+                    false -> {
+                        let base: u64 = match has_prev {
+                            true -> (prev_target as u64) + 1u64,
+                            false -> 0u64
+                        };
+                        let target_u64: u64 = base + (delta_read.value as u64);
+                        match target_u64 >= (machine_count as u64) {
+                            true -> UlebReadResult { ok: false, value: 0u32, next_pos: position },
+                            false -> {
+                                let target_u32: u32 = target_u64 as u32;
+                                out_items[current_item as u64] = target_u32;
+                                $item_cursor = current_item + 1u32;
+                                decode_row_edges(
+                                    bytes,
+                                    delta_read.next_pos,
+                                    body_limit,
+                                    machine_count,
+                                    out_items,
+                                    item_cursor,
+                                    remaining - 1u32,
+                                    target_u32,
+                                    true
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        res
+    }
+}
+
+machine any_identity_nonzero(
+    keys: @[MachineKey],
+    limit: u64,
+    cursor: u64
+) -> bool8
+    requires limit <= keys.length && cursor <= limit
+    terminates by limit - cursor
+{
+    let found: bool8 = match cursor < limit {
+        false -> false,
+        true -> {
+            let entry: MachineKey = keys[cursor];
+            match !digest_is_zero(@entry.identity_hash) {
+                true -> true,
+                false -> any_identity_nonzero(keys, limit, cursor + 1u64)
+            }
+        }
+    };
+    found
+}
+
+// Encodes a `PSIALN\0\0` rev 4 Mode A (`source_digest == [0; 32]`) modular
+// proof ledger with 146-byte header, `has_identity_hashes` flag, full 32-byte
+// `abi_hash` + `content_sha256` (+ optional `identity_hash`) keys, ULEB128
+// delta-coded `abi_rev` and `body_rev` reverse dependency graphs, and trailing
+// 32-byte BLAKE3 commitment.
+public machine encode_psialn_v4_mode_a(
+    compiler_binary_identity: @[u8; 32],
+    declarations_digest: @[u8; 32],
+    vocabulary_marker: u16,
+    program_fingerprint: @[u8; 32],
+    keys: @[MachineKey],
+    machine_count: u32,
+    has_identity_hashes: bool8,
+    abi_rev_header: |csr|::CsrHeader,
+    abi_rev_offsets: @[u32],
+    abi_rev_items: @[u32],
+    body_rev_header: |csr|::CsrHeader,
+    body_rev_offsets: @[u32],
+    body_rev_items: @[u32],
+    out_buffer: @mutable [u8]
+) -> LedgerWriteOutcome {
+    let count_u64: u64 = machine_count as u64;
+    let zeros: [u8; 32] = zero_digest();
+    let outcome: LedgerWriteOutcome = match {
+        count_u64 > keys.length -> LedgerWriteOutcome { status: LEDGER_ERR_COUNT_MISMATCH, written: 0u64 },
+        has_identity_hashes && count_u64 > 0u64 && !any_identity_nonzero(keys, count_u64, 0u64) ->
+            LedgerWriteOutcome { status: LEDGER_ERR_ZERO_IDENTITY_BLOCK, written: 0u64 },
+        out_buffer.length < PROOF_LEDGER_MIN_LEN -> LedgerWriteOutcome { status: LEDGER_ERR_BUFFER_TOO_SMALL, written: 0u64 },
+        _ -> {
+            let w0: |codec|::WriteResult = |codec|::write_bytes(out_buffer, 0u64, "PSIALN\0\0");
+            let w1: |codec|::WriteResult = |codec|::write_u32(out_buffer, w0.next_pos, PROOF_LEDGER_REVISION);
+            let w2: |codec|::WriteResult = |codec|::write_u32(out_buffer, w1.next_pos, machine_count);
+            let w3: |codec|::WriteResult = |codec|::write_bytes(out_buffer, w2.next_pos, @compiler_binary_identity[..]);
+            let w4: |codec|::WriteResult = |codec|::write_bytes(out_buffer, w3.next_pos, @declarations_digest[..]);
+            let w5: |codec|::WriteResult = |codec|::write_bytes(out_buffer, w4.next_pos, @zeros[..]);
+            let w6: |codec|::WriteResult = |codec|::write_u16(out_buffer, w5.next_pos, vocabulary_marker);
+            let w7: |codec|::WriteResult = |codec|::write_bytes(out_buffer, w6.next_pos, @program_fingerprint[..]);
+            let id_flag: u8 = match has_identity_hashes {
+                true -> 1u8,
+                false -> 0u8
+            };
+            let w8: |codec|::WriteResult = |codec|::write_byte(out_buffer, w7.next_pos, id_flag);
+            let header_ok: bool8 = w0.ok && w1.ok && w2.ok && w3.ok && w4.ok && w5.ok && w6.ok && w7.ok && w8.ok;
+            match !header_ok {
+                true -> LedgerWriteOutcome { status: LEDGER_ERR_BUFFER_TOO_SMALL, written: 0u64 },
+                false -> {
+                    let keys_res: |codec|::WriteResult = write_keys(out_buffer, w8.next_pos, keys, count_u64, has_identity_hashes, 0u64);
+                    match !keys_res.ok {
+                        true -> LedgerWriteOutcome { status: LEDGER_ERR_BUFFER_TOO_SMALL, written: 0u64 },
+                        false -> {
+                            let abi_res: |codec|::WriteResult = encode_delta_graph(
+                                out_buffer,
+                                keys_res.next_pos,
+                                machine_count,
+                                abi_rev_header,
+                                abi_rev_offsets,
+                                abi_rev_items
+                            );
+                            match !abi_res.ok {
+                                true -> LedgerWriteOutcome { status: LEDGER_ERR_MALFORMED_GRAPH, written: 0u64 },
+                                false -> {
+                                    let body_res: |codec|::WriteResult = encode_delta_graph(
+                                        out_buffer,
+                                        abi_res.next_pos,
+                                        machine_count,
+                                        body_rev_header,
+                                        body_rev_offsets,
+                                        body_rev_items
+                                    );
+                                    match !body_res.ok {
+                                        true -> LedgerWriteOutcome { status: LEDGER_ERR_MALFORMED_GRAPH, written: 0u64 },
+                                        false -> {
+                                            let payload_end: u64 = body_res.next_pos;
+                                            match payload_end > out_buffer.length || PROOF_LEDGER_TRAILER_LEN > out_buffer.length - payload_end {
+                                                true -> LedgerWriteOutcome { status: LEDGER_ERR_BUFFER_TOO_SMALL, written: 0u64 },
+                                                false -> {
+                                                    mutable hasher: |blake3|::Hasher;
+                                                    |blake3|::reset(@mutable hasher);
+                                                    |blake3|::update_slice(@mutable hasher, @out_buffer[0u64..payload_end]);
+                                                    let trailer: [u8; 32] = |blake3|::finalize(@hasher);
+                                                    let t_res: |codec|::WriteResult = |codec|::write_bytes(out_buffer, payload_end, @trailer[..]);
+                                                    match t_res.ok {
+                                                        true -> LedgerWriteOutcome { status: LEDGER_STATUS_OK, written: t_res.next_pos },
+                                                        false -> LedgerWriteOutcome { status: LEDGER_ERR_BUFFER_TOO_SMALL, written: 0u64 }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine write_keys(
+        out_buffer: @mutable [u8],
+        position: u64,
+        keys: @[MachineKey],
+        limit: u64,
+        include_identity: bool8,
+        cursor: u64
+    ) -> |codec|::WriteResult
+        requires limit <= keys.length && cursor <= limit
+        terminates by limit - cursor
+    {
+        let res: |codec|::WriteResult = match cursor < limit {
+            false -> |codec|::WriteResult { ok: true, next_pos: position },
+            true -> {
+                let entry: MachineKey = keys[cursor];
+                let w_abi: |codec|::WriteResult = |codec|::write_bytes(out_buffer, position, @entry.abi_hash[..]);
+                let w_cnt: |codec|::WriteResult = match w_abi.ok {
+                    true -> |codec|::write_bytes(out_buffer, w_abi.next_pos, @entry.content_sha256[..]),
+                    false -> w_abi
+                };
+                let w_end: |codec|::WriteResult = match w_cnt.ok && include_identity {
+                    true -> |codec|::write_bytes(out_buffer, w_cnt.next_pos, @entry.identity_hash[..]),
+                    false -> w_cnt
+                };
+                match !w_end.ok {
+                    true -> w_end,
+                    false -> write_keys(out_buffer, w_end.next_pos, keys, limit, include_identity, cursor + 1u64)
+                }
+            }
+        };
+        res
+    }
+}
+
+// Parses and validates a Mode A `PSIALN\0\0` rev 4 artifact into caller-owned
+// flat arrays. Rejects bad magic, rev <= 3, tampered trailer, bad identity flag,
+// all-zero identity blocks, malformed ULEB128 delta graphs, and trailing bytes.
+public machine parse_psialn_v4_mode_a(
+    artifact: @[u8],
+    out_keys: @mutable [MachineKey],
+    out_abi_rev_offsets: @mutable [u32],
+    out_abi_rev_items: @mutable [u32],
+    out_body_rev_offsets: @mutable [u32],
+    out_body_rev_items: @mutable [u32]
+) -> ModeALedgerParse {
+    let empty_csr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 0u32, item_count: 0u32 };
+    let hdr: LedgerHeader = parse_psialn_v4_header(artifact);
+    let outcome: ModeALedgerParse = match hdr.status != LEDGER_STATUS_OK || hdr.is_stdlib_mapped || artifact.length < PROOF_LEDGER_MIN_LEN {
+        true ->
+            ModeALedgerParse {
+                header: LedgerHeader {
+                    status: match hdr.status != LEDGER_STATUS_OK {
+                        true -> hdr.status,
+                        false -> LEDGER_ERR_BAD_REVISION
+                    },
+                    machine_count: 0u32,
+                    compiler_binary_identity: hdr.compiler_binary_identity,
+                    declarations_digest: hdr.declarations_digest,
+                    source_digest: hdr.source_digest,
+                    vocabulary_marker: hdr.vocabulary_marker,
+                    program_fingerprint: hdr.program_fingerprint,
+                    is_stdlib_mapped: hdr.is_stdlib_mapped
+                },
+                has_identity_hashes: false,
+                abi_rev_header: empty_csr,
+                body_rev_header: empty_csr
+            },
+        false -> {
+            let body_limit: u64 = artifact.length - PROOF_LEDGER_TRAILER_LEN;
+            let count_u64: u64 = hdr.machine_count as u64;
+            match PROOF_LEDGER_HEADER_LEN >= body_limit {
+                true -> fail_mode_a(hdr, LEDGER_ERR_TOO_SHORT),
+                false -> {
+                    let id_flag: u8 = artifact[PROOF_LEDGER_HEADER_LEN];
+                    match id_flag > 1u8 {
+                        true -> fail_mode_a(hdr, LEDGER_ERR_BAD_IDENTITY_FLAG),
+                        false -> {
+                            let has_ids: bool8 = id_flag == 1u8;
+                            let stride: u64 = match has_ids {
+                                true -> 96u64,
+                                false -> 64u64
+                            };
+                            let keys_start: u64 = PROOF_LEDGER_HEADER_LEN + 1u64;
+                            let available_for_keys: u64 = body_limit - keys_start;
+                            match count_u64 > out_keys.length || count_u64 >(available_for_keys / stride) {
+                                true -> fail_mode_a(hdr, LEDGER_ERR_TOO_SHORT),
+                                false -> {
+                                    let graphs_start: u64 = read_keys(artifact, keys_start, body_limit, count_u64, has_ids, out_keys, 0u64);
+                                    match {
+                                        graphs_start > body_limit -> fail_mode_a(hdr, LEDGER_ERR_TOO_SHORT),
+                                        has_ids && count_u64 > 0u64 && !any_identity_nonzero(@out_keys[..], count_u64, 0u64) ->
+                                            fail_mode_a(hdr, LEDGER_ERR_ZERO_IDENTITY_BLOCK),
+                                        _ -> {
+                                            let abi_dec: GraphDecodeResult = decode_delta_graph(
+                                                artifact,
+                                                graphs_start,
+                                                body_limit,
+                                                hdr.machine_count,
+                                                out_abi_rev_offsets,
+                                                out_abi_rev_items
+                                            );
+                                            match !abi_dec.ok {
+                                                true -> fail_mode_a(hdr, LEDGER_ERR_MALFORMED_GRAPH),
+                                                false -> {
+                                                    let body_dec: GraphDecodeResult = decode_delta_graph(
+                                                        artifact,
+                                                        abi_dec.next_pos,
+                                                        body_limit,
+                                                        hdr.machine_count,
+                                                        out_body_rev_offsets,
+                                                        out_body_rev_items
+                                                    );
+                                                    match {
+                                                        !body_dec.ok -> fail_mode_a(hdr, LEDGER_ERR_MALFORMED_GRAPH),
+                                                        body_dec.next_pos != body_limit -> fail_mode_a(hdr, LEDGER_ERR_TRAILING_BYTES),
+                                                        _ ->
+                                                            ModeALedgerParse {
+                                                                header: hdr,
+                                                                has_identity_hashes: has_ids,
+                                                                abi_rev_header: abi_dec.header,
+                                                                body_rev_header: body_dec.header
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine fail_mode_a(
+        hdr: LedgerHeader,
+        error_code: u8
+    ) -> ModeALedgerParse {
+        let empty_csr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 0u32, item_count: 0u32 };
+        ModeALedgerParse {
+            header: LedgerHeader {
+                status: error_code,
+                machine_count: 0u32,
+                compiler_binary_identity: hdr.compiler_binary_identity,
+                declarations_digest: hdr.declarations_digest,
+                source_digest: hdr.source_digest,
+                vocabulary_marker: hdr.vocabulary_marker,
+                program_fingerprint: hdr.program_fingerprint,
+                is_stdlib_mapped: hdr.is_stdlib_mapped
+            },
+            has_identity_hashes: false,
+            abi_rev_header: empty_csr,
+            body_rev_header: empty_csr
+        }
+    }
+
+    machine read_keys(
+        artifact: @[u8],
+        byte_offset: u64,
+        body_limit: u64,
+        count_u64: u64,
+        include_identity: bool8,
+        out_keys: @mutable [MachineKey],
+        cursor: u64
+    ) -> u64
+        requires count_u64 <= out_keys.length && cursor <= count_u64 && body_limit <= artifact.length
+        terminates by count_u64 - cursor
+    {
+        let end_pos: u64 = match cursor < count_u64 {
+            false -> byte_offset,
+            true ->
+                match include_identity {
+                    true ->
+                        match body_limit < 96u64 || byte_offset > body_limit - 96u64 || artifact.length < 96u64 || byte_offset > artifact.length - 96u64 {
+                            true -> artifact.length,
+                            false -> {
+                                let abi: [u8; 32] = read_digest_at(artifact, byte_offset);
+                                let content: [u8; 32] = read_digest_at(artifact, byte_offset + 32u64);
+                                let identity: [u8; 32] = read_digest_at(artifact, byte_offset + 64u64);
+                                out_keys[cursor] = MachineKey {
+                                    abi_hash: abi,
+                                    content_sha256: content,
+                                    identity_hash: identity
+                                };
+                                read_keys(artifact, byte_offset + 96u64, body_limit, count_u64, include_identity, out_keys, cursor + 1u64)
+                            }
+                        },
+                    false ->
+                        match body_limit < 64u64 || byte_offset > body_limit - 64u64 || artifact.length < 64u64 || byte_offset > artifact.length - 64u64 {
+                            true -> artifact.length,
+                            false -> {
+                                let abi: [u8; 32] = read_digest_at(artifact, byte_offset);
+                                let content: [u8; 32] = read_digest_at(artifact, byte_offset + 32u64);
+                                out_keys[cursor] = MachineKey {
+                                    abi_hash: abi,
+                                    content_sha256: content,
+                                    identity_hash: zero_digest()
+                                };
+                                read_keys(artifact, byte_offset + 64u64, body_limit, count_u64, include_identity, out_keys, cursor + 1u64)
+                            }
+                        }
+                }
+        };
+        end_pos
+    }
+}
+
+// Extracts and validates Section 4 `PSIOEVD\0` v3 obligation evidence from a
+// framed publication payload (`u64_le(metadata_len) || metadata || PSIOEVD\0...`).
+// Strictly rejects marker != 3, truncated/overflowing metadata length, empty
+// tail, vocabulary mismatch, and program fingerprint mismatch.
+public machine extract_section4_psioevd_v3(
+    publication_payload: @[u8],
+    expected_vocabulary_marker: u16,
+    expected_program_fingerprint: @[u8; 32],
+    check_program_fingerprint: bool8
+) -> Section4EvidenceView {
+    let zeros: [u8; 32] = zero_digest();
+    let pub_span: |codec_ledger|::PublicationEvidenceSpan = |codec_ledger|::extract_publication_evidence(publication_payload);
+    let outcome: Section4EvidenceView = match !pub_span.valid || pub_span.start > pub_span.end || pub_span.end > publication_payload.length {
+        true ->
+            Section4EvidenceView {
+                status: LEDGER_ERR_BAD_PUBLICATION_PAYLOAD,
+                evidence_offset: 0u64,
+                evidence_len: 0u64,
+                vocabulary_marker: 0u16,
+                program_fingerprint: zeros
+            },
+        false -> {
+            let evd_offset: u64 = pub_span.start;
+            let evd_len: u64 = pub_span.end - pub_span.start;
+            match publication_payload.length < OBLIGATION_EVIDENCE_HEADER_LEN || evd_offset > publication_payload.length - OBLIGATION_EVIDENCE_HEADER_LEN
+                    || evd_len < OBLIGATION_EVIDENCE_HEADER_LEN {
+                true ->
+                    Section4EvidenceView {
+                        status: LEDGER_ERR_TOO_SHORT,
+                        evidence_offset: 0u64,
+                        evidence_len: 0u64,
+                        vocabulary_marker: 0u16,
+                        program_fingerprint: zeros
+                    },
+                false ->
+                    match !match_magic_8(publication_payload, evd_offset, "PSIOEVD\0") {
+                        true ->
+                            Section4EvidenceView {
+                                status: LEDGER_ERR_BAD_MAGIC,
+                                evidence_offset: 0u64,
+                                evidence_len: 0u64,
+                                vocabulary_marker: 0u16,
+                                program_fingerprint: zeros
+                            },
+                        false -> {
+                            let marker_opt: |codec|::OptU16 = |codec|::u16_at(publication_payload, evd_offset + 8u64);
+                            let vocab_opt: |codec|::OptU16 = |codec|::u16_at(publication_payload, evd_offset + 10u64);
+                            let fp: [u8; 32] = read_digest_at(publication_payload, evd_offset + 12u64);
+                            match {
+                                !marker_opt.some || marker_opt.value != OBLIGATION_EVIDENCE_MARKER ->
+                                    Section4EvidenceView {
+                                        status: LEDGER_ERR_BAD_REVISION,
+                                        evidence_offset: 0u64,
+                                        evidence_len: 0u64,
+                                        vocabulary_marker: 0u16,
+                                        program_fingerprint: zeros
+                                    },
+                                !vocab_opt.some || vocab_opt.value != expected_vocabulary_marker ->
+                                    Section4EvidenceView {
+                                        status: LEDGER_ERR_VOCAB_MISMATCH,
+                                        evidence_offset: 0u64,
+                                        evidence_len: 0u64,
+                                        vocabulary_marker: 0u16,
+                                        program_fingerprint: zeros
+                                    },
+                                check_program_fingerprint && !digest_equal(@fp, expected_program_fingerprint) ->
+                                    Section4EvidenceView {
+                                        status: LEDGER_ERR_FINGERPRINT_MISMATCH,
+                                        evidence_offset: 0u64,
+                                        evidence_len: 0u64,
+                                        vocabulary_marker: 0u16,
+                                        program_fingerprint: zeros
+                                    },
+                                _ ->
+                                    Section4EvidenceView {
+                                        status: LEDGER_STATUS_OK,
+                                        evidence_offset: evd_offset,
+                                        evidence_len: evd_len,
+                                        vocabulary_marker: vocab_opt.value,
+                                        program_fingerprint: fp
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Contract-closure dirty propagation mirroring Rust `proof_ledger::compute_dirty_machines`:
+// - Non-standard check modes (`FLOOR_ONLY`, `VERIFY_FRESH`), invalid prior
+//   headers, compiler/declarations mismatch, count mismatch, zero digests, or
+//   malformed reverse CSR edges fail closed with `full_recheck = true` (all dirty).
+// - Body-only edit (`abi_hash` unchanged, `content_sha256` changed) marks the
+//   machine dirty and propagates ONLY transitively along `body_rev`.
+// - ABI/contract edit (`abi_hash` changed) marks the machine dirty, marks direct
+//   `abi_rev` callers dirty, and propagates transitively along `body_rev` —
+//   stopping ABI propagation at callers whose own ABI did not change.
+public machine compute_dirty_machines(
+    check_mode: u8,
+    prior_header: LedgerHeader,
+    prior_keys: @[MachineKey],
+    abi_rev_header: |csr|::CsrHeader,
+    abi_rev_offsets: @[u32],
+    abi_rev_items: @[u32],
+    body_rev_header: |csr|::CsrHeader,
+    body_rev_offsets: @[u32],
+    body_rev_items: @[u32],
+    current_compiler_identity: @[u8; 32],
+    current_declarations_digest: @[u8; 32],
+    current_keys: @[MachineKey],
+    current_machine_count: u32,
+    out_dirty: @mutable [bool8],
+    bfs_queue: @mutable [u32],
+    bfs_marks: @mutable [u32]
+) -> DirtyPropagationOutcome {
+    let count_u64: u64 = current_machine_count as u64;
+    let buffers_ok: bool8 = count_u64 <= out_dirty.length && count_u64 <= current_keys.length && count_u64 <= bfs_queue.length && count_u64 <= bfs_marks.length;
+    let outcome: DirtyPropagationOutcome = match !buffers_ok {
+        true -> DirtyPropagationOutcome {
+                full_recheck: true,
+                dirty_count: current_machine_count,
+                clean_count: 0u32,
+                status: LEDGER_ERR_BUFFER_TOO_SMALL
+            },
+        false ->
+            match {
+                check_mode != CHECK_MODE_STANDARD -> mark_all_dirty(out_dirty, count_u64, current_machine_count, LEDGER_STATUS_OK),
+                prior_header.status != LEDGER_STATUS_OK -> mark_all_dirty(out_dirty, count_u64, current_machine_count, prior_header.status),
+                digest_is_zero(current_compiler_identity) || digest_is_zero(current_declarations_digest) ->
+                    mark_all_dirty(out_dirty, count_u64, current_machine_count, LEDGER_ERR_ZERO_DIGEST),
+                !digest_equal(@prior_header.compiler_binary_identity, current_compiler_identity) ->
+                    mark_all_dirty(out_dirty, count_u64, current_machine_count, LEDGER_ERR_COMPILER_MISMATCH),
+                !digest_equal(@prior_header.declarations_digest, current_declarations_digest) ->
+                    mark_all_dirty(out_dirty, count_u64, current_machine_count, LEDGER_ERR_DECLARATIONS_MISMATCH),
+                prior_header.machine_count != current_machine_count || count_u64 > prior_keys.length ->
+                    mark_all_dirty(out_dirty, count_u64, current_machine_count, LEDGER_ERR_COUNT_MISMATCH),
+                abi_rev_header.row_count != current_machine_count || body_rev_header.row_count != current_machine_count ->
+                    mark_all_dirty(out_dirty, count_u64, current_machine_count, LEDGER_ERR_MALFORMED_GRAPH),
+                has_zero_machine_key(prior_keys, count_u64, 0u64) || has_zero_machine_key(current_keys, count_u64, 0u64) ->
+                    mark_all_dirty(out_dirty, count_u64, current_machine_count, LEDGER_ERR_ZERO_DIGEST),
+                _ -> {
+                    fill_dirty(out_dirty, count_u64, false, 0u64);
+                    mutable mark_hdr: |epochs|::EpochMarksHeader = |epochs|::epoch_marks_init(bfs_marks, count_u64);
+                    mutable queue_tail: u64 = 0u64;
+                    let seed_ok: bool8 = seed_dirty_machines(
+                        prior_keys,
+                        current_keys,
+                        count_u64,
+                        abi_rev_header,
+                        abi_rev_offsets,
+                        abi_rev_items,
+                        out_dirty,
+                        bfs_queue,
+                        @mutable queue_tail,
+                        @mutable mark_hdr,
+                        bfs_marks,
+                        0u64
+                    );
+                    let bfs_ok: bool8 = seed_ok && run_body_rev_bfs(
+                        count_u64,
+                        body_rev_header,
+                        body_rev_offsets,
+                        body_rev_items,
+                        out_dirty,
+                        bfs_queue,
+                        @mutable queue_tail,
+                        @mutable mark_hdr,
+                        bfs_marks,
+                        0u64
+                    );
+                    match !bfs_ok {
+                        true -> mark_all_dirty(out_dirty, count_u64, current_machine_count, LEDGER_ERR_MALFORMED_GRAPH),
+                        false -> {
+                            let dirty_u32: u32 = count_dirty(@out_dirty[..], count_u64, 0u64, 0u32);
+                            let clean_u32: u32 = match dirty_u32 <= current_machine_count {
+                                true -> current_machine_count - dirty_u32,
+                                false -> 0u32
+                            };
+                            DirtyPropagationOutcome {
+                                full_recheck: false,
+                                dirty_count: dirty_u32,
+                                clean_count: clean_u32,
+                                status: LEDGER_STATUS_OK
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine mark_all_dirty(
+        out_dirty: @mutable [bool8],
+        limit: u64,
+        count_u32: u32,
+        status: u8
+    ) -> DirtyPropagationOutcome
+        requires limit <= out_dirty.length
+    {
+        fill_dirty(out_dirty, limit, true, 0u64);
+        DirtyPropagationOutcome {
+            full_recheck: true,
+            dirty_count: count_u32,
+            clean_count: 0u32,
+            status: status
+        }
+    }
+
+    machine fill_dirty(
+        out_dirty: @mutable [bool8],
+        limit: u64,
+        flag: bool8,
+        cursor: u64
+    )
+        requires limit <= out_dirty.length && cursor <= limit
+        terminates by limit - cursor
+    {
+        match cursor < limit {
+            false -> {},
+            true -> {
+                out_dirty[cursor] = flag;
+                fill_dirty(out_dirty, limit, flag, cursor + 1u64)
+            }
+        };
+    }
+
+    machine has_zero_machine_key(
+        keys: @[MachineKey],
+        limit: u64,
+        cursor: u64
+    ) -> bool8
+        requires limit <= keys.length && cursor <= limit
+        terminates by limit - cursor
+    {
+        let found: bool8 = match cursor < limit {
+            false -> false,
+            true -> {
+                let entry: MachineKey = keys[cursor];
+                match digest_is_zero(@entry.abi_hash) || digest_is_zero(@entry.content_sha256) {
+                    true -> true,
+                    false -> has_zero_machine_key(keys, limit, cursor + 1u64)
+                }
+            }
+        };
+        found
+    }
+
+    machine enqueue_dirty(
+        machine_id: u32,
+        count_u64: u64,
+        out_dirty: @mutable [bool8],
+        bfs_queue: @mutable [u32],
+        queue_tail: @mutable u64,
+        mark_hdr: @mutable |epochs|::EpochMarksHeader,
+        bfs_marks: @mutable [u32]
+    ) -> bool8
+        requires count_u64 <= out_dirty.length && count_u64 <= bfs_queue.length && count_u64 <= bfs_marks.length
+    {
+        let slot: u64 = machine_id as u64;
+        let ok: bool8 = match slot >= count_u64 {
+            true -> false,
+            false -> {
+                out_dirty[slot] = true;
+                let marked: |epochs|::EpochMarkOutcome = |epochs|::epoch_marks_mark(mark_hdr, bfs_marks, machine_id);
+                match !marked.ok {
+                    true -> false,
+                    false ->
+                        match !marked.newly_marked {
+                            true -> true,
+                            false -> {
+                                let tail: u64 = $queue_tail;
+                                match tail >= count_u64 {
+                                    true -> false,
+                                    false -> {
+                                        bfs_queue[tail] = machine_id;
+                                        $queue_tail = tail + 1u64;
+                                        true
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        ok
+    }
+
+    machine enqueue_abi_callers(
+        abi_rev_items: @[u32],
+        edge_cursor: u64,
+        edge_end: u64,
+        count_u64: u64,
+        out_dirty: @mutable [bool8],
+        bfs_queue: @mutable [u32],
+        queue_tail: @mutable u64,
+        mark_hdr: @mutable |epochs|::EpochMarksHeader,
+        bfs_marks: @mutable [u32]
+    ) -> bool8
+        requires edge_end <= abi_rev_items.length && edge_cursor <= edge_end
+        requires count_u64 <= out_dirty.length && count_u64 <= bfs_queue.length && count_u64 <= bfs_marks.length
+        terminates by edge_end - edge_cursor
+    {
+        let ok: bool8 = match edge_cursor < edge_end {
+            false -> true,
+            true -> {
+                let caller: u32 = abi_rev_items[edge_cursor];
+                let step: bool8 = enqueue_dirty(caller, count_u64, out_dirty, bfs_queue, queue_tail, mark_hdr, bfs_marks);
+                match step {
+                    false -> false,
+                    true -> enqueue_abi_callers(abi_rev_items, edge_cursor + 1u64, edge_end, count_u64, out_dirty, bfs_queue, queue_tail, mark_hdr, bfs_marks)
+                }
+            }
+        };
+        ok
+    }
+
+    machine seed_dirty_machines(
+        prior_keys: @[MachineKey],
+        current_keys: @[MachineKey],
+        count_u64: u64,
+        abi_rev_header: |csr|::CsrHeader,
+        abi_rev_offsets: @[u32],
+        abi_rev_items: @[u32],
+        out_dirty: @mutable [bool8],
+        bfs_queue: @mutable [u32],
+        queue_tail: @mutable u64,
+        mark_hdr: @mutable |epochs|::EpochMarksHeader,
+        bfs_marks: @mutable [u32],
+        cursor: u64
+    ) -> bool8
+        requires count_u64 <= prior_keys.length && count_u64 <= current_keys.length && cursor <= count_u64
+        requires count_u64 <= out_dirty.length && count_u64 <= bfs_queue.length && count_u64 <= bfs_marks.length
+        terminates by count_u64 - cursor
+    {
+        let ok: bool8 = match cursor < count_u64 {
+            false -> true,
+            true -> {
+                let prior_entry: MachineKey = prior_keys[cursor];
+                let current_entry: MachineKey = current_keys[cursor];
+                let abi_changed: bool8 = !digest_equal(@prior_entry.abi_hash, @current_entry.abi_hash);
+                let content_changed: bool8 = !digest_equal(@prior_entry.content_sha256, @current_entry.content_sha256);
+                let step_ok: bool8 = match {
+                    !abi_changed && !content_changed -> true,
+                    cursor >= 4294967295u64 -> false,
+                    _ -> {
+                        let self_ok: bool8 = enqueue_dirty(cursor as u32, count_u64, out_dirty, bfs_queue, queue_tail, mark_hdr, bfs_marks);
+                        match !self_ok || !abi_changed {
+                            true -> self_ok,
+                            false -> {
+                                let row_range: |csr|::CsrRowRange = |csr|::csr_row_range(abi_rev_header, abi_rev_offsets, abi_rev_items.length, cursor as u32);
+                                match !row_range.valid || row_range.start > row_range.end || row_range.end > abi_rev_items.length {
+                                    true -> false,
+                                    false ->
+                                        enqueue_abi_callers(
+                                            abi_rev_items,
+                                            row_range.start,
+                                            row_range.end,
+                                            count_u64,
+                                            out_dirty,
+                                            bfs_queue,
+                                            queue_tail,
+                                            mark_hdr,
+                                            bfs_marks
+                                        )
+                                }
+                            }
+                        }
+                    }
+                };
+                match step_ok {
+                    false -> false,
+                    true ->
+                        seed_dirty_machines(
+                            prior_keys,
+                            current_keys,
+                            count_u64,
+                            abi_rev_header,
+                            abi_rev_offsets,
+                            abi_rev_items,
+                            out_dirty,
+                            bfs_queue,
+                            queue_tail,
+                            mark_hdr,
+                            bfs_marks,
+                            cursor + 1u64
+                        )
+                }
+            }
+        };
+        ok
+    }
+
+    machine run_body_rev_bfs(
+        count_u64: u64,
+        body_rev_header: |csr|::CsrHeader,
+        body_rev_offsets: @[u32],
+        body_rev_items: @[u32],
+        out_dirty: @mutable [bool8],
+        bfs_queue: @mutable [u32],
+        queue_tail: @mutable u64,
+        mark_hdr: @mutable |epochs|::EpochMarksHeader,
+        bfs_marks: @mutable [u32],
+        queue_head: u64
+    ) -> bool8
+        requires count_u64 <= out_dirty.length && count_u64 <= bfs_queue.length && count_u64 <= bfs_marks.length
+        requires queue_head <= count_u64
+        terminates by count_u64 - queue_head
+    {
+        let current_tail: u64 = $queue_tail;
+        let ok: bool8 = match queue_head >= current_tail || queue_head >= count_u64 {
+            true -> true,
+            false -> {
+                let current_machine: u32 = bfs_queue[queue_head];
+                let row_range: |csr|::CsrRowRange = |csr|::csr_row_range(body_rev_header, body_rev_offsets, body_rev_items.length, current_machine);
+                let step_ok: bool8 = match !row_range.valid || row_range.start > row_range.end || row_range.end > body_rev_items.length {
+                    true -> false,
+                    false ->
+                        enqueue_abi_callers(body_rev_items, row_range.start, row_range.end, count_u64, out_dirty, bfs_queue, queue_tail, mark_hdr, bfs_marks)
+                };
+                match step_ok {
+                    false -> false,
+                    true ->
+                        run_body_rev_bfs(
+                            count_u64,
+                            body_rev_header,
+                            body_rev_offsets,
+                            body_rev_items,
+                            out_dirty,
+                            bfs_queue,
+                            queue_tail,
+                            mark_hdr,
+                            bfs_marks,
+                            queue_head + 1u64
+                        )
+                }
+            }
+        };
+        ok
+    }
+
+    machine count_dirty(
+        out_dirty: @[bool8],
+        limit: u64,
+        cursor: u64,
+        accumulator: u32
+    ) -> u32
+        requires limit <= out_dirty.length && cursor <= limit
+        terminates by limit - cursor
+    {
+        let total: u32 = match cursor < limit {
+            false -> accumulator,
+            true -> {
+                let next_acc: u32 = match out_dirty[cursor] && accumulator < 4294967295u32 {
+                    true -> accumulator + 1u32,
+                    false -> accumulator
+                };
+                count_dirty(out_dirty, limit, cursor + 1u64, next_acc)
+            }
+        };
+        total
+    }
+}
+
+machine seal_key_less(
+    left_entry: SealIndexEntry,
+    right_entry: SealIndexEntry
+) -> bool8 {
+    left_entry.machine_id < right_entry.machine_id || (left_entry.machine_id == right_entry.machine_id && left_entry.obligation_id < right_entry.obligation_id)
+}
+
+machine seal_same_id(
+    left_entry: SealIndexEntry,
+    right_entry: SealIndexEntry
+) -> bool8 {
+    left_entry.machine_id == right_entry.machine_id && left_entry.obligation_id == right_entry.obligation_id
+}
+
+machine seal_identical_content(
+    left_entry: SealIndexEntry,
+    right_entry: SealIndexEntry
+) -> bool8 {
+    seal_same_id(left_entry, right_entry) && digest_equal(@left_entry.goal_digest, @right_entry.goal_digest) && digest_equal(
+        @left_entry.seal_digest,
+        @right_entry.seal_digest
+    )
+}
+
+// Sorts candidate seals by `(machine_id, obligation_id)`, deduplicates identical
+// duplicate entries, and drops ALL entries belonging to any colliding
+// `(machine_id, obligation_id)` run with distinct goals/seals.
+// Mirrors Rust `retain_unique_obligation_seals` (`[3, 2, 1, 2'] -> [1, 3]`).
+public machine retain_unique_obligation_seals(
+    entries: @mutable [SealIndexEntry],
+    entry_count: u32
+) -> u32 {
+    let limit: u64 = entry_count as u64;
+    let kept: u32 = match limit == 0u64 || limit > entries.length {
+        true -> 0u32,
+        false -> {
+            insertion_sort_seals(entries, limit, 1u64);
+            let final_len: u64 = compact_unique_runs(entries, limit, 0u64, 0u64);
+            final_len as u32
+        }
+    };
+    kept
+
+    machine insertion_sort_seals(
+        entries: @mutable [SealIndexEntry],
+        limit: u64,
+        cursor: u64
+    )
+        requires limit <= entries.length && cursor <= limit
+        terminates by limit - cursor
+    {
+        match cursor < limit {
+            false -> {},
+            true -> {
+                sift_back(entries, cursor);
+                insertion_sort_seals(entries, limit, cursor + 1u64)
+            }
+        };
+    }
+
+    machine sift_back(
+        entries: @mutable [SealIndexEntry],
+        position: u64
+    )
+        requires position < entries.length
+        terminates by position
+    {
+        match position > 0u64 {
+            false -> {},
+            true -> {
+                let prev_slot: u64 = position - 1u64;
+                let left_entry: SealIndexEntry = entries[prev_slot];
+                let right_entry: SealIndexEntry = entries[position];
+                match seal_key_less(right_entry, left_entry) {
+                    false -> {},
+                    true -> {
+                        entries[prev_slot] = right_entry;
+                        entries[position] = left_entry;
+                        sift_back(entries, prev_slot)
+                    }
+                }
+            }
+        };
+    }
+
+    machine find_run_end(
+        entries: @[SealIndexEntry],
+        limit: u64,
+        first_entry: SealIndexEntry,
+        cursor: u64,
+        collision: @mutable bool8
+    ) -> u64
+        requires limit <= entries.length && cursor <= limit
+        ensures result <= limit && result >= cursor
+        terminates by limit - cursor
+    {
+        let run_end: u64 = match cursor < limit {
+            false -> cursor,
+            true -> {
+                let current_entry: SealIndexEntry = entries[cursor];
+                match !seal_same_id(first_entry, current_entry) {
+                    true -> cursor,
+                    false -> {
+                        match !seal_identical_content(first_entry, current_entry) {
+                            true -> {
+                                $collision = true;
+                            },
+                            false -> {}
+                        };
+                        find_run_end(entries, limit, first_entry, cursor + 1u64, collision)
+                    }
+                }
+            }
+        };
+        run_end
+    }
+
+    machine compact_unique_runs(
+        entries: @mutable [SealIndexEntry],
+        limit: u64,
+        read_cursor: u64,
+        write_cursor: u64
+    ) -> u64
+        requires limit <= entries.length && read_cursor <= limit && write_cursor <= read_cursor
+        ensures result <= limit
+        terminates by limit - read_cursor
+    {
+        let final_len: u64 = match read_cursor < limit {
+            false -> write_cursor,
+            true -> {
+                let first_entry: SealIndexEntry = entries[read_cursor];
+                mutable has_collision: bool8 = false;
+                let run_end: u64 = find_run_end(@entries[..], limit, first_entry, read_cursor + 1u64, @mutable has_collision);
+                let next_write: u64 = match has_collision {
+                    true -> write_cursor,
+                    false -> {
+                        entries[write_cursor] = first_entry;
+                        write_cursor + 1u64
+                    }
+                };
+                compact_unique_runs(entries, limit, run_end, next_write)
+            }
+        };
+        final_len
+    }
+}
+
+// Computes the canonical BLAKE3 seal commitment for an obligation proof payload
+// so any tampering with goal, hypotheses, or proof DAG nodes is rejected.
+public machine compute_candidate_seal_digest(
+    machine_id: u32,
+    obligation_id: u32,
+    goal_prop: u32,
+    cert_cells: @[|graph|::Cell],
+    cert_prop_count: u32,
+    cert_assumptions: @[u32],
+    assumption_count: u32,
+    cert_axioms: @[u32],
+    axiom_count: u32,
+    dag_nodes: @[|verification|::ProofDagNode],
+    dag_node_count: u32,
+    dag_root: u32
+) -> [u8; 32] {
+    let props_len: u64 = cert_prop_count as u64;
+    let asm_len: u64 = assumption_count as u64;
+    let axm_len: u64 = axiom_count as u64;
+    let dag_len: u64 = dag_node_count as u64;
+    let outcome: [u8; 32] = match props_len > cert_cells.length || asm_len > cert_assumptions.length || axm_len > cert_axioms.length || dag_len > dag_nodes.length {
+        true -> zero_digest(),
+        false -> {
+            mutable hasher: |blake3|::Hasher;
+            |blake3|::reset(@mutable hasher);
+            |blake3|::update_slice(@mutable hasher, "omega-psi-obligation-seal-v3\0");
+            hash_u32(@mutable hasher, machine_id);
+            hash_u32(@mutable hasher, obligation_id);
+            hash_u32(@mutable hasher, goal_prop);
+            hash_u32(@mutable hasher, cert_prop_count);
+            hash_cells(@mutable hasher, cert_cells, props_len, 0u64);
+            hash_u32(@mutable hasher, assumption_count);
+            hash_u32_slice(@mutable hasher, cert_assumptions, asm_len, 0u64);
+            hash_u32(@mutable hasher, axiom_count);
+            hash_u32_slice(@mutable hasher, cert_axioms, axm_len, 0u64);
+            hash_u32(@mutable hasher, dag_node_count);
+            hash_u32(@mutable hasher, dag_root);
+            hash_dag_nodes(@mutable hasher, dag_nodes, dag_len, 0u64);
+            |blake3|::finalize(@hasher)
+        }
+    };
+    outcome
+
+    machine hash_u32(
+        hasher: @mutable |blake3|::Hasher,
+        value: u32
+    ) {
+        let encoded: [u8; 4] = |codec|::u32_to_le_bytes(value);
+        |blake3|::update_slice(hasher, @encoded[..]);
+    }
+
+    machine hash_u64(
+        hasher: @mutable |blake3|::Hasher,
+        value: u64
+    ) {
+        let encoded: [u8; 8] = |codec|::u64_to_le_bytes(value);
+        |blake3|::update_slice(hasher, @encoded[..]);
+    }
+
+    machine hash_i64(
+        hasher: @mutable |blake3|::Hasher,
+        value: i64
+    ) {
+        let encoded: [u8; 8] = |codec|::i64_to_le_bytes(value);
+        |blake3|::update_slice(hasher, @encoded[..]);
+    }
+
+    machine hash_cells(
+        hasher: @mutable |blake3|::Hasher,
+        cells: @[|graph|::Cell],
+        limit: u64,
+        cursor: u64
+    )
+        requires limit <= cells.length && cursor <= limit
+        terminates by limit - cursor
+    {
+        match cursor < limit {
+            false -> {},
+            true -> {
+                let node: |graph|::Node = cells[cursor].node;
+                hash_u64(hasher, node.kind);
+                hash_u32(hasher, node.width);
+                |blake3|::update_byte(hasher, node.key.origin);
+                hash_u32(hasher, node.key.root);
+                hash_u32(hasher, node.key.version);
+                hash_u32(hasher, node.key.field);
+                hash_u32(hasher, node.left.subject);
+                hash_i64(hasher, node.left.offset);
+                hash_u32(hasher, node.right.subject);
+                hash_i64(hasher, node.right.offset);
+                hash_cells(hasher, cells, limit, cursor + 1u64)
+            }
+        };
+    }
+
+    machine hash_u32_slice(
+        hasher: @mutable |blake3|::Hasher,
+        values: @[u32],
+        limit: u64,
+        cursor: u64
+    )
+        requires limit <= values.length && cursor <= limit
+        terminates by limit - cursor
+    {
+        match cursor < limit {
+            false -> {},
+            true -> {
+                hash_u32(hasher, values[cursor]);
+                hash_u32_slice(hasher, values, limit, cursor + 1u64)
+            }
+        };
+    }
+
+    machine hash_dag_nodes(
+        hasher: @mutable |blake3|::Hasher,
+        nodes: @[|verification|::ProofDagNode],
+        limit: u64,
+        cursor: u64
+    )
+        requires limit <= nodes.length && cursor <= limit
+        terminates by limit - cursor
+    {
+        match cursor < limit {
+            false -> {},
+            true -> {
+                let entry: |verification|::ProofDagNode = nodes[cursor];
+                |blake3|::update_byte(hasher, entry.rule);
+                hash_u32(hasher, entry.conclusion_prop);
+                hash_u32(hasher, entry.child_a);
+                hash_u32(hasher, entry.child_b);
+                hash_u32(hasher, entry.hypothesis_slot);
+                hash_dag_nodes(hasher, nodes, limit, cursor + 1u64)
+            }
+        };
+    }
+}
+
+// Binary search in a sorted unique seal index by `(machine_id, obligation_id)`.
+// Returns `|graph|::INVALID` when absent.
+public machine lookup_candidate_seal(
+    seals: @[SealIndexEntry],
+    seal_count: u32,
+    machine_id: u32,
+    obligation_id: u32
+) -> u32 {
+    let limit: u64 = seal_count as u64;
+    transition limit == 0u64 || limit > seals.length {
+        true -> |graph|::INVALID,
+        false -> binary_search(seals, machine_id, obligation_id, 0u64, limit)
+    }
+
+    machine binary_search(
+        seals: @[SealIndexEntry],
+        machine_id: u32,
+        obligation_id: u32,
+        low: u64,
+        high: u64
+    ) -> u32
+        requires high <= seals.length && low <= high
+        terminates by high - low
+    {
+        let found: u32 = match low < high {
+            false -> |graph|::INVALID,
+            true -> {
+                let mid: u64 = low + ((high - low) / 2u64);
+                let entry: SealIndexEntry = seals[mid];
+                match {
+                    entry.machine_id == machine_id && entry.obligation_id == obligation_id && mid < 4294967295u64 -> mid as u32,
+                    entry.machine_id < machine_id || (entry.machine_id == machine_id && entry.obligation_id < obligation_id) ->
+                        binary_search(seals, machine_id, obligation_id, mid + 1u64, high),
+                    _ -> binary_search(seals, machine_id, obligation_id, low, mid)
+                }
+            }
+        };
+        found
+    }
+}
+
+// Looks up a shipped stdlib Mode B machine candidate by canonical 32-byte
+// `identity_hash`. Rejects zero identity, zero source_digest, and mismatched
+// `abi_hash` / `content_sha256` (fail-closed against foreign/stale stdlib).
+public machine lookup_stdlib_candidate(
+    stdlib_entries: @[StdlibMachineEntry],
+    stdlib_count: u32,
+    current_key: @MachineKey
+) -> u32 {
+    let limit: u64 = stdlib_count as u64;
+    let outcome: u32 = match {
+        limit == 0u64 || limit > stdlib_entries.length -> |graph|::INVALID,
+        digest_is_zero(@current_key.identity_hash) -> |graph|::INVALID,
+        digest_is_zero(@current_key.abi_hash) || digest_is_zero(@current_key.content_sha256) -> |graph|::INVALID,
+        _ -> scan_stdlib(stdlib_entries, limit, current_key, 0u64)
+    };
+    outcome
+
+    machine scan_stdlib(
+        stdlib_entries: @[StdlibMachineEntry],
+        limit: u64,
+        current_key: @MachineKey,
+        cursor: u64
+    ) -> u32
+        requires limit <= stdlib_entries.length && cursor <= limit
+        terminates by limit - cursor
+    {
+        let found: u32 = match cursor < limit {
+            false -> |graph|::INVALID,
+            true -> {
+                let entry: StdlibMachineEntry = stdlib_entries[cursor];
+                let matched: bool8 = !digest_is_zero(@entry.source_digest) && digest_equal(@entry.identity_hash, @current_key.identity_hash) && digest_equal(
+                    @entry.abi_hash,
+                    @current_key.abi_hash
+                ) && digest_equal(@entry.content_sha256, @current_key.content_sha256);
+                match matched {
+                    true -> entry.stdlib_machine_id,
+                    false -> scan_stdlib(stdlib_entries, limit, current_key, cursor + 1u64)
+                }
+            }
+        };
+        found
+    }
+}
+
+// Initializes a Pass 1 modular proof reuse session. Floor-only / fresh-verify
+// modes unconditionally disable reuse (`active = false`, `clean_count = 0`).
+public machine prepare_pass_one_session(
+    check_mode: u8,
+    machine_count: u32,
+    dirty_outcome: DirtyPropagationOutcome,
+    seal_count: u32,
+    stdlib_count: u32
+) -> PassOneSession {
+    let empty_counters: ReuseCounters = ReuseCounters { .. };
+    let enabled: bool8 = check_mode == CHECK_MODE_STANDARD && ((!dirty_outcome.full_recheck && dirty_outcome.clean_count > 0u32 && seal_count > 0u32)
+        || stdlib_count > 0u32);
+    PassOneSession {
+        active: enabled,
+        check_mode: check_mode,
+        machine_count: machine_count,
+        dirty_count: match check_mode == CHECK_MODE_STANDARD {
+            true -> dirty_outcome.dirty_count,
+            false -> machine_count
+        },
+        clean_count: match check_mode == CHECK_MODE_STANDARD {
+            true -> dirty_outcome.clean_count,
+            false -> 0u32
+        },
+        seal_count: match enabled {
+            true -> seal_count,
+            false -> 0u32
+        },
+        stdlib_count: match check_mode == CHECK_MODE_STANDARD {
+            true -> stdlib_count,
+            false -> 0u32
+        },
+        counters: empty_counters
+    }
+}
+
+// Verifies a Pass 1 candidate seal (either from the prior program ledger for a
+// clean machine or rebound from a mapped shipped stdlib ledger) against live
+// dominating hypotheses and the independent proof DAG kernel.
+public machine verify_pass_one_candidate(
+    session: @mutable PassOneSession,
+    machine_id: u32,
+    obligation_id: u32,
+    machine_is_dirty: bool8,
+    current_key: @MachineKey,
+    seals: @[SealIndexEntry],
+    stdlib_entries: @[StdlibMachineEntry],
+    cert_cells_pool: @[|graph|::Cell],
+    cert_assumptions_pool: @[u32],
+    cert_axioms_pool: @[u32],
+    dag_nodes_pool: @[|verification|::ProofDagNode],
+    live_cells: @[|graph|::Cell],
+    live_prop_count: u32,
+    live_rows: @[|knowledge|::IndexedRow],
+    live_row_count: u32,
+    point: |knowledge|::UsePoint,
+    doms: @[|knowledge|::DominanceInterval],
+    live_goal_prop: u32,
+    inversion_defs: @[|verification|::BooleanInversionDef],
+    inversion_count: u32,
+    evidence_mode: u8,
+    out_assumption_rows: @mutable [u32],
+    out_axiom_rows: @mutable [u32]
+) -> u8 {
+    let outcome: u8 = match !session.active || session.check_mode != CHECK_MODE_STANDARD {
+        true -> VERIFY_MISS,
+        false -> {
+            session.counters.candidate_lookups = sat_inc_u64(session.counters.candidate_lookups);
+            let primary_slot: u32 = match !machine_is_dirty {
+                true -> lookup_candidate_seal(seals, session.seal_count, machine_id, obligation_id),
+                false -> |graph|::INVALID
+            };
+            let stdlib_machine: u32 = match primary_slot == |graph|::INVALID && session.stdlib_count > 0u32 {
+                true -> lookup_stdlib_candidate(stdlib_entries, session.stdlib_count, current_key),
+                false -> |graph|::INVALID
+            };
+            let used_stdlib: bool8 = primary_slot == |graph|::INVALID && stdlib_machine != |graph|::INVALID;
+            let seal_slot: u32 = match used_stdlib {
+                true -> lookup_candidate_seal(seals, session.seal_count, stdlib_machine, obligation_id),
+                false -> primary_slot
+            };
+            match seal_slot == |graph|::INVALID || (seal_slot as u64) >= seals.length {
+                true -> VERIFY_MISS,
+                false -> {
+                    let entry: SealIndexEntry = seals[seal_slot as u64];
+                    let empty_preds: [|verification|::PredicateDenotationBinding; 1] = [|verification|::PredicateDenotationBinding { .. }];
+                    let verified: u8 = verify_seal_entry_direct(
+                        @mutable session.counters,
+                        entry,
+                        cert_cells_pool,
+                        cert_assumptions_pool,
+                        cert_axioms_pool,
+                        dag_nodes_pool,
+                        live_cells,
+                        live_prop_count,
+                        live_rows,
+                        live_row_count,
+                        point,
+                        doms,
+                        live_goal_prop,
+                        inversion_defs,
+                        inversion_count,
+                        @empty_preds[..],
+                        0u32,
+                        evidence_mode,
+                        out_assumption_rows,
+                        out_axiom_rows
+                    );
+                    match verified != VERIFY_MISS {
+                        false -> VERIFY_MISS,
+                        true -> {
+                            session.counters.reused_obligations = sat_inc_u64(session.counters.reused_obligations);
+                            match used_stdlib {
+                                true -> {
+                                    session.counters.stdlib_reused = sat_inc_u64(session.counters.stdlib_reused);
+                                    VERIFY_HIT_STDLIB
+                                },
+                                false -> VERIFY_HIT_PASS1_LEDGER
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_seal_entry_direct(
+    counters: @mutable ReuseCounters,
+    entry: SealIndexEntry,
+    cert_cells_pool: @[|graph|::Cell],
+    cert_assumptions_pool: @[u32],
+    cert_axioms_pool: @[u32],
+    dag_nodes_pool: @[|verification|::ProofDagNode],
+    live_cells: @[|graph|::Cell],
+    live_prop_count: u32,
+    live_rows: @[|knowledge|::IndexedRow],
+    live_row_count: u32,
+    point: |knowledge|::UsePoint,
+    doms: @[|knowledge|::DominanceInterval],
+    live_goal_prop: u32,
+    inversion_defs: @[|verification|::BooleanInversionDef],
+    inversion_count: u32,
+    predicate_bindings: @[|verification|::PredicateDenotationBinding],
+    predicate_binding_count: u32,
+    evidence_mode: u8,
+    out_assumption_rows: @mutable [u32],
+    out_axiom_rows: @mutable [u32]
+) -> u8 {
+    let cell_start: u64 = entry.prop_cell_start as u64;
+    let cell_len: u64 = entry.prop_cell_count as u64;
+    let asm_start: u64 = entry.assumption_start as u64;
+    let asm_len: u64 = entry.assumption_count as u64;
+    let axm_start: u64 = entry.axiom_start as u64;
+    let axm_len: u64 = entry.axiom_count as u64;
+    let dag_start: u64 = entry.dag_node_start as u64;
+    let dag_len: u64 = entry.dag_node_count as u64;
+    let slices_ok: bool8 = cell_start <= cert_cells_pool.length && cell_len <= cert_cells_pool.length - cell_start && asm_start <= cert_assumptions_pool.length
+        && asm_len <= cert_assumptions_pool.length - asm_start && axm_start <= cert_axioms_pool.length && axm_len <= cert_axioms_pool.length - axm_start
+        && dag_start <= dag_nodes_pool.length && dag_len <= dag_nodes_pool.length - dag_start;
+    let outcome: u8 = match !slices_ok {
+        true -> {
+            counters.rejected_tampered = sat_inc_u64(counters.rejected_tampered);
+            VERIFY_MISS
+        },
+        false -> {
+            let cert_cells: @[|graph|::Cell] = @cert_cells_pool[cell_start..(cell_start + cell_len)];
+            let cert_asms: @[u32] = @cert_assumptions_pool[asm_start..(asm_start + asm_len)];
+            let cert_axms: @[u32] = @cert_axioms_pool[axm_start..(axm_start + axm_len)];
+            let dag_nodes: @[|verification|::ProofDagNode] = @dag_nodes_pool[dag_start..(dag_start + dag_len)];
+            let recomputed: [u8; 32] = compute_candidate_seal_digest(
+                entry.machine_id,
+                entry.obligation_id,
+                entry.goal_prop_rel,
+                cert_cells,
+                entry.prop_cell_count,
+                cert_asms,
+                entry.assumption_count,
+                cert_axms,
+                entry.axiom_count,
+                dag_nodes,
+                entry.dag_node_count,
+                entry.dag_root_rel
+            );
+            match !digest_equal(@recomputed, @entry.seal_digest) {
+                true -> {
+                    counters.rejected_tampered = sat_inc_u64(counters.rejected_tampered);
+                    VERIFY_MISS
+                },
+                false -> {
+                    let goal_ok: bool8 = |goals|::proposition_equal(
+                        cert_cells,
+                        entry.prop_cell_count,
+                        entry.goal_prop_rel,
+                        live_cells,
+                        live_prop_count,
+                        live_goal_prop,
+                        64u32
+                    );
+                    match !goal_ok {
+                        true -> {
+                            counters.rejected_tampered = sat_inc_u64(counters.rejected_tampered);
+                            VERIFY_MISS
+                        },
+                        false -> {
+                            let resolved: |goals|::HypothesisResolution = |goals|::resolve_hypothesis_rows_for_certificate(
+                                cert_cells,
+                                entry.prop_cell_count,
+                                cert_asms,
+                                entry.assumption_count,
+                                cert_axms,
+                                entry.axiom_count,
+                                live_cells,
+                                live_prop_count,
+                                live_rows,
+                                live_row_count,
+                                point,
+                                doms,
+                                evidence_mode,
+                                out_assumption_rows,
+                                out_axiom_rows
+                            );
+                            match !resolved.ok {
+                                true -> {
+                                    counters.rejected_missing_hypothesis = sat_inc_u64(counters.rejected_missing_hypothesis);
+                                    VERIFY_MISS
+                                },
+                                false -> {
+                                    let dag_ok: bool8 = |verification|::verify_proof_dag(
+                                        cert_cells,
+                                        entry.prop_cell_count,
+                                        dag_nodes,
+                                        entry.dag_node_count,
+                                        entry.dag_root_rel,
+                                        live_goal_prop,
+                                        live_cells,
+                                        live_prop_count,
+                                        live_rows,
+                                        live_row_count,
+                                        point,
+                                        doms,
+                                        inversion_defs,
+                                        inversion_count,
+                                        predicate_bindings,
+                                        predicate_binding_count
+                                    );
+                                    match !dag_ok {
+                                        true -> {
+                                            counters.rejected_dag_invalid = sat_inc_u64(counters.rejected_dag_invalid);
+                                            VERIFY_MISS
+                                        },
+                                        false -> VERIFY_HIT_PASS1_LEDGER
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Initializes a Pass 2 modular proof reuse session (`#29537`):
+// - Consumes Pass 1 in-memory verified seals and optional verified Section 4
+//   (`PSIOEVD\0` v3) post-opt seals for Pass 1-clean machines.
+// - Sets `record_output = false` so Pass 2 never overwrites Pass 1 ledger records.
+// - Disabled unconditionally in `FLOOR_ONLY` / `VERIFY_FRESH` modes.
+public machine prepare_pass_two_session(
+    check_mode: u8,
+    machine_count: u32,
+    pass1_seal_count: u32,
+    section4_seal_count: u32,
+    section4_verified: bool8
+) -> PassTwoSession {
+    let empty_counters: ReuseCounters = ReuseCounters { .. };
+    let active: bool8 = check_mode == CHECK_MODE_STANDARD && (pass1_seal_count > 0u32 || (section4_verified && section4_seal_count > 0u32));
+    PassTwoSession {
+        active: active,
+        check_mode: check_mode,
+        record_output: false,
+        machine_count: machine_count,
+        pass1_seal_count: match active {
+            true -> pass1_seal_count,
+            false -> 0u32
+        },
+        section4_seal_count: match active && section4_verified {
+            true -> section4_seal_count,
+            false -> 0u32
+        },
+        section4_verified: active && section4_verified,
+        counters: empty_counters
+    }
+}
+
+// Pass 2 candidate verification cascade (`#29537`):
+// 1. Try direct replay from Pass 1 in-memory verified seals.
+// 2. If machine was clean in Pass 1 and Section 4 (`PSIOEVD\0` v3) is verified,
+//    try direct replay from Section 4 post-opt seals.
+// 3. If Pass 1 seal exists (authentic commitment + matching goal) but direct
+//    hypotheses shifted (e.g., scalar fold or boolean complement branch
+//    inversion), run DAG-memoized `graft_live_subproofs` and independently verify
+//    the grafted DAG with `verify_proof_dag`!
+public machine verify_pass_two_candidate(
+    session: @mutable PassTwoSession,
+    machine_id: u32,
+    obligation_id: u32,
+    machine_pass1_clean: bool8,
+    pass1_seals: @[SealIndexEntry],
+    section4_seals: @[SealIndexEntry],
+    cert_cells_pool: @[|graph|::Cell],
+    cert_assumptions_pool: @[u32],
+    cert_axioms_pool: @[u32],
+    dag_nodes_pool: @[|verification|::ProofDagNode],
+    live_cells: @[|graph|::Cell],
+    live_prop_count: u32,
+    live_rows: @[|knowledge|::IndexedRow],
+    live_row_count: u32,
+    point: |knowledge|::UsePoint,
+    doms: @[|knowledge|::DominanceInterval],
+    live_goal_prop: u32,
+    inversion_defs: @[|verification|::BooleanInversionDef],
+    inversion_count: u32,
+    predicate_bindings: @[|verification|::PredicateDenotationBinding],
+    predicate_binding_count: u32,
+    evidence_mode: u8,
+    out_assumption_rows: @mutable [u32],
+    out_axiom_rows: @mutable [u32],
+    graft_out_cells: @mutable [|graph|::Cell],
+    graft_out_nodes: @mutable [|verification|::ProofDagNode],
+    graft_memo: @mutable [u32]
+) -> u8 {
+    let outcome: u8 = match !session.active || session.check_mode != CHECK_MODE_STANDARD {
+        true -> VERIFY_MISS,
+        false -> {
+            session.counters.candidate_lookups = sat_inc_u64(session.counters.candidate_lookups);
+            let p1_slot: u32 = lookup_candidate_seal(pass1_seals, session.pass1_seal_count, machine_id, obligation_id);
+            let direct_p1: u8 = match p1_slot != |graph|::INVALID && (p1_slot as u64) < pass1_seals.length {
+                true ->
+                    verify_seal_entry_direct(
+                        @mutable session.counters,
+                        pass1_seals[p1_slot as u64],
+                        cert_cells_pool,
+                        cert_assumptions_pool,
+                        cert_axioms_pool,
+                        dag_nodes_pool,
+                        live_cells,
+                        live_prop_count,
+                        live_rows,
+                        live_row_count,
+                        point,
+                        doms,
+                        live_goal_prop,
+                        inversion_defs,
+                        inversion_count,
+                        predicate_bindings,
+                        predicate_binding_count,
+                        evidence_mode,
+                        out_assumption_rows,
+                        out_axiom_rows
+                    ),
+                false -> VERIFY_MISS
+            };
+            match direct_p1 != VERIFY_MISS {
+                true -> {
+                    session.counters.reused_obligations = sat_inc_u64(session.counters.reused_obligations);
+                    session.counters.replayed_from_pass1 = sat_inc_u64(session.counters.replayed_from_pass1);
+                    VERIFY_HIT_PASS2_FROM_PASS1
+                },
+                false -> {
+                    let s4_slot: u32 = match machine_pass1_clean && session.section4_verified {
+                        true -> lookup_candidate_seal(section4_seals, session.section4_seal_count, machine_id, obligation_id),
+                        false -> |graph|::INVALID
+                    };
+                    let direct_s4: u8 = match s4_slot != |graph|::INVALID && (s4_slot as u64) < section4_seals.length {
+                        true ->
+                            verify_seal_entry_direct(
+                                @mutable session.counters,
+                                section4_seals[s4_slot as u64],
+                                cert_cells_pool,
+                                cert_assumptions_pool,
+                                cert_axioms_pool,
+                                dag_nodes_pool,
+                                live_cells,
+                                live_prop_count,
+                                live_rows,
+                                live_row_count,
+                                point,
+                                doms,
+                                live_goal_prop,
+                                inversion_defs,
+                                inversion_count,
+                                predicate_bindings,
+                                predicate_binding_count,
+                                evidence_mode,
+                                out_assumption_rows,
+                                out_axiom_rows
+                            ),
+                        false -> VERIFY_MISS
+                    };
+                    match direct_s4 != VERIFY_MISS {
+                        true -> {
+                            session.counters.reused_obligations = sat_inc_u64(session.counters.reused_obligations);
+                            session.counters.replayed_from_section4 = sat_inc_u64(session.counters.replayed_from_section4);
+                            VERIFY_HIT_PASS2_FROM_SECTION4
+                        },
+                        false -> {
+                            match p1_slot == |graph|::INVALID || (p1_slot as u64) >= pass1_seals.length {
+                                true -> VERIFY_MISS,
+                                false ->
+                                    try_graft_entry(
+                                        session,
+                                        pass1_seals[p1_slot as u64],
+                                        cert_cells_pool,
+                                        cert_assumptions_pool,
+                                        cert_axioms_pool,
+                                        dag_nodes_pool,
+                                        live_cells,
+                                        live_prop_count,
+                                        live_rows,
+                                        live_row_count,
+                                        point,
+                                        doms,
+                                        live_goal_prop,
+                                        inversion_defs,
+                                        inversion_count,
+                                        predicate_bindings,
+                                        predicate_binding_count,
+                                        graft_out_cells,
+                                        graft_out_nodes,
+                                        graft_memo
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine try_graft_entry(
+        session: @mutable PassTwoSession,
+        entry: SealIndexEntry,
+        cert_cells_pool: @[|graph|::Cell],
+        cert_assumptions_pool: @[u32],
+        cert_axioms_pool: @[u32],
+        dag_nodes_pool: @[|verification|::ProofDagNode],
+        live_cells: @[|graph|::Cell],
+        live_prop_count: u32,
+        live_rows: @[|knowledge|::IndexedRow],
+        live_row_count: u32,
+        point: |knowledge|::UsePoint,
+        doms: @[|knowledge|::DominanceInterval],
+        live_goal_prop: u32,
+        inversion_defs: @[|verification|::BooleanInversionDef],
+        inversion_count: u32,
+        predicate_bindings: @[|verification|::PredicateDenotationBinding],
+        predicate_binding_count: u32,
+        graft_out_cells: @mutable [|graph|::Cell],
+        graft_out_nodes: @mutable [|verification|::ProofDagNode],
+        graft_memo: @mutable [u32]
+    ) -> u8 {
+        let cell_start: u64 = entry.prop_cell_start as u64;
+        let cell_len: u64 = entry.prop_cell_count as u64;
+        let asm_start: u64 = entry.assumption_start as u64;
+        let asm_len: u64 = entry.assumption_count as u64;
+        let axm_start: u64 = entry.axiom_start as u64;
+        let axm_len: u64 = entry.axiom_count as u64;
+        let dag_start: u64 = entry.dag_node_start as u64;
+        let dag_len: u64 = entry.dag_node_count as u64;
+        let slices_ok: bool8 = cell_start <= cert_cells_pool.length && cell_len <= cert_cells_pool.length - cell_start && asm_start <= cert_assumptions_pool.length
+            && asm_len <= cert_assumptions_pool.length - asm_start && axm_start <= cert_axioms_pool.length && axm_len <= cert_axioms_pool.length - axm_start
+            && dag_start <= dag_nodes_pool.length && dag_len <= dag_nodes_pool.length - dag_start;
+        let res: u8 = match !slices_ok {
+            true -> VERIFY_MISS,
+            false -> {
+                let cert_cells: @[|graph|::Cell] = @cert_cells_pool[cell_start..(cell_start + cell_len)];
+                let cert_asms: @[u32] = @cert_assumptions_pool[asm_start..(asm_start + asm_len)];
+                let cert_axms: @[u32] = @cert_axioms_pool[axm_start..(axm_start + axm_len)];
+                let dag_nodes: @[|verification|::ProofDagNode] = @dag_nodes_pool[dag_start..(dag_start + dag_len)];
+                let recomputed: [u8; 32] = compute_candidate_seal_digest(
+                    entry.machine_id,
+                    entry.obligation_id,
+                    entry.goal_prop_rel,
+                    cert_cells,
+                    entry.prop_cell_count,
+                    cert_asms,
+                    entry.assumption_count,
+                    cert_axms,
+                    entry.axiom_count,
+                    dag_nodes,
+                    entry.dag_node_count,
+                    entry.dag_root_rel
+                );
+                let authentic: bool8 = digest_equal(@recomputed, @entry.seal_digest) && |goals|::proposition_equal(
+                    cert_cells,
+                    entry.prop_cell_count,
+                    entry.goal_prop_rel,
+                    live_cells,
+                    live_prop_count,
+                    live_goal_prop,
+                    64u32
+                );
+                match !authentic {
+                    true -> VERIFY_MISS,
+                    false -> {
+                        mutable grafted_prop_count: u32 = 0u32;
+                        let graft_res: |verification|::GraftOutcome = |verification|::graft_live_subproofs(
+                            cert_cells,
+                            entry.prop_cell_count,
+                            dag_nodes,
+                            entry.dag_node_count,
+                            entry.dag_root_rel,
+                            live_cells,
+                            live_prop_count,
+                            live_rows,
+                            live_row_count,
+                            point,
+                            doms,
+                            inversion_defs,
+                            inversion_count,
+                            predicate_bindings,
+                            predicate_binding_count,
+                            graft_out_cells,
+                            @mutable grafted_prop_count,
+                            graft_out_nodes,
+                            graft_memo
+                        );
+                        match !graft_res.ok {
+                            true -> VERIFY_MISS,
+                            false -> {
+                                let verified_grafted: bool8 = |verification|::verify_proof_dag(
+                                    @graft_out_cells[..],
+                                    grafted_prop_count,
+                                    @graft_out_nodes[..],
+                                    graft_res.out_node_count,
+                                    graft_res.root_node,
+                                    live_goal_prop,
+                                    live_cells,
+                                    live_prop_count,
+                                    live_rows,
+                                    live_row_count,
+                                    point,
+                                    doms,
+                                    inversion_defs,
+                                    inversion_count,
+                                    predicate_bindings,
+                                    predicate_binding_count
+                                );
+                                match !verified_grafted {
+                                    true -> {
+                                        session.counters.rejected_dag_invalid = sat_inc_u64(session.counters.rejected_dag_invalid);
+                                        VERIFY_MISS
+                                    },
+                                    false -> {
+                                        session.counters.reused_obligations = sat_inc_u64(session.counters.reused_obligations);
+                                        session.counters.grafted_pass2 = sat_inc_u64(session.counters.grafted_pass2);
+                                        VERIFY_HIT_PASS2_GRAFTED
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        res
+    }
+}
+
+// Plans a Tier 6A Pass 1 modular proof reuse session directly from a saved `.psi`
+// artifact's Section 6 (`PSIALN\0\0` rev 4) via `{psi_artifact_codec}/proof_ledger.omg`.
+// Floor-only / fresh-verify modes unconditionally mark all machines dirty and
+// disable reuse without trusting prior proof artifacts.
+public machine plan_pass_one_from_psi_artifact(
+    check_mode: u8,
+    prior_artifact: @[u8],
+    prior_prefix: u64,
+    prior_semantic: @[u8],
+    expected_compiler: [u8; 32],
+    next_declarations_digest: [u8; 32],
+    next_machines: @[MachineKey],
+    seal_count: u32,
+    stdlib_count: u32,
+    verdicts_out: @mutable [u8],
+    out_dirty: @mutable [bool8],
+    account: @mutable |closed|::LoadAccount
+) -> PassOneSession {
+    let count_u64: u64 = next_machines.length;
+    let count_u32: u32 = match count_u64 <= 4294967295u64 {
+        true -> count_u64 as u32,
+        false -> 4294967295u32
+    };
+    let full_dirty_outcome: DirtyPropagationOutcome = DirtyPropagationOutcome {
+        full_recheck: true,
+        dirty_count: count_u32,
+        clean_count: 0u32,
+        status: LEDGER_ERR_BAD_REVISION
+    };
+    let outcome: PassOneSession = match check_mode != CHECK_MODE_STANDARD || count_u64 > verdicts_out.length || count_u64 > out_dirty.length {
+        true -> {
+            let fill_limit: u64 = match count_u64 <= out_dirty.length {
+                true -> count_u64,
+                false -> out_dirty.length
+            };
+            mark_dirty_slice(out_dirty, fill_limit, 0u64);
+            prepare_pass_one_session(check_mode, count_u32, full_dirty_outcome, 0u32, stdlib_count)
+        },
+        false -> {
+            let plan: |codec_ledger|::ModularReusePlanResult = |codec_ledger|::plan_modular_proof_reuse(
+                prior_artifact,
+                prior_prefix,
+                prior_semantic,
+                expected_compiler,
+                next_declarations_digest,
+                next_machines,
+                verdicts_out,
+                account
+            );
+            match !plan.valid || plan.machine_count != count_u64 || plan.reused_count > count_u64 {
+                true -> {
+                    mark_dirty_slice(out_dirty, count_u64, 0u64);
+                    prepare_pass_one_session(check_mode, count_u32, full_dirty_outcome, 0u32, stdlib_count)
+                },
+                false -> {
+                    translate_verdicts_to_dirty(@verdicts_out[..], out_dirty, count_u64, 0u64);
+                    let clean_u32: u32 = match plan.reused_count <= 4294967295u64 {
+                        true -> plan.reused_count as u32,
+                        false -> count_u32
+                    };
+                    let dirty_u32: u32 = count_u32 - clean_u32;
+                    let prop_outcome: DirtyPropagationOutcome = DirtyPropagationOutcome {
+                        full_recheck: false,
+                        dirty_count: dirty_u32,
+                        clean_count: clean_u32,
+                        status: LEDGER_STATUS_OK
+                    };
+                    prepare_pass_one_session(check_mode, count_u32, prop_outcome, seal_count, stdlib_count)
+                }
+            }
+        }
+    };
+    outcome
+
+    machine mark_dirty_slice(
+        out_dirty: @mutable [bool8],
+        limit: u64,
+        cursor: u64
+    )
+        requires limit <= out_dirty.length && cursor <= limit
+        terminates by limit - cursor
+    {
+        match cursor < limit {
+            false -> {},
+            true -> {
+                out_dirty[cursor] = true;
+                mark_dirty_slice(out_dirty, limit, cursor + 1u64)
+            }
+        };
+    }
+
+    machine translate_verdicts_to_dirty(
+        verdicts: @[u8],
+        out_dirty: @mutable [bool8],
+        limit: u64,
+        cursor: u64
+    )
+        requires limit <= verdicts.length && limit <= out_dirty.length && cursor <= limit
+        terminates by limit - cursor
+    {
+        match cursor < limit {
+            false -> {},
+            true -> {
+                out_dirty[cursor] = verdicts[cursor] != |delta|::DELTA_ADMIT_REUSE;
+                translate_verdicts_to_dirty(verdicts, out_dirty, limit, cursor + 1u64)
+            }
+        };
+    }
+}
+
+// Verifies Section 4 (`PSIOEVD\0` v3) publication evidence through `{psi_artifact_codec}/proof_ledger.omg`.
+public machine verify_section4_via_codec(
+    publication: @[u8],
+    semantic: @[u8],
+    machine_count: u64,
+    account: @mutable |closed|::LoadAccount
+) -> bool8 {
+    let status: |codec_ledger|::Status = |codec_ledger|::verify_publication_evidence(publication, semantic, machine_count, account);
+    transition status {
+        |codec_ledger|::Status::Valid -> true,
+        |codec_ledger|::Status::Invalid -> false,
+        |codec_ledger|::Status::ResourceLimit -> false
+    }
+}
+
+// Zero-copy Mode B stdlib Section 6 rev 4 ledger opening via `{psi_artifact_codec}/proof_ledger.omg`.
+public machine open_stdlib_ledger_via_codec(
+    artifact: @[u8],
+    prefix: u64,
+    module: |wire_loading|::TerminalPsiIdentity,
+    expected_compiler: [u8; 32],
+    expected_source_digest: [u8; 32],
+    out_spans: @mutable [|codec_ledger|::MappedMachineSealSpan]
+) -> |codec_ledger|::MappedStdlibLedgerHeader {
+    |codec_ledger|::open_mapped_stdlib_ledger(artifact, prefix, module, expected_compiler, expected_source_digest, out_spans)
+}
+
+// Lazy per-machine Mode B stdlib `PSIOEVD\0` v3 verification via `{psi_artifact_codec}/proof_ledger.omg`.
+public machine verify_stdlib_machine_seals_via_codec(
+    artifact: @[u8],
+    header: @|codec_ledger|::MappedStdlibLedgerHeader,
+    span: |codec_ledger|::MappedMachineSealSpan,
+    slot: u64,
+    work: @mutable |wire_loading|::LoadAccount
+) -> bool8 {
+    let status: |codec_ledger|::Status = |codec_ledger|::verify_mapped_stdlib_machine_seals(artifact, header, span, slot, work);
+    transition status {
+        |codec_ledger|::Status::Valid -> true,
+        |codec_ledger|::Status::Invalid -> false,
+        |codec_ledger|::Status::ResourceLimit -> false
+    }
+}

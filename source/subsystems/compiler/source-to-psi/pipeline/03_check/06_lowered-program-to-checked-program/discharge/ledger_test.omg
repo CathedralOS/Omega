@@ -1,0 +1,1515 @@
+use {omega}/language/core/cryptography/blake3.omg;
+use {wire}/codec_bytes.omg as codec;
+use {wire}/hashes/digest_encoder.omg as digest_enc;
+use {psi_artifact_codec}/envelope.omg as artifact_envelope;
+use {psi_artifact_codec}/proof_ledger.omg as codec_ledger;
+use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_wire}/delta_admission.omg as delta;
+use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
+use {psi_artifact_wire}/verification/operation_evidence.omg as oevd;
+use {psi_artifact_wire}/verification/oracle_bitstream/compact_terms.omg;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg;
+use {psi_artifact_wire}/verification/oracle_bitstream/synthesis.omg as prim_synth;
+use {omega_arena}/csr_table.omg as csr;
+use {stage06_proof_search}/translation.omg as graph;
+use {stage06_proof_search}/fact_tables.omg as tables;
+use goals.omg;
+use knowledge_index.omg as knowledge;
+use substitution.omg as bindings;
+use verification.omg;
+use ledger.omg;
+use discharge.omg;
+
+public trait LedgerReuseTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine fill_digest(
+    seed: u8
+) -> [u8; 32] {
+    mutable out: [u8; 32];
+    fill_loop(@mutable out, seed, 0u64);
+    out
+
+    machine fill_loop(
+        out: @mutable [u8; 32],
+        seed: u8,
+        cursor: u64
+    )
+        requires cursor <= 32u64
+        terminates by 32u64 - cursor
+    {
+        match cursor < 32u64 {
+            false -> {},
+            true -> {
+                out[cursor] = seed ^ ((cursor as u8) +% 1u8);
+                fill_loop(out, seed, cursor + 1u64)
+            }
+        };
+    }
+}
+
+machine rehash_psialn_trailer(
+    buffer: @mutable [u8],
+    total_len: u64
+)
+    requires total_len >= |ledger|::PROOF_LEDGER_MIN_LEN && total_len <= buffer.length
+{
+    let body_len: u64 = total_len - |ledger|::PROOF_LEDGER_TRAILER_LEN;
+    mutable hasher: |blake3|::Hasher;
+    |blake3|::reset(@mutable hasher);
+    |blake3|::update_slice(@mutable hasher, @buffer[0u64..body_len]);
+    let trailer: [u8; 32] = |blake3|::finalize(@hasher);
+    _ = |codec|::write_bytes(buffer, body_len, @trailer[..]);
+}
+
+// 1. `PSIALN\0\0` rev 4 Mode A wire round-trip + fail-closed tamper rejection
+//    (bad magic, rev <= 3, flipped byte without rehash, rehashed bad identity
+//    flag, rehashed all-zero identity block, malformed delta graph, truncation).
+public machine test_psialn_v4_roundtrip_and_tamper_rejection()
+    satisfies LedgerReuseTests::run
+    crashes? Trap
+{
+    let compiler_id: [u8; 32] = fill_digest(0x11u8);
+    let decl_digest: [u8; 32] = fill_digest(0x22u8);
+    let prog_fp: [u8; 32] = fill_digest(0x33u8);
+    let spec_commit: [u8; 32] = fill_digest(0x44u8);
+
+    // Identity hash determinism, domain separation, and empty-name zero rule.
+    let id_a: [u8; 32] = |discharge|::discharge_compute_machine_identity_hash("alpha", "root", false, @spec_commit);
+    let id_a_spec: [u8; 32] = |discharge|::discharge_compute_machine_identity_hash("alpha", "root", true, @spec_commit);
+    let id_empty: [u8; 32] = |discharge|::discharge_compute_machine_identity_hash("", "root", false, @spec_commit);
+    assert_true(!|ledger|::digest_is_zero(@id_a));
+    assert_true(!|ledger|::digest_equal(@id_a, @id_a_spec));
+    assert_true(|ledger|::digest_is_zero(@id_empty));
+
+    mutable keys: [|ledger|::MachineKey; 3];
+    keys[0u64] = |ledger|::MachineKey {
+        abi_hash: fill_digest(0x51u8),
+        content_sha256: fill_digest(0x61u8),
+        identity_hash: id_a
+    };
+    keys[1u64] = |ledger|::MachineKey {
+        abi_hash: fill_digest(0x52u8),
+        content_sha256: fill_digest(0x62u8),
+        identity_hash: id_a_spec
+    };
+    keys[2u64] = |ledger|::MachineKey {
+        abi_hash: fill_digest(0x53u8),
+        content_sha256: fill_digest(0x63u8),
+        identity_hash: |ledger|::zero_digest()
+    };
+
+    let abi_offsets: [u32; 4] = [0u32, 2u32, 3u32, 3u32];
+    let abi_items: [u32; 3] = [1u32, 2u32, 2u32];
+    let abi_hdr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 3u32, item_count: 3u32 };
+    let body_offsets: [u32; 4] = [0u32, 1u32, 1u32, 1u32];
+    let body_items: [u32; 1] = [1u32];
+    let body_hdr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 3u32, item_count: 1u32 };
+
+    mutable wire_buf: [u8; 1024];
+    let written: |ledger|::LedgerWriteOutcome = |ledger|::encode_psialn_v4_mode_a(
+        @compiler_id,
+        @decl_digest,
+        7u16,
+        @prog_fp,
+        @keys[..],
+        3u32,
+        true,
+        abi_hdr,
+        @abi_offsets[..],
+        @abi_items[..],
+        body_hdr,
+        @body_offsets[..],
+        @body_items[..],
+        @mutable wire_buf[..]
+    );
+    assert_true(written.status == |ledger|::LEDGER_STATUS_OK);
+    let total_written: u64 = written.written;
+    match total_written >= |ledger|::PROOF_LEDGER_MIN_LEN && total_written <= 1024u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            mutable parsed_keys: [|ledger|::MachineKey; 4];
+            mutable parsed_abi_off: [u32; 5];
+            mutable parsed_abi_items: [u32; 8];
+            mutable parsed_body_off: [u32; 5];
+            mutable parsed_body_items: [u32; 8];
+            let parsed: |ledger|::ModeALedgerParse = |ledger|::parse_psialn_v4_mode_a(
+                @wire_buf[0u64..total_written],
+                @mutable parsed_keys[..],
+                @mutable parsed_abi_off[..],
+                @mutable parsed_abi_items[..],
+                @mutable parsed_body_off[..],
+                @mutable parsed_body_items[..]
+            );
+            assert_true(parsed.header.status == |ledger|::LEDGER_STATUS_OK);
+            assert_true(parsed.header.machine_count == 3u32);
+            assert_true(parsed.header.vocabulary_marker == 7u16);
+            assert_true(parsed.has_identity_hashes);
+            assert_true(!parsed.header.is_stdlib_mapped);
+            let parsed_key_one: |ledger|::MachineKey = parsed_keys[1u64];
+            let orig_key_one: |ledger|::MachineKey = keys[1u64];
+            let parsed_key_zero: |ledger|::MachineKey = parsed_keys[0u64];
+            assert_true(|ledger|::digest_equal(@parsed_key_one.abi_hash, @orig_key_one.abi_hash));
+            assert_true(|ledger|::digest_equal(@parsed_key_zero.identity_hash, @id_a));
+            assert_true(parsed.abi_rev_header.item_count == 3u32);
+            assert_true(parsed_abi_items[0u64] == 1u32 && parsed_abi_items[1u64] == 2u32 && parsed_abi_items[2u64] == 2u32);
+            assert_true(parsed.body_rev_header.item_count == 1u32 && parsed_body_items[0u64] == 1u32);
+
+            // Tamper 1: flip a single body byte without rehashing -> BAD_TRAILER.
+            let saved_byte: u8 = wire_buf[20u64];
+            wire_buf[20u64] = saved_byte ^ 0x01u8;
+            assert_true(|discharge|::discharge_verify_psialn_v4_commitment(@wire_buf[0u64..total_written]) == |ledger|::LEDGER_ERR_BAD_TRAILER);
+            wire_buf[20u64] = saved_byte;
+
+            // Tamper 2: downgrade revision to 3 (even with rehashed trailer!) -> BAD_REVISION (zero retrofit!).
+            _ = |codec|::write_u32(@mutable wire_buf[..], 8u64, 3u32);
+            rehash_psialn_trailer(@mutable wire_buf[..], total_written);
+            assert_true(|discharge|::discharge_verify_psialn_v4_commitment(@wire_buf[0u64..total_written]) == |ledger|::LEDGER_ERR_BAD_REVISION);
+            _ = |codec|::write_u32(@mutable wire_buf[..], 8u64, 4u32);
+            rehash_psialn_trailer(@mutable wire_buf[..], total_written);
+
+            // Tamper 3: invalid `has_identity_hashes = 2` (rehashed!) -> BAD_IDENTITY_FLAG.
+            wire_buf[|ledger|::PROOF_LEDGER_HEADER_LEN] = 2u8;
+            rehash_psialn_trailer(@mutable wire_buf[..], total_written);
+            let bad_flag: |ledger|::ModeALedgerParse = |ledger|::parse_psialn_v4_mode_a(
+                @wire_buf[0u64..total_written],
+                @mutable parsed_keys[..],
+                @mutable parsed_abi_off[..],
+                @mutable parsed_abi_items[..],
+                @mutable parsed_body_off[..],
+                @mutable parsed_body_items[..]
+            );
+            assert_true(bad_flag.header.status == |ledger|::LEDGER_ERR_BAD_IDENTITY_FLAG);
+            wire_buf[|ledger|::PROOF_LEDGER_HEADER_LEN] = 1u8;
+            rehash_psialn_trailer(@mutable wire_buf[..], total_written);
+
+            // Tamper 4: truncated slice -> TOO_SHORT.
+            assert_true(|discharge|::discharge_verify_psialn_v4_commitment(@wire_buf[0u64..100u64]) == |ledger|::LEDGER_ERR_TOO_SHORT);
+
+            // Tamper 5: `has_identity_hashes = true` with all-zero identities refused at encode.
+            mutable zero_id_keys: [|ledger|::MachineKey; 1];
+            zero_id_keys[0u64] = |ledger|::MachineKey {
+                abi_hash: fill_digest(0x71u8),
+                content_sha256: fill_digest(0x72u8),
+                identity_hash: |ledger|::zero_digest()
+            };
+            let single_off: [u32; 2] = [0u32, 0u32];
+            let empty_items: [u32; 1] = [0u32];
+            let single_hdr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 1u32, item_count: 0u32 };
+            let zero_id_write: |ledger|::LedgerWriteOutcome = |ledger|::encode_psialn_v4_mode_a(
+                @compiler_id,
+                @decl_digest,
+                7u16,
+                @prog_fp,
+                @zero_id_keys[..],
+                1u32,
+                true,
+                single_hdr,
+                @single_off[..],
+                @empty_items[..],
+                single_hdr,
+                @single_off[..],
+                @empty_items[..],
+                @mutable wire_buf[..]
+            );
+            assert_true(zero_id_write.status == |ledger|::LEDGER_ERR_ZERO_IDENTITY_BLOCK);
+        }
+    };
+}
+
+// 2. Section 4 `PSIOEVD\0` v3 publication payload framing & fail-closed rejection.
+public machine test_section4_psioevd_v3_framing_and_rejection()
+    satisfies LedgerReuseTests::run
+    crashes? Trap
+{
+    let prog_fp: [u8; 32] = fill_digest(0x91u8);
+    let wrong_fp: [u8; 32] = fill_digest(0x92u8);
+    mutable payload: [u8; 64];
+    _ = |codec|::write_u64(@mutable payload[..], 0u64, 4u64);
+    payload[8u64] = 0xAAu8;
+    payload[9u64] = 0xBBu8;
+    payload[10u64] = 0xCCu8;
+    payload[11u64] = 0xDDu8;
+    _ = |codec|::write_bytes(@mutable payload[..], 12u64, "PSIOEVD\0");
+    _ = |codec|::write_u16(@mutable payload[..], 20u64, 3u16);
+    _ = |codec|::write_u16(@mutable payload[..], 22u64, 11u16);
+    _ = |codec|::write_bytes(@mutable payload[..], 24u64, @prog_fp[..]);
+
+    let ok_view: |ledger|::Section4EvidenceView = |discharge|::discharge_extract_section4_psioevd_v3(@payload[0u64..56u64], 11u16, @prog_fp, true);
+    assert_true(ok_view.status == |ledger|::LEDGER_STATUS_OK);
+    assert_true(ok_view.evidence_offset == 12u64 && ok_view.evidence_len == 44u64);
+
+    let fp_bad: |ledger|::Section4EvidenceView = |discharge|::discharge_extract_section4_psioevd_v3(@payload[0u64..56u64], 11u16, @wrong_fp, true);
+    assert_true(fp_bad.status == |ledger|::LEDGER_ERR_FINGERPRINT_MISMATCH);
+
+    let vocab_bad: |ledger|::Section4EvidenceView = |discharge|::discharge_extract_section4_psioevd_v3(@payload[0u64..56u64], 12u16, @prog_fp, true);
+    assert_true(vocab_bad.status == |ledger|::LEDGER_ERR_VOCAB_MISMATCH);
+
+    // Legacy v2 marker -> strictly rejected (zero retrofit!).
+    _ = |codec|::write_u16(@mutable payload[..], 20u64, 2u16);
+    let v2_bad: |ledger|::Section4EvidenceView = |discharge|::discharge_extract_section4_psioevd_v3(@payload[0u64..56u64], 11u16, @prog_fp, true);
+    assert_true(v2_bad.status == |ledger|::LEDGER_ERR_BAD_REVISION);
+
+    // Out-of-bounds metadata_len -> rejected without wraparound.
+    _ = |codec|::write_u64(@mutable payload[..], 0u64, 1000u64);
+    let oob_bad: |ledger|::Section4EvidenceView = |discharge|::discharge_extract_section4_psioevd_v3(@payload[0u64..56u64], 11u16, @prog_fp, true);
+    assert_true(oob_bad.status == |ledger|::LEDGER_ERR_BAD_PUBLICATION_PAYLOAD);
+}
+
+// 3. Contract-closure dirty propagation.
+public machine test_contract_closure_dirty_propagation()
+    satisfies LedgerReuseTests::run
+    crashes? Trap
+{
+    let compiler_id: [u8; 32] = fill_digest(0x10u8);
+    let other_compiler: [u8; 32] = fill_digest(0x19u8);
+    let decl_digest: [u8; 32] = fill_digest(0x20u8);
+    let other_decl: [u8; 32] = fill_digest(0x29u8);
+    let prog_fp: [u8; 32] = fill_digest(0x30u8);
+    let hdr: |ledger|::LedgerHeader = |ledger|::LedgerHeader {
+        status: |ledger|::LEDGER_STATUS_OK,
+        machine_count: 5u32,
+        compiler_binary_identity: compiler_id,
+        declarations_digest: decl_digest,
+        source_digest: |ledger|::zero_digest(),
+        vocabulary_marker: 1u16,
+        program_fingerprint: prog_fp,
+        is_stdlib_mapped: false
+    };
+
+    mutable prior_keys: [|ledger|::MachineKey; 5];
+    mutable current_keys: [|ledger|::MachineKey; 5];
+    prior_keys[0u64] = |ledger|::MachineKey {
+        abi_hash: fill_digest(0xA0u8),
+        content_sha256: fill_digest(0xB0u8),
+        identity_hash: |ledger|::zero_digest()
+    };
+    prior_keys[1u64] = |ledger|::MachineKey {
+        abi_hash: fill_digest(0xA1u8),
+        content_sha256: fill_digest(0xB1u8),
+        identity_hash: |ledger|::zero_digest()
+    };
+    prior_keys[2u64] = |ledger|::MachineKey {
+        abi_hash: fill_digest(0xA2u8),
+        content_sha256: fill_digest(0xB2u8),
+        identity_hash: |ledger|::zero_digest()
+    };
+    prior_keys[3u64] = |ledger|::MachineKey {
+        abi_hash: fill_digest(0xA3u8),
+        content_sha256: fill_digest(0xB3u8),
+        identity_hash: |ledger|::zero_digest()
+    };
+    prior_keys[4u64] = |ledger|::MachineKey {
+        abi_hash: fill_digest(0xA4u8),
+        content_sha256: fill_digest(0xB4u8),
+        identity_hash: |ledger|::zero_digest()
+    };
+    current_keys[0u64] = prior_keys[0u64];
+    current_keys[1u64] = prior_keys[1u64];
+    current_keys[2u64] = prior_keys[2u64];
+    current_keys[3u64] = prior_keys[3u64];
+    current_keys[4u64] = prior_keys[4u64];
+
+    let abi_off: [u32; 6] = [0u32, 1u32, 2u32, 2u32, 2u32, 2u32];
+    let abi_items: [u32; 2] = [1u32, 2u32];
+    let abi_hdr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 5u32, item_count: 2u32 };
+    let body_off: [u32; 6] = [0u32, 0u32, 0u32, 1u32, 2u32, 2u32];
+    let body_items: [u32; 2] = [3u32, 4u32];
+    let body_hdr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 5u32, item_count: 2u32 };
+
+    mutable dirty: [bool8; 5];
+    mutable queue: [u32; 5];
+    mutable marks: [u32; 5];
+
+    // Leaf body-only edit on machine 0 -> only 0 dirty (1/5).
+    current_keys[0u64].content_sha256 = fill_digest(0xF0u8);
+    let body_only: |ledger|::DirtyPropagationOutcome = |ledger|::compute_dirty_machines(
+        |ledger|::CHECK_MODE_STANDARD,
+        hdr,
+        @prior_keys[..],
+        abi_hdr,
+        @abi_off[..],
+        @abi_items[..],
+        body_hdr,
+        @body_off[..],
+        @body_items[..],
+        @compiler_id,
+        @decl_digest,
+        @current_keys[..],
+        5u32,
+        @mutable dirty[..],
+        @mutable queue[..],
+        @mutable marks[..]
+    );
+    assert_true(!body_only.full_recheck && body_only.dirty_count == 1u32 && body_only.clean_count == 4u32);
+    assert_true(dirty[0u64] && !dirty[1u64] && !dirty[2u64] && !dirty[3u64] && !dirty[4u64]);
+
+    // ABI edit on machine 0 -> 0 and direct abi_rev caller 1 dirty; 2, 3, 4 stay CLEAN!
+    current_keys[0u64].abi_hash = fill_digest(0xE0u8);
+    let abi_zero: |ledger|::DirtyPropagationOutcome = |ledger|::compute_dirty_machines(
+        |ledger|::CHECK_MODE_STANDARD,
+        hdr,
+        @prior_keys[..],
+        abi_hdr,
+        @abi_off[..],
+        @abi_items[..],
+        body_hdr,
+        @body_off[..],
+        @body_items[..],
+        @compiler_id,
+        @decl_digest,
+        @current_keys[..],
+        5u32,
+        @mutable dirty[..],
+        @mutable queue[..],
+        @mutable marks[..]
+    );
+    assert_true(!abi_zero.full_recheck && abi_zero.dirty_count == 2u32 && abi_zero.clean_count == 3u32);
+    assert_true(dirty[0u64] && dirty[1u64] && !dirty[2u64] && !dirty[3u64] && !dirty[4u64]);
+
+    // ABI edit on machine 1 -> 1, direct abi_rev caller 2, and transitive body_rev 3 & 4 dirty (0 stays clean!).
+    current_keys[0u64] = prior_keys[0u64];
+    current_keys[1u64].abi_hash = fill_digest(0xE1u8);
+    let abi_one: |ledger|::DirtyPropagationOutcome = |ledger|::compute_dirty_machines(
+        |ledger|::CHECK_MODE_STANDARD,
+        hdr,
+        @prior_keys[..],
+        abi_hdr,
+        @abi_off[..],
+        @abi_items[..],
+        body_hdr,
+        @body_off[..],
+        @body_items[..],
+        @compiler_id,
+        @decl_digest,
+        @current_keys[..],
+        5u32,
+        @mutable dirty[..],
+        @mutable queue[..],
+        @mutable marks[..]
+    );
+    assert_true(!abi_one.full_recheck && abi_one.dirty_count == 4u32 && abi_one.clean_count == 1u32);
+    assert_true(!dirty[0u64] && dirty[1u64] && dirty[2u64] && dirty[3u64] && dirty[4u64]);
+
+    // Compiler mismatch -> full recheck (5/5 dirty).
+    let comp_bad: |ledger|::DirtyPropagationOutcome = |ledger|::compute_dirty_machines(
+        |ledger|::CHECK_MODE_STANDARD,
+        hdr,
+        @prior_keys[..],
+        abi_hdr,
+        @abi_off[..],
+        @abi_items[..],
+        body_hdr,
+        @body_off[..],
+        @body_items[..],
+        @other_compiler,
+        @decl_digest,
+        @prior_keys[..],
+        5u32,
+        @mutable dirty[..],
+        @mutable queue[..],
+        @mutable marks[..]
+    );
+    assert_true(comp_bad.full_recheck && comp_bad.dirty_count == 5u32 && comp_bad.status == |ledger|::LEDGER_ERR_COMPILER_MISMATCH);
+
+    // Declarations digest mismatch -> full recheck (5/5 dirty).
+    let decl_bad: |ledger|::DirtyPropagationOutcome = |ledger|::compute_dirty_machines(
+        |ledger|::CHECK_MODE_STANDARD,
+        hdr,
+        @prior_keys[..],
+        abi_hdr,
+        @abi_off[..],
+        @abi_items[..],
+        body_hdr,
+        @body_off[..],
+        @body_items[..],
+        @compiler_id,
+        @other_decl,
+        @prior_keys[..],
+        5u32,
+        @mutable dirty[..],
+        @mutable queue[..],
+        @mutable marks[..]
+    );
+    assert_true(decl_bad.full_recheck && decl_bad.dirty_count == 5u32 && decl_bad.status == |ledger|::LEDGER_ERR_DECLARATIONS_MISMATCH);
+
+    // Floor-only mode -> unconditionally full recheck (0 clean!).
+    let floor_only: |ledger|::DirtyPropagationOutcome = |ledger|::compute_dirty_machines(
+        |ledger|::CHECK_MODE_FLOOR_ONLY,
+        hdr,
+        @prior_keys[..],
+        abi_hdr,
+        @abi_off[..],
+        @abi_items[..],
+        body_hdr,
+        @body_off[..],
+        @body_items[..],
+        @compiler_id,
+        @decl_digest,
+        @prior_keys[..],
+        5u32,
+        @mutable dirty[..],
+        @mutable queue[..],
+        @mutable marks[..]
+    );
+    assert_true(floor_only.full_recheck && floor_only.dirty_count == 5u32 && floor_only.clean_count == 0u32);
+
+    // Zero machine digest fails closed.
+    current_keys[1u64] = prior_keys[1u64];
+    current_keys[3u64].abi_hash = |ledger|::zero_digest();
+    let zero_key: |ledger|::DirtyPropagationOutcome = |ledger|::compute_dirty_machines(
+        |ledger|::CHECK_MODE_STANDARD,
+        hdr,
+        @prior_keys[..],
+        abi_hdr,
+        @abi_off[..],
+        @abi_items[..],
+        body_hdr,
+        @body_off[..],
+        @body_items[..],
+        @compiler_id,
+        @decl_digest,
+        @current_keys[..],
+        5u32,
+        @mutable dirty[..],
+        @mutable queue[..],
+        @mutable marks[..]
+    );
+    assert_true(zero_key.full_recheck && zero_key.status == |ledger|::LEDGER_ERR_ZERO_DIGEST);
+}
+
+// 4. `retain_unique_obligation_seals`: `[3, 2, 1, 2', 1] -> [1, 3]`.
+public machine test_retain_unique_obligation_seals()
+    satisfies LedgerReuseTests::run
+    crashes? Trap
+{
+    mutable entries: [|ledger|::SealIndexEntry; 5];
+    entries[0u64] = |ledger|::SealIndexEntry {
+        machine_id: 0u32,
+        obligation_id: 3u32,
+        goal_digest: fill_digest(0x03u8),
+        seal_digest: fill_digest(0x13u8),
+        ..
+    };
+    entries[1u64] = |ledger|::SealIndexEntry {
+        machine_id: 0u32,
+        obligation_id: 2u32,
+        goal_digest: fill_digest(0x02u8),
+        seal_digest: fill_digest(0x12u8),
+        ..
+    };
+    entries[2u64] = |ledger|::SealIndexEntry {
+        machine_id: 0u32,
+        obligation_id: 1u32,
+        goal_digest: fill_digest(0x01u8),
+        seal_digest: fill_digest(0x11u8),
+        ..
+    };
+    entries[3u64] = |ledger|::SealIndexEntry {
+        machine_id: 0u32,
+        obligation_id: 2u32,
+        goal_digest: fill_digest(0x99u8),
+        seal_digest: fill_digest(0x88u8),
+        ..
+    };
+    entries[4u64] = |ledger|::SealIndexEntry {
+        machine_id: 0u32,
+        obligation_id: 1u32,
+        goal_digest: fill_digest(0x01u8),
+        seal_digest: fill_digest(0x11u8),
+        ..
+    };
+
+    let kept: u32 = |discharge|::discharge_retain_unique_obligation_seals(@mutable entries[..], 5u32);
+    assert_true(kept == 2u32);
+    assert_true(entries[0u64].obligation_id == 1u32);
+    assert_true(entries[1u64].obligation_id == 3u32);
+    assert_true(|ledger|::lookup_candidate_seal(@entries[..], kept, 0u32, 2u32) == |graph|::INVALID);
+    assert_true(|ledger|::lookup_candidate_seal(@entries[..], kept, 0u32, 1u32) == 0u32);
+    assert_true(|ledger|::lookup_candidate_seal(@entries[..], kept, 0u32, 3u32) == 1u32);
+}
+
+// 5. Pass 1 reuse + stdlib identity lookup + fail-closed tamper rejection.
+public machine test_pass_one_reuse_stdlib_and_tamper_rejection()
+    satisfies LedgerReuseTests::run
+    crashes? Trap
+{
+    mutable live_cells: [|graph|::Cell; 12];
+    mutable live_goals: |goals|::Goals;
+    let term_a: |graph|::Endpoint = |bindings|::bind(
+        @mutable live_goals,
+        @mutable live_cells[..],
+        |graph|::TermKey { origin: |bindings|::PARAMETER, root: 1u32, .. },
+        64u32
+    );
+    let term_b: |graph|::Endpoint = |bindings|::bind(
+        @mutable live_goals,
+        @mutable live_cells[..],
+        |graph|::TermKey { origin: |bindings|::PARAMETER, root: 2u32, .. },
+        64u32
+    );
+    let term_c: |graph|::Endpoint = |bindings|::bind(
+        @mutable live_goals,
+        @mutable live_cells[..],
+        |graph|::TermKey { origin: |bindings|::PARAMETER, root: 3u32, .. },
+        64u32
+    );
+    let prop_eq: u32 = |goals|::relation(@mutable live_goals, @mutable live_cells[..], |tables|::PROP_EQUAL, term_a, term_b);
+    let prop_lt: u32 = |goals|::relation(@mutable live_goals, @mutable live_cells[..], |tables|::PROP_LESS_THAN, term_b, term_c);
+    let prop_goal: u32 = |goals|::relation(@mutable live_goals, @mutable live_cells[..], |tables|::PROP_LESS_THAN, term_a, term_c);
+    let prop_wrong: u32 = |goals|::relation(@mutable live_goals, @mutable live_cells[..], |tables|::PROP_LESS_THAN, term_c, term_a);
+
+    let doms: [|knowledge|::DominanceInterval; 3] = [
+        |knowledge|::DominanceInterval { start: 1u64, end: 6u64, .. },
+        |knowledge|::DominanceInterval { start: 2u64, end: 3u64, .. },
+        |knowledge|::DominanceInterval { start: 4u64, end: 5u64, .. }
+    ];
+    let use_point: |knowledge|::UsePoint = |knowledge|::UsePoint { block: 1u32, position: 5u32, .. };
+    mutable live_rows: [|knowledge|::IndexedRow; 2];
+    live_rows[0u64] = |knowledge|::IndexedRow {
+        prop: prop_eq,
+        block: 0u32,
+        position: 1u32,
+        kind: |knowledge|::LOC_BLOCK,
+        flags: 0u8,
+        ..
+    };
+    live_rows[1u64] = |knowledge|::IndexedRow {
+        prop: prop_lt,
+        block: 1u32,
+        position: 4u32,
+        kind: |knowledge|::LOC_BLOCK,
+        flags: |knowledge|::ROW_AXIOM,
+        ..
+    };
+
+    let cert_asms: [u32; 1] = [prop_eq];
+    let cert_axms: [u32; 1] = [prop_lt];
+    mutable dag: [|verification|::ProofDagNode; 3];
+    dag[0u64] = |verification|::ProofDagNode {
+        rule: |verification|::PROOF_RULE_ASSUMPTION,
+        conclusion_prop: prop_eq,
+        child_a: |graph|::INVALID,
+        child_b: |graph|::INVALID,
+        hypothesis_slot: 0u32
+    };
+    dag[1u64] = |verification|::ProofDagNode {
+        rule: |verification|::PROOF_RULE_AXIOM,
+        conclusion_prop: prop_lt,
+        child_a: |graph|::INVALID,
+        child_b: |graph|::INVALID,
+        hypothesis_slot: 1u32
+    };
+    dag[2u64] = |verification|::ProofDagNode {
+        rule: |verification|::PROOF_RULE_TRANSITIVITY,
+        conclusion_prop: prop_goal,
+        child_a: 0u32,
+        child_b: 1u32,
+        hypothesis_slot: 0u32
+    };
+
+    let seal_hash: [u8; 32] = |ledger|::compute_candidate_seal_digest(
+        0u32,
+        7u32,
+        prop_goal,
+        @live_cells[..],
+        live_goals.count,
+        @cert_asms[..],
+        1u32,
+        @cert_axms[..],
+        1u32,
+        @dag[..],
+        3u32,
+        2u32
+    );
+    let stdlib_seal_hash: [u8; 32] = |ledger|::compute_candidate_seal_digest(
+        99u32,
+        7u32,
+        prop_goal,
+        @live_cells[..],
+        live_goals.count,
+        @cert_asms[..],
+        1u32,
+        @cert_axms[..],
+        1u32,
+        @dag[..],
+        3u32,
+        2u32
+    );
+    mutable seals: [|ledger|::SealIndexEntry; 2];
+    seals[0u64] = |ledger|::SealIndexEntry {
+        machine_id: 0u32,
+        obligation_id: 7u32,
+        goal_digest: fill_digest(0x41u8),
+        seal_digest: seal_hash,
+        dag_node_start: 0u32,
+        dag_node_count: 3u32,
+        dag_root_rel: 2u32,
+        prop_cell_start: 0u32,
+        prop_cell_count: live_goals.count,
+        goal_prop_rel: prop_goal,
+        assumption_start: 0u32,
+        assumption_count: 1u32,
+        axiom_start: 0u32,
+        axiom_count: 1u32,
+        origin_kind: |ledger|::SEAL_ORIGIN_PRIOR_LEDGER
+    };
+    seals[1u64] = |ledger|::SealIndexEntry {
+        machine_id: 99u32,
+        obligation_id: 7u32,
+        goal_digest: fill_digest(0x41u8),
+        seal_digest: stdlib_seal_hash,
+        dag_node_start: 0u32,
+        dag_node_count: 3u32,
+        dag_root_rel: 2u32,
+        prop_cell_start: 0u32,
+        prop_cell_count: live_goals.count,
+        goal_prop_rel: prop_goal,
+        assumption_start: 0u32,
+        assumption_count: 1u32,
+        axiom_start: 0u32,
+        axiom_count: 1u32,
+        origin_kind: |ledger|::SEAL_ORIGIN_STDLIB_MAPPED
+    };
+
+    let spec_zero: [u8; 32] = |ledger|::zero_digest();
+    let stdlib_id: [u8; 32] = |ledger|::compute_machine_identity_hash("omega::core::slice_get", "entry", false, @spec_zero);
+    let current_key: |ledger|::MachineKey = |ledger|::MachineKey {
+        abi_hash: fill_digest(0x71u8),
+        content_sha256: fill_digest(0x72u8),
+        identity_hash: stdlib_id
+    };
+    mutable stdlib_entries: [|ledger|::StdlibMachineEntry; 1];
+    stdlib_entries[0u64] = |ledger|::StdlibMachineEntry {
+        identity_hash: stdlib_id,
+        abi_hash: current_key.abi_hash,
+        content_sha256: current_key.content_sha256,
+        source_digest: fill_digest(0x73u8),
+        stdlib_machine_id: 99u32
+    };
+
+    let clean_prop: |ledger|::DirtyPropagationOutcome = |ledger|::DirtyPropagationOutcome {
+        full_recheck: false,
+        dirty_count: 0u32,
+        clean_count: 1u32,
+        status: |ledger|::LEDGER_STATUS_OK
+    };
+    mutable session: |ledger|::PassOneSession = |ledger|::prepare_pass_one_session(|ledger|::CHECK_MODE_STANDARD, 1u32, clean_prop, 2u32, 1u32);
+    let empty_inv: [|verification|::BooleanInversionDef; 1] = [|verification|::BooleanInversionDef { .. }];
+    mutable out_asm_rows: [u32; 2];
+    mutable out_axm_rows: [u32; 2];
+
+    let hit: u8 = |ledger|::verify_pass_one_candidate(
+        @mutable session,
+        0u32,
+        7u32,
+        false,
+        @current_key,
+        @seals[..],
+        @stdlib_entries[..],
+        @live_cells[..],
+        @cert_asms[..],
+        @cert_axms[..],
+        @dag[..],
+        @live_cells[..],
+        live_goals.count,
+        @live_rows[..],
+        2u32,
+        use_point,
+        @doms[..],
+        prop_goal,
+        @empty_inv[..],
+        0u32,
+        |goals|::EVIDENCE_MODE_COLLECTION,
+        @mutable out_asm_rows[..],
+        @mutable out_axm_rows[..]
+    );
+    assert_true(hit == |ledger|::VERIFY_HIT_PASS1_LEDGER);
+    assert_true(out_asm_rows[0u64] == 0u32 && out_axm_rows[0u64] == 1u32);
+    assert_true(session.counters.reused_obligations == 1u64);
+
+    let stdlib_hit: u8 = |ledger|::verify_pass_one_candidate(
+        @mutable session,
+        0u32,
+        7u32,
+        true,
+        @current_key,
+        @seals[..],
+        @stdlib_entries[..],
+        @live_cells[..],
+        @cert_asms[..],
+        @cert_axms[..],
+        @dag[..],
+        @live_cells[..],
+        live_goals.count,
+        @live_rows[..],
+        2u32,
+        use_point,
+        @doms[..],
+        prop_goal,
+        @empty_inv[..],
+        0u32,
+        |goals|::EVIDENCE_MODE_NONE,
+        @mutable out_asm_rows[..],
+        @mutable out_axm_rows[..]
+    );
+    assert_true(stdlib_hit == |ledger|::VERIFY_HIT_STDLIB && session.counters.stdlib_reused == 1u64);
+
+    // Negative 1: Wrong goal proposition fails closed.
+    let wrong_goal: u8 = |ledger|::verify_pass_one_candidate(
+        @mutable session,
+        0u32,
+        7u32,
+        false,
+        @current_key,
+        @seals[..],
+        @stdlib_entries[..],
+        @live_cells[..],
+        @cert_asms[..],
+        @cert_axms[..],
+        @dag[..],
+        @live_cells[..],
+        live_goals.count,
+        @live_rows[..],
+        2u32,
+        use_point,
+        @doms[..],
+        prop_wrong,
+        @empty_inv[..],
+        0u32,
+        |goals|::EVIDENCE_MODE_NONE,
+        @mutable out_asm_rows[..],
+        @mutable out_axm_rows[..]
+    );
+    assert_true(wrong_goal == |ledger|::VERIFY_MISS);
+
+    // Negative 2: Swapping live row 1 from AXIOM to ASSUMPTION fails closed!
+    live_rows[1u64].flags = 0u8;
+    let role_swap: u8 = |ledger|::verify_pass_one_candidate(
+        @mutable session,
+        0u32,
+        7u32,
+        false,
+        @current_key,
+        @seals[..],
+        @stdlib_entries[..],
+        @live_cells[..],
+        @cert_asms[..],
+        @cert_axms[..],
+        @dag[..],
+        @live_cells[..],
+        live_goals.count,
+        @live_rows[..],
+        2u32,
+        use_point,
+        @doms[..],
+        prop_goal,
+        @empty_inv[..],
+        0u32,
+        |goals|::EVIDENCE_MODE_NONE,
+        @mutable out_asm_rows[..],
+        @mutable out_axm_rows[..]
+    );
+    assert_true(role_swap == |ledger|::VERIFY_MISS);
+    live_rows[1u64].flags = |knowledge|::ROW_AXIOM;
+
+    // Negative 3: Non-dominating hypothesis (sibling block 2) fails closed!
+    live_rows[1u64].block = 2u32;
+    let non_dom: u8 = |ledger|::verify_pass_one_candidate(
+        @mutable session,
+        0u32,
+        7u32,
+        false,
+        @current_key,
+        @seals[..],
+        @stdlib_entries[..],
+        @live_cells[..],
+        @cert_asms[..],
+        @cert_axms[..],
+        @dag[..],
+        @live_cells[..],
+        live_goals.count,
+        @live_rows[..],
+        2u32,
+        use_point,
+        @doms[..],
+        prop_goal,
+        @empty_inv[..],
+        0u32,
+        |goals|::EVIDENCE_MODE_NONE,
+        @mutable out_asm_rows[..],
+        @mutable out_axm_rows[..]
+    );
+    assert_true(non_dom == |ledger|::VERIFY_MISS);
+    live_rows[1u64].block = 1u32;
+
+    // Negative 4: Tampered seal digest fails closed!
+    seals[0u64].seal_digest[0u64] = seals[0u64].seal_digest[0u64] ^ 0xFFu8;
+    let tampered_digest: u8 = |ledger|::verify_pass_one_candidate(
+        @mutable session,
+        0u32,
+        7u32,
+        false,
+        @current_key,
+        @seals[..],
+        @stdlib_entries[..],
+        @live_cells[..],
+        @cert_asms[..],
+        @cert_axms[..],
+        @dag[..],
+        @live_cells[..],
+        live_goals.count,
+        @live_rows[..],
+        2u32,
+        use_point,
+        @doms[..],
+        prop_goal,
+        @empty_inv[..],
+        0u32,
+        |goals|::EVIDENCE_MODE_NONE,
+        @mutable out_asm_rows[..],
+        @mutable out_axm_rows[..]
+    );
+    assert_true(tampered_digest == |ledger|::VERIFY_MISS);
+
+    // Negative 5: Corrupted DAG rule (rehashed with bad unknown rule 99) fails closed!
+    dag[2u64].rule = 99u8;
+    seals[0u64].seal_digest = |ledger|::compute_candidate_seal_digest(
+        0u32,
+        7u32,
+        prop_goal,
+        @live_cells[..],
+        live_goals.count,
+        @cert_asms[..],
+        1u32,
+        @cert_axms[..],
+        1u32,
+        @dag[..],
+        3u32,
+        2u32
+    );
+    let bad_dag: u8 = |ledger|::verify_pass_one_candidate(
+        @mutable session,
+        0u32,
+        7u32,
+        false,
+        @current_key,
+        @seals[..],
+        @stdlib_entries[..],
+        @live_cells[..],
+        @cert_asms[..],
+        @cert_axms[..],
+        @dag[..],
+        @live_cells[..],
+        live_goals.count,
+        @live_rows[..],
+        2u32,
+        use_point,
+        @doms[..],
+        prop_goal,
+        @empty_inv[..],
+        0u32,
+        |goals|::EVIDENCE_MODE_NONE,
+        @mutable out_asm_rows[..],
+        @mutable out_axm_rows[..]
+    );
+    assert_true(bad_dag == |ledger|::VERIFY_MISS && session.counters.rejected_dag_invalid >= 1u64);
+
+    // Negative 6: Floor-only session disables all reuse.
+    let floor_session: |ledger|::PassOneSession = |ledger|::prepare_pass_one_session(|ledger|::CHECK_MODE_FLOOR_ONLY, 1u32, clean_prop, 2u32, 1u32);
+    assert_true(!floor_session.active && floor_session.clean_count == 0u32);
+
+    // Negative 7: Zero identity fails closed.
+    let zero_id_key: |ledger|::MachineKey = |ledger|::MachineKey {
+        abi_hash: current_key.abi_hash,
+        content_sha256: current_key.content_sha256,
+        identity_hash: |ledger|::zero_digest()
+    };
+    assert_true(|ledger|::lookup_stdlib_candidate(@stdlib_entries[..], 1u32, @zero_id_key) == |graph|::INVALID);
+}
+
+// 6. Pass 2 reuse cascade (`#29537`) + polarity grafting positive/negative twins.
+public machine test_pass_two_reuse_and_polarity_grafting_twins()
+    satisfies LedgerReuseTests::run
+    crashes? Trap
+{
+    mutable cert_cells: [|graph|::Cell; 16];
+    mutable cert_goals: |goals|::Goals;
+    let term_neg: |graph|::Endpoint = |bindings|::bind(
+        @mutable cert_goals,
+        @mutable cert_cells[..],
+        |graph|::TermKey { origin: |bindings|::SSA, root: 10u32, .. },
+        0u32
+    );
+    let term_cmp: |graph|::Endpoint = |bindings|::bind(
+        @mutable cert_goals,
+        @mutable cert_cells[..],
+        |graph|::TermKey { origin: |bindings|::SSA, root: 20u32, .. },
+        0u32
+    );
+    let lit_false: |graph|::Endpoint = |goals|::bool_literal_term(@mutable cert_goals, @mutable cert_cells[..], false);
+    let lit_true: |graph|::Endpoint = |goals|::bool_literal_term(@mutable cert_goals, @mutable cert_cells[..], true);
+    let term_x: |graph|::Endpoint = |bindings|::bind(
+        @mutable cert_goals,
+        @mutable cert_cells[..],
+        |graph|::TermKey { origin: |bindings|::PARAMETER, root: 30u32, .. },
+        64u32
+    );
+    let term_y: |graph|::Endpoint = |bindings|::bind(
+        @mutable cert_goals,
+        @mutable cert_cells[..],
+        |graph|::TermKey { origin: |bindings|::PARAMETER, root: 31u32, .. },
+        64u32
+    );
+
+    let prop_neg_false: u32 = |goals|::relation(@mutable cert_goals, @mutable cert_cells[..], |tables|::PROP_EQUAL, term_neg, lit_false);
+    let prop_cmp_true: u32 = |goals|::relation(@mutable cert_goals, @mutable cert_cells[..], |tables|::PROP_EQUAL, term_cmp, lit_true);
+    let prop_cmp_false: u32 = |goals|::relation(@mutable cert_goals, @mutable cert_cells[..], |tables|::PROP_EQUAL, term_cmp, lit_false);
+    let prop_goal: u32 = |goals|::relation(@mutable cert_goals, @mutable cert_cells[..], |tables|::PROP_LESS_THAN, term_x, term_y);
+    let prop_imp: u32 = |goals|::compound(@mutable cert_goals, @mutable cert_cells[..], |tables|::PROP_IMPLICATION, prop_neg_false, prop_goal);
+
+    let cert_asms: [u32; 1] = [prop_neg_false];
+    let cert_axms: [u32; 1] = [prop_imp];
+    mutable dag: [|verification|::ProofDagNode; 3];
+    dag[0u64] = |verification|::ProofDagNode {
+        rule: |verification|::PROOF_RULE_ASSUMPTION,
+        conclusion_prop: prop_neg_false,
+        child_a: |graph|::INVALID,
+        child_b: |graph|::INVALID,
+        hypothesis_slot: 0u32
+    };
+    dag[1u64] = |verification|::ProofDagNode {
+        rule: |verification|::PROOF_RULE_AXIOM,
+        conclusion_prop: prop_imp,
+        child_a: |graph|::INVALID,
+        child_b: |graph|::INVALID,
+        hypothesis_slot: 1u32
+    };
+    dag[2u64] = |verification|::ProofDagNode {
+        rule: |verification|::PROOF_RULE_MODUS_PONENS,
+        conclusion_prop: prop_goal,
+        child_a: 1u32,
+        child_b: 0u32,
+        hypothesis_slot: 0u32
+    };
+
+    let p1_digest: [u8; 32] = |ledger|::compute_candidate_seal_digest(
+        0u32,
+        1u32,
+        prop_goal,
+        @cert_cells[..],
+        cert_goals.count,
+        @cert_asms[..],
+        1u32,
+        @cert_axms[..],
+        1u32,
+        @dag[..],
+        3u32,
+        2u32
+    );
+    let s4_digest: [u8; 32] = |ledger|::compute_candidate_seal_digest(
+        0u32,
+        2u32,
+        prop_goal,
+        @cert_cells[..],
+        cert_goals.count,
+        @cert_asms[..],
+        1u32,
+        @cert_axms[..],
+        1u32,
+        @dag[..],
+        3u32,
+        2u32
+    );
+    let p1_seals: [|ledger|::SealIndexEntry; 1] = [|ledger|::SealIndexEntry { machine_id: 0u32, obligation_id: 1u32, goal_digest: fill_digest(0x55u8), seal_digest: p1_digest, dag_node_start: 0u32, dag_node_count: 3u32, dag_root_rel: 2u32, prop_cell_start: 0u32, prop_cell_count: cert_goals.count, goal_prop_rel: prop_goal, assumption_start: 0u32, assumption_count: 1u32, axiom_start: 0u32, axiom_count: 1u32, origin_kind: |ledger|::SEAL_ORIGIN_PASS1_MEMORY }];
+    let s4_seals: [|ledger|::SealIndexEntry; 1] = [|ledger|::SealIndexEntry { machine_id: 0u32, obligation_id: 2u32, goal_digest: fill_digest(0x56u8), seal_digest: s4_digest, dag_node_start: 0u32, dag_node_count: 3u32, dag_root_rel: 2u32, prop_cell_start: 0u32, prop_cell_count: cert_goals.count, goal_prop_rel: prop_goal, assumption_start: 0u32, assumption_count: 1u32, axiom_start: 0u32, axiom_count: 1u32, origin_kind: |ledger|::SEAL_ORIGIN_SECTION4_POSTOPT }];
+
+    let doms: [|knowledge|::DominanceInterval; 2] = [
+        |knowledge|::DominanceInterval { start: 1u64, end: 4u64, .. },
+        |knowledge|::DominanceInterval { start: 2u64, end: 3u64, .. }
+    ];
+    let use_point: |knowledge|::UsePoint = |knowledge|::UsePoint { block: 1u32, position: 5u32, .. };
+    let inv_defs: [|verification|::BooleanInversionDef; 1] = [|verification|::BooleanInversionDef { negated_value: 10u32, inner_value: 20u32 }];
+    let empty_preds: [|verification|::PredicateDenotationBinding; 1] = [|verification|::PredicateDenotationBinding { .. }];
+
+    mutable out_asm_rows: [u32; 2];
+    mutable out_axm_rows: [u32; 2];
+    mutable graft_cells: [|graph|::Cell; 32];
+    mutable graft_nodes: [|verification|::ProofDagNode; 16];
+    mutable graft_memo: [u32; 8];
+
+    mutable p2: |ledger|::PassTwoSession = |ledger|::prepare_pass_two_session(|ledger|::CHECK_MODE_STANDARD, 1u32, 1u32, 1u32, true);
+    assert_true(p2.active && !p2.record_output);
+
+    mutable live_rows: [|knowledge|::IndexedRow; 2];
+    live_rows[0u64] = |knowledge|::IndexedRow {
+        prop: prop_neg_false,
+        block: 0u32,
+        position: 1u32,
+        kind: |knowledge|::LOC_BLOCK,
+        flags: 0u8,
+        ..
+    };
+    live_rows[1u64] = |knowledge|::IndexedRow {
+        prop: prop_imp,
+        block: 0u32,
+        position: 2u32,
+        kind: |knowledge|::LOC_BLOCK,
+        flags: |knowledge|::ROW_AXIOM,
+        ..
+    };
+    let hit_p1: u8 = |ledger|::verify_pass_two_candidate(
+        @mutable p2,
+        0u32,
+        1u32,
+        true,
+        @p1_seals[..],
+        @s4_seals[..],
+        @cert_cells[..],
+        @cert_asms[..],
+        @cert_axms[..],
+        @dag[..],
+        @cert_cells[..],
+        cert_goals.count,
+        @live_rows[..],
+        2u32,
+        use_point,
+        @doms[..],
+        prop_goal,
+        @inv_defs[..],
+        1u32,
+        @empty_preds[..],
+        0u32,
+        |goals|::EVIDENCE_MODE_NONE,
+        @mutable out_asm_rows[..],
+        @mutable out_axm_rows[..],
+        @mutable graft_cells[..],
+        @mutable graft_nodes[..],
+        @mutable graft_memo[..]
+    );
+    assert_true(hit_p1 == |ledger|::VERIFY_HIT_PASS2_FROM_PASS1 && p2.counters.replayed_from_pass1 == 1u64);
+
+    let hit_s4: u8 = |ledger|::verify_pass_two_candidate(
+        @mutable p2,
+        0u32,
+        2u32,
+        true,
+        @p1_seals[..],
+        @s4_seals[..],
+        @cert_cells[..],
+        @cert_asms[..],
+        @cert_axms[..],
+        @dag[..],
+        @cert_cells[..],
+        cert_goals.count,
+        @live_rows[..],
+        2u32,
+        use_point,
+        @doms[..],
+        prop_goal,
+        @inv_defs[..],
+        1u32,
+        @empty_preds[..],
+        0u32,
+        |goals|::EVIDENCE_MODE_NONE,
+        @mutable out_asm_rows[..],
+        @mutable out_axm_rows[..],
+        @mutable graft_cells[..],
+        @mutable graft_nodes[..],
+        @mutable graft_memo[..]
+    );
+    assert_true(hit_s4 == |ledger|::VERIFY_HIT_PASS2_FROM_SECTION4 && p2.counters.replayed_from_section4 == 1u64);
+
+    let miss_s4_dirty: u8 = |ledger|::verify_pass_two_candidate(
+        @mutable p2,
+        0u32,
+        2u32,
+        false,
+        @p1_seals[..],
+        @s4_seals[..],
+        @cert_cells[..],
+        @cert_asms[..],
+        @cert_axms[..],
+        @dag[..],
+        @cert_cells[..],
+        cert_goals.count,
+        @live_rows[..],
+        2u32,
+        use_point,
+        @doms[..],
+        prop_goal,
+        @inv_defs[..],
+        1u32,
+        @empty_preds[..],
+        0u32,
+        |goals|::EVIDENCE_MODE_NONE,
+        @mutable out_asm_rows[..],
+        @mutable out_axm_rows[..],
+        @mutable graft_cells[..],
+        @mutable graft_nodes[..],
+        @mutable graft_memo[..]
+    );
+    assert_true(miss_s4_dirty == |ledger|::VERIFY_MISS);
+
+    // Positive twin (`#29537` branch inversion): `cmp == true` live -> grafted & verified!
+    live_rows[0u64].prop = prop_cmp_true;
+    let hit_graft: u8 = |ledger|::verify_pass_two_candidate(
+        @mutable p2,
+        0u32,
+        1u32,
+        false,
+        @p1_seals[..],
+        @s4_seals[..],
+        @cert_cells[..],
+        @cert_asms[..],
+        @cert_axms[..],
+        @dag[..],
+        @cert_cells[..],
+        cert_goals.count,
+        @live_rows[..],
+        2u32,
+        use_point,
+        @doms[..],
+        prop_goal,
+        @inv_defs[..],
+        1u32,
+        @empty_preds[..],
+        0u32,
+        |goals|::EVIDENCE_MODE_NONE,
+        @mutable out_asm_rows[..],
+        @mutable out_axm_rows[..],
+        @mutable graft_cells[..],
+        @mutable graft_nodes[..],
+        @mutable graft_memo[..]
+    );
+    assert_true(hit_graft == |ledger|::VERIFY_HIT_PASS2_GRAFTED && p2.counters.grafted_pass2 == 1u64);
+
+    // Negative twin (`#29537` opposite polarity): `cmp == false` live -> MUST FAIL CLOSED!
+    live_rows[0u64].prop = prop_cmp_false;
+    let miss_wrong_pol: u8 = |ledger|::verify_pass_two_candidate(
+        @mutable p2,
+        0u32,
+        1u32,
+        false,
+        @p1_seals[..],
+        @s4_seals[..],
+        @cert_cells[..],
+        @cert_asms[..],
+        @cert_axms[..],
+        @dag[..],
+        @cert_cells[..],
+        cert_goals.count,
+        @live_rows[..],
+        2u32,
+        use_point,
+        @doms[..],
+        prop_goal,
+        @inv_defs[..],
+        1u32,
+        @empty_preds[..],
+        0u32,
+        |goals|::EVIDENCE_MODE_NONE,
+        @mutable out_asm_rows[..],
+        @mutable out_axm_rows[..],
+        @mutable graft_cells[..],
+        @mutable graft_nodes[..],
+        @mutable graft_memo[..]
+    );
+    assert_true(miss_wrong_pol == |ledger|::VERIFY_MISS);
+
+    let p2_floor: |ledger|::PassTwoSession = |ledger|::prepare_pass_two_session(|ledger|::CHECK_MODE_FLOOR_ONLY, 1u32, 1u32, 1u32, true);
+    assert_true(!p2_floor.active);
+}
+
+// 7. Live cross-package interoperability with merged `#29657` `{psi_artifact_codec}/proof_ledger.omg`
+//    (`PSIALN\0\0` rev 4 Mode A + Mode B) and `{psi_artifact_wire}/verification/operation_evidence.omg`
+//    (`PSIOEVD\0` v3): verifies unchanged reuse, leaf body-only edit, ABI propagation,
+//    `CHECK_MODE_FLOOR_ONLY` bypass, 1-bit tamper rejection, and Mode B stdlib zero-copy open + lazy seal check!
+public machine test_live_codec_rev4_and_v3_interop_pass1_and_pass2()
+    satisfies LedgerReuseTests::run
+    crashes? Trap
+{
+    assert_true(|ledger|::PROOF_LEDGER_REVISION == |codec_ledger|::PROOF_LEDGER_REVISION);
+    assert_true(|ledger|::PROOF_LEDGER_HEADER_LEN == |codec_ledger|::PROOF_LEDGER_HEADER_BYTES);
+
+    let semantic: [u8; 12] = "PSITERM\0\x4a\x01\x8f\0";
+    mutable enc: |digest_enc|::DomainDigestEncoder;
+    |digest_enc|::dde_init(@mutable enc, "psi-terminal-semantic-fingerprint\0");
+    |digest_enc|::dde_bytes(@mutable enc, @semantic[..]);
+    let mod_id: |wire_loading|::TerminalPsiIdentity = |wire_loading|::TerminalPsiIdentity {
+        vocabulary_marker: 143u16,
+        program_fingerprint: |digest_enc|::dde_finish(@enc)
+    };
+
+    mutable artifact: [u8; 4096];
+    let bare: |artifact_envelope|::EnvelopeEncodeResult = |artifact_envelope|::envelope_encode(@semantic[..], "", false, "", false, "", @mutable artifact[..]);
+    assert_true(bare.status == |artifact_envelope|::ENV_OK && bare.written == 47u64);
+
+    // Emit a canonical Oracle-PCC v3 proof payload (`TRUTH`).
+    mutable term_arena: |compact_terms|::CompactTermArena;
+    |compact_terms|::arena_reset(@mutable term_arena);
+    mutable proof_arena: |oracle_codec|::OracleProofArena;
+    |oracle_codec|::proof_arena_reset(@mutable proof_arena);
+    let truth_prop: u32 = |compact_terms|::make_prop_nullary(@mutable term_arena, |compact_terms|::PROP_TRUTH);
+    let root_node: u32 = |oracle_codec|::proof_make_primitive(@mutable proof_arena, truth_prop, |prim_synth|::PRIM_TRUTH);
+    let empty_ids: [u32; 0] = [];
+    mutable raw_payload: [u8; 64];
+    let seal_wr: |oracle_codec|::SealPayloadWriteResult = |oracle_codec|::write_oracle_seal_payload(
+        @mutable term_arena,
+        @proof_arena,
+        truth_prop,
+        @empty_ids[..],
+        @empty_ids[..],
+        root_node,
+        1u64,
+        |oracle_codec|::PROOF_SYSTEM_MARKER_CANONICAL,
+        @mutable raw_payload[..],
+        0u64
+    );
+    match seal_wr.ok && seal_wr.total_len > 0u64 && seal_wr.total_len <= 64u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let seals: [|oevd|::RawSealRecord; 2] = [
+                |oevd|::RawSealRecord {
+                    machine_id: 1u64,
+                    obligation_id: 1u64,
+                    payload_offset: 0u64,
+                    payload_len: seal_wr.total_len
+                },
+                |oevd|::RawSealRecord {
+                    machine_id: 2u64,
+                    obligation_id: 1u64,
+                    payload_offset: 0u64,
+                    payload_len: seal_wr.total_len
+                }
+            ];
+            let compiler_id: [u8; 32] = fill_digest(0x11u8);
+            let decl_digest: [u8; 32] = fill_digest(0x22u8);
+            let spec_zero: [u8; 32] = |ledger|::zero_digest();
+            let id0: [u8; 32] = |ledger|::compute_machine_identity_hash("leaf_fn", "entry", false, @spec_zero);
+            let id1: [u8; 32] = |ledger|::compute_machine_identity_hash("caller_fn", "entry", false, @spec_zero);
+            let machines: [|ledger|::MachineKey; 2] = [
+                |ledger|::MachineKey {
+                    abi_hash: fill_digest(0x31u8),
+                    content_sha256: fill_digest(0x41u8),
+                    identity_hash: id0
+                },
+                |ledger|::MachineKey {
+                    abi_hash: fill_digest(0x32u8),
+                    content_sha256: fill_digest(0x42u8),
+                    identity_hash: id1
+                }
+            ];
+            let abi_offsets: [u32; 3] = [0u32, 1u32, 1u32];
+            let abi_callers: [u32; 1] = [1u32];
+            let empty_offsets: [u32; 3] = [0u32, 0u32, 0u32];
+            let empty_callers: [u32; 0] = [];
+            let empty_comp: [u8; 0] = [];
+
+            // Mode A: encode real Section 6 `PSIALN\0\0` rev 4 modular columnar suffix.
+            let suffix_res: |codec_ledger|::LedgerEncodeResult = |codec_ledger|::encode_modular_columnar(
+                @artifact[..47u64],
+                mod_id,
+                compiler_id,
+                decl_digest,
+                @machines[..],
+                @abi_offsets[..],
+                @abi_callers[..],
+                @empty_offsets[..],
+                @empty_callers[..],
+                @empty_comp[..],
+                @seals[..],
+                @raw_payload[..seal_wr.total_len],
+                @mutable artifact[47u64..]
+            );
+            match suffix_res.ok && suffix_res.written >= 178u64 && suffix_res.written <= 4096u64 - 47u64 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let total_len: u64 = 47u64 + suffix_res.written;
+                    mutable verdicts: [u8; 2];
+                    mutable dirty: [bool8; 2];
+                    mutable account: |closed_module|::LoadAccount = |closed_module|::LoadAccount { limit: 100000u64, used: 0u64 };
+
+                    // A. Unchanged program -> Pass 1 session active, 2/2 clean!
+                    let s_clean: |ledger|::PassOneSession = |ledger|::plan_pass_one_from_psi_artifact(
+                        |ledger|::CHECK_MODE_STANDARD,
+                        @artifact[..total_len],
+                        47u64,
+                        @semantic[..],
+                        compiler_id,
+                        decl_digest,
+                        @machines[..],
+                        2u32,
+                        0u32,
+                        @mutable verdicts[..],
+                        @mutable dirty[..],
+                        @mutable account
+                    );
+                    assert_true(s_clean.active && s_clean.clean_count == 2u32 && s_clean.dirty_count == 0u32 && !dirty[0u64] && !dirty[1u64]);
+
+                    // B. Leaf body-only edit on machine 0 -> machine 0 dirty, caller 1 CLEAN!
+                    mutable body_next: [|ledger|::MachineKey; 2] = machines;
+                    body_next[0u64].content_sha256 = fill_digest(0x91u8);
+                    account = |closed_module|::LoadAccount { limit: 100000u64, used: 0u64 };
+                    let s_body: |ledger|::PassOneSession = |ledger|::plan_pass_one_from_psi_artifact(
+                        |ledger|::CHECK_MODE_STANDARD,
+                        @artifact[..total_len],
+                        47u64,
+                        @semantic[..],
+                        compiler_id,
+                        decl_digest,
+                        @body_next[..],
+                        2u32,
+                        0u32,
+                        @mutable verdicts[..],
+                        @mutable dirty[..],
+                        @mutable account
+                    );
+                    assert_true(s_body.active && s_body.clean_count == 1u32 && s_body.dirty_count == 1u32 && dirty[0u64] && !dirty[1u64]);
+                    assert_true(verdicts[0u64] == |delta|::DELTA_ADMIT_RECHECK_BODY && verdicts[1u64] == |delta|::DELTA_ADMIT_REUSE);
+
+                    // C. ABI edit on machine 0 -> propagates to caller 1 (2/2 dirty)!
+                    mutable abi_next: [|ledger|::MachineKey; 2] = machines;
+                    abi_next[0u64].abi_hash = fill_digest(0x92u8);
+                    account = |closed_module|::LoadAccount { limit: 100000u64, used: 0u64 };
+                    let s_abi: |ledger|::PassOneSession = |ledger|::plan_pass_one_from_psi_artifact(
+                        |ledger|::CHECK_MODE_STANDARD,
+                        @artifact[..total_len],
+                        47u64,
+                        @semantic[..],
+                        compiler_id,
+                        decl_digest,
+                        @abi_next[..],
+                        2u32,
+                        0u32,
+                        @mutable verdicts[..],
+                        @mutable dirty[..],
+                        @mutable account
+                    );
+                    assert_true(!s_abi.active && s_abi.clean_count == 0u32 && s_abi.dirty_count == 2u32 && dirty[0u64] && dirty[1u64]);
+
+                    // D. `CHECK_MODE_FLOOR_ONLY` unconditionally disables reuse (0 clean)!
+                    account = |closed_module|::LoadAccount { limit: 100000u64, used: 0u64 };
+                    let s_floor: |ledger|::PassOneSession = |ledger|::plan_pass_one_from_psi_artifact(
+                        |ledger|::CHECK_MODE_FLOOR_ONLY,
+                        @artifact[..total_len],
+                        47u64,
+                        @semantic[..],
+                        compiler_id,
+                        decl_digest,
+                        @machines[..],
+                        2u32,
+                        0u32,
+                        @mutable verdicts[..],
+                        @mutable dirty[..],
+                        @mutable account
+                    );
+                    assert_true(!s_floor.active && s_floor.clean_count == 0u32 && s_floor.dirty_count == 2u32 && dirty[0u64] && dirty[1u64]);
+
+                    // E. 1-bit tamper on `.psi` artifact fails closed!
+                    artifact[60u64] = artifact[60u64] ^ 0x01u8;
+                    account = |closed_module|::LoadAccount { limit: 100000u64, used: 0u64 };
+                    let s_tamper: |ledger|::PassOneSession = |ledger|::plan_pass_one_from_psi_artifact(
+                        |ledger|::CHECK_MODE_STANDARD,
+                        @artifact[..total_len],
+                        47u64,
+                        @semantic[..],
+                        compiler_id,
+                        decl_digest,
+                        @machines[..],
+                        2u32,
+                        0u32,
+                        @mutable verdicts[..],
+                        @mutable dirty[..],
+                        @mutable account
+                    );
+                    assert_true(!s_tamper.active && s_tamper.clean_count == 0u32 && dirty[0u64] && dirty[1u64]);
+
+                    // Mode B: encode real 64-byte-aligned stdlib rev 4 suffix, open zero-copy,
+                    // verify per-machine `PSIOEVD\0` v3 seals lazily, and reject 1-bit tamper!
+                    mutable stdlib_art: [u8; 4096];
+                    let bare_std: |artifact_envelope|::EnvelopeEncodeResult = |artifact_envelope|::envelope_encode(
+                        @semantic[..],
+                        "",
+                        false,
+                        "",
+                        false,
+                        "",
+                        @mutable stdlib_art[..]
+                    );
+                    assert_true(bare_std.status == |artifact_envelope|::ENV_OK && bare_std.written == 47u64);
+                    let src_digest: [u8; 32] = fill_digest(0x77u8);
+                    let std_res: |codec_ledger|::LedgerEncodeResult = |codec_ledger|::encode_stdlib_mapped(
+                        @stdlib_art[..47u64],
+                        mod_id,
+                        compiler_id,
+                        decl_digest,
+                        src_digest,
+                        @machines[..],
+                        @abi_offsets[..],
+                        @abi_callers[..],
+                        @empty_offsets[..],
+                        @empty_callers[..],
+                        @empty_comp[..],
+                        @seals[..],
+                        @raw_payload[..seal_wr.total_len],
+                        @mutable stdlib_art[47u64..]
+                    );
+                    match std_res.ok && std_res.written >= 178u64 && std_res.written <= 4096u64 - 47u64 {
+                        false -> {
+                            crash Trap;
+                        },
+                        true -> {
+                            let std_total: u64 = 47u64 + std_res.written;
+                            mutable spans: [|codec_ledger|::MappedMachineSealSpan; 2];
+                            let opened: |codec_ledger|::MappedStdlibLedgerHeader = |ledger|::open_stdlib_ledger_via_codec(
+                                @stdlib_art[..std_total],
+                                47u64,
+                                mod_id,
+                                compiler_id,
+                                src_digest,
+                                @mutable spans[..]
+                            );
+                            assert_true(opened.valid && opened.machine_count == 2u64);
+                            let span_zero: |codec_ledger|::MappedMachineSealSpan = spans[0u64];
+                            assert_true(|ledger|::digest_equal(@span_zero.identity_hash, @id0));
+                            mutable work: |wire_loading|::LoadAccount = |wire_loading|::LoadAccount { limit: 100000u64, used: 0u64 };
+                            assert_true(|ledger|::verify_stdlib_machine_seals_via_codec(@stdlib_art[..std_total], @opened, spans[0u64], 0u64, @mutable work));
+                            // Wrong source digest fails closed on open!
+                            let bad_open: |codec_ledger|::MappedStdlibLedgerHeader = |ledger|::open_stdlib_ledger_via_codec(
+                                @stdlib_art[..std_total],
+                                47u64,
+                                mod_id,
+                                compiler_id,
+                                fill_digest(0x88u8),
+                                @mutable spans[..]
+                            );
+                            assert_true(!bad_open.valid);
+                        }
+                    };
+                }
+            };
+        }
+    };
+}

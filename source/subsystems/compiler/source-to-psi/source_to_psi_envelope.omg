@@ -1098,14 +1098,12 @@ public data LoweredProofDigests [copy] {
 // body-only edit triggers `PARTIAL_RECHECK` instead of `FULL_RECHECK`.
 public machine compute_lowered_proof_digests(
     program: @|lowered_program|::LoweredProgram,
+    index_expansion_terms: u64,
     out_decl_ids: @mutable [u64],
-    out_abi_hashes: @mutable [u64],
+    out_abi_hashes: @mutable [[u8; 32]],
     out_content_digests: @mutable [[u8; 32]]
 ) -> LoweredProofDigests {
-    let zero32: [u8; 32] = [
-        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-        0u8, 0u8
-    ];
+    mutable zero32: [u8; 32];
     let machine_count: u64 = program.machine_count as u64;
     let outcome: LoweredProofDigests = match machine_count > out_decl_ids.length || machine_count > out_abi_hashes.length || machine_count > out_content_digests.length
             || machine_count > |lowered_program|::MAX_LOWERED_MACHINES {
@@ -1117,7 +1115,8 @@ public machine compute_lowered_proof_digests(
             },
         false -> {
             mutable domain_digest_encoder: |digest_enc|::DomainDigestEncoder;
-            |digest_enc|::dde_init(@mutable domain_digest_encoder, "omega-tier6a-pure-declarations-v2\0");
+            |digest_enc|::dde_init(@mutable domain_digest_encoder, "omega-tier6a-pure-declarations-v4\0");
+            |digest_enc|::dde_u64(@mutable domain_digest_encoder, index_expansion_terms);
             |digest_enc|::dde_len(@mutable domain_digest_encoder, machine_count);
             |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.literal_count);
             let literal_bytes: @[u8] = |lowered_program|::literal_bytes_slice(program);
@@ -1158,7 +1157,7 @@ public machine compute_lowered_proof_digests(
 
             hash_all_machines(program, @mutable domain_digest_encoder, machine_count, 0u64, out_decl_ids, out_abi_hashes, out_content_digests);
 
-            |digest_enc|::dde_init(@mutable domain_digest_encoder, "omega-tier6a-pure-program-fp-v2\0");
+            |digest_enc|::dde_init(@mutable domain_digest_encoder, "omega-tier6a-pure-program-fp-v4\0");
             |digest_enc|::dde_raw(@mutable domain_digest_encoder, @declaration_digest[..]);
             |digest_enc|::dde_len(@mutable domain_digest_encoder, machine_count);
             fold_program_fp(@mutable domain_digest_encoder, @out_decl_ids[..], @out_abi_hashes[..], @out_content_digests[..], machine_count, 0u64);
@@ -1183,16 +1182,6 @@ public machine compute_lowered_proof_digests(
         transition count <= capacity {
             true -> count,
             false -> capacity
-        }
-    }
-
-    machine digest_prefix_u64(
-        digest: @[u8; 32]
-    ) -> u64 {
-        let raw: u64 = (digest[0u64] as u64) | ((digest[1u64] as u64) << 8u64) | ((digest[2u64] as u64) << 16u64) | ((digest[3u64] as u64) << 24u64) | ((digest[4u64] as u64) << 32u64) | ((digest[5u64] as u64) << 40u64) | ((digest[6u64] as u64) << 48u64) | ((digest[7u64] as u64) << 56u64);
-        transition raw == 0u64 {
-            true -> 1u64,
-            false -> raw
         }
     }
 
@@ -1323,7 +1312,7 @@ public machine compute_lowered_proof_digests(
         count: u64,
         slot: u64,
         out_decl_ids: @mutable [u64],
-        out_abi_hashes: @mutable [u64],
+        out_abi_hashes: @mutable [[u8; 32]],
         out_content_digests: @mutable [[u8; 32]]
     )
         requires count <= |lowered_program|::MAX_LOWERED_MACHINES
@@ -1344,7 +1333,7 @@ public machine compute_lowered_proof_digests(
                 let locals_ok: bool8 = local_start <= program.locals.length && local_count <= program.locals.length - local_start;
                 let blocks_ok: bool8 = block_start <= program.blocks.length && block_count <= program.blocks.length - block_start;
 
-                |digest_enc|::dde_init(enc, "omega-tier6a-pure-machine-abi-v2\0");
+                |digest_enc|::dde_init(enc, "omega-tier6a-pure-machine-abi-v4\0");
                 |digest_enc|::dde_u64(enc, slot + 1u64);
                 |digest_enc|::dde_u32(enc, machine_row.sym_id);
                 |digest_enc|::dde_u32(enc, machine_row.spec_id);
@@ -1369,10 +1358,9 @@ public machine compute_lowered_proof_digests(
                     false -> {}
                 };
                 let abi_digest: [u8; 32] = |digest_enc|::dde_finish(enc);
-                let abi_hash: u64 = digest_prefix_u64(@abi_digest);
 
-                |digest_enc|::dde_init(enc, "omega-tier6a-pure-machine-content-v2\0");
-                |digest_enc|::dde_u64(enc, abi_hash);
+                |digest_enc|::dde_init(enc, "omega-tier6a-pure-machine-content-v4\0");
+                |digest_enc|::dde_raw(enc, @abi_digest[..]);
                 |digest_enc|::dde_u32(enc, machine_row.block_count);
                 |digest_enc|::dde_u32(enc, machine_row.local_count);
                 let rel_entry: u32 = match machine_row.entry_block > machine_row.block_start {
@@ -1391,7 +1379,7 @@ public machine compute_lowered_proof_digests(
                 let content_digest: [u8; 32] = |digest_enc|::dde_finish(enc);
 
                 out_decl_ids[slot] = slot + 1u64;
-                out_abi_hashes[slot] = abi_hash;
+                out_abi_hashes[slot] = abi_digest;
                 out_content_digests[slot] = content_digest;
                 hash_all_machines(program, enc, count, slot + 1u64, out_decl_ids, out_abi_hashes, out_content_digests)
             }
@@ -1401,7 +1389,7 @@ public machine compute_lowered_proof_digests(
     machine fold_program_fp(
         enc: @mutable |digest_enc|::DomainDigestEncoder,
         decl_ids: @[u64],
-        abi_hashes: @[u64],
+        abi_hashes: @[[u8; 32]],
         content_digests: @[[u8; 32]],
         count: u64,
         slot: u64
@@ -1413,7 +1401,7 @@ public machine compute_lowered_proof_digests(
             false -> {},
             true -> {
                 |digest_enc|::dde_u64(enc, decl_ids[slot]);
-                |digest_enc|::dde_u64(enc, abi_hashes[slot]);
+                |digest_enc|::dde_raw(enc, @abi_hashes[slot][..]);
                 |digest_enc|::dde_raw(enc, @content_digests[slot][..]);
                 fold_program_fp(enc, decl_ids, abi_hashes, content_digests, count, slot + 1u64)
             }

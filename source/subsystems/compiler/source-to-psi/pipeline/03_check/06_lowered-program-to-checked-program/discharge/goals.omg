@@ -1,11 +1,39 @@
 use {stage06_proof_search}/translation.omg as graph;
 use {stage06_proof_search}/fact_tables.omg as tables;
+use knowledge_index.omg as knowledge;
+
+// Evidence collection modes mirroring Rust `discharge/goals.rs`:
+// - `EVIDENCE_MODE_NONE`: verify every hypothesis resolves, without recording row IDs.
+// - `EVIDENCE_MODE_COLLECTION` / `EVIDENCE_MODE_RETAINED`: verify and record live row IDs.
+public const EVIDENCE_MODE_NONE: u8 = 0u8;
+public const EVIDENCE_MODE_COLLECTION: u8 = 1u8;
+public const EVIDENCE_MODE_RETAINED: u8 = 2u8;
+
+// Origin tag for canonical boolean literal terms (`field == 0u32` for false,
+// `field == 1u32` for true) used in Pass 2 boolean polarity inversion proofs.
+public const ORIGIN_BOOL_LITERAL: u8 = 240u8;
 
 // Build an acyclic proof problem in the caller's arena. A missing actual,
 // failed allocation or malformed edge poisons the entire query.
 public data Goals [copy] {
     count: u32;
     failed: bool8;
+}
+
+public data HypothesisResolution [copy] {
+    ok: bool8;
+    resolved_count: u32;
+}
+
+public machine evidence_mode_needs_rows(
+    mode: u8
+) -> bool8 {
+    transition {
+        mode == EVIDENCE_MODE_NONE -> false,
+        mode == EVIDENCE_MODE_COLLECTION -> true,
+        mode == EVIDENCE_MODE_RETAINED -> true,
+        _ -> false
+    }
 }
 
 public machine append(
@@ -15,18 +43,17 @@ public machine append(
 ) -> u32 {
     let entry_id: u32 = state.count;
     let slot: u64 = entry_id as u64;
-    let outcome: u32 = match
-    state.failed || slot >= cells.length || entry_id == |graph|::INVALID {
+    let outcome: u32 = match state.failed || slot >= cells.length || entry_id == |graph|::INVALID {
         true -> {
             state.failed = true;
             |graph|::INVALID
-        }, false -> {
+        },
+        false -> {
             cells[slot] = |graph|::Cell { node: node, .. };
             state.count = entry_id + 1u32;
             entry_id
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -37,14 +64,13 @@ public machine relation(
     left: |graph|::Endpoint,
     right: |graph|::Endpoint
 ) -> u32 {
-    let outcome: u32 = match left.subject <
-    state.count && right.subject < state.count && (|graph|::relation(kind) || kind == |graph|::MODULAR_EQUAL) {
-        true -> append(state, cells, |graph|::Node { kind: kind, left: left, right: right,.. }), false -> {
+    let outcome: u32 = match left.subject < state.count && right.subject < state.count && (|graph|::relation(kind) || kind == |graph|::MODULAR_EQUAL) {
+        true -> append(state, cells, |graph|::Node { kind: kind, left: left, right: right,.. }),
+        false -> {
             state.failed = true;
             |graph|::INVALID
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -55,13 +81,385 @@ public machine compound(
     left: u32,
     right: u32
 ) -> u32 {
-    let outcome: u32 = match left <
-    state.count && right < state.count && (kind == |tables|::PROP_DISJUNCTION || kind == |tables|::PROP_CONJUNCTION || kind == |tables|::PROP_IMPLICATION) {
-        true -> append(state, cells, |graph|::Node { kind: kind, left: |graph|::point(left), right: |graph|::point(right),.. }), false -> {
+    let outcome: u32 = match left < state.count && right < state.count && (kind == |tables|::PROP_DISJUNCTION || kind == |tables|::PROP_CONJUNCTION
+            || kind == |tables|::PROP_IMPLICATION) {
+        true -> append(state, cells, |graph|::Node { kind: kind, left: |graph|::point(left), right: |graph|::point(right),.. }),
+        false -> {
             state.failed = true;
             |graph|::INVALID
         }
-    }
-    ;
+    };
     outcome
+}
+
+public machine truth_prop(
+    state: @mutable Goals,
+    cells: @mutable [|graph|::Cell]
+) -> u32 {
+    append(state, cells, |graph|::Node { kind: |tables|::PROP_TRUTH,.. })
+}
+
+public machine falsehood_prop(
+    state: @mutable Goals,
+    cells: @mutable [|graph|::Cell]
+) -> u32 {
+    append(state, cells, |graph|::Node { kind: |tables|::PROP_FALSEHOOD,.. })
+}
+
+public machine bool_literal_term(
+    state: @mutable Goals,
+    cells: @mutable [|graph|::Cell],
+    truth_value: bool8
+) -> |graph|::Endpoint {
+    let literal_field: u32 = match truth_value {
+        true -> 1u32,
+        false -> 0u32
+    };
+    let entry_id: u32 = append(
+        state,
+        cells,
+        |graph|::Node {
+            kind: |graph|::TERM,
+            width: 0u32,
+            key: |graph|::TermKey {
+                origin: ORIGIN_BOOL_LITERAL,
+                root: 0u32,
+                version: 0u32,
+                field: literal_field
+            },
+            ..
+        }
+    );
+    |graph|::point(entry_id)
+}
+
+public machine term_key_equal(
+    left_key: |graph|::TermKey,
+    right_key: |graph|::TermKey
+) -> bool8 {
+    left_key.origin == right_key.origin && left_key.root == right_key.root && left_key.version == right_key.version && left_key.field == right_key.field
+}
+
+public machine endpoint_equal(
+    left_endpoint: |graph|::Endpoint,
+    right_endpoint: |graph|::Endpoint
+) -> bool8 {
+    left_endpoint.subject == right_endpoint.subject && left_endpoint.offset == right_endpoint.offset
+}
+
+machine is_binary_relation_kind(
+    kind: u64
+) -> bool8 {
+    transition kind {
+        |tables|::PROP_EQUAL -> true,
+        |tables|::PROP_LESS_THAN -> true,
+        |tables|::PROP_LESS_OR_EQUAL -> true,
+        |tables|::PROP_MATH_EQUAL -> true,
+        |tables|::PROP_MATH_LESS_THAN -> true,
+        |tables|::PROP_MATH_LESS_OR_EQUAL -> true,
+        |graph|::MODULAR_EQUAL -> true,
+        _ -> false
+    }
+}
+
+machine is_binary_compound_kind(
+    kind: u64
+) -> bool8 {
+    transition kind {
+        |tables|::PROP_IMPLICATION -> true,
+        |tables|::PROP_CONJUNCTION -> true,
+        |tables|::PROP_DISJUNCTION -> true,
+        _ -> false
+    }
+}
+
+// Structural proposition equality across two goal arenas (e.g., certificate
+// arena vs live query arena) using a fixed stack and tail-recursive loop.
+// Fails closed on out-of-range node IDs, stack/step budget exhaustion, or
+// unknown node kinds.
+public machine proposition_equal(
+    left_cells: @[|graph|::Cell],
+    left_count: u32,
+    left_prop: u32,
+    right_cells: @[|graph|::Cell],
+    right_count: u32,
+    right_prop: u32,
+    step_budget: u32
+) -> bool8 {
+    let left_limit: u64 = left_count as u64;
+    let right_limit: u64 = right_count as u64;
+    let outcome: bool8 = match left_limit > left_cells.length || right_limit > right_cells.length || step_budget == 0u32 {
+        true -> false,
+        false -> {
+            mutable left_stack: [u32; 64];
+            mutable right_stack: [u32; 64];
+            left_stack[0u64] = left_prop;
+            right_stack[0u64] = right_prop;
+            compare_stack(left_cells, left_limit, right_cells, right_limit, @mutable left_stack[..], @mutable right_stack[..], 1u64, step_budget)
+        }
+    };
+    outcome
+
+    machine compare_stack(
+        left_cells: @[|graph|::Cell],
+        left_limit: u64,
+        right_cells: @[|graph|::Cell],
+        right_limit: u64,
+        left_stack: @mutable [u32],
+        right_stack: @mutable [u32],
+        stack_depth: u64,
+        remaining_steps: u32
+    ) -> bool8
+        requires left_limit <= left_cells.length && right_limit <= right_cells.length
+        requires left_stack.length == 64u64 && right_stack.length == 64u64 && stack_depth <= 64u64
+        terminates by remaining_steps
+    {
+        let equal: bool8 = match {
+            stack_depth == 0u64 -> true,
+            remaining_steps == 0u32 -> false,
+            _ -> {
+                let top_slot: u64 = stack_depth - 1u64;
+                let left_slot: u64 = left_stack[top_slot] as u64;
+                let right_slot: u64 = right_stack[top_slot] as u64;
+                match left_slot >= left_limit || right_slot >= right_limit {
+                    true -> false,
+                    false -> {
+                        let left_node: |graph|::Node = left_cells[left_slot].node;
+                        let right_node: |graph|::Node = right_cells[right_slot].node;
+                        let next_steps: u32 = remaining_steps - 1u32;
+                        match {
+                            left_node.kind != right_node.kind -> false,
+                            left_node.kind == |tables|::PROP_TRUTH || left_node.kind == |tables|::PROP_FALSEHOOD ->
+                                compare_stack(left_cells, left_limit, right_cells, right_limit, left_stack, right_stack, top_slot, next_steps),
+                            left_node.kind == |graph|::TERM ->
+                                match left_node.width == right_node.width && term_key_equal(left_node.key, right_node.key) {
+                                    false -> false,
+                                    true -> compare_stack(left_cells, left_limit, right_cells, right_limit, left_stack, right_stack, top_slot, next_steps)
+                                },
+                            is_binary_relation_kind(left_node.kind) ->
+                                match left_node.left.offset == right_node.left.offset && left_node.right.offset == right_node.right.offset && top_slot + 2u64 <= 64u64 {
+                                    false -> false,
+                                    true -> {
+                                        left_stack[top_slot] = left_node.left.subject;
+                                        right_stack[top_slot] = right_node.left.subject;
+                                        left_stack[top_slot + 1u64] = left_node.right.subject;
+                                        right_stack[top_slot + 1u64] = right_node.right.subject;
+                                        compare_stack(left_cells, left_limit, right_cells, right_limit, left_stack, right_stack, top_slot + 2u64, next_steps)
+                                    }
+                                },
+                            is_binary_compound_kind(left_node.kind) ->
+                                match top_slot + 2u64 <= 64u64 {
+                                    false -> false,
+                                    true -> {
+                                        left_stack[top_slot] = left_node.left.subject;
+                                        right_stack[top_slot] = right_node.left.subject;
+                                        left_stack[top_slot + 1u64] = left_node.right.subject;
+                                        right_stack[top_slot + 1u64] = right_node.right.subject;
+                                        compare_stack(left_cells, left_limit, right_cells, right_limit, left_stack, right_stack, top_slot + 2u64, next_steps)
+                                    }
+                                },
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        };
+        equal
+    }
+}
+
+// Finds a dominating live knowledge row whose role (assumption vs axiom) and
+// proposition match `cert_prop`. Fails closed with `|graph|::INVALID` if no
+// dominating row with the required role matches.
+public machine find_live_hypothesis_row(
+    cert_cells: @[|graph|::Cell],
+    cert_count: u32,
+    cert_prop: u32,
+    live_cells: @[|graph|::Cell],
+    live_count: u32,
+    live_rows: @[|knowledge|::IndexedRow],
+    live_row_count: u32,
+    point: |knowledge|::UsePoint,
+    doms: @[|knowledge|::DominanceInterval],
+    expect_axiom: bool8
+) -> u32 {
+    let row_limit: u64 = live_row_count as u64;
+    transition row_limit > live_rows.length || (live_count as u64) > live_cells.length || (cert_count as u64) > cert_cells.length {
+        true -> |graph|::INVALID,
+        false -> scan_rows(cert_cells, cert_count, cert_prop, live_cells, live_count, live_rows, row_limit, point, doms, expect_axiom, 0u64)
+    }
+
+    machine scan_rows(
+        cert_cells: @[|graph|::Cell],
+        cert_count: u32,
+        cert_prop: u32,
+        live_cells: @[|graph|::Cell],
+        live_count: u32,
+        live_rows: @[|knowledge|::IndexedRow],
+        row_limit: u64,
+        point: |knowledge|::UsePoint,
+        doms: @[|knowledge|::DominanceInterval],
+        expect_axiom: bool8,
+        row_index: u64
+    ) -> u32
+        requires row_limit <= live_rows.length && row_index <= row_limit
+        terminates by row_limit - row_index
+    {
+        let result_id: u32 = match row_index < row_limit {
+            false -> |graph|::INVALID,
+            true -> {
+                let row: |knowledge|::IndexedRow = live_rows[row_index];
+                let expected_flags: u8 = match expect_axiom {
+                    true -> |knowledge|::ROW_AXIOM,
+                    false -> 0u8
+                };
+                let role_matches: bool8 = row.flags == expected_flags;
+                let row_visible: bool8 = role_matches && |knowledge|::visible(row, point, doms);
+                let prop_matches: bool8 = row_visible && proposition_equal(cert_cells, cert_count, cert_prop, live_cells, live_count, row.prop, 64u32);
+                match prop_matches && row_index < 4294967295u64 {
+                    true -> row_index as u32,
+                    false ->
+                        scan_rows(cert_cells, cert_count, cert_prop, live_cells, live_count, live_rows, row_limit, point, doms, expect_axiom, row_index + 1u64)
+                }
+            }
+        };
+        result_id
+    }
+}
+
+// Resolves all certificate assumptions and axioms against live dominating rows
+// at `point`, writing dense row IDs only when `evidence_mode` requires them.
+// Mirrors Rust `resolve_hypothesis_rows_for_certificate`: fails closed if ANY
+// assumption or axiom is missing, non-dominating, or has the wrong role.
+public machine resolve_hypothesis_rows_for_certificate(
+    cert_cells: @[|graph|::Cell],
+    cert_count: u32,
+    cert_assumptions: @[u32],
+    assumption_count: u32,
+    cert_axioms: @[u32],
+    axiom_count: u32,
+    live_cells: @[|graph|::Cell],
+    live_count: u32,
+    live_rows: @[|knowledge|::IndexedRow],
+    live_row_count: u32,
+    point: |knowledge|::UsePoint,
+    doms: @[|knowledge|::DominanceInterval],
+    evidence_mode: u8,
+    out_assumption_rows: @mutable [u32],
+    out_axiom_rows: @mutable [u32]
+) -> HypothesisResolution {
+    let asm_limit: u64 = assumption_count as u64;
+    let axm_limit: u64 = axiom_count as u64;
+    let needs_rows: bool8 = evidence_mode_needs_rows(evidence_mode);
+    let mode_valid: bool8 = evidence_mode == EVIDENCE_MODE_NONE || evidence_mode == EVIDENCE_MODE_COLLECTION || evidence_mode == EVIDENCE_MODE_RETAINED;
+    let buffers_valid: bool8 = asm_limit <= cert_assumptions.length && axm_limit <= cert_axioms.length && (!needs_rows || (asm_limit <= out_assumption_rows.length
+        && axm_limit <= out_axiom_rows.length));
+    let outcome: HypothesisResolution = match !mode_valid || !buffers_valid || (live_row_count as u64) > live_rows.length {
+        true -> HypothesisResolution { ok: false, resolved_count: 0u32 },
+        false -> {
+            let assumptions_ok: bool8 = resolve_slice(
+                cert_cells,
+                cert_count,
+                cert_assumptions,
+                asm_limit,
+                live_cells,
+                live_count,
+                live_rows,
+                live_row_count,
+                point,
+                doms,
+                false,
+                needs_rows,
+                out_assumption_rows,
+                0u64
+            );
+            let axioms_ok: bool8 = assumptions_ok && resolve_slice(
+                cert_cells,
+                cert_count,
+                cert_axioms,
+                axm_limit,
+                live_cells,
+                live_count,
+                live_rows,
+                live_row_count,
+                point,
+                doms,
+                true,
+                needs_rows,
+                out_axiom_rows,
+                0u64
+            );
+            match axioms_ok && (asm_limit + axm_limit) <= 4294967295u64 {
+                true -> HypothesisResolution { ok: true, resolved_count: (asm_limit + axm_limit) as u32 },
+                false -> HypothesisResolution { ok: false, resolved_count: 0u32 }
+            }
+        }
+    };
+    outcome
+
+    machine resolve_slice(
+        cert_cells: @[|graph|::Cell],
+        cert_count: u32,
+        cert_props: @[u32],
+        limit: u64,
+        live_cells: @[|graph|::Cell],
+        live_count: u32,
+        live_rows: @[|knowledge|::IndexedRow],
+        live_row_count: u32,
+        point: |knowledge|::UsePoint,
+        doms: @[|knowledge|::DominanceInterval],
+        expect_axiom: bool8,
+        write_rows: bool8,
+        out_rows: @mutable [u32],
+        cursor: u64
+    ) -> bool8
+        requires limit <= cert_props.length && cursor <= limit && (!write_rows || limit <= out_rows.length)
+        terminates by limit - cursor
+    {
+        let resolved: bool8 = match cursor < limit {
+            false -> true,
+            true -> {
+                let row_id: u32 = find_live_hypothesis_row(
+                    cert_cells,
+                    cert_count,
+                    cert_props[cursor],
+                    live_cells,
+                    live_count,
+                    live_rows,
+                    live_row_count,
+                    point,
+                    doms,
+                    expect_axiom
+                );
+                match row_id == |graph|::INVALID {
+                    true -> false,
+                    false -> {
+                        match write_rows {
+                            true -> {
+                                out_rows[cursor] = row_id;
+                            },
+                            false -> {}
+                        };
+                        resolve_slice(
+                            cert_cells,
+                            cert_count,
+                            cert_props,
+                            limit,
+                            live_cells,
+                            live_count,
+                            live_rows,
+                            live_row_count,
+                            point,
+                            doms,
+                            expect_axiom,
+                            write_rows,
+                            out_rows,
+                            cursor + 1u64
+                        )
+                    }
+                }
+            }
+        };
+        resolved
+    }
 }

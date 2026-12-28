@@ -1,0 +1,243 @@
+use {omega_arena}/csr_table.omg as csr;
+use pass_two_reuse.omg;
+
+public trait Stage06PassTwoReuseTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine expect_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_digest(
+    seed: u8
+) -> [u8; 32] {
+    mutable out: [u8; 32];
+    fill_step(@mutable out, seed, 0u64);
+    out
+
+    machine fill_step(
+        out: @mutable [u8; 32],
+        seed: u8,
+        cursor: u64
+    )
+        requires cursor <= 32u64
+        terminates by 32u64 - cursor
+    {
+        match cursor < 32u64 {
+            false -> {},
+            true -> {
+                out[cursor] = seed ^ ((cursor as u8) +% 3u8);
+                fill_step(out, seed, cursor + 1u64)
+            }
+        };
+    }
+}
+
+public machine test_pass_two_reuse_propagation_and_guards()
+    satisfies Stage06PassTwoReuseTests::run
+    crashes? Trap
+{
+    // Call chain: 2 calls 1, 1 calls 0 -> rev_call[0] = [1], rev_call[1] = [2], rev_call[2] = [].
+    let rev_offsets: [u32; 4] = [0u32, 1u32, 2u32, 2u32];
+    let rev_items: [u32; 2] = [1u32, 2u32];
+    let rev_hdr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 3u32, item_count: 2u32 };
+
+    mutable p1_snaps: [|pass_two_reuse|::PassOneSnapshotRow; 3];
+    mutable p2_snaps: [|pass_two_reuse|::PassOneSnapshotRow; 3];
+    p1_snaps[0u64] = |pass_two_reuse|::PassOneSnapshotRow {
+        machine_id: 0u32,
+        obligations_len: 4u32,
+        beyond_digest: make_digest(0x11u8),
+        call_witnesses_digest: make_digest(0x21u8),
+        pass1_admitted: true,
+        ..
+    };
+    p1_snaps[1u64] = |pass_two_reuse|::PassOneSnapshotRow {
+        machine_id: 1u32,
+        obligations_len: 3u32,
+        beyond_digest: make_digest(0x12u8),
+        call_witnesses_digest: make_digest(0x22u8),
+        pass1_admitted: true,
+        ..
+    };
+    p1_snaps[2u64] = |pass_two_reuse|::PassOneSnapshotRow {
+        machine_id: 2u32,
+        obligations_len: 2u32,
+        beyond_digest: make_digest(0x13u8),
+        call_witnesses_digest: make_digest(0x23u8),
+        pass1_admitted: true,
+        ..
+    };
+    p2_snaps[0u64] = p1_snaps[0u64];
+    p2_snaps[1u64] = p1_snaps[1u64];
+    p2_snaps[2u64] = p1_snaps[2u64];
+
+    mutable cfg_seeds: [bool8; 3];
+    mutable cfg_aff: [bool8; 3];
+    mutable eq_seeds: [bool8; 3];
+    mutable eq_aff: [bool8; 3];
+    mutable queue: [u32; 3];
+    mutable marks: [u32; 3];
+    mutable plans: [|pass_two_reuse|::PassTwoMachinePlan; 3];
+
+    // 1. `#29537` win: RECHECK_BRANCH_POLARITY on callee 0 keeps ALL 3 machines
+    //    `eligible_affine = true` (0 full rechecks!) while triggering proof recheck transitively.
+    let levels_pol: [u8; 3] = [
+        |pass_two_reuse|::RECHECK_BRANCH_POLARITY,
+        |pass_two_reuse|::RECHECK_NONE,
+        |pass_two_reuse|::RECHECK_NONE
+    ];
+    let pol_sum: |pass_two_reuse|::PassTwoPlanSummary = |pass_two_reuse|::plan_pass_two_reuse(
+        false,
+        3u32,
+        @levels_pol[..],
+        @p1_snaps[..],
+        @p2_snaps[..],
+        rev_hdr,
+        @rev_offsets[..],
+        @rev_items[..],
+        @mutable cfg_seeds[..],
+        @mutable cfg_aff[..],
+        @mutable eq_seeds[..],
+        @mutable eq_aff[..],
+        @mutable queue[..],
+        @mutable marks[..],
+        @mutable plans[..]
+    );
+    expect_true(pol_sum.ok && pol_sum.affine_reused_count == 3u32 && pol_sum.proof_reused_count == 0u32 && pol_sum.full_recheck_count == 0u32);
+    expect_true(plans[0u64].eligible_affine && plans[1u64].eligible_affine && plans[2u64].eligible_affine);
+    expect_true(plans[2u64].reuse_mode == |pass_two_reuse|::PASS2_MODE_REUSE_AFFINE_ONLY);
+
+    // 2. `#29419` win: `applied_operations_changed` on machine 1 invalidates proofs
+    //    on 1 & caller 2, keeps 0 fully reused (`REUSE_ALL`), and keeps ALL 3 `eligible_affine`!
+    let levels_none: [u8; 3] = [
+        |pass_two_reuse|::RECHECK_NONE,
+        |pass_two_reuse|::RECHECK_NONE,
+        |pass_two_reuse|::RECHECK_NONE
+    ];
+    p2_snaps[1u64].applied_operations_changed = true;
+    let eq_sum: |pass_two_reuse|::PassTwoPlanSummary = |pass_two_reuse|::plan_pass_two_reuse(
+        false,
+        3u32,
+        @levels_none[..],
+        @p1_snaps[..],
+        @p2_snaps[..],
+        rev_hdr,
+        @rev_offsets[..],
+        @rev_items[..],
+        @mutable cfg_seeds[..],
+        @mutable cfg_aff[..],
+        @mutable eq_seeds[..],
+        @mutable eq_aff[..],
+        @mutable queue[..],
+        @mutable marks[..],
+        @mutable plans[..]
+    );
+    expect_true(eq_sum.ok && eq_sum.affine_reused_count == 3u32 && eq_sum.proof_reused_count == 1u32);
+    expect_true(plans[0u64].reuse_mode == |pass_two_reuse|::PASS2_MODE_REUSE_ALL);
+    expect_true(plans[1u64].reuse_mode == |pass_two_reuse|::PASS2_MODE_REUSE_AFFINE_ONLY);
+    expect_true(plans[2u64].reuse_mode == |pass_two_reuse|::PASS2_MODE_REUSE_AFFINE_ONLY);
+    p2_snaps[1u64].applied_operations_changed = false;
+
+    // 3. `RECHECK_BODY` on machine 1 propagates CFG/affine invalidation to 1 and caller 2, while 0 stays `REUSE_ALL`.
+    let levels_body: [u8; 3] = [
+        |pass_two_reuse|::RECHECK_NONE,
+        |pass_two_reuse|::RECHECK_BODY,
+        |pass_two_reuse|::RECHECK_NONE
+    ];
+    let body_sum: |pass_two_reuse|::PassTwoPlanSummary = |pass_two_reuse|::plan_pass_two_reuse(
+        false,
+        3u32,
+        @levels_body[..],
+        @p1_snaps[..],
+        @p2_snaps[..],
+        rev_hdr,
+        @rev_offsets[..],
+        @rev_items[..],
+        @mutable cfg_seeds[..],
+        @mutable cfg_aff[..],
+        @mutable eq_seeds[..],
+        @mutable eq_aff[..],
+        @mutable queue[..],
+        @mutable marks[..],
+        @mutable plans[..]
+    );
+    expect_true(body_sum.ok && body_sum.affine_reused_count == 1u32 && body_sum.proof_reused_count == 1u32 && body_sum.full_recheck_count == 2u32);
+    expect_true(plans[0u64].reuse_mode == |pass_two_reuse|::PASS2_MODE_REUSE_ALL);
+    expect_true(plans[1u64].reuse_mode == |pass_two_reuse|::PASS2_MODE_FULL_RECHECK);
+    expect_true(plans[2u64].reuse_mode == |pass_two_reuse|::PASS2_MODE_FULL_RECHECK);
+
+    // 4. Mechanical snapshot mismatch (`beyond_digest` flipped on 0) forces full recheck across callers.
+    p2_snaps[0u64].beyond_digest[0u64] = p2_snaps[0u64].beyond_digest[0u64] ^ 0x01u8;
+    let snap_sum: |pass_two_reuse|::PassTwoPlanSummary = |pass_two_reuse|::plan_pass_two_reuse(
+        false,
+        3u32,
+        @levels_none[..],
+        @p1_snaps[..],
+        @p2_snaps[..],
+        rev_hdr,
+        @rev_offsets[..],
+        @rev_items[..],
+        @mutable cfg_seeds[..],
+        @mutable cfg_aff[..],
+        @mutable eq_seeds[..],
+        @mutable eq_aff[..],
+        @mutable queue[..],
+        @mutable marks[..],
+        @mutable plans[..]
+    );
+    expect_true(snap_sum.ok && snap_sum.full_recheck_count == 3u32 && snap_sum.affine_reused_count == 0u32);
+    p2_snaps[0u64].beyond_digest = p1_snaps[0u64].beyond_digest;
+
+    // 5. `FloorOnly` mode disables ALL Pass 2 reuse unconditionally.
+    let floor_sum: |pass_two_reuse|::PassTwoPlanSummary = |pass_two_reuse|::plan_pass_two_reuse(
+        true,
+        3u32,
+        @levels_none[..],
+        @p1_snaps[..],
+        @p2_snaps[..],
+        rev_hdr,
+        @rev_offsets[..],
+        @rev_items[..],
+        @mutable cfg_seeds[..],
+        @mutable cfg_aff[..],
+        @mutable eq_seeds[..],
+        @mutable eq_aff[..],
+        @mutable queue[..],
+        @mutable marks[..],
+        @mutable plans[..]
+    );
+    expect_true(floor_sum.ok && floor_sum.affine_reused_count == 0u32 && floor_sum.proof_reused_count == 0u32 && floor_sum.full_recheck_count == 3u32);
+
+    // 6. Malformed CSR (out-of-range caller 99) fails closed across all machines!
+    let bad_items: [u32; 2] = [1u32, 99u32];
+    let bad_csr: |pass_two_reuse|::PassTwoPlanSummary = |pass_two_reuse|::plan_pass_two_reuse(
+        false,
+        3u32,
+        @levels_body[..],
+        @p1_snaps[..],
+        @p2_snaps[..],
+        rev_hdr,
+        @rev_offsets[..],
+        @bad_items[..],
+        @mutable cfg_seeds[..],
+        @mutable cfg_aff[..],
+        @mutable eq_seeds[..],
+        @mutable eq_aff[..],
+        @mutable queue[..],
+        @mutable marks[..],
+        @mutable plans[..]
+    );
+    expect_true(!bad_csr.ok && bad_csr.full_recheck_count == 3u32);
+}
