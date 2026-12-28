@@ -54,6 +54,8 @@ mod shifted_word;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use constant_multiplies::reduce_products_with_ranges;
+#[cfg(test)]
 pub(crate) use constant_multiplies::strength_reduce_constant_multiplies;
 pub(crate) use range_checks::fold_range_checks;
 #[cfg(test)]

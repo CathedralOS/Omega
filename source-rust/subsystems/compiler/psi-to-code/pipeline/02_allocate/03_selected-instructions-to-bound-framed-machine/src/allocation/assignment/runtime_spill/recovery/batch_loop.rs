@@ -1041,3 +1041,175 @@ fn recover_over_unsealed(
     }
     Err(RuntimeSpillAllocationError::Homes(failure))
 }
+
+#[cfg(test)]
+#[test]
+fn spill_and_rematerialization_keep_proved_ranges_through_home_assignment() {
+    use crate::allocation::analyses::{
+        analyze_allocation_legality, analyze_live_ranges, analyze_liveness,
+        materialize_allocator_availability,
+    };
+    use crate::allocation::rewrites::instruction;
+    use crate::allocation::{
+        assign_register_homes, spill_selected_runtime_value, verify_post_allocation_invariants,
+    };
+    use operation_evidence::value_ranges::ValueRange;
+    use register_environment::baseline_target_register_environment;
+    use register_homes::AllocatorAvailabilityPolicy;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunction,
+        SelectedFunctionContracts, SelectedInstructionId, SelectedInstructionKind,
+        SelectedProgramContracts, SelectedTerminator, SelectedValueRanges, VirtualRegister,
+        VirtualRegisterOrigin, test_support::placeholder_plan,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, IntegerValue, ScalarType,
+    };
+    use std::sync::Arc;
+
+    let mut plan = Arc::unwrap_or_clone(placeholder_plan(1));
+    let environment = baseline_target_register_environment(plan.target).unwrap();
+    let keys = environment.selected_keys();
+    let materialize = environment.constraint(keys.materialize_i64).unwrap();
+    let victim = VirtualRegisterId(0);
+    let copy = VirtualRegisterId(1);
+    let entry = SelectedBlockId(0);
+    let register = |id, instruction, operand| VirtualRegister {
+        id,
+        scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
+        class: materialize.operands[0].class,
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction: SelectedInstructionId(instruction),
+            operand,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    plan.functions = vec![SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            machine: plan.entry,
+            attachment: None,
+            provenance: Default::default(),
+            structural: None,
+            structural_block_parameters: Vec::new(),
+            local_storage_slots: Vec::new(),
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: Vec::new(),
+            boundary_settlements: Vec::new(),
+            virtual_registers: vec![register(victim, 0, 0), register(copy, 1, 1)],
+        }),
+        entry_block: entry,
+        blocks: vec![SelectedBlock {
+            id: entry,
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![
+                instruction(
+                    SelectedInstructionId(0),
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(37),
+                    },
+                    materialize,
+                    &[victim],
+                ),
+                instruction(
+                    SelectedInstructionId(1),
+                    SelectedInstructionKind::CopyI64,
+                    environment.constraint(keys.copy_i64).unwrap(),
+                    &[victim, copy],
+                ),
+            ],
+            terminator: SelectedTerminator::Return {
+                instruction: instruction(
+                    SelectedInstructionId(2),
+                    SelectedInstructionKind::ReturnUnit,
+                    environment.constraint(keys.return_unit).unwrap(),
+                    &[],
+                ),
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            },
+        }]
+        .into(),
+    }]
+    .into();
+    let interval = ValueRange::new(0, 63).unwrap();
+    let exact = ValueRange::new(37, 37).unwrap();
+    let ranges = SelectedValueRanges {
+        register_ranges: Arc::from([(victim, exact), (copy, interval)]),
+        block_offsets: Arc::from([0, 1]),
+        block_entries: Arc::from([(copy, exact)]),
+    };
+    plan.contracts = Arc::new(
+        SelectedProgramContracts::default()
+            .with_selected_value_ranges(vec![(plan.entry, Arc::new(ranges))]),
+    );
+    let selected = single_function_program(
+        &plan,
+        optimization_core::OptimizationUnitIdentity::from_bytes([3; 32]),
+        plan.work_schedule,
+        0,
+    );
+    let dominance = BlockDominance::of_function(0, &plan.functions[0]).unwrap();
+    let budget = OptimizationWorkBudget::new(1 << 20, 1 << 20, 1 << 30, 1 << 20, 1 << 20).unwrap();
+    let spill =
+        spill_selected_runtime_value(&selected, 0, victim, &environment, budget, &dominance)
+            .unwrap();
+    let rematerialization = rematerialize_selected_runtime_value(
+        &selected,
+        0,
+        victim,
+        &environment,
+        budget,
+        &dominance,
+    )
+    .unwrap();
+    let constraints = environment.allocation_constraint_keys();
+    let availability = materialize_allocator_availability(
+        environment.identity(),
+        environment.target(),
+        environment.physical(),
+        environment.constraints(),
+        environment.reservations(),
+        &constraints,
+        AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
+    )
+    .unwrap();
+    for rewrite in [
+        RuntimeSpillStepRewrite::Spill(spill),
+        RuntimeSpillStepRewrite::Rematerialization(rematerialization),
+    ] {
+        let selected = rewrite.selected();
+        let liveness = analyze_liveness(&selected).unwrap();
+        let live_ranges = analyze_live_ranges(&selected, &liveness).unwrap();
+        let legality = analyze_allocation_legality(
+            &live_ranges,
+            &availability,
+            environment.identity(),
+            environment.physical(),
+            environment.constraints(),
+            environment.reservations(),
+            &constraints,
+        )
+        .unwrap();
+        let homes = assign_register_homes(&legality, &live_ranges, &environment).unwrap();
+        let allocated = &homes.plan().selected;
+        verify_post_allocation_invariants(
+            allocated,
+            live_ranges.plan(),
+            homes.plan(),
+            &environment,
+        )
+        .unwrap();
+        let ranges = allocated
+            .contracts
+            .selected_value_ranges(plan.entry)
+            .unwrap();
+        assert_eq!(ranges.register_range(victim), Some(exact));
+        assert_eq!(ranges.register_range(copy), Some(interval));
+        assert_eq!(ranges.range_at_block(copy, entry), Some(exact));
+        // Recovery appends fresh temporaries. Neither operation recycles an old ID.
+        assert!(allocated.functions[0].virtual_registers.len() > 2);
+        assert_eq!(ranges.range_at_block(VirtualRegisterId(2), entry), None);
+    }
+}

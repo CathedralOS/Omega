@@ -2,6 +2,7 @@
 // scalar load/store displacement, and performs call-free same-block CSE on pure
 // `AddressOffset` and `MaterializeI64` definitions.
 
+use crate::selected_rewrites::carries_exact_token;
 use crate::selected_rewrites::successors::terminator_successors;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterClassId, RegisterOperandAccess};
@@ -684,22 +685,7 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
 
     for (b_idx, block) in function.blocks.iter().enumerate() {
         for inst in &block.instructions {
-            let is_exact_arithmetic = matches!(
-                inst.kind,
-                SelectedInstructionKind::ExactAddI64 { .. }
-                    | SelectedInstructionKind::ExactSubtractI64 { .. }
-                    | SelectedInstructionKind::ExactMultiplyI64 { .. }
-                    | SelectedInstructionKind::ExactAddI64Immediate { .. }
-                    | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
-                    | SelectedInstructionKind::ExactMultiplyI64Immediate { .. }
-                    | SelectedInstructionKind::ExactDivideU64 { .. }
-                    | SelectedInstructionKind::ExactDivideI64 { .. }
-                    | SelectedInstructionKind::ExactRemainderU64 { .. }
-                    | SelectedInstructionKind::ExactRemainderI64 { .. }
-                    | SelectedInstructionKind::ExactShiftLeftI64 { .. }
-                    | SelectedInstructionKind::ExactShiftRightI64 { .. }
-                    | SelectedInstructionKind::ExactShiftRightU64 { .. }
-            );
+            let is_exact_arithmetic = carries_exact_token(&inst.kind);
             let instruction_may_clobber = is_call_like_inst(&inst.kind)
                 || !inst.clobbers.is_empty()
                 || !inst.implicit_defs.is_empty()

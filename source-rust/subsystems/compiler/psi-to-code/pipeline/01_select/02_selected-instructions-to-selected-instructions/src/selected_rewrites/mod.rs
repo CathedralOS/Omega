@@ -77,8 +77,9 @@ pub(crate) use rewrites::{
     CopyRemovalError, DeadCompareError, EquivalentCompareError, LiteralFoldPolicy,
     PairResultDisposition, PairUnitDefRelation, PreAllocationPolicy, RedundantCompareError,
     RedundantExtensionError, SELECTED_STAGE_RULE_CATALOG, SelectedInstructionPairRule,
-    SelectedLoweringRuleCatalogError, SelectedStageRuleRows, resolve_selected_lowering_rules,
-    run_pre_allocation_optimizations, run_selected_lowering_optimizations,
+    SelectedLoweringRuleCatalogError, SelectedStageRuleRows, invalidate_reassociated_partials,
+    resolve_selected_lowering_rules, run_pre_allocation_optimizations,
+    run_selected_lowering_optimizations,
 };
 pub(crate) use rewrites::{
     FunctionLiteralFold, LiteralFoldAction, LiteralFoldError, LiteralFoldPlan,
@@ -102,3 +103,46 @@ pub(crate) use rewrites::{
     ForwardingIndex, StoredLoadForwardingError, ValidatedStoredLoadForwarding,
     forward_selected_stored_load,
 };
+
+/// Exact arithmetic tokens bind the operation to its original operand identities.
+/// The BMI2 form carries the same token as the corresponding scalar shift.
+const fn carries_exact_token(kind: &selected_instructions::SelectedInstructionKind) -> bool {
+    use selected_instructions::SelectedInstructionKind as Kind;
+    matches!(
+        kind,
+        Kind::ExactAddI64 { .. }
+            | Kind::ExactSubtractI64 { .. }
+            | Kind::ExactMultiplyI64 { .. }
+            | Kind::ExactAddI64Immediate { .. }
+            | Kind::ExactSubtractI64Immediate { .. }
+            | Kind::ExactMultiplyI64Immediate { .. }
+            | Kind::ExactDivideU64 { .. }
+            | Kind::ExactDivideI64 { .. }
+            | Kind::ExactRemainderU64 { .. }
+            | Kind::ExactRemainderI64 { .. }
+            | Kind::ExactShiftLeftI64 { .. }
+            | Kind::ExactShiftRightI64 { .. }
+            | Kind::ExactShiftRightU64 { .. }
+            | Kind::Bmi2ExactShiftI64 { .. }
+    )
+}
+
+#[test]
+fn only_exact_bmi2_shifts_require_operand_identity() {
+    use selected_instructions::SelectedInstructionKind as Kind;
+    use selected_instructions::instructions::Bmi2ShiftDirection;
+    for direction in [
+        Bmi2ShiftDirection::Left,
+        Bmi2ShiftDirection::RightLogical,
+        Bmi2ShiftDirection::RightArithmetic,
+    ] {
+        let exact = Kind::Bmi2ExactShiftI64 {
+            direction,
+            obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+            accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32]),
+        };
+        let wrapping = Kind::Bmi2WrappingShiftI64 { direction };
+        assert!(carries_exact_token(&exact));
+        assert!(!carries_exact_token(&wrapping));
+    }
+}

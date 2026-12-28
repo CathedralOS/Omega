@@ -7741,6 +7741,50 @@ fn check_immediate_products(
             }
         }
     }
+    // The factor is known only along this incoming edge. A wrapping
+    // product can use IMUL imm32. The exact product must retain the
+    // parameter identity its accepted fact names.
+    let ranges = selected_instructions::SelectedValueRanges {
+        register_ranges: Default::default(),
+        block_offsets: [0, 1].into(),
+        block_entries: [(
+            VirtualRegisterId(1),
+            operation_evidence::value_ranges::ValueRange::new(17, 17).unwrap(),
+        )]
+        .into(),
+    };
+    for product in [
+        Kind::WrappingMultiplyI64,
+        Kind::ExactMultiplyI64 {
+            obligation,
+            accepted_fact,
+        },
+    ] {
+        let mut function = original.clone();
+        function.virtual_registers[1].origin = entry_origin(1, 3);
+        function.blocks[0].instructions.remove(0);
+        function.blocks[0].instructions[0].kind = product;
+        ranges.verify_for_function(&function).unwrap();
+        let changed = super::strength_reduce::reduce_products_with_ranges(
+            &mut function,
+            environment,
+            keys,
+            class,
+            Some(&ranges),
+        );
+        let result = &function.blocks[0].instructions[0];
+        if product == Kind::WrappingMultiplyI64 {
+            assert!(changed);
+            assert_eq!(
+                result.kind,
+                Kind::WrappingMultiplyI64Immediate { immediate: 17 }
+            );
+        } else {
+            assert!(!changed);
+            assert_eq!(result.kind, product);
+            assert_eq!(result.operands[1].virtual_register, VirtualRegisterId(1));
+        }
+    }
     for tied in [false, true] {
         let mut function = original.clone();
         let instructions = &mut function.blocks[0].instructions;

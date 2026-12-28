@@ -601,11 +601,6 @@ where
                 &mut transformed.functions[function_index],
                 map_error,
             )?;
-            let changed_machine = transformed.functions[function_index].machine;
-            crate::selected_rewrites::rewrites::invalidate_selected_value_ranges(
-                &mut transformed,
-                &[changed_machine],
-            );
             seal(source, function_index, compare, transformed)
         });
     (result, work.used())

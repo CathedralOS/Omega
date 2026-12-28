@@ -1,8 +1,8 @@
 // Choose scalar bit scans and 128-bit vector forms on the final selected CFG.
 // A feature probe only authorizes instructions on its proven successor paths.
 use super::{
-    StructuralRewriteError, ValidatedTargetRegisterEnvironment, constraint_row,
-    packed_vector_scalar_type, renumber_function,
+    RangeUpdate, SelectedValueRanges, StructuralRewriteError, ValidatedTargetRegisterEnvironment,
+    constraint_row, packed_vector_scalar_type, publish_range_updates,
 };
 use crate::selected_rewrites::structural_rewrites::instruction_from_row;
 use selected_instruction_analyses::FunctionMachineContext;
@@ -20,6 +20,7 @@ pub(crate) fn select_x86_forms_for_function(
     entry: target::X86FeatureSet,
     environment: &ValidatedTargetRegisterEnvironment,
     machines: &mut super::MachineContexts<'_>,
+    ranges: &mut Option<Arc<SelectedValueRanges>>,
 ) -> Result<bool, StructuralRewriteError> {
     if environment.target().architecture != Architecture::X86_64
         || !has_x86_form_candidate(function)
@@ -29,7 +30,7 @@ pub(crate) fn select_x86_forms_for_function(
     let Some(machine) = machines.for_function(function, entry) else {
         return Ok(false);
     };
-    apply_x86_forms_to_function(function, machine, environment)
+    apply_x86_forms_to_function(function, machine, ranges, environment)
 }
 
 pub(crate) fn select_x86_forms(
@@ -80,22 +81,23 @@ pub(crate) fn select_x86_forms(
         return Ok(false);
     }
     let mut machines = super::MachineContexts::new(&contracts, environment);
-    let mut changed = Vec::new();
+    let mut changed = false;
+    let mut updates = Vec::new();
     for (index, entry) in to_edit {
         let function = &mut Arc::make_mut(plan).functions[index];
         let Some(machine) = machines.for_function(function, entry) else {
             continue;
         };
-        if apply_x86_forms_to_function(function, machine, environment)? {
-            changed.push(function.machine);
+        let mut ranges = contracts.shared_selected_value_ranges(function.machine);
+        if apply_x86_forms_to_function(function, machine, &mut ranges, environment)? {
+            changed = true;
+            updates.extend(ranges.map(|ranges| (function.machine, ranges)));
         }
     }
-    if !changed.is_empty() && !plan.contracts.all_selected_value_ranges().is_empty() {
-        changed.sort_unstable();
-        Arc::make_mut(plan).contracts =
-            Arc::new(plan.contracts.without_selected_value_ranges_for(&changed));
+    if !updates.is_empty() {
+        publish_range_updates(&mut Arc::make_mut(plan).contracts, updates);
     }
-    Ok(!changed.is_empty())
+    Ok(changed)
 }
 
 pub(crate) fn select_x86_forms_in_place(
@@ -122,21 +124,22 @@ pub(crate) fn select_x86_forms_in_place(
     let contracts_ref = Arc::clone(contracts);
     let run = |machines: &mut super::MachineContexts<'_>,
                (function, &entry): (&mut SelectedFunction, &target::X86FeatureSet)|
-     -> Result<Option<semantic_vocabulary::MachineId>, StructuralRewriteError> {
+     -> Result<Option<Option<RangeUpdate>>, StructuralRewriteError> {
         if !has_x86_form_candidate(function) {
             return Ok(None);
         }
         let Some(machine) = machines.for_function(function, entry) else {
             return Ok(None);
         };
-        if apply_x86_forms_to_function(function, machine, environment)? {
-            Ok(Some(function.machine))
+        let mut ranges = contracts_ref.shared_selected_value_ranges(function.machine);
+        if apply_x86_forms_to_function(function, machine, &mut ranges, environment)? {
+            Ok(Some(ranges.map(|ranges| (function.machine, ranges))))
         } else {
             Ok(None)
         }
     };
     use worker_budget::prelude::*;
-    let mut changed: Vec<semantic_vocabulary::MachineId> = functions
+    let changed: Vec<_> = functions
         .par_iter_mut()
         .zip_eq(entries.par_iter())
         .map_init(
@@ -147,11 +150,9 @@ pub(crate) fn select_x86_forms_in_place(
         .into_iter()
         .flatten()
         .collect();
-    if !changed.is_empty() && !contracts.all_selected_value_ranges().is_empty() {
-        changed.sort_unstable();
-        *contracts = Arc::new(contracts.without_selected_value_ranges_for(&changed));
-    }
-    Ok(!changed.is_empty())
+    let any_changed = !changed.is_empty();
+    publish_range_updates(contracts, changed.into_iter().flatten());
+    Ok(any_changed)
 }
 
 fn has_x86_form_candidate(function: &SelectedFunction) -> bool {
@@ -269,6 +270,7 @@ fn block_needs_x86_form_rewrite(
 fn apply_x86_forms_to_function(
     function: &mut SelectedFunction,
     machine: &FunctionMachineContext,
+    ranges: &mut Option<Arc<SelectedValueRanges>>,
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<bool, StructuralRewriteError> {
     let mut changed = false;
@@ -516,8 +518,10 @@ fn apply_x86_forms_to_function(
         }
     }
     if next_instruction.is_some() {
-        selected_instructions::compaction::prune_dead_metadata(function);
-        renumber_function(function);
+        selected_instructions::compaction::compact_with_ranges(
+            function,
+            ranges.as_mut().map(Arc::make_mut),
+        );
     }
     Ok(changed)
 }

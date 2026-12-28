@@ -6,7 +6,7 @@
 // identical load with no intervening aliasing write, barrier, or clobber of the
 // carried register, we replace the load with a scalar or packed register copy or
 // zero-extension (`ZeroExtendU8`/`U16`/`U32`), drop its `memory_accesses` row,
-// invalidate selected value ranges for the machine, and seal a
+// and seal a
 // `ValidatedStoredLoadForwarding` receipt.
 //
 // Scope boundary: only `ReadPlace` (scalar, `PackedLoad256`, `PackedLoad512`) and
@@ -48,11 +48,6 @@ pub(crate) fn forward_selected_stored_load(
         function.blocks[admitted.block_index].instructions[admitted.load_index] =
             admission::forwarded(&admitted);
         function.memory_accesses.remove(admitted.load_access);
-        let changed_machine = function.machine;
-        crate::selected_rewrites::rewrites::invalidate_selected_value_ranges(
-            &mut transformed,
-            &[changed_machine],
-        );
         seal_stored_load_forwarding(source, function_index, admitted.load_id, transformed)
     });
     (result, work.used())

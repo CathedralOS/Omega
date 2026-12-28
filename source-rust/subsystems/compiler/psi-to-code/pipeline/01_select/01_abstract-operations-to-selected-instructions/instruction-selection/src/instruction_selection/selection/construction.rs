@@ -340,21 +340,9 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
             |chunk| {
                 for (bundle, entry) in chunk {
                     updates.apply(bundle);
-                    let function = &mut bundle.function;
                     let mut input = *legalized;
                     input.x86_deployment_features = *entry;
-                    let original_blocks = function.blocks.len();
-                    scalar_graph::vectorize_selected_loops(
-                        function,
-                        &input,
-                        constraints,
-                        environment,
-                        None,
-                    )?;
-                    // A vector loop adds blocks and invalidates the old scalar range projection.
-                    if function.blocks.len() != original_blocks {
-                        bundle.transport.selected_value_ranges = None;
-                    }
+                    vectorize_deferred_loops(bundle, &input, constraints, environment)?;
                 }
                 Ok::<_, SelectedInstructionError>(())
             },
@@ -391,6 +379,25 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
         },
         defer_contracts,
     ))
+}
+
+/// Deferred selection has already projected scalar and caller facts by the
+/// time dispatch proves which vector widths are available.
+pub(crate) fn vectorize_deferred_loops(
+    bundle: &mut scalar_graph::fact_transport::SelectedFunctionBundle,
+    input: &BoundExecutionPlan<'_>,
+    constraints: &selected_instructions::SelectedConstraintKeys,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+) -> Result<(), SelectedInstructionError> {
+    let function = &mut bundle.function;
+    let original_blocks = function.blocks.len();
+    scalar_graph::vectorize_selected_loops(function, input, constraints, environment, None)?;
+    if function.blocks.len() != original_blocks
+        && let Some(ranges) = &mut bundle.transport.selected_value_ranges
+    {
+        std::sync::Arc::make_mut(ranges).after_loop_vectorization(function, original_blocks);
+    }
+    Ok(())
 }
 
 /// Before dispatch entries are known, consider every feature possible.

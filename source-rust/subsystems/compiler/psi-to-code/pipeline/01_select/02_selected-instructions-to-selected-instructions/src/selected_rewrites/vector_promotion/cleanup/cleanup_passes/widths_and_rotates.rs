@@ -432,7 +432,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
         }
     }
 
-    // Global single-def fixpoint (seeded from Stage 03's proved ValueRange side-table).
+    // Only unconditional proofs may feed the cross-block fixed point.
+    let selected_ranges = proved_value_ranges.and_then(crate::aegraph::EntryRanges::selected);
     let vreg_cap = function
         .virtual_registers
         .iter()
@@ -478,10 +479,23 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
                 record(destination, range);
             }
         });
+        // Selection projects proofs onto canonical carrier values, excluding
+        // unnormalized ABI inputs and copies of those inputs.
+        if let Some(selected) = selected_ranges {
+            for &(register, range) in selected.register_ranges.iter() {
+                if (register.0 as usize) < vreg_cap && !is_multi_def(register) {
+                    record(register, range);
+                }
+            }
+        }
     }
 
     for register in &function.virtual_registers {
         if register.origin.is_entry_defined()
+            // The declared type of a fixed ABI input says nothing about
+            // the upper bits before the entry conversion.
+            && register.entry_fixed_view.is_none()
+            && !is_multi_def(register.id)
             && let ScalarType::Integer(int) = register.scalar_type
             && int.sign() == IntegerSign::Unsigned
             && let Some(bits) = int.bits()
@@ -630,6 +644,31 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
     for block in &mut function.blocks {
         local_cb.clear();
         local_sb.clear();
+        // Narrow only the incoming value in this block. The local maps are
+        // killed by definitions and cleared before visiting a sibling.
+        if let Some(selected) = selected_ranges {
+            for &(register, refinement) in selected.block_refinements(block.id) {
+                let index = register.0 as usize;
+                if index >= vreg_cap || is_multi_def(register) {
+                    continue;
+                }
+                let range = selected
+                    .register_range(register)
+                    .map_or(refinement, |base| {
+                        base.intersect(refinement).unwrap_or(base)
+                    });
+                if let Some(bits) = range.unsigned_bit_width()
+                    && global_cb[index].is_none_or(|known| bits < known)
+                {
+                    local_cb.insert(register.0, bits);
+                }
+                if let Some(bits) = range.signed_bit_width()
+                    && global_sb[index].is_none_or(|known| bits < known)
+                {
+                    local_sb.insert(register.0, bits);
+                }
+            }
+        }
         for position in 0..block.instructions.len() {
             let inst = &block.instructions[position];
             let is_protected_foreign = has_protected_foreign_op(inst, &protected_foreign_ops)
@@ -869,14 +908,15 @@ fn compute_proved_u32_clean(
 ) -> Vec<bool> {
     let vreg_count = function.virtual_registers.len();
     let mut clean = vec![false; vreg_count];
-    // Seed entry parameters with provably unsigned <= 32-bit scalar types
-    // (narrow scalar ABI inputs are normalized before full-register uses).
+    // Fixed ABI inputs need their explicit conversion before full-register uses.
     for virtual_register in &function.virtual_registers {
         let register_index = virtual_register.id.0 as usize;
         if register_index >= vreg_count {
             continue;
         }
         if virtual_register.origin.is_entry_defined()
+            && virtual_register.entry_fixed_view.is_none()
+            && !is_multi_def(virtual_register.id)
             && matches!(
                 virtual_register.scalar_type,
                 ScalarType::Integer(it)

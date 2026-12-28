@@ -3,8 +3,7 @@
 // producer/consumer pair against the declarative rule table in `pair.rs`,
 // target register constraints, fixed-view pinning, intervening writes, and
 // post-call liveness of the copied source; we then clone the plan, substitute
-// the rewritten call instruction, invalidate selected value ranges for the
-// modified machine, and seal `ValidatedCopiedCallOperand`.
+// the equivalent call instruction, and seal `ValidatedCopiedCallOperand`.
 //
 // `copied_call_operand_measured_steps` mirrors the step charge computed during
 // admission so callers can budget the rewrite before invoking it.
@@ -32,11 +31,6 @@ pub(crate) fn fold_selected_copied_call_operand(
     let mut transformed = source.selected_plan().clone();
     transformed.functions[function_index].blocks[admitted.block_index].instructions
         [admitted.position] = admission::rewritten(&admitted);
-    let changed_machine = transformed.functions[function_index].machine;
-    crate::selected_rewrites::rewrites::invalidate_selected_value_ranges(
-        &mut transformed,
-        &[changed_machine],
-    );
     Ok(
         sealed!(ValidatedCopiedCallOperand, CopiedCallOperandReceipt, source, transformed, function_index: function_index, producer: producer, call: call),
     )

@@ -199,21 +199,35 @@ pub(super) fn promote(
     use X86TargetFeature::{Avx512bw, Avx512f};
     let entries =
         FunctionMachineContext::entry_features(functions, Some(contracts), &[Avx512f, Avx512bw]);
-    promote_with_entries(functions, &entries, contracts, environment, keys)
+    let mut ranges: Vec<_> = functions
+        .iter()
+        .map(|function| contracts.shared_selected_value_ranges(function.machine))
+        .collect();
+    promote_with_entries(
+        functions,
+        &entries,
+        contracts,
+        environment,
+        keys,
+        ranges.iter_mut(),
+    )
 }
 
-pub(super) fn promote_with_entries(
+pub(super) fn promote_with_entries<'ranges>(
     functions: &mut [SelectedFunction],
     entries: &[target::X86FeatureSet],
     contracts: &SelectedProgramContracts,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
+    ranges: impl ExactSizeIterator<Item = &'ranges mut Option<Arc<SelectedValueRanges>>>,
 ) -> Result<(), StructuralRewriteError> {
     use X86TargetFeature::{Avx512bw, Avx512f};
+    assert_eq!(functions.len(), ranges.len());
     debug_assert_eq!(functions.len(), entries.len());
     let mut baseline = BaselineScratch::default();
     let mut widened_stores = Vec::new();
     let mut run = |machines: &mut MachineContexts<'_>,
+                   ranges: &mut Option<Arc<SelectedValueRanges>>,
                    (function, &entry): (&mut SelectedFunction, &target::X86FeatureSet)|
      -> Result<(), StructuralRewriteError> {
         if is_checked_assembly_function(Some(contracts), function.machine) {
@@ -455,15 +469,16 @@ pub(super) fn promote_with_entries(
                 // DCE can remove address materializations as well as the
                 // XMM average tree. Retire their accesses before renumbering.
                 reconcile_memory_accesses_with(function, |_| None, |_| false);
-                prune_dead_metadata(function);
+                selected_instructions::compaction::CompactionScratch::default()
+                    .prune(function, ranges.as_mut().map(Arc::make_mut));
             }
             renumber_function(function);
         }
         Ok(())
     };
     let mut machines = MachineContexts::new(contracts, environment);
-    for item in functions.iter_mut().zip(entries.iter()) {
-        run(&mut machines, item)?;
+    for (item, ranges) in functions.iter_mut().zip(entries.iter()).zip(ranges) {
+        run(&mut machines, ranges, item)?;
     }
     Ok(())
 }

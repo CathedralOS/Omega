@@ -467,6 +467,7 @@ const BLOCK_FLAG_REMOVED: u8 = 1 << 0;
 const BLOCK_FLAG_TOUCHED: u8 = 1 << 1;
 const BLOCK_FLAG_FLAGS_LIVE_IN: u8 = 1 << 2;
 const BLOCK_FLAG_PASSES_FLAGS: u8 = 1 << 3;
+const BLOCK_FLAG_REPLACED_PREDECESSOR: u8 = 1 << 4;
 
 #[derive(Clone, Copy, Default)]
 struct BlockIfConvertState {
@@ -637,12 +638,30 @@ pub(super) struct IfConvertScratch {
     obligation_mem_insts: DenseIdSet<SelectedInstructionId>,
     multi_def_vregs: DenseIdSet<VirtualRegisterId>,
     spill_referenced_vregs: DenseIdSet<VirtualRegisterId>,
-    structural_used_vregs: DenseIdSet<VirtualRegisterId>,
+    identity_bound_uses: DenseIdSet<VirtualRegisterId>,
     param_subst: TrackedVregMap<VirtualRegisterId>,
     live_before_branch: DenseIdSet<VirtualRegisterId>,
     removed_mem_insts: DenseIdSet<SelectedInstructionId>,
     removed_scratch_vregs: DenseIdSet<VirtualRegisterId>,
+    speculated_definitions: DenseIdSet<VirtualRegisterId>,
     multi_def_scratch: super::slot_analysis::MultiDefScratch,
+}
+
+impl IfConvertScratch {
+    /// Query old IDs after conversion and before compacting the function.
+    /// Arm definitions now execute on both paths. Their original proof
+    /// could have relied on the taken edge, even for a single definition.
+    pub(super) fn invalidated(&self, register: VirtualRegisterId) -> bool {
+        self.speculated_definitions.contains(&register)
+            || self.param_subst.contains_key(&register)
+            || self.removed_scratch_vregs.contains(&register)
+    }
+
+    pub(super) fn widened(&self, block: SelectedBlockId) -> bool {
+        self.index_by_id
+            .get(&block)
+            .is_some_and(|&index| self.blocks[index].flags & BLOCK_FLAG_REPLACED_PREDECESSOR != 0)
+    }
 }
 
 impl Default for IfConvertScratch {
@@ -658,11 +677,12 @@ impl Default for IfConvertScratch {
             obligation_mem_insts: DenseIdSet::new(),
             multi_def_vregs: DenseIdSet::new(),
             spill_referenced_vregs: DenseIdSet::new(),
-            structural_used_vregs: DenseIdSet::new(),
+            identity_bound_uses: DenseIdSet::new(),
             param_subst: TrackedVregMap::new(),
             live_before_branch: DenseIdSet::new(),
             removed_mem_insts: DenseIdSet::new(),
             removed_scratch_vregs: DenseIdSet::new(),
+            speculated_definitions: DenseIdSet::new(),
             multi_def_scratch: super::slot_analysis::MultiDefScratch::default(),
         }
     }

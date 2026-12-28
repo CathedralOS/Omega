@@ -5,8 +5,7 @@
 // verifies the register constraint, flag-unit surface, and
 // `PreparedMachineEffectCatalog` declarations, then evaluates the predicate to
 // `0` or `1`. `fold_selected_constant_boolean` replaces the materialization in
-// place with `MaterializeI64`, invalidates selected value ranges for that
-// machine, and seals a `ValidatedConstantBoolean` receipt.
+// place with `MaterializeI64`, and seals a `ValidatedConstantBoolean` receipt.
 //
 // Scope boundary: only replaces the consumer instruction; removing a compare
 // whose flags become unused is left to `dead_compare`.
@@ -35,11 +34,6 @@ pub(crate) fn fold_selected_constant_boolean(
         let function = &mut transformed.functions[function_index];
         function.blocks[admitted.block_index].instructions[admitted.materialization_index] =
             admission::rewritten(&admitted);
-        let changed_machine = function.machine;
-        crate::selected_rewrites::rewrites::invalidate_selected_value_ranges(
-            &mut transformed,
-            &[changed_machine],
-        );
         sealed!(ValidatedConstantBoolean, ConstantBooleanReceipt, source, transformed, function_index: function_index, materialization: materialization)
     });
     (result, work.used())

@@ -959,6 +959,60 @@ fn hoist_loop_invariants_prunes_cse_memory_accesses_and_guards_settlements_and_s
         SelectedMemoryAccessOrigin::Block(BlockId::new(1).unwrap())
     );
 
+    // A loop-body load now executes even on the zero-iteration path.
+    // The same load in the header was already guaranteed to execute.
+    let mut scratch = LicmScratch::default();
+    for conditional in [true, false] {
+        let mut function = make_func(None, false);
+        if conditional {
+            let body = std::mem::take(&mut function.blocks[1].instructions);
+            function.blocks[1]
+                .instructions
+                .push(plain_register_instruction(
+                    21,
+                    SelectedInstructionKind::CompareI64Zero,
+                    keys.compare_i64_zero,
+                    env.constraint(keys.compare_i64_zero).unwrap(),
+                    &[ro_ptr],
+                ));
+            let SelectedTerminator::ConditionalBranch { when_nonzero, .. } =
+                &mut function.blocks[1].terminator
+            else {
+                unreachable!()
+            };
+            *when_nonzero = successor_from_raw_ids(3, 4, 2);
+            function.blocks.push(block_from_raw_ids(
+                3,
+                4,
+                body,
+                jump_to(22, jump_key, 1, 2, 5),
+            ));
+            for access in &mut function.memory_accesses {
+                access.origin = SelectedMemoryAccessOrigin::Block(BlockId::new(4).unwrap());
+            }
+        }
+        let machine = FunctionMachineContext::baseline(&function, &env);
+        let outcome = hoist_invariants_for_machine(
+            &machine,
+            &mut function,
+            &env,
+            vec_class,
+            |_| 0,
+            |_| false,
+            LicmHoistOptions {
+                publication: None,
+                scratch: Some(&mut scratch),
+            },
+        );
+        assert!(outcome == HoistOutcome::Changed);
+        assert_eq!(
+            function.blocks[0].instructions[0].id,
+            SelectedInstructionId(10)
+        );
+        assert_eq!(scratch.invalidated(ld_a), conditional);
+        assert!(!scratch.invalidated(ro_ptr));
+    }
+
     // Negative twin A: settled preheader must not receive hoisted instructions.
     let mut settled_pre = make_func(Some(SelectedBlockId(0)), false);
     assert!(!hoist_loop_invariants(

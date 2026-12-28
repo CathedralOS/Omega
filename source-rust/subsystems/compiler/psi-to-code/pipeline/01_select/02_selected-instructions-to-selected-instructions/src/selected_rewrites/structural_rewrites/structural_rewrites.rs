@@ -20,6 +20,7 @@
 // Test-only repeatability and postcondition checks live in `checks.rs` and `tests.rs`.
 
 use super::MachineContexts;
+use super::rewrites::{RangeUpdate, invalidate_reassociated_partials, publish_range_updates};
 use crate::selected_rewrites::rewrites::SELECTED_LOWERING_RULE_CATALOG;
 use optimization_core::{Optimization, OptimizationExecutionPhase, OptimizationSelections};
 use register_environment::ValidatedTargetRegisterEnvironment;
@@ -90,7 +91,7 @@ impl StructuralRewrite {
         (
             Vec<selected_instructions::InlinedCalleeRecord>,
             Vec<selected_instructions::SpecializedCalleeRecord>,
-            Vec<semantic_vocabulary::MachineId>,
+            Vec<RangeUpdate>,
         ),
         StructuralRewriteError,
     > {
@@ -142,8 +143,6 @@ impl StructuralRewrite {
                             return None;
                         }
                         let machine = machines.for_function(function, entries[index])?;
-                        // Each preceding stage invalidates register ranges for changed bodies.
-                        // The surviving intervals name this exact input until we rewrite it.
                         let ranges =
                             crate::aegraph::EntryRanges::for_machine(contracts, function.machine);
                         if aegraph_scratch.optimize_function(
@@ -159,9 +158,13 @@ impl StructuralRewrite {
                                 emit_rows: None,
                             },
                         ) {
-                            selected_instructions::compaction::prune_dead_metadata(function);
-                            selected_instructions::compaction::renumber_function(function);
-                            Some(function.machine)
+                            let mut selected =
+                                contracts.shared_selected_value_ranges(function.machine);
+                            selected_instructions::compaction::compact_with_ranges(
+                                function,
+                                selected.as_mut().map(Arc::make_mut),
+                            );
+                            selected.map(|ranges| (function.machine, ranges))
                         } else {
                             None
                         }
@@ -169,7 +172,7 @@ impl StructuralRewrite {
                 // Entry facts are frozen before any body changes. Indexed mutable slots
                 // preserve the correspondence with entries and the publication order.
                 use worker_budget::prelude::*;
-                let changed: Vec<semantic_vocabulary::MachineId> = functions
+                let changed: Vec<RangeUpdate> = functions
                     .par_iter_mut()
                     .enumerate()
                     .map_init(contexts, optimize)
@@ -180,7 +183,19 @@ impl StructuralRewrite {
                 Ok((Vec::new(), Vec::new(), changed))
             }
             Self::ReductionReassociation | Self::PressureAwareScheduling => {
-                let changed = crate::pressure_order::apply_with_capacity(
+                // Scheduling only changes instruction order. A reassociated
+                // reduction preserves its root but can change partial sums.
+                let before: Vec<_> = functions
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, function)| {
+                        self == Self::ReductionReassociation
+                            && !function.calls.is_empty()
+                            && contracts.selected_value_ranges(function.machine).is_some()
+                    })
+                    .map(|(index, function)| (index, function.blocks.clone()))
+                    .collect();
+                let mut changed = crate::pressure_order::apply_with_capacity(
                     functions,
                     crate::pressure_order::Mode {
                         schedule: self == Self::PressureAwareScheduling,
@@ -194,7 +209,23 @@ impl StructuralRewrite {
                         crate::pressure_order::Capacity::new(function, contracts, environment)
                     },
                 );
-                Ok((Vec::new(), Vec::new(), changed))
+                changed.sort_unstable();
+                let updates = before
+                    .into_iter()
+                    .filter_map(|(index, original)| {
+                        let function = &functions[index];
+                        changed.binary_search(&function.machine).ok()?;
+                        let mut ranges =
+                            contracts.shared_selected_value_ranges(function.machine)?;
+                        invalidate_reassociated_partials(
+                            &original,
+                            function,
+                            Arc::make_mut(&mut ranges),
+                        );
+                        Some((function.machine, ranges))
+                    })
+                    .collect();
+                Ok((Vec::new(), Vec::new(), updates))
             }
             Self::PackedVectorPromotion => {
                 if !contracts.allows_opportunistic_vector_registers() {
@@ -316,7 +347,7 @@ pub(crate) fn run_structural_rewrites_in_place(
         if merged_search_policy.is_some() && matches!(rewrite, StructuralRewrite::GraphSearch(_)) {
             continue;
         }
-        let (inlined_callees, specialized_clones, mut changed_machines) = if rewrite
+        let (inlined_callees, specialized_clones, range_updates) = if rewrite
             == StructuralRewrite::PackedVectorPromotion
             && merged_search_policy.is_some()
         {
@@ -342,11 +373,7 @@ pub(crate) fn run_structural_rewrites_in_place(
         if !functions.is_sorted_by_key(|function| function.machine) {
             functions.sort_by_key(|function| function.machine);
         }
-        if !changed_machines.is_empty() && !contracts.all_selected_value_ranges().is_empty() {
-            changed_machines.sort_unstable();
-            changed_machines.dedup();
-            contracts = Arc::new(contracts.without_selected_value_ranges_for(&changed_machines));
-        }
+        publish_range_updates(&mut contracts, range_updates);
         if !inlined_callees.is_empty() {
             contracts = Arc::new(contracts.with_inlined_callees(inlined_callees));
         }
@@ -400,6 +427,7 @@ pub(crate) fn require_applicable(
 
 #[cfg(test)]
 struct RewrittenBodies {
+    range_updates: Vec<RangeUpdate>,
     functions: Vec<SelectedFunction>,
     inlined_callees: Vec<selected_instructions::InlinedCalleeRecord>,
     specialized_clones: Vec<selected_instructions::SpecializedCalleeRecord>,
@@ -411,12 +439,14 @@ impl RewrittenBodies {
         self,
         input: &SelectedInstructionPlan,
     ) -> Result<SelectedInstructionPlan, StructuralRewriteError> {
-        crate::rewritten_plan_with_call_rewrites(
+        let mut output = crate::rewritten_plan_with_call_rewrites(
             input,
             self.functions,
             self.inlined_callees,
             self.specialized_clones,
-        )
+        )?;
+        publish_range_updates(&mut output.contracts, self.range_updates);
+        Ok(output)
     }
 }
 
@@ -449,7 +479,7 @@ fn rewrite_bodies(
         ));
     }
     let mut functions: Vec<SelectedFunction> = input.functions.iter().cloned().collect();
-    let (inlined_callees, specialized_clones, _) = rewrite.apply(
+    let (inlined_callees, specialized_clones, range_updates) = rewrite.apply(
         &mut functions,
         &input.contracts,
         input.entry,
@@ -460,6 +490,7 @@ fn rewrite_bodies(
         functions.sort_by_key(|function| function.machine);
     }
     Ok(RewrittenBodies {
+        range_updates,
         functions,
         inlined_callees,
         specialized_clones,

@@ -6,7 +6,7 @@
 // namespace.
 
 // Shared rewrite helpers live here alongside the re-exports: `required_stage_phase`
-// enforces phase-scoped catalog membership, `invalidate_selected_value_ranges` drops stale
+// enforces phase-scoped catalog membership, `publish_range_updates` remaps
 // Stage-05 value ranges only for mutated machines, and `belongs_to_normalized_foreign_call`
 // protects foreign-call transport and scalar-argument producers that Stage 09 validates.
 
@@ -88,29 +88,49 @@ pub(crate) use dead_compare::{
     remove_redundant_compare,
 };
 
-/// Drop stale Stage-05 `SelectedValueRanges` for every machine mutated by a
-/// selected-instruction rewrite while preserving untouched functions' ranges.
-pub(crate) fn invalidate_selected_value_ranges(
-    plan: &mut selected_instructions::SelectedInstructionPlan,
-    changed_machines: &[semantic_vocabulary::MachineId],
+use selected_instructions::{SelectedProgramContracts, SelectedValueRanges};
+use std::sync::Arc;
+
+pub(crate) type RangeUpdate = (semantic_vocabulary::MachineId, Arc<SelectedValueRanges>);
+
+/// Merge one update per rewritten body. An empty range table retires just that
+/// machine's entry. No pass can republish facts for an untracked machine.
+pub(crate) fn publish_range_updates(
+    contracts: &mut Arc<SelectedProgramContracts>,
+    updates: impl IntoIterator<Item = RangeUpdate>,
 ) {
-    if changed_machines.is_empty() || plan.contracts.all_selected_value_ranges().is_empty() {
-        return;
+    let mut entries = None;
+    for (machine, ranges) in updates {
+        let original = contracts.all_selected_value_ranges();
+        let index = original
+            .binary_search_by_key(&machine, |entry| entry.0)
+            .expect("range update must belong to the original plan");
+        if ranges != original[index].1 {
+            entries.get_or_insert_with(|| original.to_vec())[index].1 = ranges;
+        }
     }
-    if changed_machines.len() <= 1 || changed_machines.windows(2).all(|pair| pair[0] < pair[1]) {
-        plan.contracts = std::sync::Arc::new(
-            plan.contracts
-                .without_selected_value_ranges_for(changed_machines),
-        );
-        return;
+    if let Some(entries) = entries {
+        *contracts = Arc::new((**contracts).clone().with_selected_value_ranges(entries));
     }
-    let mut sorted = changed_machines.to_vec();
-    if !sorted.is_sorted() {
-        sorted.sort_unstable();
-    }
-    sorted.dedup();
-    plan.contracts = std::sync::Arc::new(plan.contracts.without_selected_value_ranges_for(&sorted));
 }
+
+/// Pair rules that remove declarations lower the IDs above each victim.
+pub(crate) fn remove_register_ranges(
+    contracts: &SelectedProgramContracts,
+    machine: semantic_vocabulary::MachineId,
+    removed: &mut [selected_instructions::VirtualRegisterId],
+) -> Option<RangeUpdate> {
+    let mut ranges = contracts.shared_selected_value_ranges(machine)?;
+    removed.sort_unstable();
+    Arc::make_mut(&mut ranges).remap_registers(|register| match removed.binary_search(&register) {
+        Ok(_) => None,
+        Err(before) => Some(selected_instructions::VirtualRegisterId(
+            register.0 - before as u32,
+        )),
+    });
+    Some((machine, ranges))
+}
+
 pub use literal_folds::{
     OptimizedLiteralFoldCustodyError, StagedSelectedLoweringOptimizationCustodyReceipt,
     StagedSelectedLoweringOptimizationRun,
@@ -216,4 +236,100 @@ pub(crate) fn belongs_to_normalized_foreign_call(
                     })
                 })
         })
+}
+
+/// Reassociation without scheduling preserves the row order and each definition
+/// ID. Its certificate permits only permutations of inputs to one homogeneous
+/// fold (with a fixed minuend for subtraction), or a leaf exchange along an XOR
+/// chain. Compare leaf multiplicities at every partial, so an unchanged prefix
+/// and the certified root keep their facts. An unchanged instruction inside a
+/// changed prefix still depends on the preceding partial.
+pub(crate) fn invalidate_reassociated_partials(
+    before: &selected_instructions::SelectedBlocks,
+    function: &SelectedFunction,
+    ranges: &mut SelectedValueRanges,
+) {
+    let mut differences = vec![0i32; function.virtual_registers.len()];
+    let mut invalid = vec![false; function.virtual_registers.len()];
+    debug_assert_eq!(before.len(), function.blocks.len());
+    for (original, rewritten) in before.iter().zip(&function.blocks) {
+        if std::ptr::eq(original, rewritten) {
+            continue;
+        }
+        debug_assert_eq!(original.instructions.len(), rewritten.instructions.len());
+        let mut fold_kind = None;
+        let mut different_inputs = 0usize;
+        for (old, new) in original.instructions.iter().zip(&rewritten.instructions) {
+            if old.operands != new.operands {
+                fold_kind = Some(new.kind);
+                let removed = old.vreg_uses().map(|register| (register, -1));
+                let added = new.vreg_uses().map(|register| (register, 1));
+                for (register, delta) in removed.chain(added) {
+                    let count = &mut differences[register.0 as usize];
+                    different_inputs += usize::from(*count == 0);
+                    *count += delta;
+                    different_inputs -= usize::from(*count == 0);
+                }
+            }
+            // Copies and shifts interleaved with a feedback XOR chain do
+            // not consume its private intermediates.
+            if different_inputs != 0 && fold_kind == Some(new.kind) {
+                for result in new.vreg_defs() {
+                    invalid[result.0 as usize] = true;
+                }
+            }
+        }
+        debug_assert_eq!(different_inputs, 0);
+    }
+    ranges.remap_registers(|register| (!invalid[register.0 as usize]).then_some(register));
+}
+
+#[test]
+fn reassociation_retires_changed_partials_but_keeps_the_fold_result() {
+    use crate::pressure_order::{Mode, apply_with_capacity, tests::example};
+    use operation_evidence::value_ranges::ValueRange;
+    use selected_instructions::{
+        SelectedBlockId, VirtualRegisterId, verify_selected_function_value_ranges,
+    };
+
+    let leaf = VirtualRegisterId(1);
+    let first = VirtualRegisterId(8);
+    let middle = VirtualRegisterId(9);
+    let root = VirtualRegisterId(10);
+    let interval = ValueRange::new(0, 63).unwrap();
+    let refined = ValueRange::new(0, 7).unwrap();
+    for (order, expected_middle) in [([0, 3, 2, 1], None), ([0, 2, 1, 3], Some(refined))] {
+        let mut function = example(target::NativeTarget::linux_x64(), order);
+        let before = function.blocks.clone();
+        let mut ranges = SelectedValueRanges {
+            register_ranges: Arc::from(
+                [leaf, first, middle, root].map(|register| (register, interval)),
+            ),
+            block_offsets: Arc::from([0, 2]),
+            block_entries: Arc::from([(middle, refined), (root, refined)]),
+        };
+        let changed = apply_with_capacity(
+            std::slice::from_mut(&mut function),
+            Mode {
+                schedule: false,
+                reassociate: true,
+            },
+            optimization_core::OptimizationWorkBudget::new(4096, 8, 4096, 8, 1).unwrap(),
+            |_| None,
+        );
+        assert_eq!(changed, [function.machine]);
+        invalidate_reassociated_partials(&before, &function, &mut ranges);
+        verify_selected_function_value_ranges(&function, &ranges).unwrap();
+        assert_eq!(ranges.register_range(leaf), Some(interval));
+        assert_eq!(ranges.register_range(first), None);
+        assert_eq!(
+            ranges.range_at_block(middle, SelectedBlockId(0)),
+            expected_middle
+        );
+        assert_eq!(
+            ranges.range_at_block(root, SelectedBlockId(0)),
+            Some(refined)
+        );
+        assert_eq!(ranges.register_range(root), Some(interval));
+    }
 }

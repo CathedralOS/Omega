@@ -368,16 +368,20 @@ pub(super) fn fold(
             };
             let (inv, literal) = materialize(inverse, function);
             let (bound, bound_literal) = materialize(limit, function);
+            // The inverse product is a different value. Give it a fresh
+            // register so the remainder's proved interval dies with its
+            // only use, even before the next compaction.
+            let product = alloc_scratch_vreg(function, next_register, remainder_inst.id, 2, class);
             out.push(literal);
             out.push(instruction(
                 remainder_inst.id,
                 Op::WrappingMultiplyI64,
                 mul,
-                &[dividend, inv, destination],
+                &[dividend, inv, product],
                 remainder_inst.provenance,
             ));
             let value = if shift == 0 {
-                destination
+                product
             } else {
                 let id = next_instruction_id(next_instruction);
                 let rotated = alloc_scratch_vreg(function, next_register, id, 1, class);
@@ -385,7 +389,7 @@ pub(super) fn fold(
                     id,
                     Op::RotateRightI64Immediate { shift },
                     ror,
-                    &[destination, rotated],
+                    &[product, rotated],
                     SelectedInstructionProvenance::default(),
                 ));
                 rotated
@@ -525,8 +529,10 @@ mod tests {
                                 }
                             } else {
                                 VirtualRegisterOrigin::InstructionScratch {
-                                    instruction: SelectedInstructionId(id + 50),
-                                    operand: 0,
+                                    instruction: SelectedInstructionId(
+                                        [0, 1, 2, 4, 6][id as usize],
+                                    ),
+                                    operand: if id == 2 { 2 } else { 0 },
                                 }
                             },
                             definition_site: None,
@@ -637,7 +643,7 @@ mod tests {
         };
 
         // Positive baseline: clean inverted sequence folds to MaterializeBooleanU64LessThan.
-        let (ok_changed, ok_func) = run(SelectedInstructionProvenance::default());
+        let (ok_changed, mut ok_func) = run(SelectedInstructionProvenance::default());
         assert!(ok_changed);
         assert!(
             ok_func.blocks[0]
@@ -646,6 +652,35 @@ mod tests {
                 .any(|inst| inst.kind == Op::MaterializeBooleanU64LessThan),
             "clean inverted divisibility check should fold into MaterializeBooleanU64LessThan"
         );
+
+        // A remainder modulo three fits in two bits. The inverse product
+        // can use all 64 bits, so neither global nor guarded facts transfer.
+        use operation_evidence::value_ranges::ValueRange;
+        let input = ValueRange::new(0, 100).unwrap();
+        let remainder = VirtualRegisterId(2);
+        let mut ranges = selected_instructions::SelectedValueRanges {
+            register_ranges: [
+                (VirtualRegisterId(0), input),
+                (remainder, ValueRange::new(0, 2).unwrap()),
+            ]
+            .into(),
+            block_offsets: [0, 1].into(),
+            block_entries: [(remainder, ValueRange::new(0, 1).unwrap())].into(),
+        };
+        selected_instructions::compaction::compact_with_ranges(&mut ok_func, Some(&mut ranges));
+        selected_instructions::verify_selected_function_value_ranges(&ok_func, &ranges).unwrap();
+        let product = ok_func
+            .instructions()
+            .find(|instruction| instruction.kind == Op::WrappingMultiplyI64)
+            .unwrap()
+            .operands[2]
+            .virtual_register;
+        assert_eq!(ranges.range_at_block(product, SelectedBlockId(0)), None);
+        assert_eq!(
+            ranges.register_ranges.as_ref(),
+            &[(VirtualRegisterId(0), input)]
+        );
+        assert!(ranges.block_entries.is_empty());
 
         // Negative 1: boolean carrying inlined_obligations must not be dropped by inverted fold.
         let mut obl_prov = SelectedInstructionProvenance::default();

@@ -648,11 +648,22 @@ fn expansion_fits(
     true
 }
 
+#[cfg(test)]
 pub(super) fn unroll_tiny_constant_loops(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     gpr64_class: RegisterClassId,
+) -> bool {
+    unroll_with_ranges(function, environment, keys, gpr64_class, &mut None)
+}
+
+pub(super) fn unroll_with_ranges(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    gpr64_class: RegisterClassId,
+    ranges: &mut Option<Arc<SelectedValueRanges>>,
 ) -> bool {
     if function.blocks.len() < 2 {
         return false;
@@ -1750,8 +1761,10 @@ pub(super) fn unroll_tiny_constant_loops(
         function.blocks = SelectedBlocks::from(kept);
         crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks(function);
         crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks(function);
-        prune_dead_metadata(function);
-        renumber_function(function);
+        selected_instructions::compaction::compact_with_ranges(
+            function,
+            ranges.as_mut().map(Arc::make_mut),
+        );
     }
 
     any_changed

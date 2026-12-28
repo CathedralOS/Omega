@@ -2,11 +2,22 @@
 
 use super::*;
 
+#[cfg(test)]
 pub(crate) fn strength_reduce_constant_multiplies(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     gpr64_class: RegisterClassId,
+) -> bool {
+    reduce_products_with_ranges(function, environment, keys, gpr64_class, None)
+}
+
+pub(crate) fn reduce_products_with_ranges(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    gpr64_class: RegisterClassId,
+    ranges: Option<&selected_instructions::SelectedValueRanges>,
 ) -> bool {
     let architecture = environment.physical().model().architecture;
     let (max_add_shift, max_mask_width): (u8, u8) = match architecture {
@@ -93,6 +104,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
         {
             continue;
         }
+        let block_id = function.blocks[block_index].id;
         local_consts.clear();
         let old_insts = std::mem::take(&mut function.blocks[block_index].instructions);
         let mut new_insts = Vec::with_capacity(old_insts.len());
@@ -104,6 +116,19 @@ pub(crate) fn strength_reduce_constant_multiplies(
                     .get(register.0)
                     .copied()
                     .or_else(|| global_consts.get(register.0 as usize).copied().flatten())
+                    .or_else(|| {
+                        let ranges = ranges?;
+                        if vreg_defs.get(register.0 as usize) != Some(&1) {
+                            return None;
+                        }
+                        let range = ranges.range_at_block(register, block_id)?;
+                        if range.min != range.max {
+                            return None;
+                        }
+                        u64::try_from(range.min)
+                            .ok()
+                            .or_else(|| integer_value_to_u64(IntegerValue::Signed(range.min)))
+                    })
             };
 
             let simple = (!has_mem_accesses || !mem_access_insts.contains(inst.id.0))
@@ -251,19 +276,25 @@ pub(crate) fn strength_reduce_constant_multiplies(
                 let left_register = inst.operands[0].virtual_register;
                 let right_register = inst.operands[1].virtual_register;
                 let destination = inst.operands[2].virtual_register;
+                // An exact immediate must still identify the operand named by
+                // the arithmetic token. A branch proving a singleton does not
+                // turn the original value into a literal. Keep using the proof
+                // for decompositions and for wrapping immediate products.
                 let pair = lookup_const(right_register, &local_consts)
-                    .map(|factor| (left_register, factor))
+                    .map(|factor| (left_register, right_register, factor))
                     .or_else(|| {
                         lookup_const(left_register, &local_consts)
-                            .map(|factor| (right_register, factor))
+                            .map(|factor| (right_register, left_register, factor))
                     });
-                let decomposition =
-                    pair.and_then(|(_, factor)| decompose_mul_constant(factor, max_add_shift, 63));
+                let decomposition = pair
+                    .and_then(|(_, _, factor)| decompose_mul_constant(factor, max_add_shift, 63));
                 // Keep one-instruction shifts and scaled adds. For a remaining
                 // product, use a single IMUL when its sign-extended immediate
                 // reproduces the full 64-bit bit pattern. This runs after DAG
                 // extraction so the original product remains available there.
-                if let Some((source, factor)) = pair
+                if let Some((source, factor_register, factor)) = pair
+                    && (matches!(inst.kind, SelectedInstructionKind::WrappingMultiplyI64)
+                        || global_consts.get(factor_register.0 as usize) == Some(&Some(factor)))
                     && !matches!(
                         decomposition,
                         Some(
@@ -301,7 +332,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
                         provenance: std::mem::take(&mut inst.provenance),
                     });
                     handled = true;
-                } else if let (Some((var_operand, _)), Some(decomp)) = (pair, decomposition) {
+                } else if let (Some((var_operand, _, _)), Some(decomp)) = (pair, decomposition) {
                     match decomp {
                         MulDecomp::Zero => {
                             if let Some(mrow) = mat_row

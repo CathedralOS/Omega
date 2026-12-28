@@ -53,22 +53,26 @@ impl StructuralRewrite {
         inlined_callees: Vec<InlinedCalleeRecord>,
     ) -> Result<(), StructuralRewriteValidationError> {
         let optimization = self.optimization();
-        // Only unchanged bodies can retain their register-indexed facts. Check
-        // the complete expected contracts, including all unrelated metadata.
-        let retained = input
-            .contracts
-            .all_selected_value_ranges()
-            .iter()
-            .filter(|(machine, _)| {
-                input
-                    .function(*machine)
-                    .is_some_and(|before| output.function(*machine) == Some(before))
-            })
-            .cloned()
-            .collect();
-        let mut expected = (*input.contracts)
-            .clone()
-            .with_selected_value_ranges(retained);
+        // Determinism checks compare the exact remapped plan. Independently
+        // verify the new domains and require untouched facts to be identical.
+        let mut expected = (*input.contracts).clone();
+        let mut updates = Vec::new();
+        for (machine, original) in input.contracts.all_selected_value_ranges() {
+            let Some(after) = output.function(*machine) else {
+                return Err(StructuralRewriteValidationError::ProgramChanged { optimization });
+            };
+            if input.function(*machine) != Some(after) {
+                if let Some(ranges) = output.contracts.shared_selected_value_ranges(*machine) {
+                    ranges.verify_for_function(after).map_err(|_| {
+                        StructuralRewriteValidationError::ProgramChanged { optimization }
+                    })?;
+                    updates.push((*machine, ranges));
+                }
+            } else {
+                updates.push((*machine, Arc::clone(original)));
+            }
+        }
+        expected = expected.with_selected_value_ranges(updates);
         let graph = match self {
             Self::ScalarCleanup
             | Self::PackedVectorPromotion

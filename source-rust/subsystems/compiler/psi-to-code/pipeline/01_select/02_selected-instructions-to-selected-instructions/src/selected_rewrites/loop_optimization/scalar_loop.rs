@@ -24,10 +24,11 @@ use selected_instructions::{
     MemoryEffect, SelectedBlock, SelectedBlockId, SelectedConstraintKeys, SelectedFunction,
     SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
     SelectedInstructionProvenance, SelectedMemoryAccess, SelectedOperand, SelectedSuccessor,
-    SelectedTerminator, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
-    terminator_instruction,
+    SelectedTerminator, SelectedValueRanges, VirtualRegister, VirtualRegisterId,
+    VirtualRegisterOrigin, terminator_instruction,
 };
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, PlaceId, ScalarType};
+use std::sync::Arc;
 use target::Architecture;
 use target_vocabulary::LegalizedStructuralContract;
 
@@ -186,7 +187,9 @@ pub(crate) fn optimize_function_scalar_loops(
     function: &mut SelectedFunction,
     structural: Option<&LegalizedStructuralContract>,
     environment: &ValidatedTargetRegisterEnvironment,
+    ranges: &mut Option<Arc<SelectedValueRanges>>,
 ) -> ScalarLoopOptimizationReport {
+    let original_blocks = function.blocks.len();
     let keys = environment.selected_keys();
     let candidates = discover_counted_scalar_loops(function);
     let mut report = ScalarLoopOptimizationReport::default();
@@ -212,6 +215,11 @@ pub(crate) fn optimize_function_scalar_loops(
         }
     }
 
+    if function.blocks.len() != original_blocks
+        && let Some(ranges) = ranges
+    {
+        Arc::make_mut(ranges).after_loop_vectorization(function, original_blocks);
+    }
     report
 }
 
@@ -1226,6 +1234,7 @@ mod tests {
 
     #[test]
     fn certified_integer_reduction_splits_into_two_independent_accumulators_and_combines() {
+        use operation_evidence::value_ranges::ValueRange;
         let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
         let keys = environment.selected_keys();
         let gpr_class = environment.constraint(keys.add_i64).unwrap().operands[0].class;
@@ -1427,7 +1436,30 @@ mod tests {
             blocks: SelectedBlocks::from(vec![preheader, header, body, exit]),
         };
 
-        let report = optimize_function_scalar_loops(&mut function, None, &environment);
+        let base = ValueRange::new(0, 64).unwrap();
+        let header_limit = ValueRange::new(0, 32).unwrap();
+        let positive_limit = ValueRange::new(1, 32).unwrap();
+        let mut ranges = Some(Arc::new(SelectedValueRanges {
+            register_ranges: Arc::from([(limit_register, base)]),
+            block_offsets: Arc::from([0, 0, 1, 2, 2]),
+            block_entries: Arc::from([
+                (limit_register, header_limit),
+                (limit_register, positive_limit),
+            ]),
+        }));
+        let report = optimize_function_scalar_loops(&mut function, None, &environment, &mut ranges);
+        let ranges = ranges.unwrap();
+        selected_instructions::verify_selected_function_value_ranges(&function, &ranges).unwrap();
+        // The new epilogue reaches the old header. The old body still only
+        // executes through the original header's successful comparison.
+        assert_eq!(
+            ranges.range_at_block(limit_register, SelectedBlockId(1)),
+            Some(base)
+        );
+        assert_eq!(
+            ranges.range_at_block(limit_register, SelectedBlockId(2)),
+            Some(positive_limit)
+        );
         assert_eq!(report.certified_reduction_loops, 1);
         assert_eq!(report.interleaved_scalar_loops, 0);
         assert_eq!(report.sequentially_duplicated_loops, 0);
@@ -1642,7 +1674,7 @@ mod tests {
             blocks: SelectedBlocks::from(vec![preheader, header, body, exit]),
         };
 
-        let report = optimize_function_scalar_loops(&mut function, None, &environment);
+        let report = optimize_function_scalar_loops(&mut function, None, &environment, &mut None);
         assert_eq!(report.certified_reduction_loops, 0);
         assert_eq!(report.sequentially_duplicated_loops, 1);
 
@@ -1905,14 +1937,15 @@ mod tests {
 
         // Without Stage-03 disjointness proof -> fail-closed (KeepScalar).
         let mut unproved = base_function.clone();
-        let unproved_report = optimize_function_scalar_loops(&mut unproved, None, &environment);
+        let unproved_report =
+            optimize_function_scalar_loops(&mut unproved, None, &environment, &mut None);
         assert_eq!(unproved_report.total_rewritten(), 0);
         assert_eq!(unproved, base_function);
 
         // With Stage-03 disjointness proof -> IndependentInterleave2 + invariants pass.
         let mut disjoint = base_function;
         let disjoint_report =
-            optimize_function_scalar_loops(&mut disjoint, Some(&contract), &environment);
+            optimize_function_scalar_loops(&mut disjoint, Some(&contract), &environment, &mut None);
         assert_eq!(disjoint_report.interleaved_scalar_loops, 1);
 
         let mut scratch = SelectedInvariantScratch::default();

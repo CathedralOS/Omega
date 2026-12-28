@@ -379,32 +379,13 @@ fn rewritten_plan_with_call_rewrites(
 
     let mut contracts = Arc::clone(&input.contracts);
     if !contracts.all_selected_value_ranges().is_empty() {
-        let mut changed = Vec::new();
-        for (position, before) in input.functions.iter().enumerate() {
-            // Only machines with register facts can lose them. Avoid walking
-            // entire instruction streams for every other function.
-            if contracts.selected_value_ranges(before.machine).is_none() {
-                continue;
-            }
-            // Baseline rewrites preserve positions. Inlining may remove
-            // bodies and publishes the remaining functions in machine order.
-            let after = functions
-                .get(position)
-                .filter(|after| after.machine == before.machine)
-                .or_else(|| {
-                    functions
-                        .binary_search_by_key(&before.machine, |body| body.machine)
-                        .ok()
-                        .map(|index| &functions[index])
-                });
-            if after != Some(before) {
-                changed.push(before.machine);
-            }
-        }
-        if !changed.is_empty() {
-            changed.sort_unstable();
-            contracts = Arc::new(contracts.without_selected_value_ranges_for(&changed));
-        }
+        let retained: Vec<_> = contracts
+            .all_selected_value_ranges()
+            .iter()
+            .filter(|(machine, _)| functions.iter().any(|body| body.machine == *machine))
+            .cloned()
+            .collect();
+        contracts = Arc::new((*contracts).clone().with_selected_value_ranges(retained));
     }
     if !inlined_callees.is_empty() {
         contracts = Arc::new(contracts.with_inlined_callees(inlined_callees));
@@ -757,7 +738,7 @@ mod tests {
     }
 
     #[test]
-    fn selected_lowering_and_x86_literal_extension_invalidate_ranges_and_fold() {
+    fn selected_lowering_and_x86_literal_extension_preserves_result_range() {
         let environment =
             baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
         let keys = environment.selected_keys();
@@ -915,6 +896,48 @@ mod tests {
             work_schedule: program.work_schedule,
             register_environment: environment.identity(),
         };
+        // Reuse the same two-machine input on the streamed path. The plan
+        // supplied by allocation no longer has the pre-allocation proof IDs.
+        let mut allocation_input = (*baseline_plan).clone();
+        allocation_input.contracts = Arc::new(
+            (*baseline_plan.contracts)
+                .clone()
+                .with_selected_value_ranges(Vec::new()),
+        );
+        let session = streaming::PreparedSelectedOptimization::prepare(
+            program.plan.target,
+            program.plan.psi,
+            program.plan.entry,
+            program.work_schedule,
+            program.optimization_unit,
+            custody,
+            environment.clone(),
+            selections.clone(),
+            budget,
+            Arc::clone(&allocation_input.contracts),
+            vec![caller_machine, callee_machine],
+            false,
+        )
+        .unwrap();
+        let mut scratch = session.new_worker_scratch();
+        let mut snapshots = Vec::new();
+        for (index, function) in baseline_plan.functions.iter().enumerate() {
+            let output = session
+                .optimize_function(
+                    index,
+                    function.clone(),
+                    baseline_plan
+                        .contracts
+                        .shared_selected_value_ranges(function.machine),
+                    true,
+                    &mut scratch,
+                )
+                .unwrap();
+            snapshots.push(output.snapshots.unwrap());
+        }
+        let retained = session.assemble_retained_selection(snapshots, Arc::new(allocation_input));
+        selected_instructions::verify_selected_plan_invariants(&retained.optimized).unwrap();
+
         let input = SelectedOptimizationInput {
             program,
             custody,
@@ -931,24 +954,33 @@ mod tests {
         let run = run_selected_lowering_optimizations(legality).unwrap();
         let current = run.current();
         let rewritten_plan = current.selected.selected_plan();
-        assert!(
-            rewritten_plan.functions[0].blocks[1]
-                .instructions
-                .iter()
-                .any(|inst| matches!(
-                    inst.kind,
+        let folded = rewritten_plan.functions[0].blocks[1]
+            .instructions
+            .iter()
+            .find(|instruction| {
+                matches!(
+                    instruction.kind,
                     SelectedInstructionKind::MaterializeI64 {
                         value: IntegerValue::Unsigned(0x34),
                     }
-                )),
-            "expected MaterializeI64(0x1234) + ZeroExtendU8 to fold into MaterializeI64(0x34) on x86_64"
-        );
-        assert!(
-            rewritten_plan
+                )
+            })
+            .expect("expected MaterializeI64(0x1234) + ZeroExtendU8 to fold on x86_64");
+        // Removing the literal compacts the live extension result into its slot.
+        let result = folded.operands[0].virtual_register;
+        assert_eq!(result, literal_register);
+        let ranges = rewritten_plan
+            .contracts
+            .selected_value_ranges(caller_machine)
+            .unwrap();
+        assert_eq!(ranges.register_range(ext_register), None);
+        assert_eq!(
+            ranges.register_range(result),
+            baseline_plan
                 .contracts
                 .selected_value_ranges(caller_machine)
-                .is_none(),
-            "mutated function must have stale selected_value_ranges invalidated"
+                .unwrap()
+                .register_range(ext_register)
         );
         assert!(
             rewritten_plan
@@ -956,6 +988,20 @@ mod tests {
                 .selected_value_ranges(callee_machine)
                 .is_some(),
             "untouched function must retain its selected_value_ranges"
+        );
+        assert_eq!(
+            retained
+                .after_structural
+                .contracts
+                .selected_value_ranges(caller_machine),
+            baseline_plan
+                .contracts
+                .selected_value_ranges(caller_machine)
+        );
+        assert_eq!(retained.optimized.functions[0], rewritten_plan.functions[0]);
+        assert_eq!(
+            retained.optimized.contracts.all_selected_value_ranges(),
+            rewritten_plan.contracts.all_selected_value_ranges()
         );
         selected_instructions::verify_selected_plan_invariants_delta(
             rewritten_plan,
@@ -965,7 +1011,7 @@ mod tests {
     }
 
     #[test]
-    fn pre_allocation_copy_removal_invalidates_changed_function_value_ranges() {
+    fn pre_allocation_copy_removal_retires_removed_register_range() {
         let environment =
             baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
         let keys = environment.selected_keys();

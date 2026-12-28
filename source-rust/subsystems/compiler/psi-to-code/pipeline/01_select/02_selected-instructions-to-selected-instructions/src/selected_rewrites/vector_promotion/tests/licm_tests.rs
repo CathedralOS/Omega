@@ -2121,18 +2121,25 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
             let mut live = header_shift.clone();
             live.blocks[1].instructions[1].implicit_uses = cmp_row.implicit_defs.as_slice().into();
 
-            assert!(!super::licm::hoist_scalar_bits(&mut live, &env, |_| false));
+            assert!(!super::licm::hoist_scalar_bits(
+                &mut live,
+                &env,
+                |_| false,
+                None
+            ));
             let mut no_compare = header_shift.clone();
             no_compare.blocks[1].instructions[1].implicit_defs.clear();
             assert!(!super::licm::hoist_scalar_bits(
                 &mut no_compare,
                 &env,
-                |_| false
+                |_| false,
+                None
             ));
             assert!(super::licm::hoist_scalar_bits(
                 &mut header_shift,
                 &env,
-                |_| false
+                |_| false,
+                None
             ));
             assert_eq!(header_shift.blocks[0].instructions.len(), 1);
             assert_eq!(

@@ -3,9 +3,9 @@
 use crate::{
     LocalStorageSlotId, SelectedBlock, SelectedBlockId, SelectedCaseDispatchSource,
     SelectedCasePayloadTransport, SelectedFunction, SelectedInstruction, SelectedInstructionId,
-    SelectedMemoryAccessRole, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
-    terminator_instruction, terminator_instruction_mut, terminator_successors,
-    terminator_successors_mut,
+    SelectedMemoryAccessRole, SelectedValueRanges, VirtualRegister, VirtualRegisterId,
+    VirtualRegisterOrigin, terminator_instruction, terminator_instruction_mut,
+    terminator_successors, terminator_successors_mut,
 };
 
 /// Sorted index of `(origin_instruction, virtual_register)` pairs for every
@@ -148,14 +148,14 @@ pub struct CompactionScratch {
 
 pub fn prune_dead_metadata(function: &mut SelectedFunction) {
     let mut scratch = CompactionScratch::default();
-    prune_dead_metadata_inner(function, None, &mut scratch);
+    prune_dead_metadata_inner(function, None, None, &mut scratch);
 }
 
 pub fn prune_dead_metadata_with_scratch(
     function: &mut SelectedFunction,
     scratch: &mut CompactionScratch,
 ) {
-    prune_dead_metadata_inner(function, None, scratch);
+    prune_dead_metadata_inner(function, None, None, scratch);
 }
 
 pub fn prune_dead_metadata_with_register_flags(
@@ -163,7 +163,7 @@ pub fn prune_dead_metadata_with_register_flags(
     register_flags: &mut Vec<bool>,
 ) {
     let mut scratch = CompactionScratch::default();
-    prune_dead_metadata_inner(function, Some(register_flags), &mut scratch);
+    prune_dead_metadata_inner(function, Some(register_flags), None, &mut scratch);
 }
 
 pub fn prune_dead_metadata_with_register_flags_and_scratch(
@@ -171,12 +171,48 @@ pub fn prune_dead_metadata_with_register_flags_and_scratch(
     register_flags: &mut Vec<bool>,
     scratch: &mut CompactionScratch,
 ) {
-    prune_dead_metadata_inner(function, Some(register_flags), scratch);
+    prune_dead_metadata_inner(function, Some(register_flags), None, scratch);
+}
+
+/// Prune and redensify a rewritten function and its proved facts together.
+pub fn compact_with_ranges(
+    function: &mut SelectedFunction,
+    ranges: Option<&mut SelectedValueRanges>,
+) {
+    CompactionScratch::default().compact(function, ranges);
+}
+
+impl CompactionScratch {
+    pub fn compact(
+        &mut self,
+        function: &mut SelectedFunction,
+        mut ranges: Option<&mut SelectedValueRanges>,
+    ) {
+        self.prune(function, ranges.as_deref_mut());
+        self.renumber(function, ranges);
+    }
+
+    pub fn prune(
+        &mut self,
+        function: &mut SelectedFunction,
+        ranges: Option<&mut SelectedValueRanges>,
+    ) {
+        prune_dead_metadata_inner(function, None, ranges, self);
+    }
+
+    pub fn renumber(
+        &mut self,
+        function: &mut SelectedFunction,
+        ranges: Option<&mut SelectedValueRanges>,
+    ) {
+        renumber_function_inner(function, ranges, self);
+    }
 }
 
 fn prune_dead_metadata_inner(
     function: &mut SelectedFunction,
     register_flags: Option<&mut Vec<bool>>,
+    ranges: Option<&mut SelectedValueRanges>,
     scratch: &mut CompactionScratch,
 ) {
     let max_block_limit = function
@@ -439,6 +475,10 @@ fn prune_dead_metadata_inner(
 
     // Renumber virtual registers densely to 0..len so `ids_are_positions()` holds.
     if all_identity {
+        // Even identity numbering can have lost a suffix.
+        if let Some(ranges) = ranges {
+            ranges.remap_registers(|old| ((old.0 as usize) < kept_len).then_some(old));
+        }
         return;
     }
     let vreg_numbers = &mut scratch.vreg_numbers;
@@ -447,6 +487,9 @@ fn prune_dead_metadata_inner(
         let new_raw = register_index as u32;
         vreg_numbers.assign(reg.id.0, new_raw);
         reg.id = VirtualRegisterId(new_raw);
+    }
+    if let Some(ranges) = ranges {
+        ranges.remap_registers(|old| vreg_numbers.lookup(old.0).map(VirtualRegisterId));
     }
     let remap_vreg = |old: VirtualRegisterId| VirtualRegisterId(vreg_numbers.get(old.0));
     for reg in &mut function.virtual_registers {
@@ -606,6 +649,14 @@ pub fn renumber_function_with_scratch(
     function: &mut SelectedFunction,
     scratch: &mut CompactionScratch,
 ) {
+    renumber_function_inner(function, None, scratch);
+}
+
+fn renumber_function_inner(
+    function: &mut SelectedFunction,
+    mut ranges: Option<&mut SelectedValueRanges>,
+    scratch: &mut CompactionScratch,
+) {
     let blocks_dense = function
         .blocks
         .iter()
@@ -615,6 +666,18 @@ pub fn renumber_function_with_scratch(
         .instructions_and_terminators()
         .enumerate()
         .all(|(instruction_index, instruction)| instruction.id.0 as usize == instruction_index);
+    if blocks_dense
+        && let Some(ranges) = ranges.as_deref_mut()
+        && !ranges.block_offsets.is_empty()
+        && ranges.block_offsets.len() != function.blocks.len() + 1
+    {
+        let count = function.blocks.len();
+        ranges.remap_blocks(
+            count,
+            |old| ((old.0 as usize) < count).then_some(old),
+            |_| false,
+        );
+    }
     if blocks_dense && insts_dense {
         debug_assert!(function.ids_are_positions());
         return;
@@ -636,6 +699,13 @@ pub fn renumber_function_with_scratch(
         None
     };
     if let Some(numbers) = block_numbers {
+        if let Some(ranges) = ranges {
+            ranges.remap_blocks(
+                function.blocks.len(),
+                |old| numbers.lookup(old.0).map(SelectedBlockId),
+                |_| false,
+            );
+        }
         function.entry_block = SelectedBlockId(numbers.get(function.entry_block.0));
     }
 
@@ -921,7 +991,7 @@ impl DenseRenumbering {
     }
 
     #[inline]
-    fn get(&self, old: u32) -> u32 {
+    fn lookup(&self, old: u32) -> Option<u32> {
         let slot_index = old as usize;
         let mapped = match self {
             Self::Inline { slots, len } => {
@@ -933,12 +1003,13 @@ impl DenseRenumbering {
             }
             Self::Heap(slots) => slots.get(slot_index).copied().unwrap_or(Self::ABSENT),
         };
-        assert_ne!(
-            mapped,
-            Self::ABSENT,
-            "renumbering reaches an id the function defines"
-        );
-        mapped
+        (mapped != Self::ABSENT).then_some(mapped)
+    }
+
+    #[inline]
+    fn get(&self, old: u32) -> u32 {
+        self.lookup(old)
+            .expect("renumbering reaches an id the function defines")
     }
 }
 
@@ -1108,6 +1179,41 @@ mod tests {
         prune_dead_metadata(&mut both_sparse);
         assert!(both_sparse.ids_are_positions());
         assert_eq!(both_sparse.virtual_registers.len(), 1);
+    }
+
+    #[test]
+    fn compaction_projects_both_domains_and_drops_even_trailing_tombstones() {
+        use operation_evidence::value_ranges::ValueRange;
+        for live in [0u32, 1] {
+            let mut function = sample_function(live, 4, 5);
+            let mut dead = function.virtual_registers[0].clone();
+            dead.id = VirtualRegisterId(1 - live);
+            function.virtual_registers[0].id = VirtualRegisterId(live);
+            function.virtual_registers.push(dead);
+            function.blocks[0].instructions[0].operands[0].virtual_register =
+                VirtualRegisterId(live);
+            let base = ValueRange::new(0, 1).unwrap();
+            let exact = ValueRange::new(1, 1).unwrap();
+            let mut ranges = SelectedValueRanges {
+                register_ranges: Arc::from([
+                    (VirtualRegisterId(0), base),
+                    (VirtualRegisterId(1), base),
+                ]),
+                block_offsets: Arc::from([0, 1, 2]),
+                block_entries: Arc::from([
+                    (VirtualRegisterId(0), exact),
+                    (VirtualRegisterId(1), exact),
+                ]),
+            };
+            compact_with_ranges(&mut function, Some(&mut ranges));
+            crate::verify_selected_function_value_ranges(&function, &ranges).unwrap();
+            assert_eq!(&*ranges.register_ranges, &[(VirtualRegisterId(0), base)]);
+            assert_eq!(&*ranges.block_offsets, &[0, 1]);
+            assert_eq!(
+                ranges.range_at_block(VirtualRegisterId(0), SelectedBlockId(0)),
+                Some(exact)
+            );
+        }
     }
 
     #[test]
