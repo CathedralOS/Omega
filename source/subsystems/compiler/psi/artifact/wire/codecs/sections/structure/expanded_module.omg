@@ -18,31 +18,32 @@ public data Storage {
     bytes: [u8; CAPACITY];
 }
 
-// Expands Format 330 semantic columns directly into caller-owned `output`
-// using caller-supplied `arena` scratch (zero 128 MiB stack allocation).
-// Runs zero-copy table-span inspection upfront so oversized inputs fail closed
-// before touching arena pages.
-public machine open(
+// Expands Format 330 semantic columns directly into caller-owned `output_bytes`
+// using caller-supplied `arena` and `page` scratch with zero stack allocation
+// and no fixed 128 MiB `CAPACITY` ceiling. Runs zero-copy table-span inspection
+// upfront so oversized inputs fail closed before touching arena pages.
+public machine open_into_slices(
     input: @[u8],
-    output: @mutable Storage,
+    output_bytes: @mutable [u8],
+    layout: @mutable Layout,
     arena: @mutable [u8],
     names: @mutable [|prefix|::IdentitySlot],
-    work: @mutable |loading|::LoadAccount
+    work: @mutable |loading|::LoadAccount,
+    page: @mutable |prefix|::PageScratch
 ) -> |prefix|::PrefixResult {
-    output.layout = Layout { .. };
+    $layout = Layout { .. };
     let oversized: bool8 = match |columns|::header(input) {
         false -> false,
         true -> {
             let scanned: |columns|::EncodedTables = |columns|::inspect(input);
-            scanned.ok && (scanned.total_uncompressed > arena.length || scanned.total_uncompressed > output.bytes.length)
+            scanned.ok && (scanned.total_uncompressed > arena.length || scanned.total_uncompressed > output_bytes.length)
         }
     };
     let outcome: |prefix|::PrefixResult = match oversized {
         true -> |prefix|::PrefixResult::ResourceLimit,
         false -> {
-            mutable page: |prefix|::PageScratch;
             mutable tables: |columns|::Columns;
-            let result: |prefix|::PrefixResult = |prefix|::open_header(input, arena, @mutable tables, names, work, @mutable page);
+            let result: |prefix|::PrefixResult = |prefix|::open_header(input, arena, @mutable tables, names, work, page);
             match result in |prefix|::PrefixResult::Decoded {
                 false -> result,
                 true -> {
@@ -51,20 +52,20 @@ public machine open(
                     let operations: u64 = tables.operations;
                     let end: u64 = tables.end;
                     match {
-                        tables.proofs >= machines || machines >= blocks || blocks > operations || operations > end || end > arena.length || end > CAPACITY ->
+                        tables.proofs >= machines || machines >= blocks || blocks > operations || operations > end || end > arena.length || end > output_bytes.length ->
                             |prefix|::PrefixResult::Truncated,
-                        !|bytes|::write_bytes(@mutable output.bytes[..], 0, @arena[..machines]).ok -> |prefix|::PrefixResult::ResourceLimit,
+                        !|bytes|::write_bytes(output_bytes, 0, @arena[..machines]).ok -> |prefix|::PrefixResult::ResourceLimit,
                         _ -> {
                             let length: u64 = |rows|::join(
                                 @arena[machines..blocks],
                                 @arena[blocks..operations],
                                 @arena[operations..end],
-                                @mutable output.bytes[machines..]
+                                @mutable output_bytes[machines..]
                             );
-                            match length == 0 || length > CAPACITY - machines {
+                            match length == 0 || length > output_bytes.length - machines {
                                 true -> |prefix|::PrefixResult::Truncated,
                                 false -> {
-                                    output.layout = Layout {
+                                    $layout = Layout {
                                         proofs: tables.proofs,
                                         machines: machines,
                                         length: machines + length
@@ -79,6 +80,33 @@ public machine open(
         }
     };
     outcome
+}
+
+// Expands Format 330 semantic columns into caller-owned `Storage` using
+// caller-supplied `arena` and `page` scratch (zero 6.3 MiB stack allocation).
+public machine open_with_page(
+    input: @[u8],
+    output: @mutable Storage,
+    arena: @mutable [u8],
+    names: @mutable [|prefix|::IdentitySlot],
+    work: @mutable |loading|::LoadAccount,
+    page: @mutable |prefix|::PageScratch
+) -> |prefix|::PrefixResult {
+    open_into_slices(input, @mutable output.bytes[..], @mutable output.layout, arena, names, work, page)
+}
+
+// Expands Format 330 semantic columns directly into caller-owned `output`
+// using caller-supplied `arena` scratch (zero 128 MiB stack allocation).
+// Prefer `open_with_page` or `open_into_slices` to avoid stack `PageScratch`.
+public machine open(
+    input: @[u8],
+    output: @mutable Storage,
+    arena: @mutable [u8],
+    names: @mutable [|prefix|::IdentitySlot],
+    work: @mutable |loading|::LoadAccount
+) -> |prefix|::PrefixResult {
+    mutable page: |prefix|::PageScratch;
+    open_with_page(input, output, arena, names, work, @mutable page)
 }
 
 public machine semantic<'module>(

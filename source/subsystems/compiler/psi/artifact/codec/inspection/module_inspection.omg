@@ -434,7 +434,7 @@ public machine read_for_execution(
     callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
     machines: @mutable [|catalog|::MachineEntryRow]
 ) -> ModuleInspection {
-    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(
+    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
         bytes,
         limits,
         identities,
@@ -442,7 +442,8 @@ public machine read_for_execution(
         @mutable metadata.entry,
         @mutable tables.goals_scratch[..],
         @mutable tables.expanded,
-        @mutable tables.evidence_rows[..]
+        @mutable tables.evidence_rows[..],
+        @mutable tables.page
     );
     let outcome: ModuleInspection = match inspection_records {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
@@ -1057,7 +1058,7 @@ public machine read_with_large_scratch(
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
     large: @mutable CloseReadLargeScratch
 ) -> ModuleInspection {
-    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(
+    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
         bytes,
         limits,
         identities,
@@ -1065,7 +1066,8 @@ public machine read_with_large_scratch(
         metadata,
         @mutable tables.goals_scratch[..],
         @mutable tables.expanded,
-        @mutable tables.evidence_rows[..]
+        @mutable tables.evidence_rows[..],
+        @mutable tables.page
     );
     let outcome: ModuleInspection = match inspection_records {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
@@ -1139,7 +1141,7 @@ public machine read(
     machines: @mutable [|catalog|::MachineEntryRow],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection {
-    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(
+    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
         bytes,
         limits,
         identities,
@@ -1147,7 +1149,8 @@ public machine read(
         metadata,
         @mutable tables.goals_scratch[..],
         @mutable tables.expanded,
-        @mutable tables.evidence_rows[..]
+        @mutable tables.evidence_rows[..],
+        @mutable tables.page
     );
     let outcome: ModuleInspection = match inspection_records {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
@@ -1227,7 +1230,7 @@ public machine read_all(
     descriptor_edges: @mutable [u64],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection {
-    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(
+    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
         bytes,
         limits,
         identities,
@@ -1235,7 +1238,8 @@ public machine read_all(
         metadata,
         @mutable tables.goals_scratch[..],
         @mutable tables.expanded,
-        @mutable tables.evidence_rows[..]
+        @mutable tables.evidence_rows[..],
+        @mutable tables.page
     );
     let outcome: ModuleInspection = match inspection_records {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
@@ -1619,7 +1623,7 @@ public machine read_summary_indexed(
     tables: @mutable |catalog|::ModuleCatalogTables,
     goals: @mutable [|evidence|::GoalLink]
 ) -> ModuleInspection {
-    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(
+    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
         bytes,
         limits,
         identities,
@@ -1627,7 +1631,8 @@ public machine read_summary_indexed(
         metadata,
         goals,
         @mutable tables.expanded,
-        @mutable tables.evidence_rows[..]
+        @mutable tables.evidence_rows[..],
+        @mutable tables.page
     );
     let outcome: ModuleInspection = match inspection_records {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
@@ -1709,7 +1714,7 @@ public machine read_indexed_with_contracts_and_scratch(
     pub_calling: @mutable [u32],
     pub_known: @mutable [u64]
 ) -> ModuleInspection {
-    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(
+    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
         bytes,
         limits,
         identities,
@@ -1717,7 +1722,8 @@ public machine read_indexed_with_contracts_and_scratch(
         metadata,
         goals,
         @mutable tables.expanded,
-        @mutable tables.evidence_rows[..]
+        @mutable tables.evidence_rows[..],
+        @mutable tables.page
     );
     let outcome: ModuleInspection = match inspection_records {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
@@ -1813,7 +1819,7 @@ public machine read_indexed_with_contracts(
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
     goals: @mutable [|evidence|::GoalLink]
 ) -> ModuleInspection {
-    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(
+    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
         bytes,
         limits,
         identities,
@@ -1821,7 +1827,8 @@ public machine read_indexed_with_contracts(
         metadata,
         goals,
         @mutable tables.expanded,
-        @mutable tables.evidence_rows[..]
+        @mutable tables.evidence_rows[..],
+        @mutable tables.page
     );
     let outcome: ModuleInspection = match inspection_records {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
@@ -1912,7 +1919,7 @@ public machine read_indexed(
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
     goals: @mutable [|evidence|::GoalLink]
 ) -> ModuleInspection {
-    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(
+    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
         bytes,
         limits,
         identities,
@@ -1920,7 +1927,8 @@ public machine read_indexed(
         metadata,
         goals,
         @mutable tables.expanded,
-        @mutable tables.evidence_rows[..]
+        @mutable tables.evidence_rows[..],
+        @mutable tables.page
     );
     let outcome: ModuleInspection = match inspection_records {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {

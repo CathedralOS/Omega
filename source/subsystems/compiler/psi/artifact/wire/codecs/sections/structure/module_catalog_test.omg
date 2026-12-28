@@ -21,6 +21,7 @@ use codecs/sections/structure/machine_body_catalog.omg as body;
 use codecs/machines/scalar_machine_body.omg as scalar;
 use verification/operation_evidence.omg as evidence;
 use codecs/values/semantic_prefix.omg as prefix;
+use loading_and_sections.omg as loading;
 use codecs/sections/calling/callable_and_contract_catalog.omg as callable_contract;
 use {wire}/codec_bytes.omg;
 use {psi_declaration_encoding}/wire.omg;
@@ -1117,4 +1118,69 @@ public machine test_scalar_invariant_prefix_reuse_clears_only_touched_slots()
     |support|::require_true(buffers.tables.dirty_scalar_invariant_limit == 0u64);
     |support|::require_true(buffers.slices.scalar_invariants[2].start == 0u64 && buffers.slices.scalar_invariants[2].end == 0u64);
     |support|::require_true(buffers.slices.scalar_invariants[5].start == 77u64 && buffers.slices.scalar_invariants[5].end == 88u64);
+}
+
+public machine test_expanded_open_into_slices_positive_and_capacity_limit()
+    satisfies ModuleCatalogTests::run
+    crashes? Trap
+{
+    |support|::require_true(|catalog|::MAX_STRUCTURAL_TYPES == 32768u64);
+    mutable raw: [u8; 4096];
+    mutable raw_layout: |expanded|::Layout;
+    let raw_len: u64 = put_empty_full_module(@mutable raw_layout, @mutable raw[..]);
+    |support|::require_true(raw_len > 8u64 && raw_len <= raw.length);
+    |support|::require_true(8u64 < raw_layout.proofs && raw_layout.proofs < raw_layout.machines && raw_layout.machines < raw_layout.length && raw_layout.length == raw_len);
+
+    mutable machines: [u8; 4096];
+    mutable blocks: [u8; 4096];
+    mutable operations: [u8; 4096];
+    mutable packed: [u8; 8192];
+    mutable page: |prefix|::PageScratch;
+    let parts: |rows|::Rows = |rows|::split(@raw[raw_layout.machines..raw_layout.length], @mutable machines[..], @mutable blocks[..], @mutable operations[..]);
+    |support|::require_true(parts.valid && parts.machines <= machines.length && parts.blocks <= blocks.length && parts.operations <= operations.length);
+    let packed_len: u64 = |columns|::write(
+        @raw[..8u64],
+        @raw[8u64..raw_layout.proofs],
+        @raw[raw_layout.proofs..raw_layout.machines],
+        @machines[..parts.machines],
+        @blocks[..parts.blocks],
+        @operations[..parts.operations],
+        @mutable packed[..],
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..]
+    );
+    |support|::require_true(packed_len > 0u64 && packed_len <= packed.length);
+
+    mutable output_bytes: [u8; 4096];
+    mutable arena: [u8; 4096];
+    mutable out_layout: |expanded|::Layout;
+    mutable names: [|prefix|::IdentitySlot; 32];
+    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0u64, limit: 65536u64 };
+
+    // Positive twin: caller-owned slices decode without fixed 128 MiB storage or stack PageScratch.
+    let ok_res: |prefix|::PrefixResult = |expanded|::open_into_slices(
+        @packed[..packed_len],
+        @mutable output_bytes[..],
+        @mutable out_layout,
+        @mutable arena[..],
+        @mutable names[..],
+        @mutable work,
+        @mutable page
+    );
+    |support|::require_true(ok_res in |prefix|::PrefixResult::Decoded);
+    |support|::require_true(out_layout.length == raw_len && out_layout.proofs == raw_layout.proofs && out_layout.machines == raw_layout.machines);
+
+    // Negative twin: undersized caller output buffer fails closed with `ResourceLimit`.
+    work.used = 0u64;
+    let limit_res: |prefix|::PrefixResult = |expanded|::open_into_slices(
+        @packed[..packed_len],
+        @mutable output_bytes[..8u64],
+        @mutable out_layout,
+        @mutable arena[..],
+        @mutable names[..],
+        @mutable work,
+        @mutable page
+    );
+    |support|::require_true(limit_res in |prefix|::PrefixResult::ResourceLimit && out_layout.length == 0u64);
 }

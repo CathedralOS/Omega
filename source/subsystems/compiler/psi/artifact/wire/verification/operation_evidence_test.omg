@@ -1,4 +1,5 @@
 use {psi_declaration_encoding}/terms/proposition_reader.omg as prop_reader;
+use {psi_packed_tables}/packed.omg;
 use verification/oracle_bitstream/bitstream.omg as bits;
 use verification/oracle_bitstream/prop_pool.omg;
 use verification/proof_system.omg;
@@ -1993,4 +1994,76 @@ public machine test_prop_pool_slices_exceeds_8192_and_streams_compact_arena()
         @mutable big_spans[..]
     );
     require_true(!bad_res.ok);
+}
+
+public machine test_publication_evidence_with_scratch_positive_and_capacity_limit()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    mutable bundle: [u8; 2048];
+    let bundle_len: u64 = build_two_seal_v3_companion(@mutable bundle[..]);
+    mutable slots: [|prefix|::IdentitySlot; 4];
+    mutable goals: [|evidence|::GoalLink; 4];
+    mutable rows: [u8; 4096];
+    mutable page: |prefix|::PageScratch;
+    mutable dict_epoch: |packed|::DictEpoch;
+    mutable read_scratch: |prop_pool|::EvidenceReadScratch;
+    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0u64, limit: 4096u64 };
+
+    // Positive twin: caller-owned rows and scratch verify both seals with zero stack expansion.
+    let ok_receipt: |evidence|::Receipt = |evidence|::read_publication_evidence_with_scratch(
+        @bundle[..bundle_len],
+        zero_module_identity(),
+        1u64,
+        @mutable slots[..],
+        @mutable goals[..],
+        @mutable work,
+        @mutable rows[..],
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..],
+        @mutable dict_epoch,
+        @mutable read_scratch
+    );
+    let intact_two: bool8 = match ok_receipt {
+        |evidence|::Receipt::Intact { seal_count } -> seal_count == 2u64,
+        _ -> false
+    };
+    require_true(intact_two);
+
+    // Negative twin 1: machine_id > machine_count fails closed.
+    work.used = 0u64;
+    let out_of_range_receipt: |evidence|::Receipt = |evidence|::read_publication_evidence_with_scratch(
+        @bundle[..bundle_len],
+        zero_module_identity(),
+        0u64,
+        @mutable slots[..],
+        @mutable goals[..],
+        @mutable work,
+        @mutable rows[..],
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..],
+        @mutable dict_epoch,
+        @mutable read_scratch
+    );
+    require_true(out_of_range_receipt in |evidence|::Receipt::Invalid);
+
+    // Negative twin 2: undersized caller `rows` slice fails closed with `ResourceLimit`.
+    work.used = 0u64;
+    let small_rows_receipt: |evidence|::Receipt = |evidence|::read_publication_evidence_with_scratch(
+        @bundle[..bundle_len],
+        zero_module_identity(),
+        1u64,
+        @mutable slots[..],
+        @mutable goals[..],
+        @mutable work,
+        @mutable rows[..8u64],
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..],
+        @mutable dict_epoch,
+        @mutable read_scratch
+    );
+    require_true(small_rows_receipt in |evidence|::Receipt::ResourceLimit);
 }

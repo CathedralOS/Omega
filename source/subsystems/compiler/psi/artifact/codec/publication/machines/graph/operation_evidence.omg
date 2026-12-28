@@ -39,6 +39,27 @@ machine collect_seal_records(
     outcome
 }
 
+public machine encode_operation_evidence_section_with_scratch(
+    input: @|canon|::CanonicalPublishInput,
+    fp: @[u8; 32],
+    output_bytes: @mutable [u8],
+    rows: @mutable [u8],
+    page: @mutable |prefix|::PageScratch,
+    records: @mutable [|proofs|::RawSealRecord]
+) -> |codec_bytes|::WriteResult {
+    let length: u64 = encode_packed_with_records(
+        input,
+        fp,
+        output_bytes,
+        rows,
+        @mutable page.dictionary[..],
+        @mutable page.model[..],
+        @mutable page.stream[..],
+        records
+    );
+    |codec_bytes|::WriteResult { ok: length != 0u64, next_pos: length }
+}
+
 machine encode_operation_evidence_section(
     input: @|canon|::CanonicalPublishInput,
     fp: @[u8; 32],
@@ -48,6 +69,34 @@ machine encode_operation_evidence_section(
     mutable rows: [u8; |canon|::CANONICAL_MAX_EVIDENCE_BYTES];
     let length: u64 = encode_packed(input, fp, output_bytes, @mutable rows[..], @mutable page.dictionary[..], @mutable page.model[..], @mutable page.stream[..]);
     |codec_bytes|::WriteResult { ok: length != 0u64, next_pos: length }
+}
+
+// Encodes canonical `PSIOEVD\0` format-3 (Oracle-PCC v3) companion bytes using
+// caller-supplied `records` scratch (zero `RawSealRecord` stack allocation).
+public machine encode_packed_with_records(
+    input: @|canon|::CanonicalPublishInput,
+    fingerprint: @[u8; 32],
+    output: @mutable [u8],
+    rows: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    stream: @mutable [u8],
+    records: @mutable [|proofs|::RawSealRecord]
+) -> u64 {
+    let count: u64 = input.evidence_seal_count;
+    let outcome: u64 = match count > |canon|::CANONICAL_MAX_EVIDENCE_SEALS || count > records.length {
+        true -> 0u64,
+        false -> {
+            match !collect_seal_records(input, records, 0u64, count) {
+                true -> 0u64,
+                false -> {
+                    let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143u16, program_fingerprint: $fingerprint };
+                    |proofs|::encode_psioevd_v3(module, @records[..count], @input.evidence_payload_bytes[..], true, output, rows, dictionary, model, stream)
+                }
+            }
+        }
+    };
+    outcome
 }
 
 // Encodes canonical `PSIOEVD\0` format-3 (Oracle-PCC v3) companion bytes:
@@ -62,19 +111,6 @@ public machine encode_packed(
     model: @mutable [u32],
     stream: @mutable [u8]
 ) -> u64 {
-    let count: u64 = input.evidence_seal_count;
-    let outcome: u64 = match count > |canon|::CANONICAL_MAX_EVIDENCE_SEALS {
-        true -> 0u64,
-        false -> {
-            mutable records: [|proofs|::RawSealRecord; |canon|::CANONICAL_MAX_EVIDENCE_SEALS];
-            match !collect_seal_records(input, @mutable records[..], 0u64, count) {
-                true -> 0u64,
-                false -> {
-                    let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143u16, program_fingerprint: $fingerprint };
-                    |proofs|::encode_psioevd_v3(module, @records[..count], @input.evidence_payload_bytes[..], true, output, rows, dictionary, model, stream)
-                }
-            }
-        }
-    };
-    outcome
+    mutable records: [|proofs|::RawSealRecord; |canon|::CANONICAL_MAX_EVIDENCE_SEALS];
+    encode_packed_with_records(input, fingerprint, output, rows, dictionary, model, stream, @mutable records[..])
 }

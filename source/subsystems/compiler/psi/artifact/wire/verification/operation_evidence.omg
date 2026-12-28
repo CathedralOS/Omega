@@ -165,6 +165,26 @@ public machine read_packed(
     )
 }
 
+// Reads Section 4 publication `PSIOEVD\0` format-3 evidence bytes directly into
+// caller-owned scratch slices with explicit `1 <= machine_id <= machine_count`
+// bounds and zero stack allocation or fixed 128 MiB `expanded::CAPACITY` cap.
+public machine read_publication_evidence_with_scratch(
+    bytes: @[u8],
+    module: |loading|::TerminalPsiIdentity,
+    machine_count: u64,
+    scratch: @mutable [|prefix|::IdentitySlot],
+    goals: @mutable [GoalLink],
+    work: @mutable |loading|::LoadAccount,
+    rows: @mutable [u8],
+    dictionary: @mutable [u32],
+    model: @mutable [u32],
+    stream: @mutable [u8],
+    dict_epoch: @mutable |packed|::DictEpoch,
+    read_scratch: @mutable |prop_pool|::EvidenceReadScratch
+) -> Receipt {
+    read_bundle_with_scratch(bytes, module, scratch, goals, work, rows, dictionary, model, stream, dict_epoch, read_scratch, 0u64, false, true, machine_count)
+}
+
 // Reads Section 4 publication `PSIOEVD\0` format-3 evidence bytes with explicit
 // `1 <= machine_id <= machine_count` ownership bounds on every seal.
 // Unsorted unique seals are accepted when `scratch` is large enough for an

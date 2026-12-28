@@ -102,9 +102,9 @@ public machine identity_slots(
                 true -> (|byte_obs|::load_u32_le(bytes, start + 44) as u64) *% 2,
                 false -> 0
             };
-            let evidence: u64 = match bound < 8192 {
+            let evidence: u64 = match bound < 1048576u64 {
                 true -> bound,
-                false -> 8192
+                false -> 1048576u64
             };
             match names == 0 || names > 18446744073709551615u64 - evidence {
                 true -> 0,
@@ -117,15 +117,19 @@ public machine identity_slots(
 
 // The metadata output holds declaration attachments. Machine names and
 // callers are checked in place and remain in the publication record slice.
-public machine read_with_declarations(
+// Accepts caller-owned expanded output bytes, layout, evidence rows, and
+// `PageScratch` with zero 6.3 MiB stack allocation and no 128 MiB ceiling.
+public machine read_with_slices_and_page(
     bytes: @[u8],
     budget: |closed|::PsiLoadLimits,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
     metadata: @mutable |publication|::PublishedEntryMetadata,
     goals: @mutable [|evidence|::GoalLink],
-    storage: @mutable |expanded|::Storage,
-    evidence_rows: @mutable [u8]
+    output_bytes: @mutable [u8],
+    expanded_layout: @mutable |expanded|::Layout,
+    evidence_rows: @mutable [u8],
+    page: @mutable |prefix|::PageScratch
 ) -> InspectionRecords {
     let envelope: |envelope|::EnvelopeDecodeResult = |envelope|::envelope_decode_within(bytes, budget);
     let at: |envelope|::EnvelopeSlices = envelope.slices;
@@ -142,7 +146,7 @@ public machine read_with_declarations(
             match parsed.status == |loading|::LOAD_OK {
                 false -> InspectionRecords::ResourceLimit,
                 true ->
-                    match |expanded|::open(semantic, storage, evidence_rows, identities, @mutable work) {
+                    match |expanded|::open_into_slices(semantic, output_bytes, expanded_layout, evidence_rows, identities, @mutable work, page) {
                         |prefix|::PrefixResult::InvalidHeader { reason } -> InspectionRecords::InvalidSemanticHeader { reason: reason },
                         |prefix|::PrefixResult::ResourceLimit -> InspectionRecords::ResourceLimit,
                         |prefix|::PrefixResult::Decoded { next, entry, identity_count, identity_start } -> {
@@ -155,7 +159,7 @@ public machine read_with_declarations(
                             let opt_check: OptimizationMatch = optimization_matches(optimization, @mutable enc, module);
                             let layout: RecordLayout = RecordLayout {
                                 sections: at,
-                                expanded_length: storage.layout.length,
+                                expanded_length: expanded_layout.length,
                                 entry: entry,
                                 identity_count: identity_count,
                                 identity_start: identity_start,
@@ -170,7 +174,17 @@ public machine read_with_declarations(
                                 !at.has_publication -> InspectionRecords::PendingModuleValidation { layout: layout },
                                 identity_count > identities.length -> InspectionRecords::ResourceLimit,
                                 // Keep ordered text spans live and reuse the prefix hash area.
-                                _ -> read_publication(bytes, layout, declaration_scratch, metadata, @mutable identities[identity_count..], goals, evidence_rows)
+                                _ ->
+                                    read_publication_with_page(
+                                        bytes,
+                                        layout,
+                                        declaration_scratch,
+                                        metadata,
+                                        @mutable identities[identity_count..],
+                                        goals,
+                                        evidence_rows,
+                                        page
+                                    )
                             }
                         },
                         _ -> InspectionRecords::InvalidSemanticPrefix
@@ -179,6 +193,48 @@ public machine read_with_declarations(
         }
     };
     outcome
+}
+
+// Reuses caller-owned `PageScratch` (e.g. `tables.page`) so both semantic
+// column expansion and publication evidence verification allocate zero
+// `PageScratch` bytes on the call stack.
+public machine read_with_declarations_and_page(
+    bytes: @[u8],
+    budget: |closed|::PsiLoadLimits,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    goals: @mutable [|evidence|::GoalLink],
+    storage: @mutable |expanded|::Storage,
+    evidence_rows: @mutable [u8],
+    page: @mutable |prefix|::PageScratch
+) -> InspectionRecords {
+    read_with_slices_and_page(
+        bytes,
+        budget,
+        identities,
+        declaration_scratch,
+        metadata,
+        goals,
+        @mutable storage.bytes[..],
+        @mutable storage.layout,
+        evidence_rows,
+        page
+    )
+}
+
+public machine read_with_declarations(
+    bytes: @[u8],
+    budget: |closed|::PsiLoadLimits,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    goals: @mutable [|evidence|::GoalLink],
+    storage: @mutable |expanded|::Storage,
+    evidence_rows: @mutable [u8]
+) -> InspectionRecords {
+    mutable page: |prefix|::PageScratch;
+    read_with_declarations_and_page(bytes, budget, identities, declaration_scratch, metadata, goals, storage, evidence_rows, @mutable page)
 }
 
 data OptimizationMatch [copy] {
@@ -205,14 +261,15 @@ machine optimization_matches(
     outcome
 }
 
-machine read_publication(
+machine read_publication_with_page(
     bytes: @[u8],
     layout: RecordLayout,
     scratch: @mutable [u8],
     metadata: @mutable |publication|::PublishedEntryMetadata,
     keys: @mutable [|prefix|::IdentitySlot],
     goals: @mutable [|evidence|::GoalLink],
-    evidence_rows: @mutable [u8]
+    evidence_rows: @mutable [u8],
+    page: @mutable |prefix|::PageScratch
 ) -> InspectionRecords {
     let at: |envelope|::EnvelopeSlices = layout.sections;
     let outcome: InspectionRecords = match {
@@ -228,7 +285,6 @@ machine read_publication(
                         at.pub_evidence_start > bytes.length || at.pub_evidence_len > bytes.length - at.pub_evidence_start -> invalid_sections(),
                         _ -> {
                             mutable read: RecordLayout = layout;
-                            mutable page: |prefix|::PageScratch;
                             match |evidence|::read_packed(
                                     @bytes[at.pub_evidence_start..at.pub_evidence_start + at.pub_evidence_len],
                                     layout.semantic_identity,

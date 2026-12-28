@@ -18,8 +18,8 @@ data Column {
     pending: [u8; |page|::PAGE];
     used: u64;
     full: u64;
-    // A canonical column has a 128 MiB byte budget and 1 MiB pages.
-    pages: [PageSpan; 128];
+    // Supports up to 512 MiB per column at 1 MiB pages (only 8 KiB metadata).
+    pages: [PageSpan; 512];
 }
 
 data Compressor {
@@ -37,6 +37,12 @@ public data Stream {
     emitted: u64;
     previous: u64;
     failed: bool8;
+}
+
+public machine compressor_page<'stream>(
+    state: @'stream mutable Stream
+) -> @'stream mutable |prefix|::PageScratch {
+    @mutable state.compressor.page
 }
 
 // Each fragment may cross any number of page boundaries. Compression is a
