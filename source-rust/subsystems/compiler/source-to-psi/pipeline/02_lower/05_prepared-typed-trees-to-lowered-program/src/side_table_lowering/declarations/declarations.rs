@@ -1639,8 +1639,21 @@ pub(crate) fn lower_declarations_and_signatures(
             reachability::collect_array_extent_machine_symbols_in_root_items(context)
         };
         let _ = &tail_outcome;
+        let is_prelude_slot = |snapshot: &super::prelude_declarations::BuildPreludeDeclarations,
+                               slot: usize|
+         -> bool {
+            let entry = context.prepared.specs[slot];
+            context
+                .machine_source_for_symbol(entry.declaration_symbol_id)
+                .and_then(|source| context.machine_decl(source))
+                .is_some_and(|decl| {
+                    snapshot
+                        .prelude_source_ids
+                        .binary_search_by_key(&decl.name.source_span().source_id.0, |sid| sid.0)
+                        .is_ok()
+                })
+        };
         let tail_eligible_context = allow_frozen_tail
-            && prelude_snapshot.is_some()
             && !declaration_roots
             && extra_root_symbols.is_empty()
             && provider_conformance_symbols.is_empty()
@@ -1652,9 +1665,11 @@ pub(crate) fn lower_declarations_and_signatures(
             && context.target.numeric_support.is_empty()
             && ordered_slots.len() > 1
             && selected == Some(ordered_slots[0])
-            && ordered_slots[1..]
-                .iter()
-                .all(|&slot| is_toolchain_slot(slot));
+            && prelude_snapshot.is_some_and(|snapshot| {
+                ordered_slots[1..]
+                    .iter()
+                    .all(|&slot| is_toolchain_slot(slot) && is_prelude_slot(snapshot, slot))
+            });
         let mut pending_tail_capture: Option<(
             super::prelude_declarations::TailPlanKey,
             super::prelude_declarations::InternPreKey,
@@ -1908,7 +1923,18 @@ pub(crate) fn lower_declarations_and_signatures(
                     tail_sigs.push(sig.clone());
                 }
             }
-            if tail_sigs.len() == (last_machine_id.get() - first_machine_id.get() + 1) as usize
+            let all_plans_in_prelude = prelude_snapshot.is_some_and(|snapshot| {
+                bindings.plans.iter().all(|plan| {
+                    context.machine_decl(plan.source).is_some_and(|decl| {
+                        snapshot
+                            .prelude_source_ids
+                            .binary_search_by_key(&decl.name.source_span().source_id.0, |sid| sid.0)
+                            .is_ok()
+                    })
+                })
+            });
+            if all_plans_in_prelude
+                && tail_sigs.len() == (last_machine_id.get() - first_machine_id.get() + 1) as usize
                 && bindings.plans.len() == tail_sigs.len()
             {
                 tail_outcome =
