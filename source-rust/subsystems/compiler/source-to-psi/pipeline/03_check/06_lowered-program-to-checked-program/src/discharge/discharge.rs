@@ -2044,97 +2044,12 @@ pub(crate) fn finish_discharge_with_reuse(
             module,
             formed.nominal_calls(),
         );
-    // Identify true zero-caller leaf machines across direct calls, `InvokeOwned`
-    // cleanup rosters, and table-level call/equation/guarantee references.
-    // Evicting only `!has_caller[slot]` slots after their wave finishes releases
-    // adapted rows and validated graphs with zero risk of re-adapting any direct
-    // or transitive callee needed by a later wave.
-    let mut has_caller: Vec<bool> = Vec::new();
-    let enable_leaf_eviction = module.machines.len() > DISCHARGE_WAVE_MACHINES
-        && module
-            .machines
-            .iter()
-            .enumerate()
-            .all(|(slot, m)| usize::try_from(m.id.get() - 1).ok() == Some(slot))
-        && module
-            .machines
-            .iter()
-            .all(|m| m.callable_invocations().next().is_none());
-    let enable_leaf_eviction = if enable_leaf_eviction {
-        let mut called = vec![false; module.machines.len()];
-        let mut all_static = true;
-        for machine in &module.machines {
-            for call in machine.module_invocations() {
-                if let Ok(callee_slot) = usize::try_from(call.inputs.callee.get() - 1)
-                    && let Some(flag) = called.get_mut(callee_slot)
-                {
-                    *flag = true;
-                }
-            }
-            for block in &machine.blocks {
-                for (_, actions) in block.terminator.cleanup_rosters() {
-                    for action in actions {
-                        if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) =
-                            action
-                            && let Ok(callee_slot) =
-                                usize::try_from(cleanup.cleanup_machine.get() - 1)
-                            && let Some(flag) = called.get_mut(callee_slot)
-                        {
-                            *flag = true;
-                        }
-                    }
-                }
-            }
-        }
-        for (_, machine_tables) in table_slots.iter().flatten() {
-            for equation in &machine_tables.applied_operations {
-                if let Ok(callee_slot) = usize::try_from(equation.callee.get() - 1)
-                    && let Some(flag) = called.get_mut(callee_slot)
-                {
-                    *flag = true;
-                }
-            }
-            for guarantee in &machine_tables.realized_guarantees {
-                if let Ok(callee_slot) = usize::try_from(guarantee.callee.get() - 1)
-                    && let Some(flag) = called.get_mut(callee_slot)
-                {
-                    *flag = true;
-                }
-            }
-            for invocation in machine_tables.invocations.values() {
-                match invocation.callee {
-                    Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(
-                        callee,
-                    )) => {
-                        if let Ok(callee_slot) = usize::try_from(callee.get() - 1)
-                            && let Some(flag) = called.get_mut(callee_slot)
-                        {
-                            *flag = true;
-                        }
-                    }
-                    Callee::Declared(semantic_vocabulary::TargetMachineCallable::Boundary(_)) => {}
-                    Callee::Selected { .. } => {
-                        all_static = false;
-                        break;
-                    }
-                }
-            }
-            if !all_static {
-                break;
-            }
-        }
-        if all_static {
-            has_caller = called;
-            true
-        } else {
-            false
-        }
-    } else {
-        false
-    };
-    let mut dead_slots: Vec<usize> = Vec::new();
-    for wave_chunk in work_order.chunks(DISCHARGE_WAVE_MACHINES) {
-        let wave_slot_indices: Vec<usize> = wave_chunk.iter().map(|&(_, idx)| idx).collect();
+    let wave_slot_lists: Vec<Vec<usize>> = work_order
+        .chunks(DISCHARGE_WAVE_MACHINES)
+        .map(|chunk| chunk.iter().map(|&(_, idx)| idx).collect())
+        .collect();
+    let wave_count = wave_slot_lists.len();
+    for wave_slot_indices in wave_slot_lists {
         let wave_entries: Vec<(MachineId, &mut MachineTables)> = wave_slot_indices
             .iter()
             .map(|&idx| table_slots[idx].take().expect("each slot taken once"))
@@ -2715,31 +2630,26 @@ pub(crate) fn finish_discharge_with_reuse(
             },
         );
         drop(wave_reference_ends);
-        let mut reusable = wave_analyses.into_reusable();
-        if enable_leaf_eviction {
-            dead_slots.clear();
-            for &slot_index in &wave_slot_indices {
-                if has_caller.get(slot_index) == Some(&false) {
-                    dead_slots.push(slot_index);
-                }
-            }
-            if !dead_slots.is_empty() {
-                reusable.evict_slots(&dead_slots);
-                borrowed_storage_summaries.evict_validated_graphs_for_slots(&dead_slots);
-            }
-        }
+        let reusable = wave_analyses.into_reusable();
+        borrowed_storage_summaries.evict_validated_graphs();
         carried_analyses = Some(CarriedPreparedAnalyses {
             analyses: reusable,
             provider_candidates_len: module.interfaces.provider_candidates.len(),
             closed_conformances_len: module.proofs.closed_conformance_applications.len(),
         });
-        if total_machines > DISCHARGE_WAVE_MACHINES {
+        if wave_count > 1 {
+            lane_scratches.clear();
             worker_budget::purge_phase_memory();
         }
     }
+    drop(carried_analyses);
+    drop(borrowed_storage_summaries);
     drop(lane_scratches);
     drop(table_slots);
     drop(formed_slots);
+    if total_machines >= 1024 {
+        worker_budget::purge_phase_memory();
+    }
     for outcome in outcome_slots.into_iter().flatten() {
         if earliest_affine_deciding.is_some() {
             break;

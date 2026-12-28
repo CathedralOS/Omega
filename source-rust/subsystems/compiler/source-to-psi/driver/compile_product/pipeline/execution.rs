@@ -2260,6 +2260,9 @@ pub(in super::super) fn compile_product_for_extent_target(
         }
         diagnostics
     })?;
+    if lowered_instructions >= 50_000 {
+        worker_budget::purge_phase_memory();
+    }
     for ((binding, &entry), selected) in test_bindings
         .iter()
         .zip(&test_entries)

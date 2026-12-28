@@ -189,7 +189,8 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
     // BoundaryRequirement establishment routes recognize declared conformers
     // before static_contracts::publish finalizes the canonical candidate table.
     let formation_result = elaboration.with_provisional_provider_candidates(|elaboration| {
-        let active_provider_candidates_len = elaboration.module.interfaces.provider_candidates.len();
+        let active_provider_candidates_len =
+            elaboration.module.interfaces.provider_candidates.len();
         let active_closed_conformances_len = elaboration
             .module
             .proofs
@@ -296,31 +297,19 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
                 )));
             }
         };
-        // Both checks read the same module and nominal calls.
-        let shared_analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
+        // Both checks read the same module and nominal calls. Run generic-shape
+        // validation FIRST while consuming `memberships` (so scalar membership
+        // tables drop before operation-permission closures allocate rows), then
+        // stream write-frame validation over those warm rows while evicting
+        // completed bottom-up waves. Formation and clause errors still precede
+        // write-frame refusals.
+        let mut shared_analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
             .ok()
             .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls));
-        // Validate write frames across active machines reusing the shared
-        // module analyses so Stage 06 Pass 1/2 inherits warm descriptor caches.
-        // Formation and clause errors still precede write-frame refusals.
-        let write_frames_res = if skip_unchanged_non_scalar {
-            Ok(())
-        } else {
-            let _sub = monitor.phase("prepare_contract_checking/write_frames");
-            if let Some(analyses) = shared_analyses.as_ref() {
-                terminal_semantics::borrowed_storage::validate_write_frames_for_machines_with_analyses(
-                    analyses,
-                    pass_one_reuse.map(|reuse| reuse.changed_cfg_or_non_scalar.as_ref()),
-                )
-            } else {
-                terminal_semantics::borrowed_storage::validate_write_frames(&elaboration.module)
-            }
-        };
         let shape_result = {
-            use terminal_semantics::structural_qualifications::{
-                GenericShapeValidationRequest, validate_generic_shape,
-            };
+            use terminal_semantics::structural_qualifications::validate_generic_shape_consuming;
             let generic_shape_result = if skip_unchanged_non_scalar {
+                drop(memberships);
                 Ok(())
             } else {
                 let _sub = monitor.phase("prepare_contract_checking/structural_qualifications");
@@ -344,20 +333,19 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
                         }
                     }
                 }
-                validate_generic_shape(GenericShapeValidationRequest {
-                    memberships: &memberships,
-                    analyses: shared_analyses.as_ref(),
-                    static_parameters: &elaboration.static_reach_parameters,
-                    source_witnesses: &elaboration.witness_boundary_conformances,
-                    private_helpers: &elaboration.private_helpers,
-                    review_members: &review_members,
-                    changed_non_scalar: shared_analyses
+                validate_generic_shape_consuming(
+                    memberships,
+                    shared_analyses.as_ref(),
+                    &elaboration.static_reach_parameters,
+                    &elaboration.witness_boundary_conformances,
+                    &elaboration.private_helpers,
+                    &review_members,
+                    shared_analyses
                         .as_ref()
                         .and(pass_one_reuse)
                         .map(|reuse| reuse.changed_cfg_or_non_scalar.as_ref()),
-                })
+                )
             };
-            drop(memberships);
             match generic_shape_result {
                 Ok(()) => {
                     let _sub = monitor.phase("prepare_contract_checking/formation_module");
@@ -370,15 +358,36 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
                 Err(errors) => Err(Ok(errors)),
             }
         };
+        let write_frames_res = if skip_unchanged_non_scalar || shape_result.is_err() {
+            Ok(())
+        } else {
+            let _sub = monitor.phase("prepare_contract_checking/write_frames");
+            if let Some(analyses) = shared_analyses.as_mut() {
+                terminal_semantics::borrowed_storage::validate_write_frames_streaming(
+                    analyses,
+                    pass_one_reuse.map(|reuse| reuse.changed_cfg_or_non_scalar.as_ref()),
+                )
+            } else {
+                terminal_semantics::borrowed_storage::validate_write_frames(&elaboration.module)
+            }
+        };
         let reusable_analyses = if shape_result.is_ok() && write_frames_res.is_ok() {
-            shared_analyses.map(|analyses| CarriedPreparedAnalyses {
-                analyses: analyses.into_reusable(),
-                provider_candidates_len: active_provider_candidates_len,
-                closed_conformances_len: active_closed_conformances_len,
+            shared_analyses.map(|mut analyses| {
+                if elaboration.module.machines.len() >= 512 {
+                    analyses.evict_descriptor_rows();
+                }
+                CarriedPreparedAnalyses {
+                    analyses: analyses.into_reusable(),
+                    provider_candidates_len: active_provider_candidates_len,
+                    closed_conformances_len: active_closed_conformances_len,
+                }
             })
         } else {
             None
         };
+        if elaboration.module.machines.len() >= 512 {
+            worker_budget::purge_phase_memory();
+        }
         match shape_result {
             Ok(formed) => Ok((formed, write_frames_res, reusable_analyses)),
             Err(error) => Err(error),

@@ -300,9 +300,11 @@ fn derive_write_frames_streaming(
     }
     checked_provider_count += analyses.mark_stale_write_frame_slots(&mut checked_provider_slots);
     let waves = bottom_up_slot_waves(module, &included_slots, WRITE_FRAME_WAVE_MACHINES);
+    let wave_count = waves.len();
+    let multi_wave = wave_count > 1;
     let affected_summaries = (checked_provider_count > 0)
         .then(|| crate::descriptors::dataflow::ModuleSummaries::for_replaced_rows(module));
-    for wave_slots in waves {
+    for (wave_index, wave_slots) in waves.into_iter().enumerate() {
         if checked_provider_count == 0 {
             let shared_rows =
                 analyses.borrowed_storage_write_frame_rows_for(&wave_slots, unreadable)?;
@@ -319,7 +321,8 @@ fn derive_write_frames_streaming(
                 analysis.release_storage_snapshots();
                 result.map(|frame| (machine.id, frame))
             };
-            for result in crate::ordered_work::map_in_order(wave_slots, new_analysis, infer) {
+            for result in crate::ordered_work::map_in_order(wave_slots.clone(), new_analysis, infer)
+            {
                 let (identity, frame) = result?;
                 *frames.get_mut(identity).ok_or_else(|| {
                     WriteFrameError::at(identity, "write-frame owner disappeared")
@@ -376,11 +379,25 @@ fn derive_write_frames_streaming(
                     frame_of(machine, shared_analysis)
                 }
             };
-            for result in crate::ordered_work::map_in_order(wave_slots, new_analyses, infer) {
+            for result in crate::ordered_work::map_in_order(wave_slots.clone(), new_analyses, infer)
+            {
                 let (identity, frame) = result?;
                 *frames.get_mut(identity).ok_or_else(|| {
                     WriteFrameError::at(identity, "write-frame owner disappeared")
                 })? = frame;
+            }
+        }
+        if multi_wave {
+            // Because waves execute bottom-up and `ModuleSummaries` now retains
+            // each completed machine's `precise_write_frame` and
+            // `CalleeWriteFrameMeta`, no later wave needs this wave's adapted
+            // `DescriptorMachine` rows; evict only finished slots so rows
+            // already warm for future waves stay resident without re-adaptation.
+            analyses.evict_slots(&wave_slots);
+            if module.machines.len() >= 1024
+                && ((wave_index + 1).is_multiple_of(4) || wave_index + 1 == wave_count)
+            {
+                worker_budget::purge_phase_memory();
             }
         }
     }
@@ -1973,5 +1990,75 @@ mod tests {
         let standalone = inferred_published_write_frames(&module, std::iter::empty()).unwrap();
         assert_eq!(shared.get(caller_machine_id), Some(&None));
         assert_eq!(shared, standalone);
+    }
+
+    #[test]
+    fn streaming_write_frame_validation_agrees_across_multi_wave_evictions() {
+        use semantic_vocabulary::{BlockId, ContractId, EdgeId, OperationId};
+        use terminal_psi::{
+            Block, MachineContract, Operation, OperationKind, OperationResult,
+            RegisterTargetApplicability, TerminalMachine, TerminalModule, Terminator,
+        };
+
+        // 600 machines forces multiple bottom-up waves (> WRITE_FRAME_WAVE_MACHINES = 512)
+        // with inter-wave call edges so `evict_descriptor_rows()` exercises `callees_by_slot`
+        // and `ModuleSummaries` handoff across wave boundaries.
+        let mut module = TerminalModule::declarations();
+        for ordinal in 1u64..=600 {
+            let machine_id = MachineId::new(ordinal).unwrap();
+            let contract_id = ContractId::new(ordinal).unwrap();
+            let mut operations = Vec::new();
+            if ordinal > 1 {
+                operations.push(Operation::unsuspended(
+                    OperationId::new(1).unwrap(),
+                    OperationResult::Unit,
+                    OperationKind::CallUnit {
+                        callee: MachineId::new(ordinal - 1).unwrap(),
+                        arguments: Vec::new(),
+                        erased_arguments: Vec::new(),
+                        erased_proof_arguments: Vec::new(),
+                        structural_arguments: Vec::new(),
+                        claim_transfers: Vec::new(),
+                        requirement_obligations: Vec::new(),
+                        crash_continuations: Vec::new(),
+                    },
+                ));
+            }
+            let mut block = Block::plain(
+                BlockId::new(1).unwrap(),
+                Vec::new(),
+                Terminator::ReturnUnit {
+                    edge: EdgeId::new(1).unwrap(),
+                    cleanup_actions: Vec::new(),
+                },
+            );
+            block.operations = operations.into();
+            let mut contract = MachineContract::empty(contract_id);
+            contract.published_writes = Some(Vec::new());
+            module.machines.push(TerminalMachine {
+                assembly_target_requirement: RegisterTargetApplicability::Any,
+                id: machine_id,
+                attachment: None,
+                ranked_scc: None,
+                structural_places: Default::default(),
+                block_entry_claims: Default::default(),
+                call_formations: Default::default(),
+                loan_completions: Default::default(),
+                content_identity_reshuffles: Default::default(),
+                content_partition_compositions: Default::default(),
+                entry: BlockId::new(1).unwrap(),
+                blocks: vec![block].into(),
+                contract,
+            });
+        }
+        let mut analyses = crate::module_analyses::ModuleAnalyses::new(&module).unwrap();
+        assert!(validate_write_frames_streaming(&mut analyses, None).is_ok());
+
+        // Negative twin: tampering with a caller's published write frame in a later wave fails.
+        module.machines[599].contract.published_writes = Some(vec![(0, Vec::new())]);
+        let mut analyses = crate::module_analyses::ModuleAnalyses::new(&module).unwrap();
+        let error = validate_write_frames_streaming(&mut analyses, None).unwrap_err();
+        assert_eq!(error.machine, Some(MachineId::new(600).unwrap()));
+        assert_eq!(error.detail, "published write frame differs from its body");
     }
 }

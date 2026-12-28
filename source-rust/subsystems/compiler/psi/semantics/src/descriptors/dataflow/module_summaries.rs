@@ -27,12 +27,70 @@
 use super::StorageWriteTarget;
 use super::engine::Summary;
 use crate::dependents::mark_dependents;
-use crate::descriptors::descriptor_results::{DescriptorMachine, DescriptorSlotKind};
+use crate::descriptors::descriptor_results::{
+    DescriptorDefinition, DescriptorMachine, DescriptorSlotKind,
+};
 use crate::module_analyses::{DescriptorRowView, RowFamilyIdentity};
-use semantic_vocabulary::MachineId;
+use semantic_vocabulary::{MachineId, PlaceId, StructuralTypeId};
 use std::sync::{Arc, OnceLock};
 use terminal_psi::generic_calls::NominalCallType;
-use terminal_psi::{StructuralTypeDeclaration, TerminalModule};
+use terminal_psi::{StructuralAccess, StructuralTypeDeclaration, TerminalModule};
+
+/// Compact callee parameter and private-storage signature retained alongside
+/// `precise_write_frame` so callers can map callee parameter writes and check
+/// conservative write ceilings without re-adapting evicted `DescriptorMachine` rows.
+#[derive(Clone, Copy)]
+pub(crate) struct CalleeWriteFrameParam {
+    pub(crate) place: PlaceId,
+    pub(crate) position: usize,
+    pub(crate) access: StructuralAccess,
+    pub(crate) structural_type: StructuralTypeId,
+    pub(crate) unique_place: bool,
+}
+
+#[derive(Clone)]
+pub(crate) struct CalleeWriteFrameMeta {
+    pub(crate) typed_memory: bool,
+    pub(crate) no_native_write_reach: bool,
+    pub(crate) parameters: Box<[CalleeWriteFrameParam]>,
+}
+
+impl CalleeWriteFrameMeta {
+    pub(crate) fn from_machine(machine: &DescriptorMachine) -> Self {
+        let mut parameters = Vec::new();
+        for row in &machine.places {
+            if let DescriptorDefinition::Parameter {
+                position,
+                access,
+                structural_type,
+            } = row.definition
+            {
+                parameters.push(CalleeWriteFrameParam {
+                    place: row.place,
+                    position,
+                    access,
+                    structural_type,
+                    unique_place: machine.unique_place(row.place).is_some(),
+                });
+            }
+        }
+        Self {
+            typed_memory: machine.private_storage.typed_memory,
+            no_native_write_reach: machine.private_storage.no_native_write_reach,
+            parameters: parameters.into_boxed_slice(),
+        }
+    }
+
+    pub(crate) fn parameter(
+        &self,
+        root: PlaceId,
+    ) -> Option<(usize, StructuralAccess, StructuralTypeId)> {
+        self.parameters
+            .iter()
+            .find(|param| param.place == root && param.unique_place)
+            .map(|param| (param.position, param.access, param.structural_type))
+    }
+}
 
 /// Completed per-machine summaries (`BorrowedStorage` or `References`) of one module, shared by
 /// the analyses that check its machines, including those on other workers.
@@ -52,6 +110,7 @@ struct MachineSummarySlot {
     published: OnceLock<PublishedSummary>,
     validated_graph: OnceLock<Option<Arc<super::case_flow::ValidatedGraph>>>,
     precise_write_frame: OnceLock<Arc<Option<Vec<StorageWriteTarget>>>>,
+    write_frame_meta: OnceLock<CalleeWriteFrameMeta>,
     // 0 = unknown, 1 = transitively typed-memory safe, 2 = reaches untyped/unknown/unresolved write.
     typed_storage_status: std::sync::atomic::AtomicU8,
     // 0 = unknown, 1 = transitively clean for empty_interface_summary, 2 = invalidates/fails.
@@ -364,6 +423,7 @@ impl<'m> ModuleSummaries<'m> {
                     if !carried.dynamic.is_empty() {
                         for slot in &mut carried.tables.slots {
                             slot.precise_write_frame = OnceLock::new();
+                            slot.write_frame_meta = OnceLock::new();
                         }
                     } else {
                         let mut flow_invalidated = invalidated;
@@ -397,6 +457,7 @@ impl<'m> ModuleSummaries<'m> {
                         for (rank, slot) in carried.tables.slots.iter_mut().enumerate() {
                             if flow_invalidated[rank] || local_invalidated[rank] {
                                 slot.precise_write_frame = OnceLock::new();
+                                slot.write_frame_meta = OnceLock::new();
                             }
                         }
                     }
@@ -441,16 +502,14 @@ impl<'m> ModuleSummaries<'m> {
                 if self.dynamic.is_empty() {
                     return true;
                 }
-                rows.iter()
-                    .all(|row| self.dynamic.binary_search(&row.id).is_err())
+                rows.all_member_ids(|id| self.dynamic.binary_search(&id).is_err())
             }
             None => {
                 std::ptr::eq(types, self.types)
                     && std::ptr::eq(nominal_calls, self.nominal_calls)
-                    && rows.iter().all(|row| {
-                        self.rank(row.id).is_some()
-                            && (self.dynamic.is_empty()
-                                || self.dynamic.binary_search(&row.id).is_err())
+                    && rows.all_member_ids(|id| {
+                        self.rank(id).is_some()
+                            && (self.dynamic.is_empty() || self.dynamic.binary_search(&id).is_err())
                     })
             }
         }
@@ -496,15 +555,28 @@ impl<'m> ModuleSummaries<'m> {
             .cloned()
     }
 
+    pub(crate) fn callee_write_frame_meta(
+        &self,
+        machine: MachineId,
+    ) -> Option<&CalleeWriteFrameMeta> {
+        self.tables
+            .slots
+            .get(self.rank(machine)?)?
+            .write_frame_meta
+            .get()
+    }
+
     pub(crate) fn publish_precise_write_frame(
         &self,
         machine: MachineId,
         writes: Arc<Option<Vec<StorageWriteTarget>>>,
+        meta: CalleeWriteFrameMeta,
     ) {
         if let Some(slot) = self
             .rank(machine)
             .and_then(|rank| self.tables.slots.get(rank))
         {
+            let _ = slot.write_frame_meta.set(meta);
             let _ = slot.precise_write_frame.set(writes);
         }
     }

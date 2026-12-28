@@ -709,6 +709,13 @@ impl MachineTables {
 
     /// Reclaims excess backing-vector capacity across uniquely owned tables.
     pub fn compact_storage(&mut self) {
+        fn trim_vec<T>(items: &mut Vec<T>) {
+            let count = items.len();
+            let capacity = items.capacity();
+            if capacity > count && (capacity >= 8 || count == 0) {
+                items.shrink_to_fit();
+            }
+        }
         self.values.compact();
         self.places.compact();
         self.roots.compact();
@@ -716,6 +723,18 @@ impl MachineTables {
         self.edges.compact();
         self.invocations.compact();
         self.collection_contracts.compact();
+        trim_vec(&mut self.cpu_obligations);
+        trim_vec(&mut self.erased_field_terms);
+        trim_vec(&mut self.mutable_omission_constructions);
+        trim_vec(&mut self.mutable_omission_stores);
+        trim_vec(&mut self.omitted_field_initializations);
+        trim_vec(&mut self.omission_scope_exits);
+        trim_vec(&mut self.quotient_soundness);
+        trim_vec(&mut self.applied_operations);
+        trim_vec(&mut self.restated_ensures);
+        trim_vec(&mut self.realized_guarantees);
+        trim_vec(&mut self.record_index_equalities);
+        trim_vec(&mut self.forwarded_suppliers);
     }
 }
 
