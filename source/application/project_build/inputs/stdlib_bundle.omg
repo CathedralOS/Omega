@@ -1,0 +1,819 @@
+// Explicit shipped Format 330 bundled `omega::` stdlib `.psi` discovery,
+// live domain-separated BLAKE3 source digests, zero-copy OS `mmap` Path A
+// (Build `.psi`) and Path B (Product `.psi` ledger) loaders, and explicit
+// atomic self-verifying emitters (`wiki/spec/build/compiler_storage.md`).
+//
+// Zero implicit caches: never creates directories, never writes on load, and
+// never consults `.cache` or `$TEMP`. Any missing directory, relative override,
+// disabled flag (`--verify` / `--floor-only`), compiler mismatch, live source
+// edit, or 1-bit tamper fails closed cleanly to normal cold compilation.
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {wire}/codec_bytes.omg as wire_bytes;
+use {wire}/hashes/blake3.omg;
+use {wire}/hashes/digest_encoder.omg as digest;
+use {backend_target}/target_profile.omg as profile;
+use {system}/arguments/arguments.omg as argv;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/filesystem/mapping.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use project_build/inputs/host_target.omg as hosted;
+use project_build/inputs/build_lease.omg as lease;
+use project_build/inputs/stdlib_section6.omg as section6;
+
+public data StdlibDirOutcome [copy] {
+    case Found(length: u64);
+    case Unavailable;
+}
+
+public data RawCompilerIdentity [copy] {
+    case Known(digest: [u8; 32]);
+    case Unavailable;
+}
+
+public data MappedStdlibBuildResult {
+    case Ready(artifact: |section6|::MappedBuildArtifact);
+    case Miss;
+}
+
+public data MappedStdlibProductResult {
+    case Ready(ledger: |section6|::MappedProductLedger);
+    case Miss;
+}
+
+machine is_ascii_letter(
+    byte_value: u8
+) -> bool8 {
+    (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 97u8 && byte_value <= 122u8)
+}
+
+public machine is_absolute_path(
+    path: @[u8],
+    windows_host: bool8
+) -> bool8 {
+    let outcome: bool8 = match windows_host {
+        false -> path.length > 0u64 && path[0u64] == 47u8,
+        true ->
+            (path.length >= 3u64 && is_ascii_letter(path[0u64]) && path[1u64] == 58u8 && (path[2u64] == 92u8 || path[2u64] == 47u8)) || (path.length >= 2u64
+                && path[0u64] == 92u8 && path[1u64] == 92u8)
+    };
+    outcome
+}
+
+machine is_separator(
+    byte_value: u8,
+    windows_host: bool8
+) -> bool8 {
+    byte_value == 47u8 || (windows_host && byte_value == 92u8)
+}
+
+machine parent_end(
+    path: @[u8],
+    windows_host: bool8
+) -> u64 {
+    let trimmed: u64 = trim_trailing(path, path.length, windows_host);
+    scan_parent(path, trimmed, windows_host)
+
+    machine trim_trailing(
+        path: @[u8],
+        end_pos: u64,
+        windows_host: bool8
+    ) -> u64
+        requires end_pos <= path.length
+        ensures result <= path.length
+        terminates by end_pos
+    {
+        let outcome: u64 = match {
+            end_pos <= 1u64 -> end_pos,
+            is_separator(path[end_pos - 1u64], windows_host) -> trim_trailing(path, end_pos - 1u64, windows_host),
+            _ -> end_pos
+        };
+        outcome
+    }
+
+    machine scan_parent(
+        path: @[u8],
+        cursor: u64,
+        windows_host: bool8
+    ) -> u64
+        requires cursor <= path.length
+        terminates by cursor
+    {
+        let outcome: u64 = match {
+            cursor == 0u64 -> 0u64,
+            is_separator(path[cursor - 1u64], windows_host) -> cursor - 1u64,
+            _ -> scan_parent(path, cursor - 1u64, windows_host)
+        };
+        outcome
+    }
+}
+
+machine join_relative_path(
+    base_dir: @[u8],
+    suffix: @[u8],
+    windows_host: bool8,
+    output: @mutable [u8]
+) -> u64 {
+    let sep_byte: u8 = match windows_host {
+        true -> 92u8,
+        false -> 47u8
+    };
+    let base_res: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(output, 0u64, base_dir);
+    let outcome: u64 = match !base_res.ok || base_dir.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let needs_sep: bool8 = !is_separator(base_dir[base_dir.length - 1u64], windows_host);
+            let sep_res: |wire_bytes|::WriteResult = match needs_sep {
+                true -> |wire_bytes|::write_byte(output, base_res.next_pos, sep_byte),
+                false -> base_res
+            };
+            let tail_res: |wire_bytes|::WriteResult = match sep_res.ok {
+                true -> |wire_bytes|::write_bytes(output, sep_res.next_pos, suffix),
+                false -> |wire_bytes|::WriteResult { .. }
+            };
+            match tail_res.ok {
+                true -> tail_res.next_pos,
+                false -> 0u64
+            }
+        }
+    };
+    outcome
+}
+
+machine is_existing_directory(
+    candidate: @[u8]
+) -> bool8
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+    blocks?
+{
+    let outcome: bool8 = match candidate.length == 0u64 || !|byte_obs|::no_nul(candidate) {
+        true -> false,
+        false -> blocks? check_dir(candidate)
+    };
+    outcome
+
+    machine check_dir(
+        valid_path: @[u8]
+    ) -> bool8
+        requires |byte_obs|::no_nul(valid_path)
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+        blocks?
+    {
+        let outcome: bool8 = match blocks? |filesystem|::Filesystem::metadata_path(valid_path as + |paths|::Path) {
+            |filesystem|::MetadataResult::Ok { meta } -> meta.kind in |filesystem|::FileKind::Directory,
+            _ -> false
+        };
+        outcome
+    }
+}
+
+// Resolves the explicit shipped stdlib `.psi` directory:
+// 1. Immediately returns `Unavailable` when `disabled` (`--verify` or `--floor-only`).
+// 2. If `OMEGA_STDLIB_PSI_DIR` is set: empty, relative (e.g. `"off"`), or
+//    non-directory values fail closed to `Unavailable` without falling back.
+// 3. Otherwise checks `<install>/lib/omega/stdlib` then `<exe_dir>/stdlib`.
+public machine resolve_shipped_stdlib_dir(
+    disabled: bool8,
+    output: @mutable [u8]
+) -> StdlibDirOutcome
+    reaches |process|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery
+    blocks?
+{
+    let host: u8 = |hosted|::HostTarget::profile();
+    let windows_host: bool8 = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
+    let outcome: StdlibDirOutcome = match disabled {
+        true -> StdlibDirOutcome::Unavailable,
+        false ->
+            match |argv|::ProcessEnvironmentReader::read_variable("OMEGA_STDLIB_PSI_DIR", output) {
+                |argv|::EnvironmentRead::Ok { length } ->
+                    match length > 0u64 && length <= output.length && is_absolute_path(@output[..length], windows_host) && (blocks? is_existing_directory(@output[..length])) {
+                        true -> StdlibDirOutcome::Found { length: length },
+                        false -> StdlibDirOutcome::Unavailable
+                    },
+                |argv|::EnvironmentRead::Missing -> blocks? probe_installed_stdlib(windows_host, output),
+                _ -> StdlibDirOutcome::Unavailable
+            }
+    };
+    outcome
+
+    machine probe_installed_stdlib(
+        windows_host: bool8,
+        output: @mutable [u8]
+    ) -> StdlibDirOutcome
+        reaches |process|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery
+        blocks?
+    {
+        mutable executable_path: [u8; 4096];
+        let outcome: StdlibDirOutcome = match |argv|::ProcessEnvironmentReader::read_executable_path(@mutable executable_path[..]) {
+            |argv|::EnvironmentRead::Ok { length } if length > 0u64 && length <= executable_path.length -> {
+                let exe_dir_end: u64 = parent_end(@executable_path[..length], windows_host);
+                let install_end: u64 = match exe_dir_end > 0u64 && exe_dir_end <= length {
+                    true -> parent_end(@executable_path[..exe_dir_end], windows_host),
+                    false -> 0u64
+                };
+                let installed_suffix: @[u8] = match windows_host {
+                    true -> "lib\\omega\\stdlib",
+                    false -> "lib/omega/stdlib"
+                };
+                let installed_len: u64 = match install_end > 0u64 && install_end <= exe_dir_end {
+                    true -> join_relative_path(@executable_path[..install_end], installed_suffix, windows_host, output),
+                    false -> 0u64
+                };
+                match installed_len > 0u64 && installed_len <= output.length && (blocks? is_existing_directory(@output[..installed_len])) {
+                    true -> StdlibDirOutcome::Found { length: installed_len },
+                    false -> {
+                        let dev_len: u64 = match exe_dir_end > 0u64 && exe_dir_end <= length {
+                            true -> join_relative_path(@executable_path[..exe_dir_end], "stdlib", windows_host, output),
+                            false -> 0u64
+                        };
+                        match dev_len > 0u64 && dev_len <= output.length && (blocks? is_existing_directory(@output[..dev_len])) {
+                            true -> StdlibDirOutcome::Found { length: dev_len },
+                            false -> StdlibDirOutcome::Unavailable
+                        }
+                    }
+                }
+            },
+            _ -> StdlibDirOutcome::Unavailable
+        };
+        outcome
+    }
+}
+
+// Hashes the live compiler executable image using zero-copy read-only OS mmap
+// to bind shipped stdlib `.psi` artifacts to the exact running binary.
+public machine compute_compiler_identity(
+) -> RawCompilerIdentity
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable executable_path: [u8; 4096];
+    let outcome: RawCompilerIdentity = match |argv|::ProcessEnvironmentReader::read_executable_path(@mutable executable_path[..]) {
+        |argv|::EnvironmentRead::Ok { length } if length > 0u64 && length <= executable_path.length -> {
+            let valid_path: @[u8] = @executable_path[..length];
+            match |byte_obs|::no_nul(valid_path) {
+                true -> blocks? hash_executable_mmap(valid_path),
+                false -> RawCompilerIdentity::Unavailable
+            }
+        },
+        _ -> RawCompilerIdentity::Unavailable
+    };
+    outcome
+
+    machine hash_executable_mmap(
+        valid_path: @[u8]
+    ) -> RawCompilerIdentity
+        requires |byte_obs|::no_nul(valid_path)
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+    {
+        let outcome: RawCompilerIdentity = match blocks? |filesystem|::Filesystem::open(valid_path as + |paths|::Path) {
+            |filesystem|::OpenResult::Error { kind as _ } -> RawCompilerIdentity::Unavailable,
+            |filesystem|::OpenResult::Ok { file } -> {
+                let identity: RawCompilerIdentity = match blocks? |filesystem|::Filesystem::metadata(file) {
+                    |filesystem|::MetadataResult::Ok { meta } ->
+                        match (meta.kind in |filesystem|::FileKind::File) && meta.length > 0 {
+                            true ->
+                                match blocks? |mapping|::map_read_slice(file) {
+                                    |mapping|::MapReadResult::Ok { mapped } -> {
+                                        let computed: |blake3|::Hash = |blake3|::hash(|mapping|::as_read_slice(@mapped));
+                                        _ = blocks? |mapping|::unmap_read_slice(move mapped);
+                                        RawCompilerIdentity::Known { digest: computed.bytes }
+                                    },
+                                    |mapping|::MapReadResult::Error -> RawCompilerIdentity::Unavailable
+                                },
+                            false -> RawCompilerIdentity::Unavailable
+                        },
+                    _ -> RawCompilerIdentity::Unavailable
+                };
+                _ = blocks? |filesystem|::Filesystem::close(file);
+                identity
+            }
+        };
+        outcome
+    }
+}
+
+// Domain-separated BLAKE3 digest committing to every live byte governing a
+// bundled package's Build `.psi` artifact (`omega-stdlib-build-psi-source-v1`).
+public machine bundled_build_source_digest(
+    package_name: @[u8],
+    package_tree_digest: @[u8; 32],
+    core_tree_digest: @[u8; 32],
+    has_build_library: bool8,
+    build_library_digest: @[u8; 32],
+    prelude_bytes: @[u8]
+) -> [u8; 32] {
+    mutable encoder: |digest|::DomainDigestEncoder;
+    |digest|::dde_init(@mutable encoder, "omega-stdlib-build-psi-source-v1\0");
+    |digest|::dde_bytes(@mutable encoder, package_name);
+    |digest|::dde_raw(@mutable encoder, @package_tree_digest[..]);
+    |digest|::dde_raw(@mutable encoder, @core_tree_digest[..]);
+    |digest|::dde_bool(@mutable encoder, has_build_library);
+    match has_build_library {
+        true -> |digest|::dde_raw(@mutable encoder, @build_library_digest[..]),
+        false -> {}
+    };
+    |digest|::dde_bytes(@mutable encoder, prelude_bytes);
+    |digest|::dde_finish(@encoder)
+}
+
+// Domain-separated BLAKE3 digest committing to every live byte governing a
+// target-partitioned bundled Product `.psi` ledger (`omega-stdlib-product-psi-source-v1`).
+public machine bundled_product_source_digest(
+    package_name: @[u8],
+    target_name: @[u8],
+    package_tree_digest: @[u8; 32],
+    core_tree_digest: @[u8; 32]
+) -> [u8; 32] {
+    mutable encoder: |digest|::DomainDigestEncoder;
+    |digest|::dde_init(@mutable encoder, "omega-stdlib-product-psi-source-v1\0");
+    |digest|::dde_bytes(@mutable encoder, package_name);
+    |digest|::dde_bytes(@mutable encoder, target_name);
+    |digest|::dde_raw(@mutable encoder, @package_tree_digest[..]);
+    |digest|::dde_raw(@mutable encoder, @core_tree_digest[..]);
+    |digest|::dde_finish(@encoder)
+}
+
+machine format_build_psi_path(
+    stdlib_dir: @[u8],
+    package_name: @[u8],
+    windows_host: bool8,
+    output: @mutable [u8]
+) -> u64 {
+    let dir_len: u64 = join_relative_path(stdlib_dir, "build", windows_host, output);
+    let outcome: u64 = match dir_len == 0u64 || dir_len > output.length {
+        true -> 0u64,
+        false -> {
+            let sep_byte: u8 = match windows_host {
+                true -> 92u8,
+                false -> 47u8
+            };
+            let sep_res: |wire_bytes|::WriteResult = |wire_bytes|::write_byte(output, dir_len, sep_byte);
+            let name_res: |wire_bytes|::WriteResult = match sep_res.ok {
+                true -> |wire_bytes|::write_bytes(output, sep_res.next_pos, package_name),
+                false -> |wire_bytes|::WriteResult { .. }
+            };
+            let extension_write: |wire_bytes|::WriteResult = match name_res.ok {
+                true -> |wire_bytes|::write_bytes(output, name_res.next_pos, ".psi"),
+                false -> |wire_bytes|::WriteResult { .. }
+            };
+            match extension_write.ok {
+                true -> extension_write.next_pos,
+                false -> 0u64
+            }
+        }
+    };
+    outcome
+}
+
+machine format_product_psi_path(
+    stdlib_dir: @[u8],
+    target_name: @[u8],
+    package_name: @[u8],
+    windows_host: bool8,
+    output: @mutable [u8]
+) -> u64 {
+    let prod_len: u64 = join_relative_path(stdlib_dir, "product", windows_host, output);
+    let outcome: u64 = match prod_len == 0u64 || prod_len > output.length {
+        true -> 0u64,
+        false -> {
+            let sep_byte: u8 = match windows_host {
+                true -> 92u8,
+                false -> 47u8
+            };
+            let first_sep: |wire_bytes|::WriteResult = |wire_bytes|::write_byte(output, prod_len, sep_byte);
+            let target_write: |wire_bytes|::WriteResult = match first_sep.ok {
+                true -> |wire_bytes|::write_bytes(output, first_sep.next_pos, target_name),
+                false -> |wire_bytes|::WriteResult { .. }
+            };
+            let second_sep: |wire_bytes|::WriteResult = match target_write.ok {
+                true -> |wire_bytes|::write_byte(output, target_write.next_pos, sep_byte),
+                false -> |wire_bytes|::WriteResult { .. }
+            };
+            let name_res: |wire_bytes|::WriteResult = match second_sep.ok {
+                true -> |wire_bytes|::write_bytes(output, second_sep.next_pos, package_name),
+                false -> |wire_bytes|::WriteResult { .. }
+            };
+            let extension_write: |wire_bytes|::WriteResult = match name_res.ok {
+                true -> |wire_bytes|::write_bytes(output, name_res.next_pos, ".psi"),
+                false -> |wire_bytes|::WriteResult { .. }
+            };
+            match extension_write.ok {
+                true -> extension_write.next_pos,
+                false -> 0u64
+            }
+        }
+    };
+    outcome
+}
+
+machine open_mmap_readonly_path(
+    valid_path: @[u8]
+) -> |mapping|::MapReadResult
+    requires |byte_obs|::no_nul(valid_path)
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: |mapping|::MapReadResult = match blocks? |filesystem|::Filesystem::open(valid_path as + |paths|::Path) {
+        |filesystem|::OpenResult::Error { kind as _ } -> |mapping|::MapReadResult::Error,
+        |filesystem|::OpenResult::Ok { file } -> {
+            let mappable: bool8 = match blocks? |filesystem|::Filesystem::metadata(file) {
+                |filesystem|::MetadataResult::Ok { meta } -> (meta.kind in |filesystem|::FileKind::File) && meta.length > 0,
+                _ -> false
+            };
+            match mappable {
+                false -> {
+                    _ = blocks? |filesystem|::Filesystem::close(file);
+                    |mapping|::MapReadResult::Error
+                },
+                true -> {
+                    let mapped_res: |mapping|::MapReadResult = blocks? |mapping|::map_read_slice(file);
+                    _ = blocks? |filesystem|::Filesystem::close(file);
+                    move mapped_res
+                }
+            }
+        }
+    };
+    move outcome
+}
+
+// Path A: Opens and cryptographically verifies `<stdlib_dir>/build/<pkg>.psi`
+// via zero-copy read-only OS `mmap`. Fails closed to `Miss` on any absent file,
+// bad BLAKE3 commitment, compiler mismatch, source edit, or companion refusal.
+public machine open_verified_stdlib_build_at(
+    stdlib_dir: @[u8],
+    compiler_id: @[u8; 32],
+    package_name: @[u8],
+    expected_source_digest: @[u8; 32]
+) -> MappedStdlibBuildResult
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let host: u8 = |hosted|::HostTarget::profile();
+    let windows_host: bool8 = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
+    mutable file_path: [u8; 4096];
+    let path_len: u64 = format_build_psi_path(stdlib_dir, package_name, windows_host, @mutable file_path[..]);
+    let outcome: MappedStdlibBuildResult = match path_len == 0u64 || path_len > file_path.length || |section6|::is_zero_digest(expected_source_digest) {
+        true -> MappedStdlibBuildResult::Miss,
+        false -> {
+            let candidate_path: @[u8] = @file_path[..path_len];
+            match !|byte_obs|::no_nul(candidate_path) {
+                true -> MappedStdlibBuildResult::Miss,
+                false ->
+                    match blocks? open_mmap_readonly_path(candidate_path) {
+                        |mapping|::MapReadResult::Error -> MappedStdlibBuildResult::Miss,
+                        |mapping|::MapReadResult::Ok { mapped } -> {
+                            let mapped_bytes: @[u8] = |mapping|::as_read_slice(@mapped);
+                            let prefix_len: u64 = |section6|::find_psiart_prefix_len(mapped_bytes);
+                            let header: |section6|::VerifiedSection6Header = |section6|::verify_section6_mapped(
+                                mapped_bytes,
+                                prefix_len,
+                                compiler_id,
+                                expected_source_digest,
+                                true
+                            );
+                            let companion: |section6|::StdlibBuildCompanion = match header.ok && header.companion_start <= mapped_bytes.length
+                                    && header.companion_len <= mapped_bytes.length - header.companion_start {
+                                true -> |section6|::decode_build_companion(@mapped_bytes[header.companion_start..header.companion_start + header.companion_len]),
+                                false -> |section6|::StdlibBuildCompanion { .. }
+                            };
+                            match header.ok && companion.ok && !companion.has_package_imports {
+                                true ->
+                                    MappedStdlibBuildResult::Ready {
+                                        artifact: |section6|::MappedBuildArtifact { mapped: move mapped, header: header, companion: companion }
+                                    },
+                                false -> {
+                                    _ = blocks? |mapping|::unmap_read_slice(move mapped);
+                                    MappedStdlibBuildResult::Miss
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    move outcome
+}
+
+public machine open_verified_stdlib_build(
+    disabled: bool8,
+    compiler_id: @[u8; 32],
+    package_name: @[u8],
+    expected_source_digest: @[u8; 32]
+) -> MappedStdlibBuildResult
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable dir_path: [u8; 4096];
+    let outcome: MappedStdlibBuildResult = match blocks? resolve_shipped_stdlib_dir(disabled, @mutable dir_path[..]) {
+        StdlibDirOutcome::Unavailable -> MappedStdlibBuildResult::Miss,
+        StdlibDirOutcome::Found { length } ->
+            match length > 0u64 && length <= dir_path.length {
+                true -> blocks? open_verified_stdlib_build_at(@dir_path[..length], compiler_id, package_name, expected_source_digest),
+                false -> MappedStdlibBuildResult::Miss
+            }
+    };
+    move outcome
+}
+
+// Path B: Opens and cryptographically verifies
+// `<stdlib_dir>/product/<target>/<pkg>.psi` via zero-copy read-only OS `mmap`
+// without decompressing semantic tables or eagerly decoding proof seals.
+public machine open_verified_stdlib_product_at(
+    stdlib_dir: @[u8],
+    compiler_id: @[u8; 32],
+    target_name: @[u8],
+    package_name: @[u8],
+    expected_source_digest: @[u8; 32]
+) -> MappedStdlibProductResult
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let host: u8 = |hosted|::HostTarget::profile();
+    let windows_host: bool8 = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
+    mutable file_path: [u8; 4096];
+    let path_len: u64 = format_product_psi_path(stdlib_dir, target_name, package_name, windows_host, @mutable file_path[..]);
+    let outcome: MappedStdlibProductResult = match path_len == 0u64 || path_len > file_path.length || |section6|::is_zero_digest(expected_source_digest) {
+        true -> MappedStdlibProductResult::Miss,
+        false -> {
+            let candidate_path: @[u8] = @file_path[..path_len];
+            match !|byte_obs|::no_nul(candidate_path) {
+                true -> MappedStdlibProductResult::Miss,
+                false ->
+                    match blocks? open_mmap_readonly_path(candidate_path) {
+                        |mapping|::MapReadResult::Error -> MappedStdlibProductResult::Miss,
+                        |mapping|::MapReadResult::Ok { mapped } -> {
+                            let mapped_bytes: @[u8] = |mapping|::as_read_slice(@mapped);
+                            let prefix_len: u64 = |section6|::find_psiart_prefix_len(mapped_bytes);
+                            let header: |section6|::VerifiedSection6Header = |section6|::verify_section6_mapped(
+                                mapped_bytes,
+                                prefix_len,
+                                compiler_id,
+                                expected_source_digest,
+                                false
+                            );
+                            match header.ok {
+                                true -> MappedStdlibProductResult::Ready {
+                                        ledger: |section6|::MappedProductLedger { mapped: move mapped, header: header }
+                                    },
+                                false -> {
+                                    _ = blocks? |mapping|::unmap_read_slice(move mapped);
+                                    MappedStdlibProductResult::Miss
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    move outcome
+}
+
+public machine open_verified_stdlib_product(
+    disabled: bool8,
+    compiler_id: @[u8; 32],
+    target_name: @[u8],
+    package_name: @[u8],
+    expected_source_digest: @[u8; 32]
+) -> MappedStdlibProductResult
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable dir_path: [u8; 4096];
+    let outcome: MappedStdlibProductResult = match blocks? resolve_shipped_stdlib_dir(disabled, @mutable dir_path[..]) {
+        StdlibDirOutcome::Unavailable -> MappedStdlibProductResult::Miss,
+        StdlibDirOutcome::Found { length } ->
+            match length > 0u64 && length <= dir_path.length {
+                true -> blocks? open_verified_stdlib_product_at(@dir_path[..length], compiler_id, target_name, package_name, expected_source_digest),
+                false -> MappedStdlibProductResult::Miss
+            }
+    };
+    move outcome
+}
+
+machine write_file_atomic(
+    destination: @[u8],
+    windows_host: bool8,
+    payload: @[u8]
+) -> bool8
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    let parent_len: u64 = parent_end(destination, windows_host);
+    mutable pending: [u8; 4128];
+    let pending_base: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(@mutable pending[..], 0u64, destination);
+    let pending_end: |wire_bytes|::WriteResult = match pending_base.ok {
+        true -> |wire_bytes|::write_bytes(@mutable pending[..], pending_base.next_pos, ".pending"),
+        false -> |wire_bytes|::WriteResult { .. }
+    };
+    let outcome: bool8 = match !pending_end.ok || pending_end.next_pos > pending.length || payload.length == 0u64 || !|byte_obs|::no_nul(destination) {
+        true -> false,
+        false -> {
+            let pending_slice: @[u8] = @pending[..pending_end.next_pos];
+            match !|byte_obs|::no_nul(pending_slice) {
+                true -> false,
+                false -> {
+                    let parent_ready: bool8 = match parent_len > 0u64 && parent_len <= destination.length {
+                        true -> blocks? ensure_dir(@destination[..parent_len]),
+                        false -> true
+                    };
+                    match parent_ready {
+                        false -> false,
+                        true -> blocks? stage_and_rename(pending_slice, destination, payload)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine ensure_dir(
+        dir: @[u8]
+    ) -> bool8
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+        blocks?
+    {
+        let outcome: bool8 = match |byte_obs|::no_nul(dir) {
+            false -> false,
+            true -> blocks? create_dir(dir)
+        };
+        outcome
+
+        machine create_dir(
+            valid_dir: @[u8]
+        ) -> bool8
+            requires |byte_obs|::no_nul(valid_dir)
+            reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+            blocks?
+        {
+            let outcome: bool8 = match blocks? |filesystem|::Filesystem::create_dir_all(valid_dir as + |paths|::Path) {
+                |filesystem|::UnitResult::Ok -> true,
+                _ -> false
+            };
+            outcome
+        }
+    }
+
+    machine stage_and_rename(
+        pending_path: @[u8],
+        final_path: @[u8],
+        payload: @[u8]
+    ) -> bool8
+        requires |byte_obs|::no_nul(pending_path) && |byte_obs|::no_nul(final_path)
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+        blocks?
+        terminates?
+    {
+        _ = blocks? |filesystem|::Filesystem::remove(pending_path as + |paths|::Path);
+        let outcome: bool8 = match blocks? |lease|::create_new(pending_path) {
+            |filesystem|::OpenResult::Error { kind as _ } -> false,
+            |filesystem|::OpenResult::Ok { file } -> {
+                let wrote: bool8 = blocks? |lease|::write_all(file, payload, 0u64);
+                let closed: bool8 = match blocks? |filesystem|::Filesystem::close(file) {
+                    |filesystem|::UnitResult::Ok -> true,
+                    _ -> false
+                };
+                let renamed: bool8 = match wrote && closed {
+                    true ->
+                        match blocks? |filesystem|::Filesystem::rename(pending_path as + |paths|::Path, final_path as + |paths|::Path) {
+                            |filesystem|::UnitResult::Ok -> true,
+                            _ -> false
+                        },
+                    false -> false
+                };
+                match !renamed {
+                    true -> {
+                        _ = blocks? |filesystem|::Filesystem::remove(pending_path as + |paths|::Path);
+                    },
+                    false -> {}
+                };
+                renamed
+            }
+        };
+        outcome
+    }
+}
+
+// Explicit atomic emitter for `<output_dir>/build/<package>.psi` with immediate
+// zero-copy OS `mmap` self-verification.
+public machine emit_stdlib_build_psi(
+    output_dir: @[u8],
+    package_name: @[u8],
+    psi_prefix: @[u8],
+    compiler_id: @[u8; 32],
+    declarations_digest: @[u8; 32],
+    source_digest: @[u8; 32],
+    companion: @|section6|::StdlibBuildCompanion,
+    scratch: @mutable [u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable companion_bytes: [u8; 192];
+    let companion_len: u64 = |section6|::encode_build_companion(companion, @mutable companion_bytes[..]);
+    mutable empty_rows: [|section6|::StdlibMachineRow; 1];
+    let encoded_len: u64 = match companion_len == 0u64 || companion_len > companion_bytes.length {
+        true -> 0u64,
+        false ->
+            |section6|::encode_section6_stdlib(
+                psi_prefix,
+                compiler_id,
+                declarations_digest,
+                source_digest,
+                @empty_rows[..0],
+                @companion_bytes[..companion_len],
+                "",
+                scratch
+            )
+    };
+    let host: u8 = |hosted|::HostTarget::profile();
+    let windows_host: bool8 = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
+    mutable dest_path: [u8; 4096];
+    let dest_len: u64 = format_build_psi_path(output_dir, package_name, windows_host, @mutable dest_path[..]);
+    let outcome: bool8 = match encoded_len == 0u64 || encoded_len > scratch.length || dest_len == 0u64 || dest_len > dest_path.length {
+        true -> false,
+        false ->
+            match blocks? write_file_atomic(@dest_path[..dest_len], windows_host, @scratch[..encoded_len]) {
+                false -> false,
+                true ->
+                    match blocks? open_verified_stdlib_build_at(output_dir, compiler_id, package_name, source_digest) {
+                        MappedStdlibBuildResult::Ready { artifact } -> {
+                            blocks? |section6|::release_mapped_build(move artifact);
+                            true
+                        },
+                        MappedStdlibBuildResult::Miss -> false
+                    }
+            }
+    };
+    outcome
+}
+
+// Explicit atomic emitter for `<output_dir>/product/<target>/<package>.psi`
+// with immediate zero-copy OS `mmap` self-verification.
+public machine emit_stdlib_product_psi(
+    output_dir: @[u8],
+    target_name: @[u8],
+    package_name: @[u8],
+    psi_prefix: @[u8],
+    compiler_id: @[u8; 32],
+    declarations_digest: @[u8; 32],
+    source_digest: @[u8; 32],
+    rows: @[|section6|::StdlibMachineRow],
+    seal_blobs: @[u8],
+    scratch: @mutable [u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let encoded_len: u64 = |section6|::encode_section6_stdlib(psi_prefix, compiler_id, declarations_digest, source_digest, rows, "", seal_blobs, scratch);
+    let host: u8 = |hosted|::HostTarget::profile();
+    let windows_host: bool8 = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
+    mutable dest_path: [u8; 4096];
+    let dest_len: u64 = format_product_psi_path(output_dir, target_name, package_name, windows_host, @mutable dest_path[..]);
+    let outcome: bool8 = match encoded_len == 0u64 || encoded_len > scratch.length || dest_len == 0u64 || dest_len > dest_path.length {
+        true -> false,
+        false ->
+            match blocks? write_file_atomic(@dest_path[..dest_len], windows_host, @scratch[..encoded_len]) {
+                false -> false,
+                true ->
+                    match blocks? open_verified_stdlib_product_at(output_dir, compiler_id, target_name, package_name, source_digest) {
+                        MappedStdlibProductResult::Ready { ledger } -> {
+                            blocks? |section6|::release_mapped_product(move ledger);
+                            true
+                        },
+                        MappedStdlibProductResult::Miss -> false
+                    }
+            }
+    };
+    outcome
+}

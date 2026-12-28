@@ -79,7 +79,7 @@ public machine read(
     mutable metadata: |publication|::PublishedEntryMetadata;
     mutable goals: [|evidence|::GoalLink; 1];
     mutable storage: |expanded|::Storage;
-    mutable evidence_rows: [u8; |expanded|::CAPACITY];
+    mutable evidence_rows: [u8; 65536];
     read_with_declarations(bytes, budget, identities, declaration_scratch, @mutable metadata, @mutable goals[..0], @mutable storage, @mutable evidence_rows[..])
 }
 
@@ -142,7 +142,7 @@ public machine read_with_declarations(
             match parsed.status == |loading|::LOAD_OK {
                 false -> InspectionRecords::ResourceLimit,
                 true ->
-                    match |expanded|::open(semantic, storage, identities, @mutable work) {
+                    match |expanded|::open(semantic, storage, evidence_rows, identities, @mutable work) {
                         |prefix|::PrefixResult::InvalidHeader { reason } -> InspectionRecords::InvalidSemanticHeader { reason: reason },
                         |prefix|::PrefixResult::ResourceLimit -> InspectionRecords::ResourceLimit,
                         |prefix|::PrefixResult::Decoded { next, entry, identity_count, identity_start } -> {

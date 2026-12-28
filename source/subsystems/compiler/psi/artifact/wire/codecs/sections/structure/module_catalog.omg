@@ -1,4 +1,5 @@
 use codecs/sections/structure/expanded_module.omg as expanded;
+use {wire}/codec_bytes.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
@@ -738,7 +739,6 @@ machine decode_machines_catalog_with_values_body(
 // ============================================================================
 
 machine decode_module_tail_stages(
-    bytes: @[u8],
     origin_offset: u64,
     section_offset: u64,
     tables: @mutable ModuleCatalogTables,
@@ -763,7 +763,7 @@ machine decode_module_tail_stages(
     tables.value_slots_dirty = true;
     // Stage 11: declaration_contracts (line 233)
     let declaration_contracts_result: |callable_contract|::DeclarationContractsResult = |callable_contract|::decode_declaration_contracts(
-        bytes,
+        |expanded|::semantic(@tables.expanded),
         section_offset,
         declaration_contracts
     );
@@ -774,7 +774,7 @@ machine decode_module_tail_stages(
             let machines_offset: u64 = tables.expanded.layout.machines;
             // Stage 12: machines (line 234)
             let machines_result: MachinesCatalogResult = decode_machines_catalog_with_values(
-                bytes,
+                |expanded|::semantic(@tables.expanded),
                 machines_offset,
                 machines,
                 descriptor_edges,
@@ -793,7 +793,6 @@ machine decode_module_tail_stages(
                 @mutable tables.value_slots_scratch[..]
             );
             decode_module_layout_and_tail_stages(
-                bytes,
                 origin_offset,
                 declaration_contracts_result.next,
                 tables,
@@ -808,7 +807,6 @@ machine decode_module_tail_stages(
 }
 
 machine decode_module_tail_stages_in_tables(
-    bytes: @[u8],
     origin_offset: u64,
     section_offset: u64,
     tables: @mutable ModuleCatalogTables,
@@ -831,7 +829,7 @@ machine decode_module_tail_stages_in_tables(
     tables.value_slots_dirty = true;
     // Stage 11: declaration_contracts (line 233)
     let declaration_contracts_result: |callable_contract|::DeclarationContractsResult = |callable_contract|::decode_declaration_contracts(
-        bytes,
+        |expanded|::semantic(@tables.expanded),
         section_offset,
         declaration_contracts
     );
@@ -842,7 +840,7 @@ machine decode_module_tail_stages_in_tables(
             let machines_offset: u64 = tables.expanded.layout.machines;
             // Stage 12: machines (line 234)
             let machines_result: MachinesCatalogResult = decode_machines_catalog_with_values(
-                bytes,
+                |expanded|::semantic(@tables.expanded),
                 machines_offset,
                 machines,
                 descriptor_edges,
@@ -861,7 +859,6 @@ machine decode_module_tail_stages_in_tables(
                 @mutable tables.value_slots_scratch[..]
             );
             decode_module_layout_and_tail_stages(
-                bytes,
                 origin_offset,
                 declaration_contracts_result.next,
                 tables,
@@ -876,7 +873,6 @@ machine decode_module_tail_stages_in_tables(
 }
 
 machine decode_module_layout_and_tail_stages(
-    bytes: @[u8],
     origin_offset: u64,
     layouts_offset: u64,
     tables: @mutable ModuleCatalogTables,
@@ -892,7 +888,7 @@ machine decode_module_layout_and_tail_stages(
 
             // Stage 13: target_layout_applications + native_layouts (lines 235-236)
             let layouts_result: |layouts|::LayoutCatalogsResult = |layouts|::decode_layout_catalogs_with_types(
-                bytes,
+                |expanded|::semantic(@tables.expanded),
                 layouts_offset,
                 structural_types,
                 counts.structural_type_count,
@@ -907,7 +903,7 @@ machine decode_module_layout_and_tail_stages(
                     let tail_offset: u64 = layouts_result.next;
                     // Stage 14: tail applications (lines 237-243)
                     let tail_result: |tail_apps|::TailApplicationCatalogsResult = |tail_apps|::decode_tail_application_catalogs(
-                        bytes,
+                        |expanded|::semantic(@tables.expanded),
                         tail_offset,
                         @mutable tables.proof_cursor,
                         @mutable tables.param_types_scratch[..]
@@ -926,7 +922,7 @@ machine decode_module_layout_and_tail_stages(
                             counts.assembly_linear_disposal_count = tail_result.assembly_linear_disposal_count;
                             // Stage 15: exact EOF check
                             match tail_result.next != tables.expanded.layout.proofs || tables.proof_cursor != tables.expanded.layout.machines
-                                    || machines_result.next != bytes.length {
+                                    || machines_result.next != |expanded|::semantic(@tables.expanded).length {
                                 true -> failed_module_catalog(|codec|::CODEC_ERR_TRAILING_BYTES, SECTION_EOF, tail_result.next, origin_offset),
                                 false ->
                                     ModuleCatalogResult {
@@ -953,7 +949,6 @@ data MiddleStagesResult [copy] {
 }
 
 machine decode_access_stage_small(
-    bytes: @[u8],
     section_offset: u64,
     tables: @mutable ModuleCatalogTables,
     boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
@@ -962,7 +957,7 @@ machine decode_access_stage_small(
 ) -> |access_calling|::AccessAndCallingCatalogsResult {
     mutable calling_signatures: [|access_calling|::CallingSignatureRow; 32];
     |access_calling|::decode_access_and_calling_catalogs(
-        bytes,
+        |expanded|::semantic(@tables.expanded),
         section_offset,
         @mutable tables.access_view_plans[..],
         @mutable tables.access_lifecycle_plans[..],
@@ -976,7 +971,6 @@ machine decode_access_stage_small(
 }
 
 machine decode_access_stage_medium(
-    bytes: @[u8],
     section_offset: u64,
     tables: @mutable ModuleCatalogTables,
     boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
@@ -987,7 +981,7 @@ machine decode_access_stage_medium(
     cold_frame_guard[0] = section_offset;
     mutable calling_signatures: [|access_calling|::CallingSignatureRow; 1024];
     |access_calling|::decode_access_and_calling_catalogs(
-        bytes,
+        |expanded|::semantic(@tables.expanded),
         section_offset,
         @mutable tables.access_view_plans[..],
         @mutable tables.access_lifecycle_plans[..],
@@ -1001,7 +995,6 @@ machine decode_access_stage_medium(
 }
 
 machine decode_access_stage_large(
-    bytes: @[u8],
     section_offset: u64,
     tables: @mutable ModuleCatalogTables,
     boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
@@ -1012,7 +1005,7 @@ machine decode_access_stage_large(
     cold_frame_guard[0] = section_offset;
     mutable calling_signatures: [|access_calling|::CallingSignatureRow; MAX_MACHINES];
     |access_calling|::decode_access_and_calling_catalogs(
-        bytes,
+        |expanded|::semantic(@tables.expanded),
         section_offset,
         @mutable tables.access_view_plans[..],
         @mutable tables.access_lifecycle_plans[..],
@@ -1026,7 +1019,6 @@ machine decode_access_stage_large(
 }
 
 machine decode_access_stage_tiered(
-    bytes: @[u8],
     section_offset: u64,
     tables: @mutable ModuleCatalogTables,
     boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
@@ -1034,7 +1026,6 @@ machine decode_access_stage_tiered(
     calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow]
 ) -> |access_calling|::AccessAndCallingCatalogsResult {
     let small: |access_calling|::AccessAndCallingCatalogsResult = decode_access_stage_small(
-        bytes,
         section_offset,
         tables,
         boundary_machines,
@@ -1045,7 +1036,6 @@ machine decode_access_stage_tiered(
         false -> small,
         true -> {
             let medium: |access_calling|::AccessAndCallingCatalogsResult = decode_access_stage_medium(
-                bytes,
                 section_offset,
                 tables,
                 boundary_machines,
@@ -1054,7 +1044,7 @@ machine decode_access_stage_tiered(
             );
             match medium.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG {
                 false -> medium,
-                true -> decode_access_stage_large(bytes, section_offset, tables, boundary_machines, calling_abi_signatures, calling_policy_requests)
+                true -> decode_access_stage_large(section_offset, tables, boundary_machines, calling_abi_signatures, calling_policy_requests)
             }
         }
     };
@@ -1162,7 +1152,6 @@ machine decode_callables_stage_tiered(
 }
 
 machine decode_module_middle_stages_with_scratch(
-    bytes: @[u8],
     origin_offset: u64,
     section_offset: u64,
     tables: @mutable ModuleCatalogTables,
@@ -1184,7 +1173,7 @@ machine decode_module_middle_stages_with_scratch(
     let access_result: |access_calling|::AccessAndCallingCatalogsResult = match use_external_scratch {
         true ->
             |access_calling|::decode_access_and_calling_catalogs(
-                bytes,
+                |expanded|::semantic(@tables.expanded),
                 section_offset,
                 @mutable tables.access_view_plans[..],
                 @mutable tables.access_lifecycle_plans[..],
@@ -1195,7 +1184,7 @@ machine decode_module_middle_stages_with_scratch(
                 calling_abi_signatures,
                 calling_policy_requests
             ),
-        false -> decode_access_stage_tiered(bytes, section_offset, tables, boundary_machines, calling_abi_signatures, calling_policy_requests)
+        false -> decode_access_stage_tiered(section_offset, tables, boundary_machines, calling_abi_signatures, calling_policy_requests)
     };
     let outcome: MiddleStagesResult = match access_result.status != |codec|::CODEC_OK {
         true ->
@@ -1216,7 +1205,7 @@ machine decode_module_middle_stages_with_scratch(
             let provider_offset: u64 = access_result.next;
             // Stage 8: provider_and_schema (lines 208-216)
             let provider_result: |provider_schema|::ProviderAndSchemaCatalogResult = |provider_schema|::decode_provider_and_schema_catalogs(
-                bytes,
+                |expanded|::semantic(@tables.expanded),
                 provider_offset,
                 @mutable tables.service_schemas[..],
                 @mutable tables.service_schema_identities[..],
@@ -1251,7 +1240,7 @@ machine decode_module_middle_stages_with_scratch(
                     let callables_result: |callable_contract|::CallableCatalogResult = match use_external_scratch {
                         true ->
                             |callable_contract|::decode_callable_catalog(
-                                bytes,
+                                |expanded|::semantic(@tables.expanded),
                                 callables_offset,
                                 callable_contracts,
                                 callable_descriptors,
@@ -1261,7 +1250,7 @@ machine decode_module_middle_stages_with_scratch(
                             ),
                         false ->
                             decode_callables_stage_tiered(
-                                bytes,
+                                |expanded|::semantic(@tables.expanded),
                                 callables_offset,
                                 callable_contracts,
                                 callable_descriptors,
@@ -1291,7 +1280,7 @@ machine decode_module_middle_stages_with_scratch(
                             clear_scalar_invariant_prefix(scalar_invariants, 0u64, clear_limit);
                             tables.dirty_scalar_invariant_limit = 0u64;
                             let proof_result: |proof_crash|::ProofAndCrashCatalogsResult = |proof_crash|::index_proof_and_crash_catalogs(
-                                bytes,
+                                |expanded|::semantic(@tables.expanded),
                                 proof_offset,
                                 @mutable tables.proof_cursor,
                                 @mutable tables.path_scratch[..],
@@ -1720,34 +1709,43 @@ public machine decode_module_catalog(
     mutable empty: [|prefix|::IdentitySlot; 1];
     mutable work: |loading|::LoadAccount;
     work.limit = |loading|::DEFAULT_LOAD_WORK_UNITS;
-    decode_module_catalog_in_tables(
-        bytes,
-        first_table_offset,
-        identity_scratch,
-        tables,
-        scalar_invariants,
-        structural_types,
-        boundary_machines,
-        calling_abi_signatures,
-        calling_policy_requests,
-        unoptimized_behavior,
-        callable_contracts,
-        callable_descriptors,
-        machine_envelopes,
-        boundary_envelopes,
-        declaration_contracts,
-        machines,
-        descriptor_edges,
-        native_layouts,
-        @empty[..0],
-        work
-    )
+    let outcome: ModuleCatalogResult = match bytes.length > tables.expanded.bytes.length || !|codec_bytes|::write_bytes(
+            @mutable tables.expanded.bytes[..],
+            0,
+            bytes
+        ).ok {
+        true -> failed_module_catalog(|codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED, SECTION_SEMANTIC_PREFIX, 0, first_table_offset),
+        false -> {
+            tables.expanded.layout.length = bytes.length;
+            decode_module_catalog_in_tables(
+                first_table_offset,
+                identity_scratch,
+                tables,
+                scalar_invariants,
+                structural_types,
+                boundary_machines,
+                calling_abi_signatures,
+                calling_policy_requests,
+                unoptimized_behavior,
+                callable_contracts,
+                callable_descriptors,
+                machine_envelopes,
+                boundary_envelopes,
+                declaration_contracts,
+                machines,
+                descriptor_edges,
+                native_layouts,
+                @empty[..0],
+                work
+            )
+        }
+    };
+    outcome
 }
 
 // Reuse tables.sites_scratch, tables.goals_scratch, and tables.value_slots_scratch
 // to avoid ~730 KiB of per-call stack zero-initialization.
 public machine decode_module_catalog_in_tables(
-    bytes: @[u8],
     first_table_offset: u64,
     identity_scratch: @mutable [|prefix|::IdentitySlot],
     tables: @mutable ModuleCatalogTables,
@@ -1788,7 +1786,6 @@ public machine decode_module_catalog_in_tables(
     };
     mutable counts: ModuleSectionCounts = zero_module_section_counts();
     let mid: MiddleStagesResult = decode_module_prefix_and_middle(
-        bytes,
         first_table_offset,
         identity_scratch,
         tables,
@@ -1808,7 +1805,6 @@ public machine decode_module_catalog_in_tables(
     transition mid.ready {
         true ->
             decode_module_tail_stages_in_tables(
-                bytes,
                 first_table_offset,
                 mid.next_offset,
                 tables,
@@ -1827,7 +1823,6 @@ public machine decode_module_catalog_in_tables(
 }
 
 public machine decode_module_catalog_with_sites(
-    bytes: @[u8],
     first_table_offset: u64,
     identity_scratch: @mutable [|prefix|::IdentitySlot],
     tables: @mutable ModuleCatalogTables,
@@ -1865,7 +1860,6 @@ public machine decode_module_catalog_with_sites(
     };
     mutable counts: ModuleSectionCounts = zero_module_section_counts();
     let mid: MiddleStagesResult = decode_module_prefix_and_middle(
-        bytes,
         first_table_offset,
         identity_scratch,
         tables,
@@ -1885,7 +1879,6 @@ public machine decode_module_catalog_with_sites(
     let outcome: ModuleCatalogResult = match mid.ready {
         true -> {
             let tail_result: ModuleCatalogResult = decode_module_tail_stages(
-                bytes,
                 first_table_offset,
                 mid.next_offset,
                 tables,
@@ -1917,7 +1910,6 @@ public machine decode_module_catalog_with_sites(
 // Unbounded caller-supplied scratch variant eliminating stack caps on
 // `calling_signatures` and `declaration_envelopes`.
 public machine decode_module_catalog_with_sites_and_scratch(
-    bytes: @[u8],
     first_table_offset: u64,
     identity_scratch: @mutable [|prefix|::IdentitySlot],
     tables: @mutable ModuleCatalogTables,
@@ -1957,7 +1949,6 @@ public machine decode_module_catalog_with_sites_and_scratch(
     };
     mutable counts: ModuleSectionCounts = zero_module_section_counts();
     let mid: MiddleStagesResult = decode_module_prefix_and_middle_with_scratch(
-        bytes,
         first_table_offset,
         identity_scratch,
         tables,
@@ -1980,7 +1971,6 @@ public machine decode_module_catalog_with_sites_and_scratch(
     let outcome: ModuleCatalogResult = match mid.ready {
         true -> {
             let tail_result: ModuleCatalogResult = decode_module_tail_stages(
-                bytes,
                 first_table_offset,
                 mid.next_offset,
                 tables,
@@ -2046,7 +2036,6 @@ machine index_byte_domains(
 }
 
 machine decode_module_prefix_and_middle(
-    bytes: @[u8],
     first_table_offset: u64,
     identity_scratch: @mutable [|prefix|::IdentitySlot],
     tables: @mutable ModuleCatalogTables,
@@ -2066,7 +2055,6 @@ machine decode_module_prefix_and_middle(
     mutable empty_sigs: [|access_calling|::CallingSignatureRow; 0];
     mutable empty_decls: [|callable_contract|::DeclarationEnvelopeRow; 0];
     decode_module_prefix_and_middle_with_scratch(
-        bytes,
         first_table_offset,
         identity_scratch,
         tables,
@@ -2089,7 +2077,6 @@ machine decode_module_prefix_and_middle(
 }
 
 machine decode_module_prefix_and_middle_with_scratch(
-    bytes: @[u8],
     first_table_offset: u64,
     identity_scratch: @mutable [|prefix|::IdentitySlot],
     tables: @mutable ModuleCatalogTables,
@@ -2110,7 +2097,7 @@ machine decode_module_prefix_and_middle_with_scratch(
     counts: @mutable ModuleSectionCounts
 ) -> MiddleStagesResult {
     let identity_count: u64 = identity_scratch.length;
-    let outcome: MiddleStagesResult = match first_table_offset > bytes.length {
+    let outcome: MiddleStagesResult = match first_table_offset > |expanded|::semantic(@tables.expanded).length {
         true ->
             MiddleStagesResult {
                 ready: false,
@@ -2121,7 +2108,7 @@ machine decode_module_prefix_and_middle_with_scratch(
             // Stage 2: prelude_and_proof_scope (lines 184-193)
             tables.proof_cursor = tables.expanded.layout.proofs;
             let prelude_result: |prelude|::PreludeAndProofScopeResult = |prelude|::decode_prelude_and_proof_scope(
-                bytes,
+                |expanded|::semantic(@tables.expanded),
                 first_table_offset,
                 @mutable tables.proof_cursor,
                 identity_count,
@@ -2174,7 +2161,7 @@ machine decode_module_prefix_and_middle_with_scratch(
                     // Reuse `descriptor_edges` (unused until Stage 12) for
                     // structural, referent, domain, and service uniqueness checks.
                     let structural_result: |structural|::CatalogResult = |structural|::decode_structural_catalog(
-                        bytes,
+                        |expanded|::semantic(@tables.expanded),
                         structural_offset,
                         structural_types,
                         @mutable tables.path_scratch[..],
@@ -2193,7 +2180,7 @@ machine decode_module_prefix_and_middle_with_scratch(
                             let referents_offset: u64 = structural_result.next;
                             // Stage 4: structural_referents (line 195)
                             let referents_result: |service_reach|::StructuralReferentCatalogResult = |service_reach|::decode_structural_referents(
-                                bytes,
+                                |expanded|::semantic(@tables.expanded),
                                 referents_offset,
                                 @mutable tables.structural_referents[..]
                             );
@@ -2248,7 +2235,7 @@ machine decode_module_prefix_and_middle_with_scratch(
                                     let domains_offset: u64 = referents_result.next;
                                     // Stage 5: structural_domains (line 196)
                                     let domains_result: |domains|::DomainCatalogResult = |domains|::decode_structural_domain_catalog(
-                                        bytes,
+                                        |expanded|::semantic(@tables.expanded),
                                         domains_offset,
                                         @mutable tables.structural_domains[..],
                                         @mutable tables.path_scratch[..]
@@ -2289,7 +2276,6 @@ machine decode_module_prefix_and_middle_with_scratch(
                                             },
                                         _ ->
                                             decode_module_stage6_reach(
-                                                bytes,
                                                 first_table_offset,
                                                 domains_result.next,
                                                 domains_result.domain_count,
@@ -2323,7 +2309,6 @@ machine decode_module_prefix_and_middle_with_scratch(
 }
 
 machine decode_module_stage6_reach(
-    bytes: @[u8],
     first_table_offset: u64,
     service_reach_offset: u64,
     domain_count: u64,
@@ -2347,7 +2332,7 @@ machine decode_module_stage6_reach(
     counts.structural_domain_count = domain_count;
     // Stage 6: post_domain_service_reach (lines 197-199)
     let reach_result: |service_reach|::PostDomainServiceReachResult = |service_reach|::decode_post_domain_service_reach(
-        bytes,
+        |expanded|::semantic(@tables.expanded),
         service_reach_offset,
         @mutable tables.qualification_changes[..],
         @mutable tables.qualification_establishments[..],
@@ -2395,7 +2380,6 @@ machine decode_module_stage6_reach(
             counts.reach_dependency_count = reach_result.reach_dependency_count;
             counts.reach_upper_bound_count = reach_result.reach_upper_bound_count;
             decode_module_middle_stages_with_scratch(
-                bytes,
                 first_table_offset,
                 reach_result.next,
                 tables,
@@ -2489,16 +2473,20 @@ public machine decode_semantic_module(
         true -> failed_semantic_module(|codec|::CODEC_ERR_INPUT_TOO_LARGE, SECTION_SEMANTIC_PREFIX, 0u64),
         false -> {
             mutable work: |loading|::LoadAccount = account_open.account;
-            mutable storage: |expanded|::Storage;
-            let prefix_result: |prefix|::PrefixResult = |expanded|::open(bytes, @mutable storage, identity_slots, @mutable work);
+            let prefix_result: |prefix|::PrefixResult = |expanded|::open(
+                bytes,
+                @mutable tables.expanded,
+                @mutable tables.evidence_rows[..],
+                identity_slots,
+                @mutable work
+            );
             match prefix_result {
                 |prefix|::PrefixResult::Decoded { entry, identity_count, identity_start, next } -> {
                     let catalog_result: ModuleCatalogResult = match identity_count > identity_slots.length || identity_count > identity_slots.length - identity_count
-                            || storage.layout.length > storage.bytes.length || !|expanded|::retain(@mutable tables.expanded, @storage) {
+                            || tables.expanded.layout.length > tables.expanded.bytes.length {
                         true -> failed_module_catalog(|codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED, SECTION_SEMANTIC_PREFIX, 0, 0),
                         false ->
-                            decode_module_catalog(
-                                @storage.bytes[..storage.layout.length],
+                            decode_module_catalog_in_tables(
                                 next,
                                 @mutable identity_slots[identity_count..identity_count + identity_count],
                                 tables,
@@ -2515,7 +2503,9 @@ public machine decode_semantic_module(
                                 declaration_contracts,
                                 machines,
                                 descriptor_edges,
-                                native_layouts
+                                native_layouts,
+                                @identity_slots[..0],
+                                work
                             )
                     };
                     match {

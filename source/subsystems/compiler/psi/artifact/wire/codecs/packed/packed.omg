@@ -251,3 +251,130 @@ machine read_pages(
     };
     outcome
 }
+
+// Borrowed zero-copy Format 330 table descriptor (mirrors `EncodedPsiTable`).
+// Validates uncompressed length, inline extent or every compressed page header
+// and minimum compressed length without decompressing or copying bytes.
+public data TableSpan [copy] {
+    ok: bool8;
+    inline: bool8;
+    uncompressed_len: u64;
+    payload_start: u64;
+    payload_end: u64;
+    page_count: u64;
+    next: u64;
+}
+
+public data PrefixU32 [copy] {
+    ok: bool8;
+    uncompressed_len: u64;
+    value: u32;
+}
+
+public machine inspect(
+    input: @[u8]
+) -> TableSpan {
+    let size: |varint|::Number = |varint|::get(input, 0);
+    let start: u64 = size.next;
+    let length: u64 = size.value;
+    let outcome: TableSpan = match {
+        !size.ok || start > input.length -> TableSpan { .. },
+        length <= 128 ->
+            match length <= input.length - start {
+                true ->
+                    TableSpan {
+                        ok: true,
+                        inline: true,
+                        uncompressed_len: length,
+                        payload_start: start,
+                        payload_end: start + length,
+                        page_count: 0u64,
+                        next: start + length
+                    },
+                false -> TableSpan { .. }
+            },
+        _ -> inspect_pages(input, start, start, length, 0u64, 0u64)
+    };
+    outcome
+}
+
+machine inspect_pages(
+    input: @[u8],
+    payload_start: u64,
+    position: u64,
+    remaining: u64,
+    pages: u64,
+    accumulated_uncompressed: u64
+) -> TableSpan
+    terminates by remaining
+{
+    let count: u64 = minimum(remaining, |page|::PAGE);
+    let outcome: TableSpan = match {
+        remaining == 0 ->
+            TableSpan {
+                ok: true,
+                inline: false,
+                uncompressed_len: accumulated_uncompressed,
+                payload_start: payload_start,
+                payload_end: position,
+                page_count: pages,
+                next: position
+            },
+        count == 0 || count > remaining || count > 18446744073709551615u64 - accumulated_uncompressed -> TableSpan { .. },
+        _ -> {
+            let size: |varint|::Number = |varint|::get(input, position);
+            let start: u64 = size.next;
+            let length: u64 = size.value;
+            match {
+                !size.ok || start > input.length || length > input.length - start -> TableSpan { .. },
+                length < 4 || length < (count +% 255u64) / 256 -> TableSpan { .. },
+                _ -> inspect_pages(input, payload_start, start + length, remaining - count, pages +| 1u64, accumulated_uncompressed + count)
+            }
+        }
+    };
+    outcome
+}
+
+// Reads the first 4 little-endian bytes of a Format 330 table without
+// allocating or expanding the full table (inline slice direct read when <= 128
+// bytes, or 4-byte early-stop interval decode on page 0).
+public machine read_u32_prefix(
+    input: @[u8],
+    model: @mutable [u32]
+) -> PrefixU32 {
+    let size: |varint|::Number = |varint|::get(input, 0);
+    let start: u64 = size.next;
+    let length: u64 = size.value;
+    let outcome: PrefixU32 = match {
+        !size.ok || length < 4 || start > input.length -> PrefixU32 { .. },
+        length <= 128 ->
+            match length <= input.length - start && start <= input.length - 4 {
+                true -> {
+                    let prefix_value: u32 = (input[start] as u32) | ((input[start + 1] as u32) << 8u32) | ((input[start + 2] as u32) << 16u32) | ((input[start + 3] as u32) << 24u32);
+                    PrefixU32 { ok: true, uncompressed_len: length, value: prefix_value }
+                },
+                false -> PrefixU32 { .. }
+            },
+        _ -> {
+            let page0_len: u64 = minimum(length, |page|::PAGE);
+            let page_size: |varint|::Number = |varint|::get(input, start);
+            let page_start: u64 = page_size.next;
+            let packed_len: u64 = page_size.value;
+            match {
+                !page_size.ok || page_start > input.length || packed_len > input.length - page_start -> PrefixU32 { .. },
+                packed_len < 4 || packed_len < (page0_len +% 255u64) / 256 -> PrefixU32 { .. },
+                _ -> {
+                    mutable first_four: [u8; 4];
+                    match |page|::decode_prefix_bytes(@input[page_start..page_start + packed_len], model, @mutable first_four[..], page0_len) {
+                        false -> PrefixU32 { .. },
+                        true -> {
+                            let prefix_value: u32 = (first_four[0] as u32) | ((first_four[1] as u32) << 8u32) | ((first_four[2] as u32) << 16u32) | ((first_four[3] as u32) << 24u32);
+                            PrefixU32 { ok: true, uncompressed_len: length, value: prefix_value }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}

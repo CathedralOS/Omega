@@ -203,6 +203,23 @@ public machine discard_mapping(
     RawMapping { base: base, length: length }
 }
 
+// Retires a `ReadOnly` `UnknownFill` OS mapping and its linear reclamation
+// ticket, returning the plain `(base, length)` coordinates for OS unmap.
+public machine discard_readonly_mapping(
+    storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, OsPageTicket>
+) -> RawMapping
+    reaches none
+    ensures result.base == storage.base, result.length == storage.length
+{
+    let { base, length, region as r, ticket } = move storage;
+    let raw_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
+    let {} = raw_region;
+    let { proof } = move ticket;
+    let raw_token: OsPageToken = proof as - OsPageToken::Issued;
+    let {} = raw_token;
+    RawMapping { base: base, length: length }
+}
+
 machine discard_unit_unknown(
     storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, OsPageUnit>
 )

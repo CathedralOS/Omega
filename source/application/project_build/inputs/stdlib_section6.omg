@@ -1,0 +1,893 @@
+// Zero-copy Section 6 `PSIALN\0\0` rev 4 proof-ledger verifier, encoder,
+// lazy per-machine seal-span lookup, and canonical Build companion codec over
+// read-only OS `mmap` Format 330 stdlib `.psi` files.
+//
+// Zero implicit caches: every artifact requires a non-zero live source digest,
+// matching compiler binary identity, exact 64-byte alignment padding, canonical
+// CSR reverse graphs, exact EOF, and a trailing whole-file BLAKE3 commitment.
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {wire}/codec_bytes.omg as wire_bytes;
+use {wire}/hashes/blake3.omg;
+use {system}/filesystem/mapping.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const STDLIB_LEDGER_MAGIC: [u8; 8] = [80u8, 83u8, 73u8, 65u8, 76u8, 78u8, 0u8, 0u8];
+public const STDLIB_LEDGER_REVISION: u32 = 4u32;
+public const STDLIB_ROW_BYTES: u64 = 128u64;
+public const STDLIB_COMMITMENT_BYTES: u64 = 32u64;
+public const STDLIB_BUILD_COMPANION_MAGIC: [u8; 8] = [79u8, 77u8, 71u8, 83u8, 66u8, 76u8, 68u8, 49u8];
+public const STDLIB_BUILD_COMPANION_BYTES: u64 = 192u64;
+
+public data StdlibMachineRow [copy] {
+    abi_hash: [u8; 32];
+    content_sha256: [u8; 32];
+    identity_hash: [u8; 32];
+    seal_count: u32;
+    seal_blob_offset: u64;
+    seal_blob_len: u32;
+}
+
+public data VerifiedSection6Header [copy] {
+    ok: bool8;
+    prefix_len: u64;
+    machine_count: u32;
+    rows_start: u64;
+    companion_start: u64;
+    companion_len: u64;
+    seals_start: u64;
+    seals_len: u64;
+    compiler_binary_identity: [u8; 32];
+    declarations_digest: [u8; 32];
+    source_digest: [u8; 32];
+}
+
+public data MappedSealSlice [copy] {
+    found: bool8;
+    machine_slot: u32;
+    seal_count: u32;
+    file_offset: u64;
+    byte_len: u64;
+}
+
+public data StdlibBuildCompanion [copy] {
+    ok: bool8;
+    entry_machine_id: u32;
+    fingerprint: [u8; 32];
+    entered_machine_len: u64;
+    entered_machine: [u8; 128];
+    entered_kind: u8;
+    expected_file_count: u32;
+    expected_total_bytes: u64;
+    has_package_imports: bool8;
+}
+
+public data MappedProductLedger [linear] {
+    mapped: |mapping|::MappedReadFile;
+    header: VerifiedSection6Header;
+}
+
+public data MappedBuildArtifact [linear] {
+    mapped: |mapping|::MappedReadFile;
+    header: VerifiedSection6Header;
+    companion: StdlibBuildCompanion;
+}
+
+public machine release_mapped_product(
+    ledger: MappedProductLedger
+)
+    reaches |virtual_memory|::OsPageMemory
+    blocks?
+    crashes? Trap
+    crashes? Abort
+{
+    let { mapped, header as _ } = move ledger;
+    _ = blocks? |mapping|::unmap_read_slice(move mapped);
+}
+
+public machine release_mapped_build(
+    artifact: MappedBuildArtifact
+)
+    reaches |virtual_memory|::OsPageMemory
+    blocks?
+    crashes? Trap
+    crashes? Abort
+{
+    let { mapped, header as _, companion as _ } = move artifact;
+    _ = blocks? |mapping|::unmap_read_slice(move mapped);
+}
+
+public machine mapped_product_bytes<'view>(
+    ledger: @'view MappedProductLedger
+) -> @'view [u8]
+    reaches none
+{
+    |mapping|::as_read_slice(@ledger.mapped)
+}
+
+public machine mapped_build_prefix_bytes<'view>(
+    artifact: @'view MappedBuildArtifact
+) -> @'view [u8]
+    reaches none
+{
+    let raw_bytes: @'view [u8] = |mapping|::as_read_slice(@artifact.mapped);
+    let prefix_end: u64 = artifact.header.prefix_len;
+    transition prefix_end <= raw_bytes.length {
+        true -> @raw_bytes[..prefix_end],
+        false -> @raw_bytes[..0]
+    }
+}
+
+public machine is_zero_digest(
+    digest: @[u8; 32]
+) -> bool8 {
+    scan_zero(digest, 0u64)
+
+    machine scan_zero(
+        digest: @[u8; 32],
+        byte_index: u64
+    ) -> bool8
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        transition {
+            byte_index == 32u64 -> true,
+            digest[byte_index] != 0u8 -> false,
+            _ -> scan_zero(digest, byte_index + 1u64)
+        }
+    }
+}
+
+public machine digests_equal(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> bool8 {
+    compare_bytes(left, right, 0u64)
+
+    machine compare_bytes(
+        left: @[u8; 32],
+        right: @[u8; 32],
+        byte_index: u64
+    ) -> bool8
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        transition {
+            byte_index == 32u64 -> true,
+            left[byte_index] != right[byte_index] -> false,
+            _ -> compare_bytes(left, right, byte_index + 1u64)
+        }
+    }
+}
+
+machine read_digest_slice(
+    chunk: @[u8]
+) -> [u8; 32]
+    requires chunk.length >= 32u64
+{
+    mutable digest_out: [u8; 32];
+    _ = copy_digest(chunk, @mutable digest_out, 0u64);
+    digest_out
+
+    machine copy_digest(
+        chunk: @[u8],
+        destination: @mutable [u8; 32],
+        byte_index: u64
+    ) -> bool8
+        requires chunk.length >= 32u64 && byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        let done: bool8 = match byte_index < 32u64 {
+            true -> {
+                destination[byte_index] = chunk[byte_index];
+                copy_digest(chunk, destination, byte_index + 1u64)
+            },
+            false -> true
+        };
+        done
+    }
+}
+
+machine slice_all_zero(
+    slice: @[u8]
+) -> bool8 {
+    scan_slice(slice, 0u64)
+
+    machine scan_slice(
+        slice: @[u8],
+        index: u64
+    ) -> bool8
+        requires index <= slice.length
+        terminates by slice.length - index
+    {
+        transition {
+            index == slice.length -> true,
+            slice[index] != 0u8 -> false,
+            _ -> scan_slice(slice, index + 1u64)
+        }
+    }
+}
+
+machine load_u16_le(
+    bytes: @[u8],
+    offset: u64
+) -> u16
+    requires bytes.length >= 2u64 && offset <= bytes.length - 2u64
+{
+    (bytes[offset] as u16) | ((bytes[offset + 1u64] as u16) << 8u16)
+}
+
+machine matches_magic8(
+    slice: @[u8],
+    expected: @[u8; 8]
+) -> bool8 {
+    let outcome: bool8 = match slice.length >= 8u64 {
+        false -> false,
+        true ->
+            slice[0u64] == expected[0u64] && slice[1u64] == expected[1u64] && slice[2u64] == expected[2u64] && slice[3u64] == expected[3u64] && slice[4u64] == expected[4u64]
+                && slice[5u64] == expected[5u64] && slice[6u64] == expected[6u64] && slice[7u64] == expected[7u64]
+    };
+    outcome
+}
+
+public machine verify_whole_file_blake3(
+    bytes: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match bytes.length <= STDLIB_COMMITMENT_BYTES {
+        true -> false,
+        false -> {
+            let payload_len: u64 = bytes.length - STDLIB_COMMITMENT_BYTES;
+            let expected: [u8; 32] = read_digest_slice(@bytes[payload_len..bytes.length]);
+            let computed: |blake3|::Hash = |blake3|::hash(@bytes[..payload_len]);
+            digests_equal(@computed.bytes, @expected)
+        }
+    };
+    outcome
+}
+
+// Walks the canonical `PSIART\0\0` v4 envelope header without decompressing
+// any Format 330 semantic table and returns the exact byte offset where
+// Section 6 (`PSIALN\0\0`) begins, or 0 on malformed framing.
+public machine find_psiart_prefix_len(
+    bytes: @[u8]
+) -> u64 {
+    let psiart_magic: [u8; 8] = [80u8, 83u8, 73u8, 65u8, 82u8, 84u8, 0u8, 0u8];
+    let outcome: u64 = match {
+        bytes.length < 35u64 -> 0u64,
+        !matches_magic8(@bytes[0u64..8u64], @psiart_magic) -> 0u64,
+        load_u16_le(bytes, 8u64) != 4u16 -> 0u64,
+        _ -> {
+            let semantic_len: u64 = |byte_obs|::load_u64_le(bytes, 10u64);
+            let optimization_len: u64 = |byte_obs|::load_u64_le(bytes, 18u64);
+            let debug_tag: u8 = bytes[26u64];
+            match {
+                debug_tag == 0u8 -> {
+                    let publication_len: u64 = |byte_obs|::load_u64_le(bytes, 27u64);
+                    sum_prefix_bounds(35u64, semantic_len, optimization_len, 0u64, publication_len, bytes.length)
+                },
+                debug_tag == 1u8 && bytes.length >= 43u64 -> {
+                    let debug_len: u64 = |byte_obs|::load_u64_le(bytes, 27u64);
+                    let publication_len: u64 = |byte_obs|::load_u64_le(bytes, 35u64);
+                    sum_prefix_bounds(43u64, semantic_len, optimization_len, debug_len, publication_len, bytes.length)
+                },
+                _ -> 0u64
+            }
+        }
+    };
+    outcome
+
+    machine checked_add_bound(
+        left: u64,
+        right: u64,
+        limit: u64
+    ) -> u64 {
+        transition left <= limit && right <= limit - left {
+            true -> left + right,
+            false -> 0u64
+        }
+    }
+
+    machine sum_prefix_bounds(
+        header_len: u64,
+        semantic_len: u64,
+        optimization_len: u64,
+        debug_len: u64,
+        publication_len: u64,
+        total_len: u64
+    ) -> u64 {
+        let after_semantic: u64 = checked_add_bound(header_len, semantic_len, total_len);
+        let after_opt: u64 = match after_semantic == 0u64 {
+            true -> 0u64,
+            false -> checked_add_bound(after_semantic, optimization_len, total_len)
+        };
+        let after_debug: u64 = match after_opt == 0u64 {
+            true -> 0u64,
+            false -> checked_add_bound(after_opt, debug_len, total_len)
+        };
+        let total: u64 = match after_debug == 0u64 {
+            true -> 0u64,
+            false -> checked_add_bound(after_debug, publication_len, total_len)
+        };
+        total
+    }
+}
+
+data BoundedAddResult [copy] {
+    ok: bool8;
+    value: u64;
+}
+
+machine bounded_add(
+    left: u64,
+    right: u64,
+    limit: u64
+) -> BoundedAddResult
+    ensures !result.ok || result.value <= limit
+{
+    transition left <= limit && right <= limit - left {
+        true -> BoundedAddResult { ok: true, value: left + right },
+        false -> BoundedAddResult { ok: false, value: 0u64 }
+    }
+}
+
+data RowWalkResult [copy] {
+    ok: bool8;
+    next_offset: u64;
+    total_seals: u32;
+    total_seal_bytes: u64;
+}
+
+machine verify_aligned_rows(
+    bytes: @[u8],
+    offset: u64,
+    remaining: u64,
+    slot_index: u64,
+    expected_first_seal: u32,
+    expected_blob_offset: u64
+) -> RowWalkResult
+    requires offset <= bytes.length
+    terminates by remaining
+{
+    let outcome: RowWalkResult = match remaining == 0u64 {
+        true -> RowWalkResult {
+                ok: true,
+                next_offset: offset,
+                total_seals: expected_first_seal,
+                total_seal_bytes: expected_blob_offset
+            },
+        false ->
+            match bytes.length < STDLIB_ROW_BYTES || offset > bytes.length - STDLIB_ROW_BYTES {
+                true -> RowWalkResult { .. },
+                false -> {
+                    let row: @[u8] = @bytes[offset..offset + STDLIB_ROW_BYTES];
+                    let machine_id: u64 = |byte_obs|::load_u64_le(row, 0u64);
+                    let first_seal: u32 = |byte_obs|::load_u32_le(row, 8u64);
+                    let seal_count: u32 = |byte_obs|::load_u32_le(row, 12u64);
+                    let seal_blob_offset: u64 = |byte_obs|::load_u64_le(row, 112u64);
+                    let seal_blob_len: u32 = |byte_obs|::load_u32_le(row, 120u64);
+                    let reserved: u32 = |byte_obs|::load_u32_le(row, 124u64);
+                    let zero_pair_ok: bool8 = (seal_count == 0u32) == (seal_blob_len == 0u32);
+                    let seal_blob_len_u64: u64 = seal_blob_len as u64;
+                    match {
+                        slot_index == 18446744073709551615u64 -> RowWalkResult { .. },
+                        machine_id != slot_index + 1u64 || first_seal != expected_first_seal -> RowWalkResult { .. },
+                        reserved != 0u32 || seal_blob_offset != expected_blob_offset || !zero_pair_ok -> RowWalkResult { .. },
+                        seal_count > 4294967295u32 - expected_first_seal -> RowWalkResult { .. },
+                        seal_blob_len_u64 > 18446744073709551615u64 - expected_blob_offset -> RowWalkResult { .. },
+                        _ ->
+                            verify_aligned_rows(
+                                bytes,
+                                offset + STDLIB_ROW_BYTES,
+                                remaining - 1u64,
+                                slot_index + 1u64,
+                                expected_first_seal + seal_count,
+                                expected_blob_offset + seal_blob_len_u64
+                            )
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+data GraphSkipResult [copy] {
+    ok: bool8;
+    next_offset: u64;
+}
+
+machine verify_csr_graph(
+    bytes: @[u8],
+    offset: u64,
+    machine_count: u64
+) -> GraphSkipResult
+    requires offset <= bytes.length
+{
+    let outcome: GraphSkipResult = match bytes.length < 4u64 || offset > bytes.length - 4u64 {
+        true -> GraphSkipResult { .. },
+        false -> {
+            let first_entry: u32 = |byte_obs|::load_u32_le(bytes, offset);
+            let after_first: u64 = offset + 4u64;
+            match {
+                first_entry != 0u32 -> GraphSkipResult { .. },
+                machine_count >(bytes.length - after_first) / 4u64 -> GraphSkipResult { .. },
+                _ -> walk_offsets(bytes, after_first, machine_count, 0u64, machine_count)
+            }
+        }
+    };
+    outcome
+
+    machine walk_offsets(
+        bytes: @[u8],
+        cursor: u64,
+        remaining: u64,
+        previous_end: u64,
+        node_count: u64
+    ) -> GraphSkipResult
+        requires cursor <= bytes.length
+        terminates by remaining
+    {
+        let outcome: GraphSkipResult = match remaining == 0u64 {
+            true -> {
+                match previous_end > 4611686018427387903u64 || previous_end >(bytes.length - cursor) / 4u64 {
+                    true -> GraphSkipResult { .. },
+                    false -> {
+                        let caller_bytes: u64 = previous_end * 4u64;
+                        match caller_bytes > bytes.length - cursor {
+                            true -> GraphSkipResult { .. },
+                            false -> GraphSkipResult { ok: true, next_offset: cursor + caller_bytes }
+                        }
+                    }
+                }
+            },
+            false ->
+                match bytes.length < 4u64 || cursor > bytes.length - 4u64 {
+                    true -> GraphSkipResult { .. },
+                    false -> {
+                        let next_end: u64 = |byte_obs|::load_u32_le(bytes, cursor) as u64;
+                        match next_end < previous_end || next_end - previous_end > node_count {
+                            true -> GraphSkipResult { .. },
+                            false -> walk_offsets(bytes, cursor + 4u64, remaining - 1u64, next_end, node_count)
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+// Verifies whole-file BLAKE3, Section 6 `PSIALN\0\0` rev 4 header, compiler
+// binary identity, non-zero live source digest, 64-byte zero padding, aligned
+// 128-byte rows, CSR reverse graphs, Build companion presence, and exact EOF
+// directly over a read-only `mmap` byte slice.
+public machine verify_section6_mapped(
+    bytes: @[u8],
+    prefix_len: u64,
+    expected_compiler: @[u8; 32],
+    expected_source_digest: @[u8; 32],
+    require_companion: bool8
+) -> VerifiedSection6Header {
+    let outcome: VerifiedSection6Header = match {
+        is_zero_digest(expected_source_digest) -> VerifiedSection6Header { .. },
+        !verify_whole_file_blake3(bytes) -> VerifiedSection6Header { .. },
+        bytes.length <= STDLIB_COMMITMENT_BYTES -> VerifiedSection6Header { .. },
+        _ -> {
+            let payload_len: u64 = bytes.length - STDLIB_COMMITMENT_BYTES;
+            let payload: @[u8] = @bytes[..payload_len];
+            // Fixed Section 6 header before padding: magic(8) + rev(4) + count(4) + 3 * 32 = 112 bytes.
+            match {
+                prefix_len == 0u64 || payload_len < 112u64 || prefix_len > payload_len - 112u64 -> VerifiedSection6Header { .. },
+                _ -> {
+                    let header_slice: @[u8] = @payload[prefix_len..prefix_len + 112u64];
+                    match {
+                        !matches_magic8(@header_slice[0u64..8u64], @STDLIB_LEDGER_MAGIC) -> VerifiedSection6Header { .. },
+                        |byte_obs|::load_u32_le(header_slice, 8u64) != STDLIB_LEDGER_REVISION -> VerifiedSection6Header { .. },
+                        _ -> {
+                            let machine_count: u32 = |byte_obs|::load_u32_le(header_slice, 12u64);
+                            let compiler_id: [u8; 32] = read_digest_slice(@header_slice[16u64..48u64]);
+                            let declarations_digest: [u8; 32] = read_digest_slice(@header_slice[48u64..80u64]);
+                            let source_digest: [u8; 32] = read_digest_slice(@header_slice[80u64..112u64]);
+                            let header_end: u64 = prefix_len + 112u64;
+                            let mod64: u64 = header_end % 64u64;
+                            let padding: u64 = match mod64 == 0u64 {
+                                true -> 0u64,
+                                false -> 64u64 - mod64
+                            };
+                            match {
+                                !digests_equal(@compiler_id, expected_compiler) -> VerifiedSection6Header { .. },
+                                !digests_equal(@source_digest, expected_source_digest) -> VerifiedSection6Header { .. },
+                                _ -> {
+                                    let rows_pos: BoundedAddResult = bounded_add(header_end, padding, payload_len);
+                                    match rows_pos.ok && header_end <= rows_pos.value && rows_pos.value <= payload.length {
+                                        false -> VerifiedSection6Header { .. },
+                                        true -> {
+                                            let rows_start: u64 = rows_pos.value;
+                                            match !slice_all_zero(@payload[header_end..rows_start]) {
+                                                true -> VerifiedSection6Header { .. },
+                                                false -> {
+                                                    let count_u64: u64 = machine_count as u64;
+                                                    let walked: RowWalkResult = verify_aligned_rows(payload, rows_start, count_u64, 0u64, 0u32, 0u64);
+                                                    match !walked.ok || walked.next_offset > payload_len {
+                                                        true -> VerifiedSection6Header { .. },
+                                                        false -> {
+                                                            let abi_graph: GraphSkipResult = verify_csr_graph(payload, walked.next_offset, count_u64);
+                                                            match !abi_graph.ok || abi_graph.next_offset > payload_len {
+                                                                true -> VerifiedSection6Header { .. },
+                                                                false -> {
+                                                                    let body_graph: GraphSkipResult = verify_csr_graph(
+                                                                        payload,
+                                                                        abi_graph.next_offset,
+                                                                        count_u64
+                                                                    );
+                                                                    match !body_graph.ok || payload_len < 4u64 || body_graph.next_offset > payload_len - 4u64 {
+                                                                        true -> VerifiedSection6Header { .. },
+                                                                        false -> {
+                                                                            let companion_len: u64 = |byte_obs|::load_u32_le(payload, body_graph.next_offset) as u64;
+                                                                            let companion_start: u64 = body_graph.next_offset + 4u64;
+                                                                            let companion_rule_ok: bool8 = match require_companion {
+                                                                                true -> companion_len > 0u64,
+                                                                                false -> companion_len == 0u64
+                                                                            };
+                                                                            let seals_pos: BoundedAddResult = bounded_add(
+                                                                                companion_start,
+                                                                                companion_len,
+                                                                                payload_len
+                                                                            );
+                                                                            match companion_rule_ok && seals_pos.ok && seals_pos.value <= payload_len {
+                                                                                false -> VerifiedSection6Header { .. },
+                                                                                true -> {
+                                                                                    let seals_start: u64 = seals_pos.value;
+                                                                                    let seals_len: u64 = payload_len - seals_start;
+                                                                                    match seals_len != walked.total_seal_bytes {
+                                                                                        true -> VerifiedSection6Header { .. },
+                                                                                        false ->
+                                                                                            VerifiedSection6Header {
+                                                                                                ok: true,
+                                                                                                prefix_len: prefix_len,
+                                                                                                machine_count: machine_count,
+                                                                                                rows_start: rows_start,
+                                                                                                companion_start: companion_start,
+                                                                                                companion_len: companion_len,
+                                                                                                seals_start: seals_start,
+                                                                                                seals_len: seals_len,
+                                                                                                compiler_binary_identity: compiler_id,
+                                                                                                declarations_digest: declarations_digest,
+                                                                                                source_digest: source_digest
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Lazily locates a single machine's contiguous `PSIOEVD\0` seal byte span by
+// canonical `identity_hash` directly inside the verified read-only `mmap`
+// slice, without decoding any other machine's seals.
+public machine lookup_machine_seal_span(
+    bytes: @[u8],
+    header: @VerifiedSection6Header,
+    identity_hash: @[u8; 32]
+) -> MappedSealSlice {
+    let outcome: MappedSealSlice = match {
+        !header.ok || is_zero_digest(identity_hash) || header.rows_start > bytes.length -> MappedSealSlice { .. },
+        _ -> scan_rows(bytes, header, identity_hash, 0u64, header.machine_count as u64)
+    };
+    outcome
+
+    machine scan_rows(
+        bytes: @[u8],
+        header: @VerifiedSection6Header,
+        target_identity: @[u8; 32],
+        slot_index: u64,
+        total: u64
+    ) -> MappedSealSlice
+        requires slot_index <= total && total <= 4294967295u64
+        terminates by total - slot_index
+    {
+        let outcome: MappedSealSlice = match slot_index == total {
+            true -> MappedSealSlice { .. },
+            false -> {
+                let row_offset: u64 = header.rows_start +| (slot_index *| STDLIB_ROW_BYTES);
+                let row_end: BoundedAddResult = bounded_add(row_offset, STDLIB_ROW_BYTES, bytes.length);
+                match !row_end.ok || row_offset > row_end.value || row_end.value > bytes.length || row_end.value - row_offset != STDLIB_ROW_BYTES {
+                    true -> MappedSealSlice { .. },
+                    false -> {
+                        let row: @[u8] = @bytes[row_offset..row_end.value];
+                        let candidate: [u8; 32] = read_digest_slice(@row[80u64..112u64]);
+                        match digests_equal(@candidate, target_identity) {
+                            true -> {
+                                let seal_count: u32 = |byte_obs|::load_u32_le(row, 12u64);
+                                let rel_offset: u64 = |byte_obs|::load_u64_le(row, 112u64);
+                                let byte_len: u64 = |byte_obs|::load_u32_le(row, 120u64) as u64;
+                                let seal_offset_check: BoundedAddResult = bounded_add(header.seals_start, rel_offset, bytes.length);
+                                match seal_offset_check.ok && seal_offset_check.value <= bytes.length {
+                                    false -> MappedSealSlice { .. },
+                                    true -> {
+                                        let file_offset: u64 = seal_offset_check.value;
+                                        match byte_len > bytes.length - file_offset {
+                                            true -> MappedSealSlice { .. },
+                                            false ->
+                                                MappedSealSlice {
+                                                    found: true,
+                                                    machine_slot: slot_index as u32,
+                                                    seal_count: seal_count,
+                                                    file_offset: file_offset,
+                                                    byte_len: byte_len
+                                                }
+                                        }
+                                    }
+                                }
+                            },
+                            false -> scan_rows(bytes, header, target_identity, slot_index + 1u64, total)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Encodes canonical 192-byte `StdlibBuildCompanion` (`OMGSBLD1`).
+public machine encode_build_companion(
+    companion: @StdlibBuildCompanion,
+    output: @mutable [u8]
+) -> u64 {
+    let outcome: u64 = match {
+        output.length < STDLIB_BUILD_COMPANION_BYTES || companion.entered_machine_len > 128u64 || companion.entry_machine_id == 0u32 -> 0u64,
+        _ -> {
+            let magic_res: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(output, 0u64, @STDLIB_BUILD_COMPANION_MAGIC[..]);
+            let entry_res: |wire_bytes|::WriteResult = |wire_bytes|::write_u32(output, 8u64, companion.entry_machine_id);
+            let fingerprint_write: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(output, 12u64, @companion.fingerprint[..]);
+            let name_len_res: |wire_bytes|::WriteResult = |wire_bytes|::write_u32(output, 44u64, companion.entered_machine_len as u32);
+            let name_res: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(output, 48u64, @companion.entered_machine[..]);
+            let kind_res: |wire_bytes|::WriteResult = |wire_bytes|::write_byte(output, 176u64, companion.entered_kind);
+            let pkg_imp_byte: u8 = match companion.has_package_imports {
+                true -> 1u8,
+                false -> 0u8
+            };
+            let imp_res: |wire_bytes|::WriteResult = |wire_bytes|::write_byte(output, 177u64, pkg_imp_byte);
+            let pad_res: |wire_bytes|::WriteResult = |wire_bytes|::write_u16(output, 178u64, 0u16);
+            let files_res: |wire_bytes|::WriteResult = |wire_bytes|::write_u32(output, 180u64, companion.expected_file_count);
+            let bytes_res: |wire_bytes|::WriteResult = |wire_bytes|::write_u64(output, 184u64, companion.expected_total_bytes);
+            match magic_res.ok && entry_res.ok && fingerprint_write.ok && name_len_res.ok && name_res.ok && kind_res.ok && imp_res.ok && pad_res.ok
+                    && files_res.ok && bytes_res.ok {
+                true -> STDLIB_BUILD_COMPANION_BYTES,
+                false -> 0u64
+            }
+        }
+    };
+    outcome
+}
+
+// Decodes and validates canonical `StdlibBuildCompanion` (`OMGSBLD1`) directly
+// from a verified `mmap` slice.
+public machine decode_build_companion(
+    bytes: @[u8]
+) -> StdlibBuildCompanion {
+    let outcome: StdlibBuildCompanion = match {
+        bytes.length != STDLIB_BUILD_COMPANION_BYTES -> StdlibBuildCompanion { .. },
+        !matches_magic8(@bytes[0u64..8u64], @STDLIB_BUILD_COMPANION_MAGIC) -> StdlibBuildCompanion { .. },
+        _ -> {
+            let entry_machine_id: u32 = |byte_obs|::load_u32_le(bytes, 8u64);
+            let fingerprint: [u8; 32] = read_digest_slice(@bytes[12u64..44u64]);
+            let entered_machine_len: u64 = |byte_obs|::load_u32_le(bytes, 44u64) as u64;
+            let entered_kind: u8 = bytes[176u64];
+            let imports_byte: u8 = bytes[177u64];
+            let reserved_pad: u16 = load_u16_le(bytes, 178u64);
+            let expected_file_count: u32 = |byte_obs|::load_u32_le(bytes, 180u64);
+            let expected_total_bytes: u64 = |byte_obs|::load_u64_le(bytes, 184u64);
+            match {
+                entry_machine_id == 0u32 || entered_machine_len > 128u64 || reserved_pad != 0u16 || (imports_byte != 0u8 && imports_byte != 1u8) ->
+                    StdlibBuildCompanion { .. },
+                !slice_all_zero(@bytes[48u64 + entered_machine_len..176u64]) -> StdlibBuildCompanion { .. },
+                _ -> {
+                    mutable entered_name: [u8; 128];
+                    _ = |wire_bytes|::write_bytes(@mutable entered_name[..], 0u64, @bytes[48u64..176u64]);
+                    StdlibBuildCompanion {
+                        ok: true,
+                        entry_machine_id: entry_machine_id,
+                        fingerprint: fingerprint,
+                        entered_machine_len: entered_machine_len,
+                        entered_machine: entered_name,
+                        entered_kind: entered_kind,
+                        expected_file_count: expected_file_count,
+                        expected_total_bytes: expected_total_bytes,
+                        has_package_imports: imports_byte == 1u8
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+data RowEncodeResult [copy] {
+    ok: bool8;
+    next_offset: u64;
+    total_seal_bytes: u64;
+}
+
+// Encodes `prefix` + canonical Section 6 `PSIALN\0\0` rev 4 + aligned rows +
+// canonical empty CSR reverse graphs + optional Build companion + contiguous
+// seal blobs + trailing 32-byte whole-file BLAKE3 commitment. Returns total
+// written bytes, or 0 on refusal.
+public machine encode_section6_stdlib(
+    prefix: @[u8],
+    compiler_id: @[u8; 32],
+    declarations_digest: @[u8; 32],
+    source_digest: @[u8; 32],
+    rows: @[StdlibMachineRow],
+    companion: @[u8],
+    seal_blobs: @[u8],
+    output: @mutable [u8]
+) -> u64 {
+    let outcome: u64 = match {
+        prefix.length == 0u64 || is_zero_digest(source_digest) || rows.length > 4294967295u64 || companion.length > 4294967295u64 -> 0u64,
+        !|wire_bytes|::write_bytes(output, 0u64, prefix).ok -> 0u64,
+        _ -> {
+            let section_start: u64 = prefix.length;
+            let magic_res: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(output, section_start, @STDLIB_LEDGER_MAGIC[..]);
+            let rev_res: |wire_bytes|::WriteResult = |wire_bytes|::write_u32(output, magic_res.next_pos, STDLIB_LEDGER_REVISION);
+            let count_res: |wire_bytes|::WriteResult = |wire_bytes|::write_u32(output, rev_res.next_pos, rows.length as u32);
+            let comp_res: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(output, count_res.next_pos, @compiler_id[..]);
+            let decl_res: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(output, comp_res.next_pos, @declarations_digest[..]);
+            let src_res: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(output, decl_res.next_pos, @source_digest[..]);
+            match magic_res.ok && rev_res.ok && count_res.ok && comp_res.ok && decl_res.ok && src_res.ok {
+                false -> 0u64,
+                true -> {
+                    let header_end: u64 = src_res.next_pos;
+                    let mod64: u64 = header_end % 64u64;
+                    let padding: u64 = match mod64 == 0u64 {
+                        true -> 0u64,
+                        false -> 64u64 - mod64
+                    };
+                    let rows_start: u64 = write_zeros(output, header_end, padding);
+                    match rows_start == 0u64 && padding != 0u64 {
+                        true -> 0u64,
+                        false -> {
+                            let rows_res: RowEncodeResult = write_rows(output, rows_start, rows, 0u64, 0u32, 0u64);
+                            match !rows_res.ok || rows_res.total_seal_bytes != seal_blobs.length {
+                                true -> 0u64,
+                                false -> {
+                                    let graph_zero_bytes: u64 = (rows.length +| 1u64) *| 4u64;
+                                    let after_abi: u64 = write_zeros(output, rows_res.next_offset, graph_zero_bytes);
+                                    let after_body: u64 = match after_abi == 0u64 {
+                                        true -> 0u64,
+                                        false -> write_zeros(output, after_abi, graph_zero_bytes)
+                                    };
+                                    match after_body == 0u64 {
+                                        true -> 0u64,
+                                        false -> {
+                                            let companion_len_write: |wire_bytes|::WriteResult = |wire_bytes|::write_u32(
+                                                output,
+                                                after_body,
+                                                companion.length as u32
+                                            );
+                                            let comp_bytes_res: |wire_bytes|::WriteResult = match companion_len_write.ok {
+                                                true -> |wire_bytes|::write_bytes(output, companion_len_write.next_pos, companion),
+                                                false -> |wire_bytes|::WriteResult { .. }
+                                            };
+                                            let seals_res: |wire_bytes|::WriteResult = match comp_bytes_res.ok {
+                                                true -> |wire_bytes|::write_bytes(output, comp_bytes_res.next_pos, seal_blobs),
+                                                false -> |wire_bytes|::WriteResult { .. }
+                                            };
+                                            match !seals_res.ok || seals_res.next_pos > output.length || output.length - seals_res.next_pos < STDLIB_COMMITMENT_BYTES {
+                                                true -> 0u64,
+                                                false -> {
+                                                    let payload_end: u64 = seals_res.next_pos;
+                                                    let commitment: |blake3|::Hash = |blake3|::hash(@output[..payload_end]);
+                                                    let commit_res: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(
+                                                        output,
+                                                        payload_end,
+                                                        @commitment.bytes[..]
+                                                    );
+                                                    match commit_res.ok {
+                                                        true -> commit_res.next_pos,
+                                                        false -> 0u64
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine write_zeros(
+        buffer: @mutable [u8],
+        start_offset: u64,
+        count: u64
+    ) -> u64
+        terminates by count
+    {
+        let outcome: u64 = match {
+            count == 0u64 -> start_offset,
+            start_offset >= buffer.length -> 0u64,
+            _ -> {
+                buffer[start_offset] = 0u8;
+                write_zeros(buffer, start_offset + 1u64, count - 1u64)
+            }
+        };
+        outcome
+    }
+
+    machine write_rows(
+        buffer: @mutable [u8],
+        cursor: u64,
+        rows: @[StdlibMachineRow],
+        slot_index: u64,
+        first_seal: u32,
+        expected_blob_offset: u64
+    ) -> RowEncodeResult
+        requires slot_index <= rows.length
+        terminates by rows.length - slot_index
+    {
+        let outcome: RowEncodeResult = match slot_index == rows.length {
+            true -> RowEncodeResult {
+                    ok: true,
+                    next_offset: cursor,
+                    total_seal_bytes: expected_blob_offset
+                },
+            false -> {
+                let row: StdlibMachineRow = rows[slot_index];
+                let zero_pair_ok: bool8 = (row.seal_count == 0u32) == (row.seal_blob_len == 0u32);
+                let blob_len_u64: u64 = row.seal_blob_len as u64;
+                match {
+                    !zero_pair_ok || row.seal_blob_offset != expected_blob_offset -> RowEncodeResult { .. },
+                    row.seal_count > 4294967295u32 - first_seal -> RowEncodeResult { .. },
+                    blob_len_u64 > 18446744073709551615u64 - expected_blob_offset -> RowEncodeResult { .. },
+                    buffer.length < STDLIB_ROW_BYTES || cursor > buffer.length - STDLIB_ROW_BYTES -> RowEncodeResult { .. },
+                    _ -> {
+                        let row_slice: @mutable [u8] = @mutable buffer[cursor..cursor + STDLIB_ROW_BYTES];
+                        let machine_id_write: |wire_bytes|::WriteResult = |wire_bytes|::write_u64(row_slice, 0u64, slot_index + 1u64);
+                        let first_seal_write: |wire_bytes|::WriteResult = |wire_bytes|::write_u32(row_slice, 8u64, first_seal);
+                        let seal_count_write: |wire_bytes|::WriteResult = |wire_bytes|::write_u32(row_slice, 12u64, row.seal_count);
+                        let abi_write: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(row_slice, 16u64, @row.abi_hash[..]);
+                        let content_write: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(row_slice, 48u64, @row.content_sha256[..]);
+                        let identity_write: |wire_bytes|::WriteResult = |wire_bytes|::write_bytes(row_slice, 80u64, @row.identity_hash[..]);
+                        let blob_offset_write: |wire_bytes|::WriteResult = |wire_bytes|::write_u64(row_slice, 112u64, row.seal_blob_offset);
+                        let blob_len_write: |wire_bytes|::WriteResult = |wire_bytes|::write_u32(row_slice, 120u64, row.seal_blob_len);
+                        let reserved_write: |wire_bytes|::WriteResult = |wire_bytes|::write_u32(row_slice, 124u64, 0u32);
+                        match machine_id_write.ok && first_seal_write.ok && seal_count_write.ok && abi_write.ok && content_write.ok && identity_write.ok
+                                && blob_offset_write.ok && blob_len_write.ok && reserved_write.ok {
+                            true ->
+                                write_rows(
+                                    buffer,
+                                    cursor + STDLIB_ROW_BYTES,
+                                    rows,
+                                    slot_index + 1u64,
+                                    first_seal + row.seal_count,
+                                    expected_blob_offset + blob_len_u64
+                                ),
+                            false -> RowEncodeResult { .. }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}

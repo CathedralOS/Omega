@@ -63,7 +63,7 @@ public boundary trait WritableViews {
         length: u64,
         flags: i32
     ) -> i32
-        requires flags == 16
+        requires flags == 16 || flags == 18
         blocks?
         reaches |authority|::FilesystemContentWrite;
 }

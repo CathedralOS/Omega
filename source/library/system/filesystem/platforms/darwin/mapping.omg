@@ -78,7 +78,7 @@ Provider satisfies |mapping|::NativeMapping {
         blocks?
         reaches |authority|::FilesystemContentWrite
     {
-        let status: i32 = blocks? |darwin_mapping_io|::WritableViews::flush(base, length, 16);
+        let status: i32 = blocks? |darwin_mapping_io|::WritableViews::flush(base, length, 18);
         status == 0
     }
 

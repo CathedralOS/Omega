@@ -470,32 +470,28 @@ machine inspect_in_scratch(
             |saved|::report(reason);
             false
         },
-        |saved|::Snapshot::Ready { buffer, length } -> {
-            let storage: @[u8] = |pages|::as_slice(@buffer);
-            let ok: bool8 = match length <= storage.length {
-                true ->
-                    match |index_pages|::allocate(|index_pages|::required(@storage[..length])) {
-                        |index_pages|::Allocation::Failed -> {
-                            |stderr|::ErrorConsole::write_line("cannot allocate saved Psi identity index");
-                            false
-                        },
-                        |index_pages|::Allocation::Ready { index } -> {
-                            blocks? inspect_indexed(
-                                @storage[..length],
-                                move index,
-                                "artifact",
-                                has_maximum_bytes,
-                                maximum_bytes,
-                                profile,
-                                scratch,
-                                observation_buffer,
-                                report_buffer
-                            )
-                        }
-                    },
-                false -> false
+        |saved|::Snapshot::Ready { bytes } -> {
+            let storage: @[u8] = |saved|::as_slice(@bytes);
+            let ok: bool8 = match |index_pages|::allocate(|index_pages|::required(storage)) {
+                |index_pages|::Allocation::Failed -> {
+                    |stderr|::ErrorConsole::write_line("cannot allocate saved Psi identity index");
+                    false
+                },
+                |index_pages|::Allocation::Ready { index } -> {
+                    blocks? inspect_indexed(
+                        storage,
+                        move index,
+                        "artifact",
+                        has_maximum_bytes,
+                        maximum_bytes,
+                        profile,
+                        scratch,
+                        observation_buffer,
+                        report_buffer
+                    )
+                }
             };
-            |pages|::release(move buffer);
+            blocks? |saved|::release(move bytes);
             ok
         }
     };
