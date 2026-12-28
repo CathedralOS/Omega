@@ -468,3 +468,288 @@ fn direct_fragment_and_indirect_owned_parameter_reads_skip_local_homes() {
     let required = parameter_homes(&source, signature);
     assert_eq!(required, vec![false, true, false]);
 }
+
+#[test]
+fn direct_slice_parameters_skip_homes_for_writes_subslices_byte_ops_and_upgrade() {
+    use semantic_vocabulary::{ObligationId, ValueId};
+    use terminal_psi::{
+        ByteSequenceCarrier, ByteSequencePredicate, StructuralMultiplicity,
+        StructuralOperationResult, StructuralTypeDeclaration, StructuralTypeShape,
+    };
+
+    let mut names = TerminalIdentityTableBuilder::default();
+    let bytes_decl = StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        quotient_carrier: None,
+        id: ty(1),
+        identity: names.intern("MutBytes"),
+        owns_linear_claim: false,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+            access: Some(StructuralAccess::MutableBorrow),
+        }),
+        scalar_restriction: None,
+        requires: Vec::new(),
+    };
+    let elem_decl = StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        quotient_carrier: None,
+        id: ty(2),
+        identity: names.intern("MutElems"),
+        owns_linear_claim: false,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape: StructuralTypeShape::ElementView {
+            element: ty(1),
+            access: Some(StructuralAccess::MutableBorrow),
+        },
+        scalar_restriction: None,
+        requires: Vec::new(),
+    };
+    let types = vec![bytes_decl, elem_decl];
+    let direct_slice_placement_shape = ValueShape::integer(16, 8);
+    let indirect_descriptor_shape = ValueShape::integer(8, 8);
+    let call_plan = evaluate_call_plan(
+        CallingPolicy::native_for_target(HOST()),
+        &CallSignature {
+            parameters: vec![direct_slice_placement_shape; 8],
+            result: None,
+        },
+    )
+    .unwrap();
+    let make_param = |position: usize, place_id: u64, type_id: u64, direct_slice: bool| {
+        let mut semantic = parameter_at(place_id, ty(type_id));
+        semantic.access = StructuralAccess::MutableBorrow;
+        semantic.position = position as u32;
+        let placement = call_plan.parameters[position].clone();
+        let target_shape = if direct_slice {
+            indirect_descriptor_shape
+        } else {
+            placement.shape
+        };
+        LegalizedCallUnitParameter {
+            semantic,
+            target: TargetStructuralParameter {
+                place: place(place_id),
+                structural_type: ty(type_id),
+                access: StructuralAccess::MutableBorrow,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                projected_qualifications: vec![].into(),
+                shape: target_shape,
+                placement,
+            },
+        }
+    };
+    // 0: ByteSequenceWrite (direct slice) -> false
+    // 1: ElementViewWrite (direct slice) -> false
+    // 2: ByteSequenceSubslice (direct slice) -> false
+    // 3: ElementViewSubslice (direct slice) -> false
+    // 4: ByteSequenceEqual + ByteSequencePredicate (direct slice Whole) -> false
+    // 5: UpgradeMutability (direct slice) -> false
+    // 6: ByteSequenceWrite with non-empty path (direct slice) -> true
+    // 7: EstablishByteSequenceConcatenation with Field operand -> true
+    let parameters = vec![
+        make_param(0, 10, 1, true),
+        make_param(1, 11, 2, true),
+        make_param(2, 12, 1, true),
+        make_param(3, 13, 2, true),
+        make_param(4, 14, 1, true),
+        make_param(5, 15, 1, true),
+        make_param(6, 16, 1, true),
+        make_param(7, 17, 1, true),
+    ];
+    let effect = EffectLink {
+        input: 0,
+        output: 1,
+    };
+    let val = |id: u64| ValueId::new(id).unwrap();
+    let obl = ObligationId::new(1).unwrap();
+    let fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]);
+    let arg = |place_id: u64| StructuralArgument {
+        place: place(place_id),
+        access: StructuralAccess::MutableBorrow,
+        path: vec![],
+    };
+    let field_ident = names.intern("payload");
+    let subslice_result = |place_id: u64, type_id: u64| StructuralOperationResult {
+        place: place(place_id),
+        structural_type: ty(type_id),
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        qualifications: vec![],
+        projected_qualifications: vec![],
+        additional_input_qualifications: vec![],
+        qualification_establishments: vec![],
+        claims: vec![],
+    };
+    let instr = |op_id: u64, kind: LegalizedScalarInstructionKind| LegalizedScalarInstruction {
+        operation: op(op_id),
+        result: None,
+        kind,
+        work: vec![].into(),
+        effect,
+        ownership: vec![].into(),
+    };
+    let instructions = vec![
+        instr(
+            1,
+            LegalizedScalarInstructionKind::ByteSequenceWrite {
+                destination: arg(10),
+                indices: vec![].into(),
+                index: val(1),
+                value: val(2),
+                length: val(3),
+                obligation: obl,
+                accepted_fact: fact,
+            },
+        ),
+        instr(
+            2,
+            LegalizedScalarInstructionKind::ElementViewWrite {
+                destination: arg(11),
+                path: vec![].into(),
+                indices: vec![].into(),
+                index: val(1),
+                value: val(2),
+                length: val(3),
+                obligation: obl,
+                accepted_fact: fact,
+            },
+        ),
+        instr(
+            3,
+            LegalizedScalarInstructionKind::ByteSequenceSubslice {
+                result: subslice_result(100, 1),
+                source: arg(12),
+                indices: vec![].into(),
+                start: val(1),
+                end: val(2),
+                length: val(3),
+                obligation: obl,
+                accepted_fact: fact,
+            },
+        ),
+        instr(
+            4,
+            LegalizedScalarInstructionKind::ElementViewSubslice {
+                result: subslice_result(101, 2),
+                source: arg(13),
+                indices: vec![].into(),
+                start: val(1),
+                end: val(2),
+                length: val(3),
+                obligation: obl,
+                accepted_fact: fact,
+            },
+        ),
+        instr(
+            5,
+            LegalizedScalarInstructionKind::ByteSequenceEqual {
+                left: terminal_psi::control_flow::ByteSequenceOperand::Whole {
+                    source: arg(14),
+                    length: val(3),
+                },
+                right: terminal_psi::control_flow::ByteSequenceOperand::Whole {
+                    source: arg(14),
+                    length: val(3),
+                },
+            },
+        ),
+        instr(
+            6,
+            LegalizedScalarInstructionKind::ByteSequencePredicate {
+                operand: terminal_psi::control_flow::ByteSequenceOperand::Whole {
+                    source: arg(14),
+                    length: val(3),
+                },
+                predicate: ByteSequencePredicate::AsciiOnly,
+            },
+        ),
+        instr(
+            7,
+            LegalizedScalarInstructionKind::UpgradeMutability {
+                result: subslice_result(102, 1),
+                source: arg(15),
+                indices: vec![].into(),
+                shape: direct_slice_placement_shape,
+            },
+        ),
+        instr(
+            8,
+            LegalizedScalarInstructionKind::ByteSequenceWrite {
+                destination: StructuralArgument {
+                    place: place(16),
+                    access: StructuralAccess::MutableBorrow,
+                    path: vec![StructuralPathSegment::Field(field_ident)],
+                },
+                indices: vec![].into(),
+                index: val(1),
+                value: val(2),
+                length: val(3),
+                obligation: obl,
+                accepted_fact: fact,
+            },
+        ),
+        instr(
+            9,
+            LegalizedScalarInstructionKind::EstablishByteSequenceConcatenation {
+                result: subslice_result(103, 1),
+                left: terminal_psi::control_flow::ByteSequenceOperand::Whole {
+                    source: arg(14),
+                    length: val(3),
+                },
+                right: terminal_psi::control_flow::ByteSequenceOperand::Field {
+                    source: arg(17),
+                    field: semantic_vocabulary::StructuralFieldId::new(1).unwrap(),
+                    length: val(3),
+                },
+                capacity_obligation: obl,
+                accepted_fact: fact,
+            },
+        ),
+    ];
+    let function = LegalizedScalarFunction {
+        machine: machine(),
+        attachment: None,
+        provenance: Default::default(),
+        call_plan,
+        parameters: vec![],
+        entry_block: block_id(1),
+        structural: Some(LegalizedStructuralContract {
+            result: None,
+            structural_types: types.clone().into(),
+            parameters: parameters.into(),
+            structural_places: std::sync::Arc::from([]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
+        }),
+        blocks: vec![LegalizedScalarBlock {
+            id: block_id(1),
+            parameters: vec![],
+            structural_parameters: Default::default(),
+            instructions,
+            terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                edge: edge(1),
+                value: LegalizedScalarReturnValue::Unit,
+                work: vec![].into(),
+                effect,
+                ownership: vec![].into(),
+            }),
+        }],
+    };
+    let geometry = NativeGeometry::new(&types, HOST()).unwrap();
+    let source = NativeFunction::new(&function, &geometry);
+    let signature = source.structural.as_ref().unwrap();
+    let required = parameter_homes(&source, signature);
+    assert_eq!(
+        required,
+        vec![false, false, false, false, false, false, true, true]
+    );
+}

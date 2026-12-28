@@ -51,6 +51,20 @@ public machine test_lattices_ptr_origins_and_local_store_invalidation()
     require_true(|encoded_scalar_specialization|::is_specializable_codec_width(4u64));
     require_true(|encoded_scalar_specialization|::is_specializable_codec_width(264u64));
     require_true(!|encoded_scalar_specialization|::is_specializable_codec_width(3u64));
+    let bool8_codec: |encoded_scalar_specialization|::DecodedNativeCodec = |encoded_scalar_specialization|::decode_native_scalar_codec(1025u64);
+    require_true(bool8_codec.valid && bool8_codec.byte_size == 1u8 && !bool8_codec.sign_extend);
+    let f32_codec: |encoded_scalar_specialization|::DecodedNativeCodec = |encoded_scalar_specialization|::decode_native_scalar_codec(516u64);
+    require_true(f32_codec.valid && f32_codec.byte_size == 4u8 && !f32_codec.sign_extend);
+    let addr64_codec: |encoded_scalar_specialization|::DecodedNativeCodec = |encoded_scalar_specialization|::decode_native_scalar_codec(2056u64);
+    require_true(addr64_codec.valid && addr64_codec.byte_size == 8u8 && !addr64_codec.sign_extend);
+    let callable_codec: |encoded_scalar_specialization|::DecodedNativeCodec = |encoded_scalar_specialization|::decode_native_scalar_codec((7u64 << 12u64) | 3080u64);
+    require_true(callable_codec.valid && callable_codec.byte_size == 8u8 && !callable_codec.sign_extend);
+    let signed4_codec: |encoded_scalar_specialization|::DecodedNativeCodec = |encoded_scalar_specialization|::decode_native_scalar_codec(260u64);
+    require_true(signed4_codec.valid && signed4_codec.byte_size == 4u8 && signed4_codec.sign_extend);
+    require_true(!|encoded_scalar_specialization|::is_specializable_codec_width(1024u64));
+    require_true(!|encoded_scalar_specialization|::is_specializable_codec_width((8u64 << 12u64) | 1025u64));
+    require_true(!|encoded_scalar_specialization|::is_specializable_codec_width(3080u64));
+    require_true(!|encoded_scalar_specialization|::is_specializable_codec_width(2305u64));
 
     // Pointer origin checked offset shift and unknown kind rejection.
     let local_pointer: |encoded_scalar_specialization|::PtrOrigin = |encoded_scalar_specialization|::PtrOrigin {

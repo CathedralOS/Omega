@@ -1955,3 +1955,234 @@ fn missing_caller_register_arg_widens_entry_direct_and_deref8_to_top() {
         "when all callers pass uniform register arguments, both resolve cleanly"
     );
 }
+
+#[test]
+fn decode_native_scalar_codec_covers_canonical_codecs_and_fails_closed() {
+    use super::specialize::decode_native_scalar_codec;
+
+    // Unsigned & signed integers (1/2/4/8 bytes).
+    assert_eq!(decode_native_scalar_codec(1), Some((1, false)));
+    assert_eq!(decode_native_scalar_codec(2), Some((2, false)));
+    assert_eq!(decode_native_scalar_codec(4), Some((4, false)));
+    assert_eq!(decode_native_scalar_codec(8), Some((8, false)));
+    assert_eq!(decode_native_scalar_codec(257), Some((1, true)));
+    assert_eq!(decode_native_scalar_codec(258), Some((2, true)));
+    assert_eq!(decode_native_scalar_codec(260), Some((4, true)));
+    assert_eq!(decode_native_scalar_codec(264), Some((8, false)));
+
+    // IEEE floats, booleans, addresses, and callables.
+    assert_eq!(decode_native_scalar_codec(516), Some((4, false)));
+    assert_eq!(decode_native_scalar_codec(520), Some((8, false)));
+    assert_eq!(decode_native_scalar_codec(1025), Some((1, false)));
+    assert_eq!(
+        decode_native_scalar_codec((1 << 12) | 1025),
+        Some((1, false))
+    );
+    assert_eq!(
+        decode_native_scalar_codec((16 << 12) | 1026),
+        Some((2, false))
+    );
+    assert_eq!(
+        decode_native_scalar_codec((32 << 12) | 1028),
+        Some((4, false))
+    );
+    assert_eq!(
+        decode_native_scalar_codec((64 << 12) | 1032),
+        Some((8, false))
+    );
+    assert_eq!(decode_native_scalar_codec(2052), Some((4, false)));
+    assert_eq!(decode_native_scalar_codec(2056), Some((8, false)));
+    assert_eq!(
+        decode_native_scalar_codec((7 << 12) | 3080),
+        Some((8, false))
+    );
+
+    // Negative twins: non-power-of-two widths and malformed/non-canonical encodings.
+    for rejected in [
+        0,
+        3,
+        5,
+        6,
+        7,
+        9,
+        259,
+        261,
+        512,
+        514,
+        1024,
+        1026,
+        (8 << 12) | 1025,
+        (9 << 12) | 1025,
+        (24 << 12) | 1027,
+        (65 << 12) | 1033,
+        2048,
+        2050,
+        3080,
+        0x901,
+        (1 << 12) | 1,
+    ] {
+        assert_eq!(
+            decode_native_scalar_codec(rejected),
+            None,
+            "codec {rejected:#x} must fail closed"
+        );
+    }
+}
+
+#[test]
+fn specialize_lowers_constant_bool8_float_address_and_callable_codecs_and_rejects_malformed() {
+    use register_model::RegisterOperandAccess;
+    use selected_instructions::{
+        SelectedBlockId, SelectedFunction, SelectedInstruction, SelectedInstructionId,
+        SelectedInstructionKind, SelectedInstructionProvenance, VirtualRegister, VirtualRegisterId,
+        VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, MachineId, ScalarType};
+    use target::NativeTarget;
+
+    let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+        .unwrap();
+    let keys = env.selected_keys();
+    let gpr64_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+    let run_case = |codec_word: u64, is_load: bool| {
+        let mut virtual_registers = Vec::new();
+        for reg_index in 0..8u32 {
+            virtual_registers.push(VirtualRegister {
+                id: VirtualRegisterId(reg_index),
+                scalar_type: u64_ty,
+                class: gpr64_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(0),
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            });
+        }
+        let op = |position: u16, reg: u32, access: RegisterOperandAccess| {
+            plain_register_operand(position, VirtualRegisterId(reg), access, gpr64_class)
+        };
+        let mat = SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(u128::from(codec_word)),
+            },
+            constraint: keys.materialize_i64,
+            operands: vec![op(0, 1, RegisterOperandAccess::Def)].into(),
+            implicit_uses: Vec::new().into(),
+            implicit_defs: Vec::new().into(),
+            clobbers: Vec::new().into(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let encoded_inst = if is_load {
+            SelectedInstruction {
+                id: SelectedInstructionId(1),
+                kind: SelectedInstructionKind::LoadEncodedScalar,
+                constraint: keys.load_encoded_scalar.unwrap(),
+                operands: vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 1, RegisterOperandAccess::Use),
+                    op(2, 2, RegisterOperandAccess::Def),
+                    op(3, 3, RegisterOperandAccess::Def),
+                    op(4, 4, RegisterOperandAccess::Def),
+                    op(5, 5, RegisterOperandAccess::Def),
+                ]
+                .into(),
+                implicit_uses: Vec::new().into(),
+                implicit_defs: Vec::new().into(),
+                clobbers: Vec::new().into(),
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        } else {
+            SelectedInstruction {
+                id: SelectedInstructionId(1),
+                kind: SelectedInstructionKind::StoreEncodedScalar,
+                constraint: keys.store_encoded_scalar.unwrap(),
+                operands: vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 1, RegisterOperandAccess::Use),
+                    op(2, 2, RegisterOperandAccess::Use),
+                    op(3, 3, RegisterOperandAccess::Def),
+                    op(4, 4, RegisterOperandAccess::Def),
+                    op(5, 5, RegisterOperandAccess::Def),
+                ]
+                .into(),
+                implicit_uses: Vec::new().into(),
+                implicit_defs: Vec::new().into(),
+                clobbers: Vec::new().into(),
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+        let mut function = SelectedFunction {
+            contracts: std::sync::Arc::new(empty_contracts(
+                MachineId::new(1).unwrap(),
+                virtual_registers,
+            )),
+            entry_block: SelectedBlockId(0),
+            blocks: selected_instructions::SelectedBlocks::from(vec![block_from_raw_ids(
+                0,
+                1,
+                vec![mat, encoded_inst],
+                return_terminator(
+                    instruction_without_operands(
+                        SelectedInstructionId(2),
+                        SelectedInstructionKind::ReturnUnit,
+                        keys.return_unit,
+                    ),
+                    1,
+                ),
+            )]),
+        };
+        super::specialize::lower_constant_codec_encoded_scalars(
+            &mut function,
+            &env,
+            &keys,
+            gpr64_class,
+        );
+        function.blocks[0].instructions[1].kind
+    };
+
+    assert_eq!(
+        run_case(1025, false),
+        SelectedInstructionKind::Store {
+            byte_offset: 0,
+            byte_size: 1,
+        }
+    );
+    assert_eq!(
+        run_case(1025, true),
+        SelectedInstructionKind::Load8 { byte_offset: 0 }
+    );
+    assert_eq!(
+        run_case(516, false),
+        SelectedInstructionKind::Store {
+            byte_offset: 0,
+            byte_size: 4,
+        }
+    );
+    assert_eq!(
+        run_case(520, true),
+        SelectedInstructionKind::Load64 { byte_offset: 0 }
+    );
+    assert_eq!(
+        run_case(2056, false),
+        SelectedInstructionKind::Store {
+            byte_offset: 0,
+            byte_size: 8,
+        }
+    );
+    assert_eq!(
+        run_case((9 << 12) | 3080, true),
+        SelectedInstructionKind::Load64 { byte_offset: 0 }
+    );
+    assert_eq!(
+        run_case(0x901, false),
+        SelectedInstructionKind::StoreEncodedScalar
+    );
+    assert_eq!(
+        run_case((8 << 12) | 1025, true),
+        SelectedInstructionKind::LoadEncodedScalar
+    );
+}
