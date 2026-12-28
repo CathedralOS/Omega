@@ -33,6 +33,7 @@ pub struct SelectedProgramContracts {
     allow_opportunistic_vector_registers: bool,
     allow_auto_vectorization: bool,
     x86_deployment_features: target::X86FeatureSet,
+    microarch_profile: Option<target::MicroarchProfile>,
     proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
     selected_value_ranges: Option<Arc<[(MachineId, Arc<crate::SelectedValueRanges>)]>>, // Sorted unique by `MachineId`.
     inlined_callees: Option<Arc<[InlinedCalleeRecord]>>,
@@ -144,6 +145,7 @@ impl SelectedProgramContracts {
             allow_opportunistic_vector_registers: true,
             allow_auto_vectorization: false,
             x86_deployment_features: target::X86FeatureSet::EMPTY,
+            microarch_profile: None,
             proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges::empty(),
             selected_value_ranges: None,
             inlined_callees: None,
@@ -360,6 +362,7 @@ impl SelectedProgramContracts {
         updated.allow_opportunistic_vector_registers = self.allow_opportunistic_vector_registers;
         updated.allow_auto_vectorization = self.allow_auto_vectorization;
         updated.x86_deployment_features = self.x86_deployment_features;
+        updated.microarch_profile = self.microarch_profile;
         updated.proved_value_ranges = self.proved_value_ranges.clone();
         updated.selected_value_ranges = self.selected_value_ranges.clone();
         updated.inlined_callees = self.inlined_callees.clone();
@@ -479,6 +482,37 @@ impl SelectedProgramContracts {
         self.x86_deployment_features
     }
 
+    /// Select an explicit CPU microarchitecture tuning profile for all downstream
+    /// native selectors and schedulers.
+    pub const fn with_microarch_profile(mut self, profile: target::MicroarchProfile) -> Self {
+        self.microarch_profile = Some(profile);
+        self
+    }
+
+    pub const fn with_optional_microarch_profile(
+        mut self,
+        profile: Option<target::MicroarchProfile>,
+    ) -> Self {
+        self.microarch_profile = profile;
+        self
+    }
+
+    pub const fn microarch_profile(&self) -> Option<target::MicroarchProfile> {
+        self.microarch_profile
+    }
+
+    /// Effective tuning profile for `target`, falling back to
+    /// `MicroarchProfile::default_for_target(target)` when unset or incompatible.
+    pub const fn effective_microarch_profile(
+        &self,
+        target: target::NativeTarget,
+    ) -> target::MicroarchProfile {
+        match self.microarch_profile {
+            Some(profile) if profile.is_compatible_with(target.architecture) => profile,
+            _ => target::MicroarchProfile::default_for_target(target),
+        }
+    }
+
     pub const fn profile(&self) -> Option<TargetProfile> {
         self.profile
     }
@@ -507,7 +541,7 @@ impl SelectedProgramContracts {
     // @Volatile: bump the domain tag whenever committed contract fields change.
     pub fn identity_bytes(&self) -> [u8; 32] {
         let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
-            b"omega.selected-program-contracts.v5\0",
+            b"omega.selected-program-contracts.v6\0",
         );
         digest.raw(&self.borrowed_storage_layouts.identity_bytes());
         digest.raw(&self.metadata_identity);
@@ -532,6 +566,13 @@ impl SelectedProgramContracts {
         );
         for feature in self.x86_deployment_features.iter() {
             digest.byte(feature.tag());
+        }
+        match self.microarch_profile {
+            None => digest.byte(0),
+            Some(profile) => {
+                digest.byte(1);
+                digest.byte(profile.tag());
+            }
         }
         digest.finish()
     }

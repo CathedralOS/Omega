@@ -147,6 +147,26 @@ pub fn vectorize_scalar_loops(
     constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<(), VectorizationError> {
+    vectorize_scalar_loops_for_profile(
+        function,
+        structural,
+        pass,
+        target,
+        target::MicroarchProfile::default_for_target(target),
+        constraints,
+        catalog,
+    )
+}
+
+pub fn vectorize_scalar_loops_for_profile(
+    function: &mut SelectedFunction,
+    structural: Option<&target_vocabulary::LegalizedStructuralContract>,
+    pass: LoopPass,
+    target: target::NativeTarget,
+    microarch: target::MicroarchProfile,
+    constraints: &SelectedConstraintKeys,
+    catalog: &PreparedRegisterConstraintCatalog,
+) -> Result<(), VectorizationError> {
     let (allow_vector128_copy, isa) = match pass {
         LoopPass::Selection {
             allow_vector128_copy,
@@ -236,7 +256,12 @@ pub fn vectorize_scalar_loops(
         }
     });
     // The indexed 128-bit forms share the packed indexed memory rows.
-    let profile = crate::simd_cost::SimdProfile::for_target(target);
+    let effective_microarch = if microarch.is_compatible_with(target.architecture) {
+        microarch
+    } else {
+        target::MicroarchProfile::default_for_target(target)
+    };
+    let profile = crate::simd_cost::SimdProfile::for_microarch(effective_microarch);
     let memory = match (
         constraints.packed_load32_indexed,
         constraints.packed_store32_indexed,

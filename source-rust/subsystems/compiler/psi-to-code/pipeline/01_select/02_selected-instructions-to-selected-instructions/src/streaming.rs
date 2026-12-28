@@ -733,9 +733,12 @@ impl PreparedSelectedOptimization {
                         .map_or(X86FeatureSet::EMPTY, |f| {
                             f.graph_search_entries[sorted_index]
                         });
-                    let mut model = crate::aegraph::dp_extract::TargetCostModel::for_target(
-                        self.register_environment.target(),
-                    );
+                    let mut model =
+                        crate::aegraph::dp_extract::TargetCostModel::for_target_and_profile(
+                            self.register_environment.target(),
+                            self.base_contracts
+                                .effective_microarch_profile(self.register_environment.target()),
+                        );
                     model.search = policy.resolved();
                     if let Some(machine) = scratch.machines.for_function(&function, entry) {
                         let ranges = crate::aegraph::EntryRanges::for_streamed_machine(

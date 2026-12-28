@@ -377,9 +377,20 @@ pub(super) fn emit_functions(
         if let Some(state) = worker_budget::experiment::<optimization_core::emission::Comparison>()
             && state.measuring(fragment.machine.get())
         {
+            let microarch_model =
+                selected_instruction_analyses::simd_cost::MicroarchModel::for_microarch(
+                    program
+                        .context
+                        .contracts
+                        .effective_microarch_profile(target),
+                );
             state.record(
                 fragment.machine.get(),
-                crate::post_alloc_opt::cost::estimate(&fragment, &pgo_profile),
+                crate::post_alloc_opt::cost::estimate_with_model(
+                    &fragment,
+                    &pgo_profile,
+                    microarch_model,
+                ),
             );
         }
         let pcc_witness = crate::pcc_witness::capture_function_witness(

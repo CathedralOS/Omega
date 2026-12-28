@@ -272,7 +272,7 @@ fn optimize_with_machine(
         return report;
     }
 
-    let profile = SimdProfile::for_target(environment.target());
+    let profile = machine.microarch_model();
     let keys = environment.selected_keys();
 
     let mut changed = false;
@@ -535,7 +535,8 @@ pub(crate) fn optimize_function_loops(
         return report;
     }
 
-    let profile = SimdProfile::for_target(environment.target());
+    let baseline_machine = FunctionMachineContext::baseline(function, environment);
+    let profile = baseline_machine.microarch_model();
     let keys = environment.selected_keys();
 
     for candidate in discovered {
@@ -547,7 +548,7 @@ pub(crate) fn optimize_function_loops(
             &keys,
             profile,
             feature,
-            &FunctionMachineContext::baseline(function, environment),
+            &baseline_machine,
         );
         if let Some((shape, plan)) = maybe_plan
             && let Some(emitted_body_block) =

@@ -57,6 +57,7 @@ struct BoundSelectionFlags {
     target_instruction_fusion: bool,
     target_scalar_cleanup: bool,
     x86_deployment_features: target::X86FeatureSet,
+    microarch_profile: Option<target::MicroarchProfile>,
     vnni_encoding: Option<selected_instructions::instructions::VnniEncoding>,
     x86_aes_ni: bool,
     x86_sha_ni: bool,
@@ -277,6 +278,8 @@ impl PreparedSelectionSession {
         } else {
             (false, false)
         };
+        let microarch_profile = target::MicroarchProfile::from_env_for_target(target.target)
+            .map_err(OptimizedSelectionPipelineError::InvalidMicroarchProfile)?;
         let flags = BoundSelectionFlags {
             remainder_mask,
             signed_power_of_two_remainder,
@@ -285,6 +288,7 @@ impl PreparedSelectionSession {
             target_instruction_fusion,
             target_scalar_cleanup,
             x86_deployment_features,
+            microarch_profile,
             vnni_encoding,
             x86_aes_ni,
             x86_sha_ni,
@@ -419,6 +423,7 @@ impl PreparedSelectionSession {
         })?
         .with_opportunistic_vector_registers(bound.allow_opportunistic_vector_registers)
         .with_x86_deployment_features(bound.x86_deployment_features)
+        .with_optional_microarch_profile(bound.microarch_profile)
         .with_auto_vectorization(bound.allow_auto_vectorize)
         .with_proved_value_ranges(target.proved_value_ranges.clone())
         .with_inlined_origins(Arc::clone(&target.inlined_origins))
@@ -1007,6 +1012,7 @@ fn build_bound_plan<'input>(
     bound.target_instruction_fusion = flags.target_instruction_fusion;
     bound.target_scalar_cleanup = flags.target_scalar_cleanup;
     bound.x86_deployment_features = flags.x86_deployment_features;
+    bound.microarch_profile = flags.microarch_profile;
     bound.vnni_encoding = flags.vnni_encoding;
     bound.x86_wide_compare_exchange = flags.x86_wide_compare_exchange;
     bound.allow_vector128_copy = flags.allow_vector128_copy;

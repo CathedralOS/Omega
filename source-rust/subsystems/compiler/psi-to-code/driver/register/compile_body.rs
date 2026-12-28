@@ -387,6 +387,7 @@ fn map_selection_error(error: OptimizedSelectionPipelineError) -> BodyEmissionEr
             OptimizedVerifiedPhysicalPipelineError::RegisterEnvironment(reason).into()
         }
         OptimizedSelectionPipelineError::BodyBindings(reason) => body_error(reason),
+        OptimizedSelectionPipelineError::InvalidMicroarchProfile(reason) => body_error(reason),
         OptimizedSelectionPipelineError::Installation(reason) => {
             BodyEmissionError::Installation(reason)
         }

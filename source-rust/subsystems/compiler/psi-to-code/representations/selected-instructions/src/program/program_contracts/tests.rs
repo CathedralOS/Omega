@@ -355,3 +355,73 @@ fn specialized_clones_extend_abi_and_publication_rosters_and_map_back_to_origina
             .is_err()
     );
 }
+
+#[test]
+fn microarch_profile_binds_contract_identity_and_survives_clones() {
+    let entry = MachineId::new(1).unwrap();
+    let helper = MachineId::new(2).unwrap();
+    let clone = MachineId::new(3).unwrap();
+    let mut helper_abi = abi();
+    helper_abi.machine = helper;
+    let base = SelectedProgramContracts::new(
+        Default::default(),
+        Some(TargetProfile::WindowsX64),
+        Arc::from([abi(), helper_abi]),
+        target_vocabulary::NativePublicationFacts::seal(
+            vec![
+                target_vocabulary::NativeFunctionPublication {
+                    call_targets: Vec::new(),
+                    machine: entry,
+                    operation_count: 0,
+                    sites: Vec::new(),
+                    byte_literals: Vec::new(),
+                },
+                target_vocabulary::NativeFunctionPublication {
+                    call_targets: Vec::new(),
+                    machine: helper,
+                    operation_count: 0,
+                    sites: Vec::new(),
+                    byte_literals: Vec::new(),
+                },
+            ],
+            Default::default(),
+        )
+        .unwrap(),
+        execution(entry),
+    )
+    .unwrap();
+    assert_eq!(base.microarch_profile(), None);
+    assert_eq!(
+        base.effective_microarch_profile(target::NativeTarget::windows_x64()),
+        target::MicroarchProfile::X86_64Zen4
+    );
+
+    let skylake = base
+        .clone()
+        .with_microarch_profile(target::MicroarchProfile::X86_64Skylake);
+    assert_eq!(
+        skylake.microarch_profile(),
+        Some(target::MicroarchProfile::X86_64Skylake)
+    );
+    assert_eq!(
+        skylake.effective_microarch_profile(target::NativeTarget::windows_x64()),
+        target::MicroarchProfile::X86_64Skylake
+    );
+    // Cross-architecture request falls back to target default safely.
+    assert_eq!(
+        skylake.effective_microarch_profile(target::NativeTarget::macos_arm64()),
+        target::MicroarchProfile::AppleM4
+    );
+    assert_ne!(base.identity_bytes(), skylake.identity_bytes());
+
+    let cloned = skylake
+        .with_specialized_clones(vec![SpecializedCalleeRecord {
+            clone,
+            original: helper,
+        }])
+        .unwrap();
+    assert_eq!(
+        cloned.microarch_profile(),
+        Some(target::MicroarchProfile::X86_64Skylake)
+    );
+}

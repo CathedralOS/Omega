@@ -211,7 +211,9 @@ pub(crate) const fn host_architecture() -> Architecture {
 /// returns a full [`HostCalibrationReport`].
 pub(crate) fn calibrate_host_cost_table(config: CalibrationConfig) -> HostCalibrationReport {
     let host_arch = host_architecture();
-    let baseline = IsaCostTable::for_target(target::NativeTarget::host());
+    let baseline = IsaCostTable::for_microarch(target::MicroarchProfile::default_for_target(
+        target::NativeTarget::host(),
+    ));
 
     // 1. Measure 1-cycle dependent 64-bit integer `add` baseline.
     let (alu_min_ns, alu_avg_ns) = run_trials(config, 16, bench_alu_dep);

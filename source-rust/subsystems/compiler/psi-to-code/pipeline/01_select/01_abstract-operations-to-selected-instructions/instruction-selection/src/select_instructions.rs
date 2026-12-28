@@ -104,6 +104,8 @@ pub fn select_instructions_in<Workers: FunctionRanges>(
         };
     let mut bound = BoundExecutionPlan::bind(target, receipt, installations.facts())
         .map_err(OptimizedSelectionPipelineError::Binding)?;
+    bound.microarch_profile = target::MicroarchProfile::from_env_for_target(target.target)
+        .map_err(OptimizedSelectionPipelineError::InvalidMicroarchProfile)?;
     let target_selections = target_rules.selections();
     bound.remainder_mask = target_selections
         .contains(optimization_core::Optimization::UnsignedPowerOfTwoRemainderMask);
