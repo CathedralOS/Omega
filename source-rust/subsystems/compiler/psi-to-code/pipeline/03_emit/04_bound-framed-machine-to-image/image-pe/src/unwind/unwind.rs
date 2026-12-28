@@ -5,7 +5,7 @@
 // dispatch and stack walks that reach an Omega frame read the wrong return
 // address.
 //
-// We write one row per compiled function that moves the stack pointer or saves
+// We cover every compiled function that moves the stack pointer or saves
 // a preserved register (`FinalImage::function_unwinds`), from the prologue and
 // epilogue steps the frame protocol encoder recorded. Both tables live in
 // `.rdata` after the import and export directories.
@@ -26,7 +26,8 @@
 // codes of prologue instructions that have not run yet. We therefore emit
 // exactly one code per prologue instruction (`nop` for probes and address
 // computations) and an epilogue scope for every return, whose codes follow the
-// epilogue instructions in order.
+// epilogue instructions in order. For prologues too large for a single record,
+// additional rows describe the frame already in effect at each new boundary.
 
 use calling_conventions::MachineRegister;
 use calling_conventions::frame_unwind::{
@@ -138,13 +139,7 @@ pub(crate) fn build_unwind_tables(
         PeIsa::Aarch64 => {
             let mut code_scratch = arm64::Arm64CodeBuffer::new();
             for function in &functions {
-                let info = rva(base_rva, xdata.len())?;
-                arm64::append_xdata(function, &mut xdata, &mut code_scratch)?;
-                rows.push(PdataRow {
-                    begin: function.begin,
-                    end: function.end,
-                    unwind: info,
-                });
+                arm64::append_rows(function, base_rva, &mut xdata, &mut rows, &mut code_scratch)?;
             }
         }
     }
