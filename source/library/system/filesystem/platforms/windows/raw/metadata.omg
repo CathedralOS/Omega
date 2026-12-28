@@ -2,7 +2,6 @@ use filesystem/filesystem_host.omg as paths;
 use filesystem/platforms/windows/raw/control.omg;
 use filesystem/platforms/windows/raw/metadata_native.omg;
 use filesystem/platforms/windows/raw/native.omg as windows_native_io;
-use text/platforms/windows/utf8.omg;
 use filesystem/platforms/windows/filesystem_host.omg as windows_filesystem;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
@@ -17,11 +16,12 @@ use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 machine windows_metadata_error(
 ) -> |windows_filesystem|::WindowsMetadataResult {
-    let code: u32 = |control|::windows_filesystem_native_last_error();
-    transition code != 0 {
-        true -> (|windows_filesystem|::WindowsMetadataResult::Error { code: code }),
-        false -> (|windows_filesystem|::WindowsMetadataResult::Error { code: 31 })
-    }
+    let error_code: u32 = |control|::windows_filesystem_native_last_error();
+    let outcome: |windows_filesystem|::WindowsMetadataResult = match error_code != 0 {
+        true -> |windows_filesystem|::WindowsMetadataResult::Error { code: error_code },
+        false -> |windows_filesystem|::WindowsMetadataResult::Error { code: 31 }
+    };
+    outcome
 }
 
 machine windows_filesystem_native_metadata(
@@ -31,18 +31,36 @@ machine windows_filesystem_native_metadata(
     blocks?
 {
     let duplicate: u64 = |control|::windows_filesystem_native_duplicate_handle(handle);
-    transition duplicate != 0 {
-        true -> blocks? query(duplicate),
-        false -> (windows_metadata_error())
-    }
+    let outcome: |windows_filesystem|::WindowsMetadataResult = match duplicate != 0 {
+        true -> blocks? windows_metadata_owned_handle(duplicate),
+        false -> windows_metadata_error()
+    };
+    outcome
+}
 
-    machine query(
-        duplicate: u64
-    ) -> |windows_filesystem|::WindowsMetadataResult
-        blocks?
-    {
-        blocks? windows_metadata_owned_handle(duplicate)
-    }
+machine windows_read_metadata_with_capacity<const Capacity: u64>(
+    path: @[u8] in |paths|::Path,
+    flags: u32
+) -> |windows_filesystem|::WindowsMetadataResult
+    requires Capacity > 0 && (flags == 34603008 || flags == 36700160)
+    reaches |authority|::FilesystemMetadataQuery
+    blocks?
+{
+    mutable wide: [u16; Capacity];
+    let count: i64 = |control|::windows_encode_short_path(path, @mutable wide[..]);
+    wide[Capacity - 1] = 0;
+    let outcome: |windows_filesystem|::WindowsMetadataResult = match count > 0 {
+        true -> {
+            let raw: i64 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::open_attributes::<Capacity>(@wide, 128, 7, 0, 3, flags, 0);
+            let handle: u64 = |control|::windows_filesystem_native_normalize_handle(raw);
+            match handle != 0 {
+                true -> blocks? windows_metadata_owned_handle(handle),
+                false -> windows_metadata_error()
+            }
+        },
+        false -> |windows_filesystem|::WindowsMetadataResult::Error { code: 87 }
+    };
+    outcome
 }
 
 machine windows_filesystem_native_read_metadata(
@@ -57,58 +75,9 @@ machine windows_filesystem_native_read_metadata(
         true -> 36700160,
         false -> 34603008
     };
-    transition raw_path.length < 512 {
-        true -> blocks? windows_read_metadata_small(path, flags),
-        false -> blocks? windows_read_metadata_large(raw_path, flags)
-    }
-}
-
-machine windows_read_metadata_small(
-    path: @[u8] in |paths|::Path,
-    flags: u32
-) -> |windows_filesystem|::WindowsMetadataResult
-    requires flags == 34603008 || flags == 36700160
-    reaches |authority|::FilesystemMetadataQuery
-    blocks?
-{
-    mutable wide: [u16; 512];
-    let count: i64 = |control|::windows_encode_short_path(path, @mutable wide[..]);
-    wide[511] = 0;
-    let outcome: |windows_filesystem|::WindowsMetadataResult = match count > 0 {
-        true -> {
-            let raw: i64 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::open_attributes::<512>(@wide, 128, 7, 0, 3, flags, 0);
-            let handle: u64 = |control|::windows_filesystem_native_normalize_handle(raw);
-            match handle != 0 {
-                true -> blocks? windows_metadata_owned_handle(handle),
-                false -> (windows_metadata_error())
-            }
-        },
-        false -> (|windows_filesystem|::WindowsMetadataResult::Error { code: 87 })
-    };
-    outcome
-}
-
-machine windows_read_metadata_large(
-    raw_path: @[u8],
-    flags: u32
-) -> |windows_filesystem|::WindowsMetadataResult
-    requires flags == 34603008 || flags == 36700160
-    reaches |authority|::FilesystemMetadataQuery
-    blocks?
-{
-    mutable wide: [u16; 32768];
-    let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
-    wide[32767] = 0;
-    let outcome: |windows_filesystem|::WindowsMetadataResult = match count > 0 {
-        true -> {
-            let raw: i64 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::open_attributes::<32768>(@wide, 128, 7, 0, 3, flags, 0);
-            let handle: u64 = |control|::windows_filesystem_native_normalize_handle(raw);
-            match handle != 0 {
-                true -> blocks? windows_metadata_owned_handle(handle),
-                false -> (windows_metadata_error())
-            }
-        },
-        false -> (|windows_filesystem|::WindowsMetadataResult::Error { code: 87 })
+    let outcome: |windows_filesystem|::WindowsMetadataResult = match raw_path.length < 512 {
+        true -> blocks? windows_read_metadata_with_capacity::<512>(path, flags),
+        false -> blocks? windows_read_metadata_with_capacity::<32768>(path, flags)
     };
     outcome
 }
@@ -121,29 +90,17 @@ machine windows_metadata_owned_handle(
     reaches |authority|::FilesystemMetadataQuery
     blocks?
 {
-    let outcome: |windows_filesystem|::WindowsMetadataResult = blocks? windows_query_metadata(handle);
+    let query_result: |windows_filesystem|::WindowsMetadataResult = blocks? windows_query_metadata(handle);
     let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(handle);
-    windows_metadata_completion(outcome, released)
-}
-
-machine windows_metadata_completion(
-    outcome: |windows_filesystem|::WindowsMetadataResult,
-    released: i32
-) -> |windows_filesystem|::WindowsMetadataResult {
-    transition outcome {
-        |windows_filesystem|::WindowsMetadataResult::Error { code } -> (|windows_filesystem|::WindowsMetadataResult::Error { code: code }),
-        |windows_filesystem|::WindowsMetadataResult::Value { metadata } -> checked(metadata, released)
-    }
-
-    machine checked(
-        metadata: |windows_filesystem|::WindowsFileMetadata,
-        released: i32
-    ) -> |windows_filesystem|::WindowsMetadataResult {
-        transition released == 0 {
-            true -> (|windows_filesystem|::WindowsMetadataResult::Value { metadata: metadata }),
-            false -> (windows_metadata_error())
-        }
-    }
+    let outcome: |windows_filesystem|::WindowsMetadataResult = match query_result {
+        |windows_filesystem|::WindowsMetadataResult::Error { code } -> |windows_filesystem|::WindowsMetadataResult::Error { code: code },
+        |windows_filesystem|::WindowsMetadataResult::Value { metadata } ->
+            match released == 0 {
+                true -> |windows_filesystem|::WindowsMetadataResult::Value { metadata: metadata },
+                false -> windows_metadata_error()
+            }
+    };
+    outcome
 }
 
 // `GetFileInformationByHandleEx` rejects pipes. Clear `GetLastError` before
@@ -169,56 +126,34 @@ machine windows_metadata_disk_file(
     blocks?
 {
     let raw: i64 = |numeric|::narrow_u64_to_i64_wrapping(handle);
-    transition raw != 0 && raw != -1 {
-        true -> blocks? classify(raw),
-        false -> refused(6)
-    }
-
-    machine classify(
-        handle: i64
-    ) -> i64
-        ensures result != -1
-        requires handle != 0 && handle != -1
-        blocks?
-    {
-        |windows_native_io|::WindowsFilesystemIo::c_set_last_error(0);
-        let kind: u32 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::file_type(handle);
-        transition kind == 1 {
-            true -> (handle),
-            false -> other(kind)
+    let outcome: i64 = match raw != 0 && raw != -1 {
+        false -> {
+            |windows_native_io|::WindowsFilesystemIo::c_set_last_error(6);
+            0
+        },
+        true -> {
+            |windows_native_io|::WindowsFilesystemIo::c_set_last_error(0);
+            let kind: u32 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::file_type(raw);
+            match kind == 1 {
+                true -> raw,
+                false -> {
+                    let error_code: u32 = match kind == 0 {
+                        true -> {
+                            let last_error: u32 = |windows_native_io|::WindowsFilesystemIo::c_get_last_error();
+                            match last_error != 0 {
+                                true -> last_error,
+                                false -> 50
+                            }
+                        },
+                        false -> 50
+                    };
+                    |windows_native_io|::WindowsFilesystemIo::c_set_last_error(error_code);
+                    0
+                }
+            }
         }
-    }
-
-    machine other(
-        kind: u32
-    ) -> i64
-        ensures result != -1
-    {
-        transition kind == 0 {
-            true -> unknown(),
-            false -> refused(50)
-        }
-    }
-
-    machine unknown(
-    ) -> i64
-        ensures result != -1
-    {
-        let code: u32 = |windows_native_io|::WindowsFilesystemIo::c_get_last_error();
-        transition code != 0 {
-            true -> refused(code),
-            false -> refused(50)
-        }
-    }
-
-    machine refused(
-        code: u32
-    ) -> i64
-        ensures result != -1
-    {
-        |windows_native_io|::WindowsFilesystemIo::c_set_last_error(code);
-        0
-    }
+    };
+    outcome
 }
 
 machine windows_query_metadata(
@@ -228,106 +163,74 @@ machine windows_query_metadata(
     blocks?
 {
     let classified: i64 in |metadata_native|::WindowsDiskFileOrAbsent = blocks? windows_classify_metadata_disk_file(handle);
-    transition (classified as - |metadata_native|::WindowsDiskFileOrAbsent) != 0 {
-        true -> blocks? basic(classified),
-        false -> (windows_metadata_error())
-    }
-
-    machine basic(
-        handle: i64 in |metadata_native|::WindowsDiskFileOrAbsent
-    ) -> |windows_filesystem|::WindowsMetadataResult
-        requires (handle as - |metadata_native|::WindowsDiskFileOrAbsent) != 0
-        blocks?
-    {
-        mutable basic: |metadata_native|::WindowsNativeFileBasicInfo;
-        let succeeded: i32 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::basic(handle, 0, @mutable basic, 40);
-        transition succeeded != 0 {
-            true -> blocks? standard(handle, basic),
-            false -> (windows_metadata_error())
-        }
-    }
-
-    machine standard(
-        handle: i64 in |metadata_native|::WindowsDiskFileOrAbsent,
-        basic: |metadata_native|::WindowsNativeFileBasicInfo
-    ) -> |windows_filesystem|::WindowsMetadataResult
-        requires (handle as - |metadata_native|::WindowsDiskFileOrAbsent) != 0
-        blocks?
-    {
-        mutable standard: |metadata_native|::WindowsNativeFileStandardInfo;
-        let succeeded: i32 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::standard(handle, 1, @mutable standard, 24);
-        transition succeeded != 0 {
-            true -> blocks? attributes(handle, basic, standard),
-            false -> (windows_metadata_error())
-        }
-    }
-
-    machine attributes(
-        handle: i64 in |metadata_native|::WindowsDiskFileOrAbsent,
-        basic: |metadata_native|::WindowsNativeFileBasicInfo,
-        standard: |metadata_native|::WindowsNativeFileStandardInfo
-    ) -> |windows_filesystem|::WindowsMetadataResult
-        requires (handle as - |metadata_native|::WindowsDiskFileOrAbsent) != 0
-        blocks?
-    {
-        // FILE_BASIC_INFO already carries the attributes. Only reparse
-        // points need a second query to distinguish links from other tags.
-        let attributes: u32 = basic.attributes;
-        let outcome: |windows_filesystem|::WindowsMetadataResult = match (attributes & 1024) == 0 {
-            true -> blocks? file_id(handle, basic, standard, |metadata_native|::WindowsNativeFileAttributeTagInfo { attributes: attributes, reparse_tag: 0 }),
-            false -> {
-                mutable tag: |metadata_native|::WindowsNativeFileAttributeTagInfo;
-                let succeeded: i32 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::attribute_tag(handle, 9, @mutable tag, 8);
-                match succeeded != 0 {
-                    true -> blocks? file_id(handle, basic, standard, tag),
-                    false -> windows_metadata_error()
+    let outcome: |windows_filesystem|::WindowsMetadataResult = match (classified as - |metadata_native|::WindowsDiskFileOrAbsent) != 0 {
+        false -> windows_metadata_error(),
+        true -> {
+            mutable basic: |metadata_native|::WindowsNativeFileBasicInfo;
+            let basic_ok: i32 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::basic(classified, 0, @mutable basic, 40);
+            match basic_ok != 0 {
+                false -> windows_metadata_error(),
+                true -> {
+                    mutable standard: |metadata_native|::WindowsNativeFileStandardInfo;
+                    let standard_ok: i32 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::standard(classified, 1, @mutable standard, 24);
+                    match standard_ok != 0 {
+                        false -> windows_metadata_error(),
+                        true -> {
+                            // FILE_BASIC_INFO already carries the attributes. Only reparse
+                            // points need a second query to distinguish links from other tags.
+                            mutable tag: |metadata_native|::WindowsNativeFileAttributeTagInfo = |metadata_native|::WindowsNativeFileAttributeTagInfo {
+                                attributes: basic.attributes,
+                                reparse_tag: 0
+                            };
+                            let tag_ok: bool8 = match (basic.attributes & 1024) == 0 {
+                                true -> true,
+                                false -> (blocks? |metadata_native|::WindowsFilesystemMetadataIo::attribute_tag(classified, 9, @mutable tag, 8)) != 0
+                            };
+                            match tag_ok {
+                                false -> windows_metadata_error(),
+                                true -> {
+                                    mutable identifier: |metadata_native|::WindowsNativeFileIdInfo;
+                                    let has_id: bool8 = (blocks? |metadata_native|::WindowsFilesystemMetadataIo::file_id(
+                                        classified,
+                                        18,
+                                        @mutable identifier,
+                                        24
+                                    )) != 0;
+                                    let volume_serial_number: u64 = match has_id {
+                                        true -> identifier.volume_serial_number,
+                                        false -> 0
+                                    };
+                                    let file_id_low: u64 = match has_id {
+                                        true -> identifier.file_id_low,
+                                        false -> 0
+                                    };
+                                    let file_id_high: u64 = match has_id {
+                                        true -> identifier.file_id_high,
+                                        false -> 0
+                                    };
+                                    |windows_filesystem|::WindowsMetadataResult::Value {
+                                        metadata: |windows_filesystem|::WindowsFileMetadata {
+                                            length: standard.length,
+                                            links: standard.links,
+                                            attributes: tag.attributes,
+                                            reparse_tag: tag.reparse_tag,
+                                            creation_ticks: basic.creation_ticks,
+                                            access_ticks: basic.access_ticks,
+                                            write_ticks: basic.write_ticks,
+                                            change_ticks: basic.change_ticks,
+                                            has_file_id: has_id,
+                                            volume_serial_number: volume_serial_number,
+                                            file_id_low: file_id_low,
+                                            file_id_high: file_id_high
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
-        };
-        outcome
-    }
-
-    machine file_id(
-        handle: i64 in |metadata_native|::WindowsDiskFileOrAbsent,
-        basic: |metadata_native|::WindowsNativeFileBasicInfo,
-        standard: |metadata_native|::WindowsNativeFileStandardInfo,
-        tag: |metadata_native|::WindowsNativeFileAttributeTagInfo
-    ) -> |windows_filesystem|::WindowsMetadataResult
-        requires (handle as - |metadata_native|::WindowsDiskFileOrAbsent) != 0
-        blocks?
-    {
-        mutable identifier: |metadata_native|::WindowsNativeFileIdInfo;
-        let succeeded: i32 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::file_id(handle, 18, @mutable identifier, 24);
-        transition succeeded != 0 {
-            true -> value(basic, standard, tag, true, identifier.volume_serial_number, identifier.file_id_low, identifier.file_id_high),
-            false -> value(basic, standard, tag, false, 0, 0, 0)
         }
-    }
-
-    machine value(
-        basic: |metadata_native|::WindowsNativeFileBasicInfo,
-        standard: |metadata_native|::WindowsNativeFileStandardInfo,
-        tag: |metadata_native|::WindowsNativeFileAttributeTagInfo,
-        has_file_id: bool8,
-        volume_serial_number: u64,
-        file_id_low: u64,
-        file_id_high: u64
-    ) -> |windows_filesystem|::WindowsMetadataResult {
-        |windows_filesystem|::WindowsMetadataResult::Value {
-            metadata: |windows_filesystem|::WindowsFileMetadata {
-                length: standard.length,
-                links: standard.links,
-                attributes: tag.attributes,
-                reparse_tag: tag.reparse_tag,
-                creation_ticks: basic.creation_ticks,
-                access_ticks: basic.access_ticks,
-                write_ticks: basic.write_ticks,
-                change_ticks: basic.change_ticks,
-                has_file_id: has_file_id,
-                volume_serial_number: volume_serial_number,
-                file_id_low: file_id_low,
-                file_id_high: file_id_high
-            }
-        }
-    }
+    };
+    outcome
 }

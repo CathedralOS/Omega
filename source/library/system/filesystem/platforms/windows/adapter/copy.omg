@@ -22,140 +22,60 @@ machine windows_filesystem_copy(
     blocks?
     terminates?
 {
-    transition capacity <= buffer.length {
-        true -> blocks? acquire(from, to, buffer, capacity),
-        false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput })
-    }
-
-    machine acquire(
-        from: @[u8] in |paths|::Path,
-        to: @[u8] in |paths|::Path,
-        buffer: @mutable [u8],
-        capacity: u64
-    ) -> |filesystem|::IoResult
-        blocks?
-        terminates?
-    {
-        let acquired: |filesystem|::OpenResult = blocks? |handles|::windows_filesystem_open(from);
-        transition acquired {
-            |filesystem|::OpenResult::Error { kind } -> (|filesystem|::IoResult::Error { kind: kind }),
-            |filesystem|::OpenResult::Ok { file } -> blocks? metadata(file, to, buffer, capacity)
-        }
-    }
-
-    machine metadata(
-        source: |filesystem|::File,
-        to: @[u8] in |paths|::Path,
-        buffer: @mutable [u8],
-        capacity: u64
-    ) -> |filesystem|::IoResult
-        blocks?
-        terminates?
-    {
-        let result: |filesystem|::MetadataResult = blocks? |metadata|::windows_filesystem_metadata(source);
-        transition result {
-            |filesystem|::MetadataResult::Error { kind } -> blocks? failed(source, kind),
-            |filesystem|::MetadataResult::Ok { meta } -> blocks? read(source, to, buffer, capacity, meta.permissions)
-        }
-    }
-
-    machine failed(
-        file: |filesystem|::File,
-        kind: |filesystem|::ErrorKind
-    ) -> |filesystem|::IoResult
-        blocks?
-    {
-        let released: |filesystem|::UnitResult = blocks? |handles|::windows_filesystem_close(file);
-        |filesystem|::IoResult::Error { kind: kind }
-    }
-
-    machine read(
-        source: |filesystem|::File,
-        to: @[u8] in |paths|::Path,
-        buffer: @mutable [u8],
-        capacity: u64,
-        permissions: |filesystem|::Permissions
-    ) -> |filesystem|::IoResult
-        blocks?
-        terminates?
-    {
-        let result: |filesystem|::IoResult = blocks? |handles|::windows_filesystem_read(source, buffer, capacity);
-        let released: |filesystem|::UnitResult = blocks? |handles|::windows_filesystem_close(source);
-        let finished: |filesystem|::IoResult = |sequences|::windows_filesystem_finish_read(result, released);
-        transition finished {
-            |filesystem|::IoResult::Error { kind } -> (|filesystem|::IoResult::Error { kind: kind }),
-            |filesystem|::IoResult::Ok { count } -> blocks? bounded(to, buffer, count, permissions)
-        }
-    }
-
-    machine bounded(
-        to: @[u8] in |paths|::Path,
-        buffer: @mutable [u8],
-        count: u64,
-        permissions: |filesystem|::Permissions
-    ) -> |filesystem|::IoResult
-        blocks?
-        terminates?
-    {
-        transition count <= buffer.length {
-            true -> blocks? destination(to, buffer, count, permissions),
-            false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other })
-        }
-    }
-
-    machine destination(
-        to: @[u8] in |paths|::Path,
-        buffer: @mutable [u8],
-        count: u64,
-        permissions: |filesystem|::Permissions
-    ) -> |filesystem|::IoResult
-        requires count <= buffer.length
-        blocks?
-        terminates?
-    {
-        // GENERIC_WRITE plus FILE_READ_ATTRIBUTES allows the permission update
-        // to preserve unrelated attributes on this same object. Ordinary write
-        // opens need not acquire the extra query right just for this algorithm.
-        // FILE_ATTRIBUTE_NORMAL | SECURITY_SQOS_PRESENT (Anonymous).
-        let handle: u64 = blocks? |windows_filesystem|::WindowsFilesystemHost::create_file(to, 1073741952, 7, 2, 1048704);
-        let acquired: |filesystem|::OpenResult = |handles|::windows_filesystem_opened(handle);
-        transition acquired {
-            |filesystem|::OpenResult::Error { kind } -> (|filesystem|::IoResult::Error { kind: kind }),
-            |filesystem|::OpenResult::Ok { file } -> blocks? write(file, buffer, count, permissions)
-        }
-    }
-
-    machine write(
-        destination: |filesystem|::File,
-        buffer: @mutable [u8],
-        count: u64,
-        permissions: |filesystem|::Permissions
-    ) -> |filesystem|::IoResult
-        requires count <= buffer.length
-        blocks?
-        terminates?
-    {
-        let bytes: @[u8] = @buffer[0..count];
-        let result: |filesystem|::UnitResult = blocks? |sequences|::windows_filesystem_write_complete(destination, bytes);
-        transition result {
-            |filesystem|::UnitResult::Error { kind } -> blocks? failed(destination, kind),
-            |filesystem|::UnitResult::Ok -> blocks? restore(destination, count, permissions)
-        }
-    }
-
-    machine restore(
-        destination: |filesystem|::File,
-        count: u64,
-        permissions: |filesystem|::Permissions
-    ) -> |filesystem|::IoResult
-        blocks?
-    {
-        let result: |filesystem|::UnitResult = blocks? |metadata|::windows_filesystem_set_file_permissions(destination, permissions);
-        let released: |filesystem|::UnitResult = blocks? |handles|::windows_filesystem_close(destination);
-        let finished: |filesystem|::UnitResult = |sequences|::windows_filesystem_finish_unit(result, released);
-        transition finished {
-            |filesystem|::UnitResult::Error { kind } -> (|filesystem|::IoResult::Error { kind: kind }),
-            |filesystem|::UnitResult::Ok -> (|filesystem|::IoResult::Ok { count: count })
-        }
-    }
+    let outcome: |filesystem|::IoResult = match capacity <= buffer.length {
+        false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+        true ->
+            match blocks? |handles|::windows_filesystem_open(from) {
+                |filesystem|::OpenResult::Error { kind } -> |filesystem|::IoResult::Error { kind: kind },
+                |filesystem|::OpenResult::Ok { file as source } ->
+                    match blocks? |metadata|::windows_filesystem_metadata(source) {
+                        |filesystem|::MetadataResult::Error { kind } -> {
+                            let released: |filesystem|::UnitResult = blocks? |handles|::windows_filesystem_close(source);
+                            |filesystem|::IoResult::Error { kind: kind }
+                        },
+                        |filesystem|::MetadataResult::Ok { meta } -> {
+                            let read_result: |filesystem|::IoResult = blocks? |handles|::windows_filesystem_read(source, buffer, capacity);
+                            let source_closed: |filesystem|::UnitResult = blocks? |handles|::windows_filesystem_close(source);
+                            match |sequences|::windows_filesystem_finish_read(read_result, source_closed) {
+                                |filesystem|::IoResult::Error { kind } -> |filesystem|::IoResult::Error { kind: kind },
+                                |filesystem|::IoResult::Ok { count } ->
+                                    match count <= buffer.length {
+                                        false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other },
+                                        true -> {
+                                            // GENERIC_WRITE plus FILE_READ_ATTRIBUTES allows the permission update
+                                            // to preserve unrelated attributes on this same object. Ordinary write
+                                            // opens need not acquire the extra query right just for this algorithm.
+                                            // FILE_ATTRIBUTE_NORMAL | SECURITY_SQOS_PRESENT (Anonymous).
+                                            let handle: u64 = blocks? |windows_filesystem|::WindowsFilesystemHost::create_file(to, 1073741952, 7, 2, 1048704);
+                                            match |handles|::windows_filesystem_opened(handle) {
+                                                |filesystem|::OpenResult::Error { kind } -> |filesystem|::IoResult::Error { kind: kind },
+                                                |filesystem|::OpenResult::Ok { file as destination } -> {
+                                                    let bytes: @[u8] = @buffer[0..count];
+                                                    match blocks? |sequences|::windows_filesystem_write_complete(destination, bytes) {
+                                                        |filesystem|::UnitResult::Error { kind } -> {
+                                                            let released: |filesystem|::UnitResult = blocks? |handles|::windows_filesystem_close(destination);
+                                                            |filesystem|::IoResult::Error { kind: kind }
+                                                        },
+                                                        |filesystem|::UnitResult::Ok -> {
+                                                            let restored: |filesystem|::UnitResult = blocks? |metadata|::windows_filesystem_set_file_permissions(
+                                                                destination,
+                                                                meta.permissions
+                                                            );
+                                                            let destination_closed: |filesystem|::UnitResult = blocks? |handles|::windows_filesystem_close(destination);
+                                                            match |sequences|::windows_filesystem_finish_unit(restored, destination_closed) {
+                                                                |filesystem|::UnitResult::Error { kind } -> |filesystem|::IoResult::Error { kind: kind },
+                                                                |filesystem|::UnitResult::Ok -> |filesystem|::IoResult::Ok { count: count }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    };
+    outcome
 }

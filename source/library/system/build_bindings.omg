@@ -71,6 +71,18 @@ machine synch_export<const ExportLength: u64>(
     pe_export::<32, ExportLength>("api-ms-win-core-synch-l1-2-0.dll", export_name)
 }
 
+machine ntdll_export<const ExportLength: u64>(
+    export_name: [u8; ExportLength]
+) -> |native|::ForeignBinding<9, ExportLength, 0> {
+    pe_export::<9, ExportLength>("ntdll.dll", export_name)
+}
+
+machine msvcrt_export<const ExportLength: u64>(
+    export_name: [u8; ExportLength]
+) -> |native|::ForeignBinding<10, ExportLength, 0> {
+    pe_export::<10, ExportLength>("msvcrt.dll", export_name)
+}
+
 machine wasm_import<const ModuleLength: u64, const NameLength: u64>(
     module_name: [u8; ModuleLength],
     import_name: [u8; NameLength]
@@ -78,4 +90,16 @@ machine wasm_import<const ModuleLength: u64, const NameLength: u64>(
     |native|::ForeignBinding::DllImport {
         import: |native|::DllImport::WasmImport { module: module_name, name: import_name }
     }
+}
+
+machine wasi_p1_import<const NameLength: u64>(
+    import_name: [u8; NameLength]
+) -> |native|::ForeignBinding<22, NameLength, 0> {
+    wasm_import::<22, NameLength>("wasi_snapshot_preview1", import_name)
+}
+
+machine wasi_p2_filesystem_types_import<const NameLength: u64>(
+    import_name: [u8; NameLength]
+) -> |native|::ForeignBinding<27, NameLength, 0> {
+    wasm_import::<27, NameLength>("wasi:filesystem/types@0.2.0", import_name)
 }

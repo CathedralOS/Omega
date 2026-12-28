@@ -15,42 +15,20 @@ use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 // buffer into the caller's slice without intermediate UTF-16 or UTF-8 copies.
 // Like POSIX `readlink`, a full buffer may hold only a prefix of the target path.
 
-machine windows_open_reparse_small(
+machine windows_open_reparse_with_capacity<const Capacity: u64>(
     raw_path: @[u8]
 ) -> i64
+    requires Capacity > 0
     ensures result != -1
     reaches |authority|::FilesystemMetadataQuery
     blocks?
 {
-    mutable wide: [u16; 2048];
+    mutable wide: [u16; Capacity];
     let units: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
-    wide[2047] = 0;
+    wide[Capacity - 1] = 0;
     let outcome: i64 = match units > 0 {
         true -> {
-            let handle: i64 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::open_attributes::<2048>(@wide, 128, 7, 0, 3, 36700160, 0);
-            match handle != 0 && handle != -1 {
-                true -> handle,
-                false -> 0
-            }
-        },
-        false -> 0
-    };
-    outcome
-}
-
-machine windows_open_reparse_large(
-    raw_path: @[u8]
-) -> i64
-    ensures result != -1
-    reaches |authority|::FilesystemMetadataQuery
-    blocks?
-{
-    mutable wide: [u16; 32768];
-    let units: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
-    wide[32767] = 0;
-    let outcome: i64 = match units > 0 {
-        true -> {
-            let handle: i64 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::open_attributes::<32768>(@wide, 128, 7, 0, 3, 36700160, 0);
+            let handle: i64 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::open_attributes::<Capacity>(@wide, 128, 7, 0, 3, 36700160, 0);
             match handle != 0 && handle != -1 {
                 true -> handle,
                 false -> 0
@@ -68,8 +46,8 @@ machine windows_open_reparse(
     blocks?
 {
     let handle: i64 = match raw_path.length < 2048 {
-        true -> blocks? windows_open_reparse_small(raw_path),
-        false -> blocks? windows_open_reparse_large(raw_path)
+        true -> blocks? windows_open_reparse_with_capacity::<2048>(raw_path),
+        false -> blocks? windows_open_reparse_with_capacity::<32768>(raw_path)
     };
     handle as + |private_handle|::WindowsPrivateNonalertFileOrAbsent
 }
@@ -84,42 +62,27 @@ machine windows_filesystem_native_read_link(
 {
     let raw_path: @[u8] = path as - |paths|::Path;
     let outcome: i64 = match count > 0 && count <= output.length && raw_path.length < 32768 {
+        false -> -87,
         true -> {
             let handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent = blocks? windows_open_reparse(raw_path);
             match (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 {
-                true -> blocks? query(handle, output, count),
-                false -> (|control|::windows_filesystem_native_failure_i64())
+                false -> |control|::windows_filesystem_native_failure_i64(),
+                true -> {
+                    let query_result: i64 = blocks? windows_reparse_query(handle, output, count);
+                    let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(|numeric|::narrow_i64_to_u64_wrapping(handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent));
+                    match query_result < 0 {
+                        true -> query_result,
+                        false ->
+                            match released < 0 {
+                                true -> |numeric|::widen_i32_to_i64(released),
+                                false -> query_result
+                            }
+                    }
+                }
             }
-        },
-        false -> (-87)
+        }
     };
     outcome
-
-    machine query(
-        handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
-        output: @mutable [u8],
-        count: u64
-    ) -> i64
-        requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && count > 0 && count <= output.length
-        blocks?
-    {
-        let result: i64 = blocks? windows_reparse_query(handle, output, count);
-        let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(|numeric|::narrow_i64_to_u64_wrapping(handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent));
-        transition result < 0 {
-            true -> (result),
-            false -> complete(result, released)
-        }
-    }
-
-    machine complete(
-        result: i64,
-        released: i32
-    ) -> i64 {
-        transition released < 0 {
-            true -> (|numeric|::widen_i32_to_i64(released)),
-            false -> (result)
-        }
-    }
 }
 
 machine windows_reparse_query(
@@ -134,60 +97,40 @@ machine windows_reparse_query(
     mutable data: |reparse_native|::WindowsNativeReparseData;
     mutable returned: u32 = 0;
     let succeeded: i32 = blocks? |reparse_native|::WindowsFilesystemReparseIo::query(handle, 589992, 0, 0, @mutable data, 16384, @mutable returned, 0);
-    transition succeeded != 0 {
-        true -> decode_direct(@mutable data, returned, output, count),
-        false -> (|control|::windows_filesystem_native_failure_i64())
-    }
-
-    machine decode_direct(
-        data: @mutable |reparse_native|::WindowsNativeReparseData,
-        returned: u32,
-        output: @mutable [u8],
-        count: u64
-    ) -> i64
-        requires count > 0 && count <= output.length
-    {
-        let span: |reparse_data|::ReparseTargetSpan = |reparse_data|::windows_reparse_target_span(data, returned);
-        let outcome: i64 = match span.status == 0 && span.start <= 8184 && span.units > 0 && span.units <= 8184 - span.start {
-            true -> {
-                match span.rewrite_nt_prefix && span.units > 4 && span.start <= 8180 {
-                    true -> {
-                        data.rest[span.start + 1] = 92;
-                    },
-                    false -> {}
-                };
-                encode_prefix(@data.rest[span.start..(span.start + span.units)], output, count)
-            },
-            false ->
-                match span.status < 0 {
-                    true -> span.status,
-                    false -> (-31)
-                }
-        };
-        outcome
-    }
-
-    machine encode_prefix(
-        units: @[u16],
-        output: @mutable [u8],
-        count: u64
-    ) -> i64
-        requires count > 0 && count <= output.length
-    {
-        let outcome: i64 = match |utf16|::to_utf8(units, @mutable output[0..count]) {
-            |utf16|::Conversion::Ok { length } ->
-                match length <= count && length <= 24576 {
-                    true -> |numeric|::narrow_u64_to_i64_exact(length),
-                    false -> (-31)
+    let outcome: i64 = match succeeded != 0 {
+        false -> |control|::windows_filesystem_native_failure_i64(),
+        true -> {
+            let span: |reparse_data|::ReparseTargetSpan = |reparse_data|::windows_reparse_target_span(@data, returned);
+            match span.status == 0 && span.start <= 8184 && span.units > 0 && span.units <= 8184 - span.start {
+                true -> {
+                    match span.rewrite_nt_prefix && span.units > 4 && span.start <= 8180 {
+                        true -> {
+                            data.rest[span.start + 1] = 92;
+                        },
+                        false -> {}
+                    };
+                    match |utf16|::to_utf8(@data.rest[span.start..(span.start + span.units)], @mutable output[0..count]) {
+                        |utf16|::Conversion::Ok { length } ->
+                            match length <= count && length <= 24576 {
+                                true -> |numeric|::narrow_u64_to_i64_exact(length),
+                                false -> -31
+                            },
+                        |utf16|::Conversion::InsufficientStorage { .. } ->
+                            match count <= 24576 {
+                                true -> |numeric|::narrow_u64_to_i64_exact(count),
+                                false -> -31
+                            },
+                        |utf16|::Conversion::InvalidEncoding -> -1113,
+                        |utf16|::Conversion::Overflow -> -31
+                    }
                 },
-            |utf16|::Conversion::InsufficientStorage { .. } ->
-                match count <= 24576 {
-                    true -> |numeric|::narrow_u64_to_i64_exact(count),
-                    false -> (-31)
-                },
-            |utf16|::Conversion::InvalidEncoding -> (-1113),
-            |utf16|::Conversion::Overflow -> (-31)
-        };
-        outcome
-    }
+                false ->
+                    match span.status < 0 {
+                        true -> span.status,
+                        false -> -31
+                    }
+            }
+        }
+    };
+    outcome
 }

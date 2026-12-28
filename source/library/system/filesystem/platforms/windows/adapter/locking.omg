@@ -1,50 +1,9 @@
 use filesystem/filesystem.omg;
 use filesystem/platforms/windows/adapter/errors.omg;
-use filesystem/platforms/windows/filesystem_host.omg as windows_filesystem;
 
 // Portable locking is ordinary same-object Windows range locking. Only a
 // try-acquisition's ERROR_LOCK_VIOLATION denotes contention; invalid handles,
 // denied access and unmatched unlocks remain errors. No service reach is added.
-
-machine windows_filesystem_lock(
-    file: |filesystem|::File
-) -> |filesystem|::UnitResult
-    blocks?
-{
-    |errors|::windows_filesystem_unit(blocks? |windows_filesystem|::WindowsFilesystemHost::lock_file(file.handle, true, false))
-}
-
-machine windows_filesystem_lock_shared(
-    file: |filesystem|::File
-) -> |filesystem|::UnitResult
-    blocks?
-{
-    |errors|::windows_filesystem_unit(blocks? |windows_filesystem|::WindowsFilesystemHost::lock_file(file.handle, false, false))
-}
-
-machine windows_filesystem_try_lock(
-    file: |filesystem|::File
-) -> |filesystem|::TryLockResult
-    blocks?
-{
-    windows_filesystem_try_lock_result(blocks? |windows_filesystem|::WindowsFilesystemHost::lock_file(file.handle, true, true))
-}
-
-machine windows_filesystem_try_lock_shared(
-    file: |filesystem|::File
-) -> |filesystem|::TryLockResult
-    blocks?
-{
-    windows_filesystem_try_lock_result(blocks? |windows_filesystem|::WindowsFilesystemHost::lock_file(file.handle, false, true))
-}
-
-machine windows_filesystem_unlock(
-    file: |filesystem|::File
-) -> |filesystem|::UnitResult
-    blocks?
-{
-    |errors|::windows_filesystem_unit(blocks? |windows_filesystem|::WindowsFilesystemHost::unlock_file(file.handle))
-}
 
 machine windows_filesystem_try_lock_result(
     status: i32
@@ -52,7 +11,9 @@ machine windows_filesystem_try_lock_result(
     let outcome: |filesystem|::TryLockResult = match status {
         0 -> |filesystem|::TryLockResult::Acquired,
         -33 -> |filesystem|::TryLockResult::WouldBlock,
-        _ -> (|filesystem|::TryLockResult::Error { kind: |errors|::windows_filesystem_status_error(status as i64) })
+        _ -> |filesystem|::TryLockResult::Error {
+                kind: |errors|::windows_filesystem_status_error(status as i64)
+            }
     };
     outcome
 }

@@ -1,27 +1,69 @@
+use filesystem/platforms/darwin/arm64/posix_filesystem_native.omg as darwin_native;
 use filesystem/platforms/darwin/x86_64/posix_filesystem_io.omg as darwin_x86_fs_io;
 use filesystem/filesystem_host.omg as paths;
-use filesystem/platforms/posix/filesystem_adapter.omg as adapter;
 use filesystem/platforms/posix/filesystem_host.omg as raw_filesystem_host;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
-use {omega}/language/core/math/math.omg;
-use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 // Byte-view `PosixFilesystemHost` operations for `macos_x86_64` over libSystem.
-// Non-byte-view Darwin filesystem operations share `filesystem/platforms/darwin/arm64/posix_filesystem.omg`;
+// Non-byte-view Darwin filesystem operations share `filesystem/platforms/darwin/arm64/posix_filesystem_native.omg`;
 // byte-view leaves carry the explicit System V AMD64 byte-view calling policy here.
 
-machine darwin_x86_failure_i64(
-) -> i64 {
-    let code: i64 = |numeric|::widen_i32_to_i64(|adapter|::posix_errno());
-    0 - code
-}
+DarwinX86ByteViewIo satisfies |darwin_native|::DarwinByteViewIo {
+    machine c_read(
+        file_descriptor: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        reaches |authority|::FilesystemContentRead
+    {
+        |darwin_x86_fs_io|::PosixFilesystemDarwinX86ByteViews::c_read(file_descriptor, buffer)
+    }
 
-machine darwin_x86_normalize_i64(
-    outcome: i64
-) -> i64 {
-    transition outcome < 0 {
-        true -> darwin_x86_failure_i64(),
-        _ -> outcome
+    machine c_write(
+        file_descriptor: i32,
+        bytes: @[u8]
+    ) -> i64
+        reaches |authority|::FilesystemContentWrite
+    {
+        |darwin_x86_fs_io|::PosixFilesystemDarwinX86ByteViews::c_write(file_descriptor, bytes)
+    }
+
+    machine c_read_at(
+        file_descriptor: i32,
+        buffer: @mutable [u8],
+        offset: i64
+    ) -> i64
+        reaches |authority|::FilesystemContentRead
+    {
+        |darwin_x86_fs_io|::PosixFilesystemDarwinX86ByteViews::c_read_at(file_descriptor, buffer, offset)
+    }
+
+    machine c_write_at(
+        file_descriptor: i32,
+        bytes: @[u8],
+        offset: i64
+    ) -> i64
+        reaches |authority|::FilesystemContentWrite
+    {
+        |darwin_x86_fs_io|::PosixFilesystemDarwinX86ByteViews::c_write_at(file_descriptor, bytes, offset)
+    }
+
+    machine c_read_link(
+        path: @[u8; 4096],
+        buffer: @mutable [u8]
+    ) -> i64
+        reaches |authority|::FilesystemMetadataQuery
+    {
+        |darwin_x86_fs_io|::PosixFilesystemDarwinX86ByteViews::c_read_link(path, buffer)
+    }
+
+    machine c_read_dir(
+        file_descriptor: i32,
+        buffer: @mutable [u8],
+        position: @mutable i64
+    ) -> i64
+        reaches |authority|::DirectoryEnumeration
+    {
+        |darwin_x86_fs_io|::PosixFilesystemDarwinX86ByteViews::c_read_dir(file_descriptor, buffer, position)
     }
 }
 
@@ -32,9 +74,7 @@ machine macos_x86_64_posix_read(
 ) -> i64 satisfies |raw_filesystem_host|::PosixFilesystemHost::read
     reaches |authority|::FilesystemContentRead
 {
-    let capacity: u64 = |math|::min_u64(count, buffer.length);
-    let outcome: i64 = |darwin_x86_fs_io|::PosixFilesystemDarwinX86ByteViews::c_read(file_descriptor, @mutable buffer[0..capacity]);
-    darwin_x86_normalize_i64(outcome)
+    |darwin_native|::darwin_byte_view_read::<DarwinX86ByteViewIo>(file_descriptor, buffer, count)
 }
 
 machine macos_x86_64_posix_write(
@@ -43,8 +83,7 @@ machine macos_x86_64_posix_write(
 ) -> i64 satisfies |raw_filesystem_host|::PosixFilesystemHost::write
     reaches |authority|::FilesystemContentWrite
 {
-    let outcome: i64 = |darwin_x86_fs_io|::PosixFilesystemDarwinX86ByteViews::c_write(file_descriptor, bytes);
-    darwin_x86_normalize_i64(outcome)
+    |darwin_native|::darwin_byte_view_write::<DarwinX86ByteViewIo>(file_descriptor, bytes)
 }
 
 machine macos_x86_64_posix_read_at(
@@ -55,9 +94,7 @@ machine macos_x86_64_posix_read_at(
 ) -> i64 satisfies |raw_filesystem_host|::PosixFilesystemHost::read_at
     reaches |authority|::FilesystemContentRead
 {
-    let capacity: u64 = |math|::min_u64(count, buffer.length);
-    let outcome: i64 = |darwin_x86_fs_io|::PosixFilesystemDarwinX86ByteViews::c_read_at(file_descriptor, @mutable buffer[0..capacity], offset);
-    darwin_x86_normalize_i64(outcome)
+    |darwin_native|::darwin_byte_view_read_at::<DarwinX86ByteViewIo>(file_descriptor, buffer, count, offset)
 }
 
 machine macos_x86_64_posix_write_at(
@@ -67,8 +104,7 @@ machine macos_x86_64_posix_write_at(
 ) -> i64 satisfies |raw_filesystem_host|::PosixFilesystemHost::write_at
     reaches |authority|::FilesystemContentWrite
 {
-    let outcome: i64 = |darwin_x86_fs_io|::PosixFilesystemDarwinX86ByteViews::c_write_at(file_descriptor, bytes, offset);
-    darwin_x86_normalize_i64(outcome)
+    |darwin_native|::darwin_byte_view_write_at::<DarwinX86ByteViewIo>(file_descriptor, bytes, offset)
 }
 
 machine macos_x86_64_posix_read_link(
@@ -78,22 +114,7 @@ machine macos_x86_64_posix_read_link(
 ) -> i64 satisfies |raw_filesystem_host|::PosixFilesystemHost::read_link
     reaches |authority|::FilesystemMetadataQuery
 {
-    mutable terminated: [u8; 4096];
-    let fits: bool8 = |raw_filesystem_host|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    transition fits {
-        true -> transfer(terminated, buffer, count),
-        _ -> -63
-    }
-
-    machine transfer(
-        terminated: [u8; 4096],
-        buffer: @mutable [u8],
-        count: u64
-    ) -> i64 {
-        let capacity: u64 = |math|::min_u64(count, buffer.length);
-        let outcome: i64 = |darwin_x86_fs_io|::PosixFilesystemDarwinX86ByteViews::c_read_link(@terminated, @mutable buffer[0..capacity]);
-        darwin_x86_normalize_i64(outcome)
-    }
+    |darwin_native|::darwin_byte_view_read_link::<DarwinX86ByteViewIo>(path, buffer, count)
 }
 
 machine macos_x86_64_posix_read_dir(
@@ -104,56 +125,5 @@ machine macos_x86_64_posix_read_dir(
 ) -> i64 satisfies |raw_filesystem_host|::PosixFilesystemHost::read_dir
     reaches |authority|::DirectoryEnumeration
 {
-    let capacity: u64 = |math|::min_u64(count, buffer.length);
-    transition {
-        _ -> transfer(fd, @mutable buffer[0..capacity], position)
-    }
-
-    machine transfer(
-        file_descriptor: i32,
-        buffer: @mutable [u8],
-        position: @mutable i64
-    ) -> i64 {
-        transition {
-            buffer.length >= 1024 -> extended(file_descriptor, buffer, position),
-            _ -> ordinary(file_descriptor, buffer, position)
-        }
-    }
-
-    machine ordinary(
-        file_descriptor: i32,
-        buffer: @mutable [u8],
-        position: @mutable i64
-    ) -> i64 {
-        let outcome: i64 = |darwin_x86_fs_io|::PosixFilesystemDarwinX86ByteViews::c_read_dir(file_descriptor, buffer, position);
-        darwin_x86_normalize_i64(outcome)
-    }
-
-    machine extended(
-        file_descriptor: i32,
-        buffer: @mutable [u8],
-        position: @mutable i64
-    ) -> i64
-        requires buffer.length >= 1024
-    {
-        // ___getdirentries64 reserves four suffix bytes for private EOF flags
-        // at this threshold. Records occupy at most capacity - 4. Preserve the
-        // caller's suffix rather than exposing that auxiliary kernel write.
-        let first_index: u64 = buffer.length - 4;
-        let second_index: u64 = buffer.length - 3;
-        let third_index: u64 = buffer.length - 2;
-        let fourth_index: u64 = buffer.length - 1;
-        let first: u8 = buffer[first_index];
-        let second: u8 = buffer[second_index];
-        let third: u8 = buffer[third_index];
-        let fourth: u8 = buffer[fourth_index];
-        let outcome: i64 = |darwin_x86_fs_io|::PosixFilesystemDarwinX86ByteViews::c_read_dir(file_descriptor, buffer, position);
-        // Capture errno before restoring bytes, including on a failed read.
-        let normalized: i64 = darwin_x86_normalize_i64(outcome);
-        buffer[first_index] = first;
-        buffer[second_index] = second;
-        buffer[third_index] = third;
-        buffer[fourth_index] = fourth;
-        normalized
-    }
+    |darwin_native|::darwin_byte_view_read_dir::<DarwinX86ByteViewIo>(fd, buffer, count, position)
 }

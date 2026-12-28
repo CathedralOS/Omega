@@ -30,6 +30,216 @@ machine posix_metadata_kind(
     }
 }
 
+data PosixDirectoryKind [copy] {
+    case Other;
+    case Directory;
+    case Regular;
+}
+
+data PosixFilesystem
+    requires open_writable >= 0 && open_writable <= 1, open_readable >= 0 && open_readable <= 1, open_creating >= 0 && open_creating <= 1
+{
+    // Typed stat views need the complete buffer at an eight-byte boundary.
+    // The record's u64 scratch fields supply that alignment at its base.
+    stat_buf: [u8; 144];
+    open_flags: i32;
+    open_options: |filesystem|::OpenOptions;
+    open_writable: i32;
+    open_readable: i32;
+    open_creating: i32;
+    directory_descriptor: i32;
+    rd_position: i64;
+    record_offset: u64;
+    batch_length: u64;
+    entry_name: [u8; 765];
+    rda_sub: i32;
+    rda_rc: i32;
+    rda_depth: u64;
+    rda_fd: i32;
+    rda_verdict: i32;
+}
+
+// One open-option flag as its native bit value. Omega has no `bool8 as i32`
+// conversion, so each target's flag encoding reads the bit through this.
+public machine posix_flag_bit(
+    flag: bool8
+) -> i32
+    ensures result == 0 || result == 1
+{
+    transition flag {
+        true -> 1,
+        false -> 0
+    }
+}
+
+// Raw POSIX providers return negative errno on every supported target.
+// Preserve that code; each target maps its own errno catalog to portable kinds.
+machine posix_filesystem_native_error_code_i32(
+    result: i32
+) -> i32 {
+    0i32 -% result
+}
+
+machine posix_filesystem_error_i32(
+    result: i32
+) -> |filesystem|::ErrorKind {
+    |raw_filesystem|::PosixFilesystemTarget::error_kind(posix_filesystem_native_error_code_i32(result))
+}
+
+machine posix_filesystem_error_i64(
+    result: i64
+) -> |filesystem|::ErrorKind {
+    |raw_filesystem|::PosixFilesystemTarget::error_kind(|numeric|::narrow_i64_to_i32_wrapping(0i64 -% result))
+}
+
+machine posix_filesystem_file(
+    descriptor: i32
+) -> |filesystem|::File
+    requires descriptor >= 0
+{
+    |filesystem|::File { handle: (descriptor as u64) + 1 }
+}
+
+machine posix_filesystem_descriptor(
+    file: |filesystem|::File
+) -> i32 {
+    let descriptor: i32 = match file.handle > 0 && file.handle <= 2147483648 {
+        true -> (file.handle - 1) as i32,
+        false -> -1
+    };
+    descriptor
+}
+
+machine posix_unit_result_i32(
+    return_code: i32
+) -> |filesystem|::UnitResult {
+    let outcome: |filesystem|::UnitResult = match return_code == 0 {
+        true -> |filesystem|::UnitResult::Ok,
+        false -> |filesystem|::UnitResult::Error { kind: posix_filesystem_error_i32(return_code) }
+    };
+    outcome
+}
+
+machine posix_open_result(
+    file_descriptor: i32
+) -> |filesystem|::OpenResult {
+    let outcome: |filesystem|::OpenResult = match file_descriptor >= 0 {
+        true -> |filesystem|::OpenResult::Ok { file: posix_filesystem_file(file_descriptor) },
+        false -> |filesystem|::OpenResult::Error { kind: posix_filesystem_error_i32(file_descriptor) }
+    };
+    outcome
+}
+
+machine posix_io_result_i64(
+    byte_count: i64
+) -> |filesystem|::IoResult {
+    let outcome: |filesystem|::IoResult = match byte_count >= 0 {
+        true -> |filesystem|::IoResult::Ok { count: byte_count as u64 },
+        false -> |filesystem|::IoResult::Error { kind: posix_filesystem_error_i64(byte_count) }
+    };
+    outcome
+}
+
+machine posix_metadata_result(
+    filesystem: @mutable PosixFilesystem,
+    return_code: i32
+) -> |filesystem|::MetadataResult {
+    let outcome: |filesystem|::MetadataResult = match return_code == 0 {
+        true -> |raw_filesystem|::PosixFilesystemTarget::decode_metadata(filesystem),
+        false -> |filesystem|::MetadataResult::Error { kind: posix_filesystem_error_i32(return_code) }
+    };
+    outcome
+}
+
+machine posix_filesystem_creation_open_options(
+) -> |filesystem|::OpenOptions {
+    |filesystem|::OpenOptions {
+        read: false,
+        write: true,
+        append: false,
+        truncate: true,
+        create: true,
+        create_new: false
+    }
+}
+
+machine posix_filesystem_empty_open_options(
+) -> |filesystem|::OpenOptions {
+    |filesystem|::OpenOptions {
+        read: false,
+        write: false,
+        append: false,
+        truncate: false,
+        create: false,
+        create_new: false
+    }
+}
+
+machine posix_open_existing(
+    filesystem: @mutable PosixFilesystem,
+    path: @[u8] in |paths|::Path,
+    options: |filesystem|::OpenOptions
+) -> |filesystem|::OpenResult
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+{
+    filesystem.open_options = options;
+    |raw_filesystem|::PosixFilesystemTarget::encode_open_options(filesystem);
+    posix_open_result(|raw_filesystem|::PosixFilesystemHost::open(path, filesystem.open_flags))
+}
+
+machine posix_open_creating(
+    filesystem: @mutable PosixFilesystem,
+    path: @[u8] in |paths|::Path,
+    options: |filesystem|::OpenOptions
+) -> |filesystem|::OpenResult
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+{
+    filesystem.open_options = options;
+    |raw_filesystem|::PosixFilesystemTarget::encode_open_options(filesystem);
+    posix_open_result(|raw_filesystem|::PosixFilesystemHost::open_create(path, filesystem.open_flags, 438))
+}
+
+machine posix_try_lock_file(
+    file: |filesystem|::File,
+    operation: i32
+) -> |filesystem|::TryLockResult {
+    let return_code: i32 = |raw_filesystem|::PosixFilesystemHost::lock_file(posix_filesystem_descriptor(file), operation);
+    let outcome: |filesystem|::TryLockResult = match return_code == 0 {
+        true -> |filesystem|::TryLockResult::Acquired,
+        false -> {
+            let error_number: i32 = posix_filesystem_native_error_code_i32(return_code);
+            match error_number == |raw_filesystem|::PosixFilesystemTarget::would_block_error() {
+                true -> |filesystem|::TryLockResult::WouldBlock,
+                false -> |filesystem|::TryLockResult::Error { kind: posix_filesystem_error_i32(return_code) }
+            }
+        }
+    };
+    outcome
+}
+
+machine posix_encode_timespec_pair(
+    buffer: @mutable [u8; 32],
+    accessed: i64,
+    modified: i64
+) {
+    buffer[0] = |numeric|::narrow_i64_to_u8_wrapping(accessed);
+    buffer[1] = |numeric|::narrow_i64_to_u8_wrapping(accessed >> 8);
+    buffer[2] = |numeric|::narrow_i64_to_u8_wrapping(accessed >> 16);
+    buffer[3] = |numeric|::narrow_i64_to_u8_wrapping(accessed >> 24);
+    buffer[4] = |numeric|::narrow_i64_to_u8_wrapping(accessed >> 32);
+    buffer[5] = |numeric|::narrow_i64_to_u8_wrapping(accessed >> 40);
+    buffer[6] = |numeric|::narrow_i64_to_u8_wrapping(accessed >> 48);
+    buffer[7] = |numeric|::narrow_i64_to_u8_wrapping(accessed >> 56);
+    buffer[16] = |numeric|::narrow_i64_to_u8_wrapping(modified);
+    buffer[17] = |numeric|::narrow_i64_to_u8_wrapping(modified >> 8);
+    buffer[18] = |numeric|::narrow_i64_to_u8_wrapping(modified >> 16);
+    buffer[19] = |numeric|::narrow_i64_to_u8_wrapping(modified >> 24);
+    buffer[20] = |numeric|::narrow_i64_to_u8_wrapping(modified >> 32);
+    buffer[21] = |numeric|::narrow_i64_to_u8_wrapping(modified >> 40);
+    buffer[22] = |numeric|::narrow_i64_to_u8_wrapping(modified >> 48);
+    buffer[23] = |numeric|::narrow_i64_to_u8_wrapping(modified >> 56);
+}
+
 FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     machine create(
         path: @[u8] in |paths|::Path
@@ -37,7 +247,7 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     {
         mutable context: PosixFilesystem;
-        posix_filesystem_create(@mutable context, path)
+        posix_open_creating(@mutable context, path, posix_filesystem_creation_open_options())
     }
 
     machine create_new(
@@ -46,7 +256,18 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     {
         mutable context: PosixFilesystem;
-        posix_filesystem_create_new(@mutable context, path)
+        posix_open_creating(
+            @mutable context,
+            path,
+            |filesystem|::OpenOptions {
+                read: true,
+                write: true,
+                append: false,
+                truncate: false,
+                create: false,
+                create_new: true
+            }
+        )
     }
 
     machine open(
@@ -55,7 +276,7 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     {
         mutable context: PosixFilesystem;
-        posix_filesystem_open(@mutable context, path)
+        posix_open_existing(@mutable context, path, posix_filesystem_empty_open_options())
     }
 
     machine append(
@@ -64,7 +285,18 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     {
         mutable context: PosixFilesystem;
-        posix_filesystem_append(@mutable context, path)
+        posix_open_existing(
+            @mutable context,
+            path,
+            |filesystem|::OpenOptions {
+                read: false,
+                write: false,
+                append: true,
+                truncate: false,
+                create: false,
+                create_new: false
+            }
+        )
     }
 
     machine read(
@@ -74,8 +306,13 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::IoResult
         reaches |authority|::FilesystemContentRead
     {
-        mutable context: PosixFilesystem;
-        posix_filesystem_read(@mutable context, file, buffer, count)
+        // A count larger than the buffer is the caller's error on every target; the
+        // raw read would otherwise clamp it silently.
+        let outcome: |filesystem|::IoResult = match count <= buffer.length {
+            true -> posix_io_result_i64(|raw_filesystem|::PosixFilesystemHost::read(posix_filesystem_descriptor(file), buffer, count)),
+            false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }
+        };
+        outcome
     }
 
     machine write(
@@ -84,31 +321,13 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::IoResult
         reaches |authority|::FilesystemContentWrite
     {
-        mutable context: PosixFilesystem;
-        posix_filesystem_write(@mutable context, file, bytes)
+        posix_io_result_i64(|raw_filesystem|::PosixFilesystemHost::write(posix_filesystem_descriptor(file), bytes))
     }
 
     machine close(
         file: |filesystem|::File
     ) -> |filesystem|::UnitResult {
-        mutable context: PosixFilesystem;
-        let result: i32 = posix_filesystem_close(@mutable context, file);
-        transition result == 0 {
-            true -> closed(),
-            false -> failed(result)
-        }
-
-        machine closed(
-        ) -> |filesystem|::UnitResult {
-            |filesystem|::UnitResult::Ok
-        }
-
-        machine failed(
-            result: i32
-        ) -> |filesystem|::UnitResult {
-            let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(result);
-            |filesystem|::UnitResult::Error { kind: kind }
-        }
+        posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::close(posix_filesystem_descriptor(file)))
     }
 
     machine write_all(
@@ -119,7 +338,21 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     {
         mutable context: PosixFilesystem;
-        posix_filesystem_write_all(@mutable context, path, bytes)
+        context.open_options = posix_filesystem_creation_open_options();
+        |raw_filesystem|::PosixFilesystemTarget::encode_open_options(@mutable context);
+        let descriptor: i32 = |raw_filesystem|::PosixFilesystemHost::open_create(path, context.open_flags, 438);
+        let outcome: |filesystem|::UnitResult = match descriptor >= 0 {
+            false -> |filesystem|::UnitResult::Error { kind: posix_filesystem_error_i32(descriptor) },
+            true -> {
+                let written: |filesystem|::UnitResult = posix_filesystem_write_descriptor(descriptor, bytes);
+                let closed: i32 = |raw_filesystem|::PosixFilesystemHost::close(descriptor);
+                match written {
+                    |filesystem|::UnitResult::Ok -> posix_unit_result_i32(closed),
+                    |filesystem|::UnitResult::Error { kind } -> |filesystem|::UnitResult::Error { kind: kind }
+                }
+            }
+        };
+        outcome
     }
 
     machine read_all(
@@ -129,8 +362,28 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::IoResult
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     {
-        mutable context: PosixFilesystem;
-        posix_filesystem_read_all(@mutable context, path, buffer, count)
+        let outcome: |filesystem|::IoResult = match count <= buffer.length {
+            false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+            true -> {
+                mutable context: PosixFilesystem;
+                context.open_options = posix_filesystem_empty_open_options();
+                |raw_filesystem|::PosixFilesystemTarget::encode_open_options(@mutable context);
+                let descriptor: i32 = |raw_filesystem|::PosixFilesystemHost::open(path, context.open_flags);
+                match descriptor >= 0 {
+                    false -> |filesystem|::IoResult::Error { kind: posix_filesystem_error_i32(descriptor) },
+                    true -> {
+                        let received: i64 = |raw_filesystem|::PosixFilesystemHost::read(descriptor, buffer, count);
+                        let closed: i32 = |raw_filesystem|::PosixFilesystemHost::close(descriptor);
+                        match {
+                            received < 0 -> |filesystem|::IoResult::Error { kind: posix_filesystem_error_i64(received) },
+                            closed != 0 -> |filesystem|::IoResult::Error { kind: posix_filesystem_error_i32(closed) },
+                            _ -> |filesystem|::IoResult::Ok { count: |numeric|::narrow_i64_to_u64_exact(received) }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
     }
 
     machine copy(
@@ -152,7 +405,7 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
         reaches |authority|::FilesystemMetadataQuery
     {
         mutable context: PosixFilesystem;
-        posix_filesystem_exists(@mutable context, path)
+        |raw_filesystem|::PosixFilesystemHost::read_metadata(path, @mutable context.stat_buf) == 0
     }
 
     machine try_exists(
@@ -161,7 +414,13 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
         reaches |authority|::FilesystemMetadataQuery
     {
         mutable context: PosixFilesystem;
-        posix_filesystem_try_exists(@mutable context, path)
+        let return_code: i32 = |raw_filesystem|::PosixFilesystemHost::read_metadata(path, @mutable context.stat_buf);
+        let outcome: |filesystem|::ExistsResult = match {
+            return_code == 0 -> |filesystem|::ExistsResult::Yes,
+            posix_filesystem_native_error_code_i32(return_code) == 2 -> |filesystem|::ExistsResult::No,
+            _ -> |filesystem|::ExistsResult::Error { kind: posix_filesystem_error_i32(return_code) }
+        };
+        outcome
     }
 
     machine metadata_path(
@@ -170,7 +429,8 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
         reaches |authority|::FilesystemMetadataQuery
     {
         mutable context: PosixFilesystem;
-        posix_filesystem_metadata_path(@mutable context, path)
+        let return_code: i32 = |raw_filesystem|::PosixFilesystemHost::read_metadata(path, @mutable context.stat_buf);
+        posix_metadata_result(@mutable context, return_code)
     }
 
     machine symlink_metadata(
@@ -179,7 +439,8 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
         reaches |authority|::FilesystemMetadataQuery
     {
         mutable context: PosixFilesystem;
-        posix_filesystem_symlink_metadata(@mutable context, path)
+        let return_code: i32 = |raw_filesystem|::PosixFilesystemHost::read_symlink_metadata(path, @mutable context.stat_buf);
+        posix_metadata_result(@mutable context, return_code)
     }
 
     machine remove(
@@ -187,8 +448,7 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::UnitResult
         reaches |authority|::FilesystemNamespaceMutation
     {
-        mutable context: PosixFilesystem;
-        posix_filesystem_remove(@mutable context, path)
+        posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::remove(path))
     }
 
     machine create_dir(
@@ -196,8 +456,8 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::UnitResult
         reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     {
-        mutable context: PosixFilesystem;
-        posix_filesystem_create_dir(@mutable context, path)
+        let directory_mode: i32 = 493;
+        posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::create_dir(path, directory_mode))
     }
 
     machine remove_dir(
@@ -205,8 +465,7 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::UnitResult
         reaches |authority|::FilesystemNamespaceMutation
     {
-        mutable context: PosixFilesystem;
-        posix_filesystem_remove_dir(@mutable context, path)
+        posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::remove_dir(path))
     }
 
     machine create_dir_all(
@@ -215,7 +474,7 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
         reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
     {
         mutable context: PosixFilesystem;
-        posix_filesystem_create_dir_all(@mutable context, path)
+        posix_filesystem_mkall_walk(@mutable context, path, 1, path.length)
     }
 
     machine read_dir_is_empty(
@@ -228,14 +487,38 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
         posix_filesystem_read_dir_is_empty(@mutable context, path)
     }
 
+    // A portable read-only request changes only write bits of the live mode;
+    // an exact POSIX request needs no preliminary query. The path-based query
+    // and update are not atomic against concurrent replacement or mode changes.
     machine set_permissions(
         path: @[u8] in |paths|::Path,
         perms: |filesystem|::Permissions
     ) -> |filesystem|::UnitResult
         reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
     {
-        mutable context: PosixFilesystem;
-        posix_filesystem_set_permissions(@mutable context, path, perms)
+        let outcome: |filesystem|::UnitResult = match perms {
+            |filesystem|::Permissions::Posix { mode } -> posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::set_permissions(path, mode)),
+            |filesystem|::Permissions::Default -> apply_readonly(path, false),
+            |filesystem|::Permissions::Readonly { value } -> apply_readonly(path, value)
+        };
+        outcome
+
+        machine apply_readonly(
+            path: @[u8] in |paths|::Path,
+            readonly: bool8
+        ) -> |filesystem|::UnitResult {
+            mutable context: PosixFilesystem;
+            let stat_status: i32 = |raw_filesystem|::PosixFilesystemHost::read_metadata(path, @mutable context.stat_buf);
+            let outcome: |filesystem|::UnitResult = match stat_status == 0 {
+                false -> |filesystem|::UnitResult::Error { kind: posix_filesystem_error_i32(stat_status) },
+                true ->
+                    posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::set_permissions(
+                        path,
+                        |filesystem|::posix_mode_with_readonly(|raw_filesystem|::PosixFilesystemTarget::permission_bits(@context), readonly)
+                    ))
+            };
+            outcome
+        }
     }
 
     machine symlink(
@@ -244,8 +527,7 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::UnitResult
         reaches |authority|::FilesystemNamespaceMutation
     {
-        mutable context: PosixFilesystem;
-        posix_filesystem_symlink(@mutable context, target, link)
+        posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::symlink(target, link))
     }
 
     machine read_link(
@@ -255,8 +537,7 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::IoResult
         reaches |authority|::FilesystemMetadataQuery
     {
-        mutable context: PosixFilesystem;
-        posix_filesystem_read_link(@mutable context, path, buffer, count)
+        posix_io_result_i64(|raw_filesystem|::PosixFilesystemHost::read_link(path, buffer, count))
     }
 
     machine set_file_permissions(
@@ -265,8 +546,31 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::UnitResult
         reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
     {
-        mutable context: PosixFilesystem;
-        posix_filesystem_set_file_permissions(@mutable context, file, perms)
+        let file_descriptor: i32 = posix_filesystem_descriptor(file);
+        let outcome: |filesystem|::UnitResult = match perms {
+            |filesystem|::Permissions::Posix { mode } ->
+                posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::set_file_permissions(file_descriptor, mode)),
+            |filesystem|::Permissions::Default -> apply_readonly(file_descriptor, false),
+            |filesystem|::Permissions::Readonly { value } -> apply_readonly(file_descriptor, value)
+        };
+        outcome
+
+        machine apply_readonly(
+            file_descriptor: i32,
+            readonly: bool8
+        ) -> |filesystem|::UnitResult {
+            mutable context: PosixFilesystem;
+            let stat_status: i32 = |raw_filesystem|::PosixFilesystemHost::read_file_metadata(file_descriptor, @mutable context.stat_buf);
+            let outcome: |filesystem|::UnitResult = match stat_status == 0 {
+                false -> |filesystem|::UnitResult::Error { kind: posix_filesystem_error_i32(stat_status) },
+                true ->
+                    posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::set_file_permissions(
+                        file_descriptor,
+                        |filesystem|::posix_mode_with_readonly(|raw_filesystem|::PosixFilesystemTarget::permission_bits(@context), readonly)
+                    ))
+            };
+            outcome
+        }
     }
 
     machine rename(
@@ -275,8 +579,7 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::UnitResult
         reaches |authority|::FilesystemNamespaceMutation
     {
-        mutable context: PosixFilesystem;
-        posix_filesystem_rename(@mutable context, from, to)
+        posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::rename(from, to))
     }
 
     machine set_len(
@@ -285,29 +588,25 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::UnitResult
         reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
     {
-        mutable context: PosixFilesystem;
-        posix_filesystem_set_len(@mutable context, file, length)
+        posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::set_len(posix_filesystem_descriptor(file), length))
     }
 
     machine sync(
         file: |filesystem|::File
     ) -> |filesystem|::UnitResult {
-        mutable context: PosixFilesystem;
-        posix_filesystem_sync(@mutable context, file)
+        posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::sync(posix_filesystem_descriptor(file)))
     }
 
     machine sync_data(
         file: |filesystem|::File
     ) -> |filesystem|::UnitResult {
-        mutable context: PosixFilesystem;
-        posix_filesystem_sync_data(@mutable context, file)
+        posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::sync_data(posix_filesystem_descriptor(file)))
     }
 
     machine try_clone(
         file: |filesystem|::File
     ) -> |filesystem|::OpenResult {
-        mutable context: PosixFilesystem;
-        posix_filesystem_try_clone(@mutable context, file)
+        posix_open_result(|raw_filesystem|::PosixFilesystemHost::duplicate(posix_filesystem_descriptor(file)))
     }
 
     machine set_owner(
@@ -317,8 +616,7 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::UnitResult
         reaches |authority|::FilesystemMetadataMutation
     {
-        mutable context: PosixFilesystem;
-        posix_filesystem_set_owner(@mutable context, path, user_id, group_id)
+        posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::change_owner(path, user_id, group_id))
     }
 
     machine set_owner_no_follow(
@@ -328,8 +626,7 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::UnitResult
         reaches |authority|::FilesystemMetadataMutation
     {
-        mutable context: PosixFilesystem;
-        posix_filesystem_set_owner_no_follow(@mutable context, path, user_id, group_id)
+        posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::change_owner_no_follow(path, user_id, group_id))
     }
 
     machine set_file_owner(
@@ -339,8 +636,7 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::UnitResult
         reaches |authority|::FilesystemMetadataMutation
     {
-        mutable context: PosixFilesystem;
-        posix_filesystem_set_file_owner(@mutable context, file, user_id, group_id)
+        posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::change_file_owner(posix_filesystem_descriptor(file), user_id, group_id))
     }
 
     machine metadata(
@@ -349,7 +645,8 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
         reaches |authority|::FilesystemMetadataQuery
     {
         mutable context: PosixFilesystem;
-        posix_filesystem_metadata(@mutable context, file)
+        let return_code: i32 = |raw_filesystem|::PosixFilesystemHost::read_file_metadata(posix_filesystem_descriptor(file), @mutable context.stat_buf);
+        posix_metadata_result(@mutable context, return_code)
     }
 
     machine open_with(
@@ -358,8 +655,15 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::OpenResult
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     {
-        mutable context: PosixFilesystem;
-        posix_filesystem_open_with(@mutable context, path, options)
+        // O_RDONLY|O_TRUNC would empty the file; refuse before encoding any flag.
+        let outcome: |filesystem|::OpenResult = match |filesystem|::open_options_truncate_conflict(options) {
+            true -> |filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+            false -> {
+                mutable context: PosixFilesystem;
+                posix_open_creating(@mutable context, path, options)
+            }
+        };
+        outcome
     }
 
     machine open_dir(
@@ -368,22 +672,16 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     {
         let descriptor: i32 = |raw_filesystem|::PosixFilesystemHost::open(path, |raw_filesystem|::PosixFilesystemTarget::directory_open_flags());
-        transition descriptor >= 0 {
+        let outcome: |filesystem|::OpenDirResult = match descriptor >= 0 {
             true ->
-                (|filesystem|::OpenDirResult::Ok {
+                |filesystem|::OpenDirResult::Ok {
                     directory: |filesystem|::ReadDir {
                         cursor: |filesystem|::DirectoryCursor { handle: (descriptor as u64) + 1, .. } as + |filesystem|::DirectoryCursor::Open
                     }
-                }),
-            false -> failed(descriptor)
-        }
-
-        machine failed(
-            result: i32
-        ) -> |filesystem|::OpenDirResult {
-            let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(result);
-            |filesystem|::OpenDirResult::Error { kind: kind }
-        }
+                },
+            false -> |filesystem|::OpenDirResult::Error { kind: posix_filesystem_error_i32(descriptor) }
+        };
+        outcome
     }
 
     machine read_dir_next(
@@ -392,38 +690,29 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
         terminates?
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
     {
-        transition directory.cursor.finished {
-            true -> (|filesystem|::DirEntryResult::End),
-            _ -> advance(directory)
-        }
-
-        machine advance(
-            directory: @mutable |filesystem|::ReadDir
-        ) -> |filesystem|::DirEntryResult
-            terminates?
-        {
-            mutable context: PosixFilesystem;
-            let descriptor: i32 = posix_filesystem_descriptor(|filesystem|::File { handle: directory.cursor.handle });
-            context.record_offset = directory.cursor.offset;
-            context.batch_length = directory.cursor.length;
-            context.rd_position = directory.cursor.position;
-            let result: |filesystem|::DirEntryResult = posix_filesystem_select_child(@mutable context, @mutable directory.cursor.records, descriptor, 0);
-            directory.cursor.offset = context.record_offset;
-            directory.cursor.length = context.batch_length;
-            directory.cursor.position = context.rd_position;
-            transition result {
-                |filesystem|::DirEntryResult::End -> finish(directory),
-                |filesystem|::DirEntryResult::Ok { entry } -> (|filesystem|::DirEntryResult::Ok { entry: entry }),
-                |filesystem|::DirEntryResult::Error { kind } -> (|filesystem|::DirEntryResult::Error { kind: kind })
+        let outcome: |filesystem|::DirEntryResult = match directory.cursor.finished {
+            true -> |filesystem|::DirEntryResult::End,
+            false -> {
+                mutable context: PosixFilesystem;
+                let descriptor: i32 = posix_filesystem_descriptor(|filesystem|::File { handle: directory.cursor.handle });
+                context.record_offset = directory.cursor.offset;
+                context.batch_length = directory.cursor.length;
+                context.rd_position = directory.cursor.position;
+                let result: |filesystem|::DirEntryResult = posix_filesystem_select_child(@mutable context, @mutable directory.cursor.records, descriptor, 0);
+                directory.cursor.offset = context.record_offset;
+                directory.cursor.length = context.batch_length;
+                directory.cursor.position = context.rd_position;
+                match result {
+                    |filesystem|::DirEntryResult::End -> {
+                        directory.cursor.finished = true;
+                        |filesystem|::DirEntryResult::End
+                    },
+                    |filesystem|::DirEntryResult::Ok { entry } -> |filesystem|::DirEntryResult::Ok { entry: entry },
+                    |filesystem|::DirEntryResult::Error { kind } -> |filesystem|::DirEntryResult::Error { kind: kind }
+                }
             }
-        }
-
-        machine finish(
-            directory: @mutable |filesystem|::ReadDir
-        ) -> |filesystem|::DirEntryResult {
-            directory.cursor.finished = true;
-            |filesystem|::DirEntryResult::End
-        }
+        };
+        outcome
     }
 
     machine close_dir(
@@ -431,18 +720,7 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::UnitResult {
         let descriptor: i32 = posix_filesystem_descriptor(|filesystem|::File { handle: directory.cursor.handle });
         let |filesystem|::ReadDir { cursor } = move directory;
-        let closed: i32 = |raw_filesystem|::PosixFilesystemHost::close(descriptor);
-        transition closed == 0 {
-            true -> |filesystem|::UnitResult::Ok,
-            false -> failed(closed)
-        }
-
-        machine failed(
-            result: i32
-        ) -> |filesystem|::UnitResult {
-            let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(result);
-            |filesystem|::UnitResult::Error { kind: kind }
-        }
+        posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::close(descriptor))
     }
 
     machine read_dir_count(
@@ -484,8 +762,11 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::IoResult
         reaches |authority|::FilesystemContentRead
     {
-        mutable context: PosixFilesystem;
-        posix_filesystem_read_at(@mutable context, file, buffer, count, offset)
+        let outcome: |filesystem|::IoResult = match count <= buffer.length {
+            true -> posix_io_result_i64(|raw_filesystem|::PosixFilesystemHost::read_at(posix_filesystem_descriptor(file), buffer, count, offset)),
+            false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }
+        };
+        outcome
     }
 
     machine write_at(
@@ -495,8 +776,7 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::IoResult
         reaches |authority|::FilesystemContentWrite
     {
-        mutable context: PosixFilesystem;
-        posix_filesystem_write_at(@mutable context, file, bytes, offset)
+        posix_io_result_i64(|raw_filesystem|::PosixFilesystemHost::write_at(posix_filesystem_descriptor(file), bytes, offset))
     }
 
     machine hard_link(
@@ -505,8 +785,7 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::UnitResult
         reaches |authority|::FilesystemNamespaceMutation
     {
-        mutable context: PosixFilesystem;
-        posix_filesystem_hard_link(@mutable context, original, link)
+        posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::hard_link(original, link))
     }
 
     machine set_times(
@@ -516,8 +795,9 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::UnitResult
         reaches |authority|::FilesystemMetadataMutation
     {
-        mutable context: PosixFilesystem;
-        posix_filesystem_set_times(@mutable context, file, accessed, modified)
+        mutable times_buffer: [u8; 32];
+        posix_encode_timespec_pair(@mutable times_buffer, accessed, modified);
+        posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::set_file_times(posix_filesystem_descriptor(file), @times_buffer))
     }
 
     machine canonicalize(
@@ -526,343 +806,43 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::UnitResult
         reaches |authority|::FilesystemMetadataQuery
     {
-        mutable context: PosixFilesystem;
-        posix_filesystem_canonicalize(@mutable context, path, buffer)
+        let return_code: i64 = posix_canonicalize(path, buffer);
+        let outcome: |filesystem|::UnitResult = match return_code > 0 {
+            true -> |filesystem|::UnitResult::Ok,
+            false -> |filesystem|::UnitResult::Error { kind: posix_filesystem_error_i64(return_code) }
+        };
+        outcome
     }
 
     machine lock(
         file: |filesystem|::File
     ) -> |filesystem|::UnitResult {
-        mutable context: PosixFilesystem;
-        posix_filesystem_lock(@mutable context, file)
+        posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::lock_file(posix_filesystem_descriptor(file), 2))
     }
 
     machine lock_shared(
         file: |filesystem|::File
     ) -> |filesystem|::UnitResult {
-        mutable context: PosixFilesystem;
-        posix_filesystem_lock_shared(@mutable context, file)
+        posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::lock_file(posix_filesystem_descriptor(file), 1))
     }
 
     machine try_lock(
         file: |filesystem|::File
     ) -> |filesystem|::TryLockResult {
-        mutable context: PosixFilesystem;
-        posix_filesystem_try_lock(@mutable context, file)
+        posix_try_lock_file(file, 6)
     }
 
     machine try_lock_shared(
         file: |filesystem|::File
     ) -> |filesystem|::TryLockResult {
-        mutable context: PosixFilesystem;
-        posix_filesystem_try_lock_shared(@mutable context, file)
+        posix_try_lock_file(file, 5)
     }
 
     machine unlock(
         file: |filesystem|::File
     ) -> |filesystem|::UnitResult {
-        mutable context: PosixFilesystem;
-        posix_filesystem_unlock(@mutable context, file)
+        posix_unit_result_i32(|raw_filesystem|::PosixFilesystemHost::lock_file(posix_filesystem_descriptor(file), 8))
     }
-}
-data PosixDirectoryKind [copy] {
-    case Other;
-    case Directory;
-    case Regular;
-}
-
-data PosixFilesystem
-    requires open_writable >= 0 && open_writable <= 1, open_readable >= 0 && open_readable <= 1, open_creating >= 0 && open_creating <= 1
-{
-    // Typed stat views need the complete buffer at an eight-byte boundary.
-    // The record's u64 scratch fields supply that alignment at its base.
-    stat_buf: [u8; 144];
-
-    dir_mode: i32;
-    read_flags: i32;
-
-    open_flags: i32;
-
-    open_options: |filesystem|::OpenOptions;
-
-    open_writable: i32;
-    open_readable: i32;
-    open_creating: i32;
-
-    file_fd: i32;
-
-    times_buf: [u8; 32];
-
-    stat_rc: i32;
-
-    stat_errno: i32;
-
-    lock_errno: i32;
-
-    directory_descriptor: i32;
-    rd_position: i64;
-    record_offset: u64;
-    batch_length: u64;
-    rd_dtype: u8;
-    rd_j: u64;
-    entry_name: [u8; 765];
-
-    rda_sub: i32;
-    rda_rc: i32;
-
-    rda_depth: u64;
-    rda_fd: i32;
-
-    rda_verdict: i32;
-
-    rda_close_rc: i32;
-}
-
-// One open-option flag as its native bit value. Omega has no `bool8 as i32`
-// conversion, so each target's flag encoding reads the bit through this.
-public machine posix_flag_bit(
-    flag: bool8
-) -> i32
-    ensures result == 0 || result == 1
-{
-    transition flag {
-        true -> 1,
-        false -> 0
-    }
-}
-
-machine posix_filesystem_creation_open_options(
-) -> |filesystem|::OpenOptions {
-    (|filesystem|::OpenOptions { read: false, write: true, append: false, truncate: true, create: true, create_new: false })
-}
-
-machine posix_filesystem_empty_open_options(
-) -> |filesystem|::OpenOptions {
-    (|filesystem|::OpenOptions { read: false, write: false, append: false, truncate: false, create: false, create_new: false })
-}
-
-machine posix_filesystem_create(
-    filesystem: @mutable PosixFilesystem,
-    path: @[u8] in |paths|::Path
-) -> |filesystem|::OpenResult
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-{
-    filesystem.open_options = posix_filesystem_creation_open_options();
-    |raw_filesystem|::PosixFilesystemTarget::encode_open_options(filesystem);
-
-    let fd: i32 = |raw_filesystem|::PosixFilesystemHost::open_create(path, filesystem.open_flags, 438);
-    transition fd >= 0 {
-        true -> ok(fd),
-        _ -> err(fd)
-    }
-
-    machine ok(
-        file_descriptor: i32
-    ) -> |filesystem|::OpenResult
-        requires file_descriptor >= 0
-    {
-        |filesystem|::OpenResult::Ok { file: posix_filesystem_file(file_descriptor) }
-    }
-
-    machine err(
-        file_descriptor: i32
-    ) -> |filesystem|::OpenResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(file_descriptor);
-        |filesystem|::OpenResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_create_new(
-    filesystem: @mutable PosixFilesystem,
-    path: @[u8] in |paths|::Path
-) -> |filesystem|::OpenResult
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-{
-    filesystem.open_options = |filesystem|::OpenOptions {
-        read: true,
-        write: true,
-        append: false,
-        truncate: false,
-        create: false,
-        create_new: true
-    };
-    |raw_filesystem|::PosixFilesystemTarget::encode_open_options(filesystem);
-    let fd: i32 = |raw_filesystem|::PosixFilesystemHost::open_create(path, filesystem.open_flags, 438);
-    transition fd >= 0 {
-        true -> ok(filesystem, fd),
-        _ -> err(fd)
-    }
-
-    machine ok(
-        filesystem: @mutable PosixFilesystem,
-        file_descriptor: i32
-    ) -> |filesystem|::OpenResult
-        requires file_descriptor >= 0
-    {
-        |filesystem|::OpenResult::Ok { file: posix_filesystem_file(file_descriptor) }
-    }
-
-    machine err(
-        file_descriptor: i32
-    ) -> |filesystem|::OpenResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(file_descriptor);
-        |filesystem|::OpenResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_open(
-    filesystem: @mutable PosixFilesystem,
-    path: @[u8] in |paths|::Path
-) -> |filesystem|::OpenResult
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-{
-    filesystem.open_options = posix_filesystem_empty_open_options();
-    |raw_filesystem|::PosixFilesystemTarget::encode_open_options(filesystem);
-    filesystem.read_flags = filesystem.open_flags;
-    let fd: i32 = |raw_filesystem|::PosixFilesystemHost::open(path, filesystem.read_flags);
-    transition fd >= 0 {
-        true -> ok(fd),
-        _ -> err(fd)
-    }
-
-    machine ok(
-        file_descriptor: i32
-    ) -> |filesystem|::OpenResult
-        requires file_descriptor >= 0
-    {
-        |filesystem|::OpenResult::Ok { file: posix_filesystem_file(file_descriptor) }
-    }
-
-    machine err(
-        file_descriptor: i32
-    ) -> |filesystem|::OpenResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(file_descriptor);
-        |filesystem|::OpenResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_append(
-    filesystem: @mutable PosixFilesystem,
-    path: @[u8] in |paths|::Path
-) -> |filesystem|::OpenResult
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-{
-    filesystem.open_options = |filesystem|::OpenOptions {
-        read: false,
-        write: false,
-        append: true,
-        truncate: false,
-        create: false,
-        create_new: false
-    };
-    |raw_filesystem|::PosixFilesystemTarget::encode_open_options(filesystem);
-    let fd: i32 = |raw_filesystem|::PosixFilesystemHost::open(path, filesystem.open_flags);
-    transition fd >= 0 {
-        true -> ok(filesystem, fd),
-        _ -> err(fd)
-    }
-
-    machine ok(
-        filesystem: @mutable PosixFilesystem,
-        file_descriptor: i32
-    ) -> |filesystem|::OpenResult
-        requires file_descriptor >= 0
-    {
-        |filesystem|::OpenResult::Ok { file: posix_filesystem_file(file_descriptor) }
-    }
-
-    machine err(
-        file_descriptor: i32
-    ) -> |filesystem|::OpenResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(file_descriptor);
-        |filesystem|::OpenResult::Error { kind: kind }
-    }
-}
-
-// A count larger than the buffer is the caller's error on every target; the
-// raw read would otherwise clamp it silently.
-machine posix_filesystem_read(
-    filesystem: @mutable PosixFilesystem,
-    file: |filesystem|::File,
-    buffer: @mutable [u8],
-    count: u64
-) -> |filesystem|::IoResult
-    reaches |authority|::FilesystemContentRead
-{
-    transition count <= buffer.length {
-        true -> transfer(filesystem, file, buffer, count),
-        false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput })
-    }
-
-    machine transfer(
-        filesystem: @mutable PosixFilesystem,
-        file: |filesystem|::File,
-        buffer: @mutable [u8],
-        count: u64
-    ) -> |filesystem|::IoResult {
-        filesystem.file_fd = posix_filesystem_descriptor(file);
-        let total_count: i64 = |raw_filesystem|::PosixFilesystemHost::read(filesystem.file_fd, buffer, count);
-        transition total_count >= 0 {
-            true -> ok(total_count),
-            _ -> err(total_count)
-        }
-    }
-
-    machine ok(
-        total_count: i64
-    ) -> |filesystem|::IoResult
-        requires total_count >= 0
-    {
-        let converted_count: u64 = total_count as u64;
-        |filesystem|::IoResult::Ok { count: converted_count }
-    }
-
-    machine err(
-        total_count: i64
-    ) -> |filesystem|::IoResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i64(total_count);
-        |filesystem|::IoResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_write(
-    filesystem: @mutable PosixFilesystem,
-    file: |filesystem|::File,
-    bytes: @[u8]
-) -> |filesystem|::IoResult
-    reaches |authority|::FilesystemContentWrite
-{
-    filesystem.file_fd = posix_filesystem_descriptor(file);
-    let total_count: i64 = |raw_filesystem|::PosixFilesystemHost::write(filesystem.file_fd, bytes);
-    transition total_count >= 0 {
-        true -> ok(total_count),
-        _ -> err(total_count)
-    }
-
-    machine ok(
-        total_count: i64
-    ) -> |filesystem|::IoResult
-        requires total_count >= 0
-    {
-        let converted_count: u64 = total_count as u64;
-        |filesystem|::IoResult::Ok { count: converted_count }
-    }
-
-    machine err(
-        total_count: i64
-    ) -> |filesystem|::IoResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i64(total_count);
-        |filesystem|::IoResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_close(
-    filesystem: @mutable PosixFilesystem,
-    file: |filesystem|::File
-) -> i32 {
-    filesystem.file_fd = posix_filesystem_descriptor(file);
-    let return_code: i32 = |raw_filesystem|::PosixFilesystemHost::close(filesystem.file_fd);
-    return_code
 }
 
 data PosixWriteChunk {
@@ -874,59 +854,42 @@ data PosixWriteChunk {
 // Complete a checked byte view, preserving the OS error and refusing zero
 // progress. A short successful write advances the same original backing.
 machine posix_filesystem_write_descriptor(
-    filesystem: @mutable PosixFilesystem,
     descriptor: i32,
     bytes: @[u8]
 ) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemContentWrite
 {
-    let total: u64 = bytes.length;
-    transition total == 0 {
-        true -> complete(),
-        false -> remaining(filesystem, descriptor, bytes, 0, total)
-    }
+    let outcome: |filesystem|::UnitResult = match bytes.length == 0 {
+        true -> |filesystem|::UnitResult::Ok,
+        false -> write_remaining(descriptor, bytes, 0, bytes.length)
+    };
+    outcome
 
-    machine remaining(
-        filesystem: @mutable PosixFilesystem,
+    machine write_remaining(
         descriptor: i32,
         bytes: @[u8],
         position: u64,
         remaining_count: u64
     ) -> |filesystem|::UnitResult
-        requires position <= bytes.length, remaining_count <= bytes.length
+        requires position <= bytes.length && remaining_count == bytes.length - position
         terminates by remaining_count
     {
-        let chunk: PosixWriteChunk = write_step(descriptor, bytes, position, remaining_count);
-        let total_count: u64 = chunk.written;
-        transition chunk.ok && total_count > 0 && total_count <= remaining_count && total_count <= bytes.length - position {
-            true -> remaining(filesystem, descriptor, bytes, position + total_count, remaining_count - total_count),
-            false -> finish(filesystem, chunk, remaining_count)
-        }
-    }
-
-    machine finish(
-        filesystem: @mutable PosixFilesystem,
-        chunk: PosixWriteChunk,
-        remaining_count: u64
-    ) -> |filesystem|::UnitResult {
-        transition {
-            remaining_count == 0 -> complete(),
-            chunk.ok -> invalid(),
-            _ -> failure(filesystem, chunk.error_code)
-        }
-    }
-
-    machine write_step(
-        descriptor: i32,
-        bytes: @[u8],
-        position: u64,
-        remaining_count: u64
-    ) -> PosixWriteChunk
-        requires position <= bytes.length, remaining_count <= bytes.length
-    {
-        transition remaining_count > 0 && position < bytes.length {
+        let chunk: PosixWriteChunk = match remaining_count > 0 && position < bytes.length {
             true -> write_with_eintr(descriptor, bytes, position, 1024),
-            false -> (PosixWriteChunk { ok: true, written: 0, error_code: 0 })
+            false -> PosixWriteChunk { ok: true, written: 0, error_code: 0 }
+        };
+        let written_count: u64 = chunk.written;
+        let can_advance: bool8 = chunk.ok && written_count > 0 && written_count <= remaining_count && position + written_count <= bytes.length
+            && remaining_count - written_count == bytes.length - (position + written_count);
+        let failure_kind: |filesystem|::ErrorKind = match {
+            chunk.ok -> |filesystem|::ErrorKind::Other,
+            chunk.error_code == 0 -> |filesystem|::ErrorKind::WriteZero,
+            _ -> posix_filesystem_error_i64(chunk.error_code)
+        };
+        transition {
+            can_advance -> write_remaining(descriptor, bytes, position + written_count, remaining_count - written_count),
+            remaining_count == 0 -> |filesystem|::UnitResult::Ok,
+            _ -> |filesystem|::UnitResult::Error { kind: failure_kind }
         }
     }
 
@@ -936,192 +899,24 @@ machine posix_filesystem_write_descriptor(
         position: u64,
         eintr_left: u64
     ) -> PosixWriteChunk
-        requires position < bytes.length
+        requires position <= bytes.length
         terminates by eintr_left
     {
-        let count: i64 = |raw_filesystem|::PosixFilesystemHost::write(descriptor, @bytes[position..bytes.length]);
+        let count: i64 = match position < bytes.length {
+            true -> |raw_filesystem|::PosixFilesystemHost::write(descriptor, @bytes[position..bytes.length]),
+            false -> 0
+        };
         transition {
-            count > 0 -> (PosixWriteChunk { ok: true, written: count as u64, error_code: 0 }),
+            count > 0 -> PosixWriteChunk { ok: true, written: count as u64, error_code: 0 },
             count == -4 && eintr_left > 0 -> write_with_eintr(descriptor, bytes, position, eintr_left - 1),
-            _ -> (PosixWriteChunk { ok: false, written: 0, error_code: count })
+            _ -> PosixWriteChunk { ok: false, written: 0, error_code: count }
         }
-    }
-
-    machine failure(
-        filesystem: @mutable PosixFilesystem,
-        count: i64
-    ) -> |filesystem|::UnitResult {
-        transition count == 0 {
-            true -> zero_progress(),
-            false -> failed(count)
-        }
-    }
-
-    machine failed(
-        count: i64
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i64(count);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-
-    machine zero_progress(
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::WriteZero }
-    }
-
-    machine invalid(
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other }
-    }
-
-    machine complete(
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
     }
 }
 
-machine posix_filesystem_write_all(
-    filesystem: @mutable PosixFilesystem,
-    path: @[u8] in |paths|::Path,
-    bytes: @[u8]
-) -> |filesystem|::UnitResult
-    terminates?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-{
-    filesystem.open_options = posix_filesystem_creation_open_options();
-    |raw_filesystem|::PosixFilesystemTarget::encode_open_options(filesystem);
-    let descriptor: i32 = |raw_filesystem|::PosixFilesystemHost::open_create(path, filesystem.open_flags, 438);
-    transition descriptor >= 0 {
-        true -> opened(filesystem, descriptor, bytes),
-        false -> open_failed(descriptor)
-    }
-
-    machine opened(
-        filesystem: @mutable PosixFilesystem,
-        descriptor: i32,
-        bytes: @[u8]
-    ) -> |filesystem|::UnitResult
-        terminates?
-    {
-        let outcome: |filesystem|::UnitResult = posix_filesystem_write_descriptor(filesystem, descriptor, bytes);
-        let closed: i32 = |raw_filesystem|::PosixFilesystemHost::close(descriptor);
-        transition outcome {
-            |filesystem|::UnitResult::Ok -> close_result(filesystem, closed),
-            |filesystem|::UnitResult::Error { kind } -> failed(kind)
-        }
-    }
-
-    machine close_result(
-        filesystem: @mutable PosixFilesystem,
-        result: i32
-    ) -> |filesystem|::UnitResult {
-        transition result == 0 {
-            true -> complete(),
-            false -> open_failed(result)
-        }
-    }
-
-    machine open_failed(
-        result: i32
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(result);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-
-    machine failed(
-        kind: |filesystem|::ErrorKind
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-
-    machine complete(
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-}
-
-machine posix_filesystem_read_all(
-    filesystem: @mutable PosixFilesystem,
-    path: @[u8] in |paths|::Path,
-    buffer: @mutable [u8],
-    count: u64
-) -> |filesystem|::IoResult
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-{
-    transition count <= buffer.length {
-        true -> acquire(filesystem, path, buffer, count),
-        false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput })
-    }
-
-    machine acquire(
-        filesystem: @mutable PosixFilesystem,
-        path: @[u8] in |paths|::Path,
-        buffer: @mutable [u8],
-        count: u64
-    ) -> |filesystem|::IoResult {
-        filesystem.open_options = posix_filesystem_empty_open_options();
-        |raw_filesystem|::PosixFilesystemTarget::encode_open_options(filesystem);
-        let descriptor: i32 = |raw_filesystem|::PosixFilesystemHost::open(path, filesystem.open_flags);
-        transition descriptor >= 0 {
-            true -> opened(filesystem, descriptor, buffer, count),
-            false -> failed_open(descriptor)
-        }
-    }
-
-    machine opened(
-        filesystem: @mutable PosixFilesystem,
-        descriptor: i32,
-        buffer: @mutable [u8],
-        count: u64
-    ) -> |filesystem|::IoResult {
-        let received: i64 = |raw_filesystem|::PosixFilesystemHost::read(descriptor, buffer, count);
-        let closed: i32 = |raw_filesystem|::PosixFilesystemHost::close(descriptor);
-        transition received >= 0 {
-            true -> read_result(filesystem, received, closed),
-            false -> read_failed(received)
-        }
-    }
-
-    machine read_result(
-        filesystem: @mutable PosixFilesystem,
-        received: i64,
-        closed: i32
-    ) -> |filesystem|::IoResult
-        requires received >= 0
-    {
-        transition closed == 0 {
-            true -> complete(received),
-            false -> failed_open(closed)
-        }
-    }
-
-    machine complete(
-        received: i64
-    ) -> |filesystem|::IoResult
-        requires received >= 0
-    {
-        let count: u64 = |numeric|::narrow_i64_to_u64_exact(received);
-        |filesystem|::IoResult::Ok { count: count }
-    }
-
-    machine failed_open(
-        result: i32
-    ) -> |filesystem|::IoResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(result);
-        |filesystem|::IoResult::Error { kind: kind }
-    }
-
-    machine read_failed(
-        result: i64
-    ) -> |filesystem|::IoResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i64(result);
-        |filesystem|::IoResult::Error { kind: kind }
-    }
-}
-
-// Copy up to `cap` bytes from `from` to `to`, writing only bytes actually
-// read. Open, metadata, write, permission-copy, and close errors are each
-// preserved without being masked.
+// Copy up to `buffer_capacity` bytes from `from` to `to`, writing only bytes
+// actually read. Open, metadata, write, permission-copy, and close errors are
+// each preserved without being masked.
 machine posix_filesystem_copy(
     filesystem: @mutable PosixFilesystem,
     from: @[u8] in |paths|::Path,
@@ -1132,454 +927,78 @@ machine posix_filesystem_copy(
     terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
 {
-    transition buffer_capacity <= buffer.length {
-        true -> acquire(filesystem, from, to, buffer, buffer_capacity),
-        false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput })
-    }
-
-    machine acquire(
-        filesystem: @mutable PosixFilesystem,
-        from: @[u8] in |paths|::Path,
-        to: @[u8] in |paths|::Path,
-        buffer: @mutable [u8],
-        buffer_capacity: u64
-    ) -> |filesystem|::IoResult
-        terminates?
-    {
-        filesystem.open_options = posix_filesystem_empty_open_options();
-        |raw_filesystem|::PosixFilesystemTarget::encode_open_options(filesystem);
-        let source: i32 = |raw_filesystem|::PosixFilesystemHost::open(from, filesystem.open_flags);
-        transition source >= 0 {
-            true -> metadata(filesystem, source, to, buffer, buffer_capacity),
-            false -> failed_open(source)
+    let outcome: |filesystem|::IoResult = match buffer_capacity <= buffer.length {
+        false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+        true -> {
+            filesystem.open_options = posix_filesystem_empty_open_options();
+            |raw_filesystem|::PosixFilesystemTarget::encode_open_options(filesystem);
+            let source: i32 = |raw_filesystem|::PosixFilesystemHost::open(from, filesystem.open_flags);
+            match source >= 0 {
+                false -> |filesystem|::IoResult::Error { kind: posix_filesystem_error_i32(source) },
+                true -> {
+                    let stat_status: i32 = |raw_filesystem|::PosixFilesystemHost::read_file_metadata(source, @mutable filesystem.stat_buf);
+                    match posix_metadata_result(filesystem, stat_status) {
+                        |filesystem|::MetadataResult::Error { kind } -> {
+                            _ = |raw_filesystem|::PosixFilesystemHost::close(source);
+                            |filesystem|::IoResult::Error { kind: kind }
+                        },
+                        |filesystem|::MetadataResult::Ok { meta } ->
+                            match meta.posix {
+                                |filesystem|::PosixMetadataResult::Error { kind } -> {
+                                    _ = |raw_filesystem|::PosixFilesystemHost::close(source);
+                                    |filesystem|::IoResult::Error { kind: kind }
+                                },
+                                |filesystem|::PosixMetadataResult::Ok { details } -> {
+                                    let mode: u32 = details.mode & 511;
+                                    let count: i64 = |raw_filesystem|::PosixFilesystemHost::read(source, buffer, buffer_capacity);
+                                    let closed_source: i32 = |raw_filesystem|::PosixFilesystemHost::close(source);
+                                    match {
+                                        count < 0 -> |filesystem|::IoResult::Error { kind: posix_filesystem_error_i64(count) },
+                                        closed_source != 0 -> |filesystem|::IoResult::Error { kind: posix_filesystem_error_i32(closed_source) },
+                                        _ -> {
+                                            let received: u64 = |numeric|::narrow_i64_to_u64_exact(count);
+                                            match received <= buffer.length {
+                                                false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other },
+                                                true -> {
+                                                    filesystem.open_options = posix_filesystem_creation_open_options();
+                                                    |raw_filesystem|::PosixFilesystemTarget::encode_open_options(filesystem);
+                                                    let destination: i32 = |raw_filesystem|::PosixFilesystemHost::open_create(to, filesystem.open_flags, 438);
+                                                    match destination >= 0 {
+                                                        false -> |filesystem|::IoResult::Error { kind: posix_filesystem_error_i32(destination) },
+                                                        true ->
+                                                            match posix_filesystem_write_descriptor(destination, @buffer[0..received]) {
+                                                                |filesystem|::UnitResult::Error { kind } -> {
+                                                                    _ = |raw_filesystem|::PosixFilesystemHost::close(destination);
+                                                                    |filesystem|::IoResult::Error { kind: kind }
+                                                                },
+                                                                |filesystem|::UnitResult::Ok -> {
+                                                                    let changed: i32 = |raw_filesystem|::PosixFilesystemHost::set_file_permissions(
+                                                                        destination,
+                                                                        mode
+                                                                    );
+                                                                    let closed: i32 = |raw_filesystem|::PosixFilesystemHost::close(destination);
+                                                                    match {
+                                                                        changed != 0 ->
+                                                                            |filesystem|::IoResult::Error { kind: posix_filesystem_error_i32(changed) },
+                                                                        closed != 0 ->
+                                                                            |filesystem|::IoResult::Error { kind: posix_filesystem_error_i32(closed) },
+                                                                        _ -> |filesystem|::IoResult::Ok { count: received }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
         }
-    }
-
-    machine metadata(
-        filesystem: @mutable PosixFilesystem,
-        source: i32,
-        to: @[u8] in |paths|::Path,
-        buffer: @mutable [u8],
-        buffer_capacity: u64
-    ) -> |filesystem|::IoResult
-        terminates?
-    {
-        let result: i32 = |raw_filesystem|::PosixFilesystemHost::read_file_metadata(source, @mutable filesystem.stat_buf);
-        transition result == 0 {
-            true -> read(filesystem, source, to, buffer, buffer_capacity),
-            false -> metadata_failed(source, result)
-        }
-    }
-
-    machine metadata_failed(
-        source: i32,
-        result: i32
-    ) -> |filesystem|::IoResult {
-        let closed: i32 = |raw_filesystem|::PosixFilesystemHost::close(source);
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(result);
-        |filesystem|::IoResult::Error { kind: kind }
-    }
-
-    machine read(
-        filesystem: @mutable PosixFilesystem,
-        source: i32,
-        to: @[u8] in |paths|::Path,
-        buffer: @mutable [u8],
-        buffer_capacity: u64
-    ) -> |filesystem|::IoResult
-        terminates?
-    {
-        let result: |filesystem|::MetadataResult = |raw_filesystem|::PosixFilesystemTarget::decode_metadata(filesystem);
-        transition result {
-            |filesystem|::MetadataResult::Ok { meta } -> read_contents(filesystem, source, to, buffer, buffer_capacity, meta),
-            |filesystem|::MetadataResult::Error { kind } -> invalid_metadata(source, kind)
-        }
-    }
-
-    machine invalid_metadata(
-        source: i32,
-        kind: |filesystem|::ErrorKind
-    ) -> |filesystem|::IoResult {
-        let closed: i32 = |raw_filesystem|::PosixFilesystemHost::close(source);
-        |filesystem|::IoResult::Error { kind: kind }
-    }
-
-    machine read_contents(
-        filesystem: @mutable PosixFilesystem,
-        source: i32,
-        to: @[u8] in |paths|::Path,
-        buffer: @mutable [u8],
-        buffer_capacity: u64,
-        metadata: |filesystem|::Metadata
-    ) -> |filesystem|::IoResult
-        terminates?
-    {
-        transition metadata.posix {
-            |filesystem|::PosixMetadataResult::Ok { details } -> read_permissioned(filesystem, source, to, buffer, buffer_capacity, details.mode & 511),
-            |filesystem|::PosixMetadataResult::Error { kind } -> invalid_metadata(source, kind)
-        }
-    }
-
-    machine read_permissioned(
-        filesystem: @mutable PosixFilesystem,
-        source: i32,
-        to: @[u8] in |paths|::Path,
-        buffer: @mutable [u8],
-        buffer_capacity: u64,
-        mode: u32
-    ) -> |filesystem|::IoResult
-        terminates?
-    {
-        let count: i64 = |raw_filesystem|::PosixFilesystemHost::read(source, buffer, buffer_capacity);
-        let closed: i32 = |raw_filesystem|::PosixFilesystemHost::close(source);
-        transition count >= 0 {
-            true -> read_result(filesystem, to, buffer, count, mode, closed),
-            false -> read_failed(count)
-        }
-    }
-
-    machine read_result(
-        filesystem: @mutable PosixFilesystem,
-        to: @[u8] in |paths|::Path,
-        buffer: @mutable [u8],
-        count: i64,
-        mode: u32,
-        closed: i32
-    ) -> |filesystem|::IoResult
-        requires count >= 0
-        terminates?
-    {
-        transition closed == 0 {
-            true -> bounded(filesystem, to, buffer, count, mode),
-            false -> failed_open(closed)
-        }
-    }
-
-    machine bounded(
-        filesystem: @mutable PosixFilesystem,
-        to: @[u8] in |paths|::Path,
-        buffer: @mutable [u8],
-        count: i64,
-        mode: u32
-    ) -> |filesystem|::IoResult
-        requires count >= 0
-        terminates?
-    {
-        let received: u64 = |numeric|::narrow_i64_to_u64_exact(count);
-        transition received <= buffer.length {
-            true -> destination(filesystem, to, buffer, received, mode),
-            false -> invalid()
-        }
-    }
-
-    machine destination(
-        filesystem: @mutable PosixFilesystem,
-        to: @[u8] in |paths|::Path,
-        buffer: @mutable [u8],
-        count: u64,
-        mode: u32
-    ) -> |filesystem|::IoResult
-        requires count <= buffer.length
-        terminates?
-    {
-        filesystem.open_options = posix_filesystem_creation_open_options();
-        |raw_filesystem|::PosixFilesystemTarget::encode_open_options(filesystem);
-        let descriptor: i32 = |raw_filesystem|::PosixFilesystemHost::open_create(to, filesystem.open_flags, 438);
-        transition descriptor >= 0 {
-            true -> write(filesystem, descriptor, buffer, count, mode),
-            false -> failed_open(descriptor)
-        }
-    }
-
-    machine write(
-        filesystem: @mutable PosixFilesystem,
-        descriptor: i32,
-        buffer: @mutable [u8],
-        count: u64,
-        mode: u32
-    ) -> |filesystem|::IoResult
-        requires count <= buffer.length
-        terminates?
-    {
-        let bytes: @[u8] = @buffer[0..count];
-        let outcome: |filesystem|::UnitResult = posix_filesystem_write_descriptor(filesystem, descriptor, bytes);
-        transition outcome {
-            |filesystem|::UnitResult::Ok -> permissions(filesystem, descriptor, count, mode),
-            |filesystem|::UnitResult::Error { kind } -> write_failed(descriptor, kind)
-        }
-    }
-
-    machine permissions(
-        filesystem: @mutable PosixFilesystem,
-        descriptor: i32,
-        count: u64,
-        mode: u32
-    ) -> |filesystem|::IoResult {
-        let changed: i32 = |raw_filesystem|::PosixFilesystemHost::set_file_permissions(descriptor, mode);
-        let closed: i32 = |raw_filesystem|::PosixFilesystemHost::close(descriptor);
-        transition changed == 0 {
-            true -> close_result(filesystem, count, closed),
-            false -> failed_open(changed)
-        }
-    }
-
-    machine close_result(
-        filesystem: @mutable PosixFilesystem,
-        count: u64,
-        closed: i32
-    ) -> |filesystem|::IoResult {
-        transition closed == 0 {
-            true -> complete(count),
-            false -> failed_open(closed)
-        }
-    }
-
-    machine write_failed(
-        descriptor: i32,
-        kind: |filesystem|::ErrorKind
-    ) -> |filesystem|::IoResult {
-        let closed: i32 = |raw_filesystem|::PosixFilesystemHost::close(descriptor);
-        |filesystem|::IoResult::Error { kind: kind }
-    }
-
-    machine failed_open(
-        result: i32
-    ) -> |filesystem|::IoResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(result);
-        |filesystem|::IoResult::Error { kind: kind }
-    }
-
-    machine read_failed(
-        result: i64
-    ) -> |filesystem|::IoResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i64(result);
-        |filesystem|::IoResult::Error { kind: kind }
-    }
-
-    machine invalid(
-    ) -> |filesystem|::IoResult {
-        |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }
-    }
-
-    machine complete(
-        count: u64
-    ) -> |filesystem|::IoResult {
-        |filesystem|::IoResult::Ok { count: count }
-    }
-}
-
-machine posix_filesystem_exists(
-    filesystem: @mutable PosixFilesystem,
-    path: @[u8] in |paths|::Path
-) -> bool8
-    reaches |authority|::FilesystemMetadataQuery
-{
-    filesystem.stat_rc = |raw_filesystem|::PosixFilesystemHost::read_metadata(path, @mutable filesystem.stat_buf);
-    filesystem.stat_rc == 0
-}
-
-machine posix_filesystem_try_exists(
-    filesystem: @mutable PosixFilesystem,
-    path: @[u8] in |paths|::Path
-) -> |filesystem|::ExistsResult
-    reaches |authority|::FilesystemMetadataQuery
-{
-    filesystem.stat_rc = |raw_filesystem|::PosixFilesystemHost::read_metadata(path, @mutable filesystem.stat_buf);
-    let metadata_rc: i32 = filesystem.stat_rc;
-    filesystem.stat_errno = posix_filesystem_native_error_code_i32(metadata_rc);
-    transition filesystem.stat_rc == 0 {
-        true -> present(filesystem),
-        _ -> absent(filesystem)
-    }
-
-    machine present(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::ExistsResult {
-        |filesystem|::ExistsResult::Yes
-    }
-
-    machine absent(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::ExistsResult {
-        transition filesystem.stat_errno == 2 {
-            true -> no(filesystem),
-            _ -> other(filesystem)
-        }
-    }
-
-    machine no(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::ExistsResult {
-        |filesystem|::ExistsResult::No
-    }
-
-    machine other(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::ExistsResult {
-        let metadata_rc: i32 = filesystem.stat_rc;
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(metadata_rc);
-        |filesystem|::ExistsResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_metadata_path(
-    filesystem: @mutable PosixFilesystem,
-    path: @[u8] in |paths|::Path
-) -> |filesystem|::MetadataResult
-    reaches |authority|::FilesystemMetadataQuery
-{
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::read_metadata(path, @mutable filesystem.stat_buf);
-    transition rc == 0 {
-        true -> decode(filesystem),
-        _ -> err(rc)
-    }
-
-    machine decode(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::MetadataResult {
-        |raw_filesystem|::PosixFilesystemTarget::decode_metadata(filesystem)
-    }
-
-    machine err(
-        return_code: i32
-    ) -> |filesystem|::MetadataResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::MetadataResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_symlink_metadata(
-    filesystem: @mutable PosixFilesystem,
-    path: @[u8] in |paths|::Path
-) -> |filesystem|::MetadataResult
-    reaches |authority|::FilesystemMetadataQuery
-{
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::read_symlink_metadata(path, @mutable filesystem.stat_buf);
-    transition rc == 0 {
-        true -> decode(filesystem),
-        _ -> err(rc)
-    }
-
-    machine decode(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::MetadataResult {
-        |raw_filesystem|::PosixFilesystemTarget::decode_metadata(filesystem)
-    }
-
-    machine err(
-        return_code: i32
-    ) -> |filesystem|::MetadataResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::MetadataResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_remove(
-    filesystem: @mutable PosixFilesystem,
-    path: @[u8] in |paths|::Path
-) -> |filesystem|::UnitResult
-    reaches |authority|::FilesystemNamespaceMutation
-{
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::remove(path);
-    transition rc == 0 {
-        true -> ok(),
-        _ -> err(rc)
-    }
-
-    machine ok(
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-
-    machine err(
-        return_code: i32
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-}
-
-// Raw POSIX providers return negative errno on every supported target.
-// Preserve that code; each target maps its own errno catalog to portable kinds.
-machine posix_filesystem_native_error_code_i32(
-    result: i32
-) -> i32 {
-    0i32 -% result
-}
-
-machine posix_filesystem_error_i32(
-    result: i32
-) -> |filesystem|::ErrorKind {
-    |raw_filesystem|::PosixFilesystemTarget::error_kind(posix_filesystem_native_error_code_i32(result))
-}
-
-machine posix_filesystem_error_i64(
-    result: i64
-) -> |filesystem|::ErrorKind {
-    |raw_filesystem|::PosixFilesystemTarget::error_kind(|numeric|::narrow_i64_to_i32_wrapping(0i64 -% result))
-}
-
-machine posix_filesystem_create_dir(
-    filesystem: @mutable PosixFilesystem,
-    path: @[u8] in |paths|::Path
-) -> |filesystem|::UnitResult
-    reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-{
-    filesystem.dir_mode = 493;
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::create_dir(path, filesystem.dir_mode);
-    transition rc == 0 {
-        true -> ok(),
-        _ -> err(rc)
-    }
-
-    machine ok(
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-
-    machine err(
-        return_code: i32
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_remove_dir(
-    filesystem: @mutable PosixFilesystem,
-    path: @[u8] in |paths|::Path
-) -> |filesystem|::UnitResult
-    reaches |authority|::FilesystemNamespaceMutation
-{
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::remove_dir(path);
-    transition rc == 0 {
-        true -> ok(),
-        _ -> err(rc)
-    }
-
-    machine ok(
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-
-    machine err(
-        return_code: i32
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_create_dir_all(
-    filesystem: @mutable PosixFilesystem,
-    path: @[u8] in |paths|::Path
-) -> |filesystem|::UnitResult
-    reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
-{
-    filesystem.dir_mode = 493;
-    transition {
-        _ -> posix_filesystem_mkall_walk(filesystem, path, 1, path.length)
-    }
+    };
+    outcome
 }
 
 // Create every parent prefix in order, then the whole path, as Windows does. A
@@ -1595,44 +1014,22 @@ machine posix_filesystem_mkall_walk(
     reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
     terminates by remaining
 {
-    transition index < path.length && remaining > 0 {
-        true -> inspect(filesystem, path, index, remaining),
-        false -> posix_filesystem_create_dir_existing(filesystem, path)
-    }
-
-    machine inspect(
-        filesystem: @mutable PosixFilesystem,
-        path: @[u8] in |paths|::Path,
-        index: u64,
-        remaining: u64
-    ) -> |filesystem|::UnitResult
-        requires index < path.length && remaining > 0
-        terminates by remaining
-    {
-        // A builtin index takes an unqualified view (domains.md, "Operands").
-        transition (path as - |paths|::Path)[index] == 47 {
-            true -> create(filesystem, path, index, remaining),
-            false -> posix_filesystem_mkall_walk(filesystem, path, index + 1, remaining - 1)
-        }
-    }
-
-    machine create(
-        filesystem: @mutable PosixFilesystem,
-        path: @[u8] in |paths|::Path,
-        index: u64,
-        remaining: u64
-    ) -> |filesystem|::UnitResult
-        requires index < path.length && remaining > 0
-        terminates by remaining
-    {
-        // A builtin range takes an unqualified view (domains.md, "Operands"): remove
-        // `Path` before the prefix and add it back to the prefix.
-        let prefix: @[u8] = @(path as - |paths|::Path)[0..index];
-        let result: |filesystem|::UnitResult = posix_filesystem_create_dir_existing(filesystem, prefix as + |paths|::Path);
-        transition result {
-            |filesystem|::UnitResult::Error { kind } -> (|filesystem|::UnitResult::Error { kind: kind }),
-            |filesystem|::UnitResult::Ok -> posix_filesystem_mkall_walk(filesystem, path, index + 1, remaining - 1)
-        }
+    let step_result: |filesystem|::UnitResult = match index < path.length && remaining > 0 {
+        false -> |filesystem|::UnitResult::Ok,
+        true ->
+            // A builtin index/range takes an unqualified view (domains.md, "Operands").
+            match (path as - |paths|::Path)[index] == 47 {
+                false -> |filesystem|::UnitResult::Ok,
+                true -> {
+                    let prefix: @[u8] = @(path as - |paths|::Path)[0..index];
+                    posix_filesystem_create_dir_existing(filesystem, prefix as + |paths|::Path)
+                }
+            }
+    };
+    transition {
+        index >= path.length || remaining == 0 -> posix_filesystem_create_dir_existing(filesystem, path),
+        step_result in |filesystem|::UnitResult::Error -> step_result,
+        _ -> posix_filesystem_mkall_walk(filesystem, path, index + 1, remaining - 1)
     }
 }
 
@@ -1645,611 +1042,23 @@ machine posix_filesystem_create_dir_existing(
 ) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
 {
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::create_dir(path, filesystem.dir_mode);
-    transition rc == 0 {
-        true -> ok(),
-        _ -> exists_ok(filesystem, path, rc)
-    }
-
-    machine ok(
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-
-    machine exists_ok(
-        filesystem: @mutable PosixFilesystem,
-        path: @[u8] in |paths|::Path,
-        return_code: i32
-    ) -> |filesystem|::UnitResult {
-        let code: i32 = posix_filesystem_native_error_code_i32(return_code);
-        transition code == 17 {
-            true -> existing_kind(filesystem, path, return_code),
-            _ -> failed(return_code)
-        }
-    }
-
-    machine existing_kind(
-        filesystem: @mutable PosixFilesystem,
-        path: @[u8] in |paths|::Path,
-        return_code: i32
-    ) -> |filesystem|::UnitResult {
-        let result: |filesystem|::MetadataResult = posix_filesystem_metadata_path(filesystem, path);
-        transition result {
-            |filesystem|::MetadataResult::Ok { meta } -> existing_metadata(filesystem, return_code, meta),
-            _ -> failed(return_code)
-        }
-    }
-
-    machine existing_metadata(
-        filesystem: @mutable PosixFilesystem,
-        return_code: i32,
-        metadata: |filesystem|::Metadata
-    ) -> |filesystem|::UnitResult {
-        transition metadata.kind {
-            |filesystem|::FileKind::Directory -> ok(),
-            _ -> failed(return_code)
-        }
-    }
-
-    machine failed(
-        return_code: i32
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_read_dir_is_empty(
-    filesystem: @mutable PosixFilesystem,
-    path: @[u8] in |paths|::Path
-) -> |filesystem|::EmptyResult
-    terminates?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
-{
-    let first: |filesystem|::IoResult = posix_filesystem_scan_names(filesystem, path, true);
-    transition first {
-        |filesystem|::IoResult::Ok { count } -> found(count),
-        |filesystem|::IoResult::Error { kind } -> (|filesystem|::EmptyResult::Error { kind: kind })
-    }
-
-    machine found(
-        count: u64
-    ) -> |filesystem|::EmptyResult {
-        transition count == 0 {
-            true -> |filesystem|::EmptyResult::Empty,
-            false -> |filesystem|::EmptyResult::NonEmpty
-        }
-    }
-}
-
-machine posix_filesystem_set_permissions(
-    filesystem: @mutable PosixFilesystem,
-    path: @[u8] in |paths|::Path,
-    perms: |filesystem|::Permissions
-) -> |filesystem|::UnitResult
-    reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
-{
-    transition perms {
-        |filesystem|::Permissions::Default -> inspect(filesystem, path, false),
-        |filesystem|::Permissions::Posix { mode } -> apply(filesystem, path, mode),
-        |filesystem|::Permissions::Readonly { value } -> inspect(filesystem, path, value)
-    }
-
-    // A portable read-only request changes only write bits of the live mode;
-    // an exact POSIX request needs no preliminary query. The path-based query
-    // and update are not atomic against concurrent replacement or mode changes.
-    machine inspect(
-        filesystem: @mutable PosixFilesystem,
-        path: @[u8] in |paths|::Path,
-        readonly: bool8
-    ) -> |filesystem|::UnitResult {
-        let result: i32 = |raw_filesystem|::PosixFilesystemHost::read_metadata(path, @mutable filesystem.stat_buf);
-        transition result == 0 {
-            true -> derive(filesystem, path, readonly),
-            false -> err(result)
-        }
-    }
-
-    machine derive(
-        filesystem: @mutable PosixFilesystem,
-        path: @[u8] in |paths|::Path,
-        readonly: bool8
-    ) -> |filesystem|::UnitResult {
-        let existing: u32 = |raw_filesystem|::PosixFilesystemTarget::permission_bits(filesystem);
-        let requested: u32 = |filesystem|::posix_mode_with_readonly(existing, readonly);
-        transition {
-            _ -> apply(filesystem, path, requested)
-        }
-    }
-
-    machine apply(
-        filesystem: @mutable PosixFilesystem,
-        path: @[u8] in |paths|::Path,
-        mode: u32
-    ) -> |filesystem|::UnitResult {
-        let result: i32 = |raw_filesystem|::PosixFilesystemHost::set_permissions(path, mode);
-        transition result == 0 {
-            true -> ok(),
-            false -> err(result)
-        }
-    }
-
-    machine ok(
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-
-    machine err(
-        return_code: i32
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_symlink(
-    filesystem: @mutable PosixFilesystem,
-    target: @[u8] in |paths|::Path,
-    link: @[u8] in |paths|::Path
-) -> |filesystem|::UnitResult
-    reaches |authority|::FilesystemNamespaceMutation
-{
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::symlink(target, link);
-    transition rc == 0 {
-        true -> ok(filesystem),
-        _ -> err(rc)
-    }
-
-    machine ok(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-
-    machine err(
-        return_code: i32
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_read_link(
-    filesystem: @mutable PosixFilesystem,
-    path: @[u8] in |paths|::Path,
-    buffer: @mutable [u8],
-    count: u64
-) -> |filesystem|::IoResult
-    reaches |authority|::FilesystemMetadataQuery
-{
-    let total_count: i64 = |raw_filesystem|::PosixFilesystemHost::read_link(path, buffer, count);
-    transition total_count >= 0 {
-        true -> ok(filesystem, total_count),
-        _ -> err(total_count)
-    }
-
-    machine ok(
-        filesystem: @mutable PosixFilesystem,
-        total_count: i64
-    ) -> |filesystem|::IoResult
-        requires total_count >= 0
-    {
-        let converted_count: u64 = total_count as u64;
-        |filesystem|::IoResult::Ok { count: converted_count }
-    }
-
-    machine err(
-        total_count: i64
-    ) -> |filesystem|::IoResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i64(total_count);
-        |filesystem|::IoResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_set_file_permissions(
-    filesystem: @mutable PosixFilesystem,
-    file: |filesystem|::File,
-    perms: |filesystem|::Permissions
-) -> |filesystem|::UnitResult
-    reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
-{
-    filesystem.file_fd = posix_filesystem_descriptor(file);
-    transition perms {
-        |filesystem|::Permissions::Default -> inspect(filesystem, false),
-        |filesystem|::Permissions::Posix { mode } -> apply(filesystem, mode),
-        |filesystem|::Permissions::Readonly { value } -> inspect(filesystem, value)
-    }
-
-    machine inspect(
-        filesystem: @mutable PosixFilesystem,
-        readonly: bool8
-    ) -> |filesystem|::UnitResult {
-        let result: i32 = |raw_filesystem|::PosixFilesystemHost::read_file_metadata(filesystem.file_fd, @mutable filesystem.stat_buf);
-        transition result == 0 {
-            true -> derive(filesystem, readonly),
-            false -> err(result)
-        }
-    }
-
-    machine derive(
-        filesystem: @mutable PosixFilesystem,
-        readonly: bool8
-    ) -> |filesystem|::UnitResult {
-        let existing: u32 = |raw_filesystem|::PosixFilesystemTarget::permission_bits(filesystem);
-        let requested: u32 = |filesystem|::posix_mode_with_readonly(existing, readonly);
-        transition {
-            _ -> apply(filesystem, requested)
-        }
-    }
-
-    machine apply(
-        filesystem: @mutable PosixFilesystem,
-        mode: u32
-    ) -> |filesystem|::UnitResult {
-        let result: i32 = |raw_filesystem|::PosixFilesystemHost::set_file_permissions(filesystem.file_fd, mode);
-        transition result == 0 {
-            true -> ok(filesystem),
-            false -> err(result)
-        }
-    }
-
-    machine ok(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-
-    machine err(
-        return_code: i32
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_rename(
-    filesystem: @mutable PosixFilesystem,
-    from: @[u8] in |paths|::Path,
-    to: @[u8] in |paths|::Path
-) -> |filesystem|::UnitResult
-    reaches |authority|::FilesystemNamespaceMutation
-{
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::rename(from, to);
-    transition rc == 0 {
-        true -> ok(),
-        _ -> err(rc)
-    }
-
-    machine ok(
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-
-    machine err(
-        return_code: i32
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_set_len(
-    filesystem: @mutable PosixFilesystem,
-    file: |filesystem|::File,
-    length: i64
-) -> |filesystem|::UnitResult
-    reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
-{
-    filesystem.file_fd = posix_filesystem_descriptor(file);
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::set_len(filesystem.file_fd, length);
-    transition rc == 0 {
-        true -> ok(filesystem),
-        _ -> err(rc)
-    }
-
-    machine ok(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-
-    machine err(
-        return_code: i32
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_sync(
-    filesystem: @mutable PosixFilesystem,
-    file: |filesystem|::File
-) -> |filesystem|::UnitResult {
-    filesystem.file_fd = posix_filesystem_descriptor(file);
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::sync(filesystem.file_fd);
-    transition rc == 0 {
-        true -> ok(),
-        _ -> err(rc)
-    }
-
-    machine ok(
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-
-    machine err(
-        return_code: i32
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_sync_data(
-    filesystem: @mutable PosixFilesystem,
-    file: |filesystem|::File
-) -> |filesystem|::UnitResult {
-    filesystem.file_fd = posix_filesystem_descriptor(file);
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::sync_data(filesystem.file_fd);
-    transition rc == 0 {
-        true -> ok(filesystem),
-        _ -> err(rc)
-    }
-
-    machine ok(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-
-    machine err(
-        return_code: i32
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_try_clone(
-    filesystem: @mutable PosixFilesystem,
-    file: |filesystem|::File
-) -> |filesystem|::OpenResult {
-    filesystem.file_fd = posix_filesystem_descriptor(file);
-    let fd: i32 = |raw_filesystem|::PosixFilesystemHost::duplicate(filesystem.file_fd);
-    transition fd >= 0 {
-        true -> ok(filesystem, fd),
-        _ -> err(fd)
-    }
-
-    machine ok(
-        filesystem: @mutable PosixFilesystem,
-        file_descriptor: i32
-    ) -> |filesystem|::OpenResult
-        requires file_descriptor >= 0
-    {
-        |filesystem|::OpenResult::Ok { file: posix_filesystem_file(file_descriptor) }
-    }
-
-    machine err(
-        file_descriptor: i32
-    ) -> |filesystem|::OpenResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(file_descriptor);
-        |filesystem|::OpenResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_set_owner(
-    filesystem: @mutable PosixFilesystem,
-    path: @[u8] in |paths|::Path,
-    user_id: i32,
-    group_id: i32
-) -> |filesystem|::UnitResult
-    reaches |authority|::FilesystemMetadataMutation
-{
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::change_owner(path, user_id, group_id);
-    transition rc == 0 {
-        true -> ok(filesystem),
-        _ -> err(rc)
-    }
-
-    machine ok(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-
-    machine err(
-        return_code: i32
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_set_owner_no_follow(
-    filesystem: @mutable PosixFilesystem,
-    path: @[u8] in |paths|::Path,
-    user_id: i32,
-    group_id: i32
-) -> |filesystem|::UnitResult
-    reaches |authority|::FilesystemMetadataMutation
-{
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::change_owner_no_follow(path, user_id, group_id);
-    transition rc == 0 {
-        true -> ok(filesystem),
-        _ -> err(rc)
-    }
-
-    machine ok(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-
-    machine err(
-        return_code: i32
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_set_file_owner(
-    filesystem: @mutable PosixFilesystem,
-    file: |filesystem|::File,
-    user_id: i32,
-    group_id: i32
-) -> |filesystem|::UnitResult
-    reaches |authority|::FilesystemMetadataMutation
-{
-    filesystem.file_fd = posix_filesystem_descriptor(file);
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::change_file_owner(filesystem.file_fd, user_id, group_id);
-    transition rc == 0 {
-        true -> ok(filesystem),
-        _ -> err(rc)
-    }
-
-    machine ok(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-
-    machine err(
-        return_code: i32
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_metadata(
-    filesystem: @mutable PosixFilesystem,
-    file: |filesystem|::File
-) -> |filesystem|::MetadataResult
-    reaches |authority|::FilesystemMetadataQuery
-{
-    filesystem.file_fd = posix_filesystem_descriptor(file);
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::read_file_metadata(filesystem.file_fd, @mutable filesystem.stat_buf);
-    transition rc == 0 {
-        true -> decode(filesystem),
-        _ -> err(rc)
-    }
-
-    machine decode(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::MetadataResult {
-        |raw_filesystem|::PosixFilesystemTarget::decode_metadata(filesystem)
-    }
-
-    machine err(
-        return_code: i32
-    ) -> |filesystem|::MetadataResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::MetadataResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_file(
-    descriptor: i32
-) -> |filesystem|::File
-    requires descriptor >= 0
-{
-    let widened: u64 = descriptor as u64;
-    |filesystem|::File { handle: widened + 1 }
-}
-
-machine posix_filesystem_descriptor(
-    file: |filesystem|::File
-) -> i32 {
-    transition file.handle > 0 && file.handle <= 2147483648 {
-        true -> present(file),
-        false -> absent()
-    }
-
-    machine present(
-        file: |filesystem|::File
-    ) -> i32
-        requires file.handle > 0 && file.handle <= 2147483648
-    {
-        (file.handle - 1) as i32
-    }
-
-    machine absent(
-    ) -> i32 {
-        -1
-    }
-}
-
-// Shared POSIX algorithms consume target-specific geometry and flag values.
-machine posix_filesystem_open_with(
-    filesystem: @mutable PosixFilesystem,
-    path: @[u8] in |paths|::Path,
-    options: |filesystem|::OpenOptions
-) -> |filesystem|::OpenResult
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-{
-    // O_RDONLY|O_TRUNC would empty the file; refuse before encoding any flag.
-    let conflict: bool8 = |filesystem|::open_options_truncate_conflict(options);
-    transition conflict {
-        true -> (|filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }),
-        false -> open(filesystem, path, options)
-    }
-
-    machine open(
-        filesystem: @mutable PosixFilesystem,
-        path: @[u8] in |paths|::Path,
-        options: |filesystem|::OpenOptions
-    ) -> |filesystem|::OpenResult {
-        filesystem.open_options = options;
-        |raw_filesystem|::PosixFilesystemTarget::encode_open_options(filesystem);
-        let file_descriptor: i32 = |raw_filesystem|::PosixFilesystemHost::open_create(path, filesystem.open_flags, 438);
-        transition file_descriptor >= 0 {
-            true -> ok(file_descriptor),
-            _ -> err(file_descriptor)
-        }
-    }
-
-    machine ok(
-        file_descriptor: i32
-    ) -> |filesystem|::OpenResult
-        requires file_descriptor >= 0
-    {
-        |filesystem|::OpenResult::Ok { file: posix_filesystem_file(file_descriptor) }
-    }
-
-    machine err(
-        file_descriptor: i32
-    ) -> |filesystem|::OpenResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(file_descriptor);
-        |filesystem|::OpenResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_directory_record(
-    records: @[u8; 1024],
-    offset: u64,
-    total: u64
-) -> |records|::DirectoryRecord {
-    transition total <= 1024 {
-        true -> decode(records, offset, total),
-        false -> |records|::DirectoryRecord::Malformed
-    }
-
-    machine decode(
-        records: @[u8; 1024],
-        offset: u64,
-        total: u64
-    ) -> |records|::DirectoryRecord
-        requires total <= 1024
-    {
-        |records|::directory_record(
-            @records[0..total],
-            offset,
-            |raw_filesystem|::PosixFilesystemTarget::directory_type_offset(),
-            |raw_filesystem|::PosixFilesystemTarget::directory_name_offset()
-        )
-    }
+    let directory_mode: i32 = 493;
+    let return_code: i32 = |raw_filesystem|::PosixFilesystemHost::create_dir(path, directory_mode);
+    let outcome: |filesystem|::UnitResult = match return_code == 0 {
+        true -> |filesystem|::UnitResult::Ok,
+        false ->
+            match posix_filesystem_native_error_code_i32(return_code) == 17 {
+                false -> |filesystem|::UnitResult::Error { kind: posix_filesystem_error_i32(return_code) },
+                true -> {
+                    let stat_code: i32 = |raw_filesystem|::PosixFilesystemHost::read_metadata(path, @mutable filesystem.stat_buf);
+                    match posix_metadata_result(filesystem, stat_code) {
+                        |filesystem|::MetadataResult::Ok { meta } if meta.kind in |filesystem|::FileKind::Directory -> |filesystem|::UnitResult::Ok,
+                        _ -> |filesystem|::UnitResult::Error { kind: posix_filesystem_error_i32(return_code) }
+                    }
+                }
+            }
+    };
+    outcome
 }
 
 data PosixDirectoryItem {
@@ -2266,129 +1075,82 @@ machine posix_filesystem_start_directory(
     filesystem.batch_length = 0;
 }
 
+machine posix_filesystem_directory_record(
+    records: @[u8; 1024],
+    offset: u64,
+    total: u64
+) -> |records|::DirectoryRecord {
+    let outcome: |records|::DirectoryRecord = match total <= 1024 {
+        true ->
+            |records|::directory_record(
+                @records[0..total],
+                offset,
+                |raw_filesystem|::PosixFilesystemTarget::directory_type_offset(),
+                |raw_filesystem|::PosixFilesystemTarget::directory_name_offset()
+            ),
+        false -> |records|::DirectoryRecord::Malformed
+    };
+    outcome
+}
+
 // An ordinary name stays in the retained records until the next read. Counting and checking
 // emptiness need only its presence. Indexed lookup also consumes its bytes.
 machine posix_filesystem_next_child(
     filesystem: @mutable PosixFilesystem,
     records: @mutable [u8; 1024],
-    fd: i32
+    file_descriptor: i32
 ) -> PosixDirectoryItem
     terminates?
     reaches |authority|::DirectoryEnumeration
 {
-    transition {
-        _ -> walk(filesystem, records, fd)
-    }
-
-    machine walk(
-        filesystem: @mutable PosixFilesystem,
-        records: @mutable [u8; 1024],
-        file_descriptor: i32
-    ) -> PosixDirectoryItem
-        terminates?
-    {
-        transition filesystem.record_offset < filesystem.batch_length {
-            true -> record(filesystem, records, file_descriptor),
-            false -> read(filesystem, records, file_descriptor)
+    let refilled: i64 = match filesystem.record_offset < filesystem.batch_length {
+        true -> 1,
+        false -> {
+            let total: i64 = |raw_filesystem|::PosixFilesystemHost::read_dir(file_descriptor, @mutable records[..], 1024, @mutable filesystem.rd_position);
+            match total > 0 {
+                true -> {
+                    filesystem.record_offset = 0;
+                    filesystem.batch_length = total as u64;
+                },
+                false -> {}
+            };
+            total
         }
-    }
-
-    machine read(
-        filesystem: @mutable PosixFilesystem,
-        records: @mutable [u8; 1024],
-        file_descriptor: i32
-    ) -> PosixDirectoryItem
-        terminates?
-    {
-        let total: i64 = |raw_filesystem|::PosixFilesystemHost::read_dir(file_descriptor, @mutable records[..], 1024, @mutable filesystem.rd_position);
-        transition total > 0 {
-            true -> batch(filesystem, records, file_descriptor, total),
-            false -> end(filesystem, total)
-        }
-    }
-
-    machine batch(
-        filesystem: @mutable PosixFilesystem,
-        records: @mutable [u8; 1024],
-        file_descriptor: i32,
-        total: i64
-    ) -> PosixDirectoryItem
-        requires total > 0
-        terminates?
-    {
-        filesystem.record_offset = 0;
-        filesystem.batch_length = total as u64;
-        transition {
-            _ -> record(filesystem, records, file_descriptor)
-        }
-    }
-
-    machine end(
-        filesystem: @mutable PosixFilesystem,
-        total: i64
-    ) -> PosixDirectoryItem {
-        transition total == 0 {
-            true -> PosixDirectoryItem::End,
-            false -> failed(filesystem, total)
-        }
-    }
-
-    machine failed(
-        filesystem: @mutable PosixFilesystem,
-        total: i64
-    ) -> PosixDirectoryItem {
-        filesystem.rda_rc = |numeric|::narrow_i64_to_i32_wrapping(total);
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i64(total);
-        PosixDirectoryItem::Error { kind: kind }
-    }
-
-    machine record(
-        filesystem: @mutable PosixFilesystem,
-        records: @mutable [u8; 1024],
-        file_descriptor: i32
-    ) -> PosixDirectoryItem
-        terminates?
-    {
-        let offset: u64 = filesystem.record_offset;
-        let total: u64 = filesystem.batch_length;
-        let entry: |records|::DirectoryRecord = posix_filesystem_directory_record(records, offset, total);
-        transition entry {
-            |records|::DirectoryRecord::Malformed -> malformed(filesystem),
-            |records|::DirectoryRecord::Dot { next } -> skip(filesystem, records, file_descriptor, next),
-            |records|::DirectoryRecord::Child { next, name_start, name_length, dtype } -> found(filesystem, next, name_start, name_length, dtype)
-        }
-    }
-
-    machine skip(
-        filesystem: @mutable PosixFilesystem,
-        records: @mutable [u8; 1024],
-        file_descriptor: i32,
-        next: u64
-    ) -> PosixDirectoryItem
-        terminates?
-    {
-        filesystem.record_offset = next;
-        transition {
-            _ -> walk(filesystem, records, file_descriptor)
-        }
-    }
-
-    machine found(
-        filesystem: @mutable PosixFilesystem,
-        next: u64,
-        start: u64,
-        length: u64,
-        dtype: u8
-    ) -> PosixDirectoryItem {
-        filesystem.record_offset = next;
-        PosixDirectoryItem::Child { name_start: start, name_length: length, dtype: dtype }
-    }
-
-    machine malformed(
-        filesystem: @mutable PosixFilesystem
-    ) -> PosixDirectoryItem {
-        filesystem.rda_rc = -5;
-        PosixDirectoryItem::Error { kind: |filesystem|::ErrorKind::Other }
+    };
+    let entry: |records|::DirectoryRecord = match refilled > 0 {
+        true -> posix_filesystem_directory_record(records, filesystem.record_offset, filesystem.batch_length),
+        false -> |records|::DirectoryRecord::Malformed
+    };
+    let should_skip_dot: bool8 = refilled > 0 && (entry in |records|::DirectoryRecord::Dot);
+    let settled: PosixDirectoryItem = match {
+        refilled == 0 -> PosixDirectoryItem::End,
+        refilled < 0 -> {
+            filesystem.rda_rc = |numeric|::narrow_i64_to_i32_wrapping(refilled);
+            PosixDirectoryItem::Error { kind: posix_filesystem_error_i64(refilled) }
+        },
+        _ ->
+            match entry {
+                |records|::DirectoryRecord::Malformed -> {
+                    filesystem.rda_rc = -5;
+                    PosixDirectoryItem::Error { kind: |filesystem|::ErrorKind::Other }
+                },
+                |records|::DirectoryRecord::Dot { next } -> {
+                    filesystem.record_offset = next;
+                    PosixDirectoryItem::End
+                },
+                |records|::DirectoryRecord::Child { next, name_start, name_length, dtype } -> {
+                    filesystem.record_offset = next;
+                    PosixDirectoryItem::Child {
+                        name_start: name_start,
+                        name_length: name_length,
+                        dtype: dtype
+                    }
+                }
+            }
+    };
+    transition should_skip_dot {
+        true -> posix_filesystem_next_child(filesystem, records, file_descriptor),
+        false -> settled
     }
 }
 
@@ -2402,6 +1164,22 @@ machine posix_filesystem_read_dir_count(
     posix_filesystem_scan_names(filesystem, path, false)
 }
 
+machine posix_filesystem_read_dir_is_empty(
+    filesystem: @mutable PosixFilesystem,
+    path: @[u8] in |paths|::Path
+) -> |filesystem|::EmptyResult
+    terminates?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+{
+    let first: |filesystem|::IoResult = posix_filesystem_scan_names(filesystem, path, true);
+    let outcome: |filesystem|::EmptyResult = match first {
+        |filesystem|::IoResult::Error { kind } -> |filesystem|::EmptyResult::Error { kind: kind },
+        |filesystem|::IoResult::Ok { count } if count == 0 -> |filesystem|::EmptyResult::Empty,
+        |filesystem|::IoResult::Ok { .. } -> |filesystem|::EmptyResult::NonEmpty
+    };
+    outcome
+}
+
 machine posix_filesystem_scan_names(
     filesystem: @mutable PosixFilesystem,
     path: @[u8] in |paths|::Path,
@@ -2411,47 +1189,23 @@ machine posix_filesystem_scan_names(
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration
 {
     posix_filesystem_start_directory(filesystem);
-    let fd: i32 = |raw_filesystem|::PosixFilesystemHost::open(path, 0);
-    transition fd >= 0 {
-        true -> scan(filesystem, fd, first_only),
-        false -> failed(fd)
-    }
-
-    machine failed(
-        return_code: i32
-    ) -> |filesystem|::IoResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::IoResult::Error { kind: kind }
-    }
-
-    machine scan(
-        filesystem: @mutable PosixFilesystem,
-        file_descriptor: i32,
-        first_only: bool8
-    ) -> |filesystem|::IoResult
-        terminates?
-    {
-        mutable records: [u8; 1024];
-        let outcome: |filesystem|::IoResult = names(filesystem, @mutable records, file_descriptor, first_only, 0);
-        let closed: i32 = |raw_filesystem|::PosixFilesystemHost::close(file_descriptor);
-        transition outcome {
-            |filesystem|::IoResult::Error { kind } -> (|filesystem|::IoResult::Error { kind: kind }),
-            |filesystem|::IoResult::Ok { count } -> finish(filesystem, closed, count)
+    let file_descriptor: i32 = |raw_filesystem|::PosixFilesystemHost::open(path, 0);
+    let outcome: |filesystem|::IoResult = match file_descriptor >= 0 {
+        false -> |filesystem|::IoResult::Error { kind: posix_filesystem_error_i32(file_descriptor) },
+        true -> {
+            mutable records: [u8; 1024];
+            let scanned: |filesystem|::IoResult = scan_entries(filesystem, @mutable records, file_descriptor, first_only, 0);
+            let closed: i32 = |raw_filesystem|::PosixFilesystemHost::close(file_descriptor);
+            match scanned {
+                |filesystem|::IoResult::Error { kind } -> |filesystem|::IoResult::Error { kind: kind },
+                |filesystem|::IoResult::Ok { count } if closed == 0 -> |filesystem|::IoResult::Ok { count: count },
+                |filesystem|::IoResult::Ok { .. } -> |filesystem|::IoResult::Error { kind: posix_filesystem_error_i32(closed) }
+            }
         }
-    }
+    };
+    outcome
 
-    machine finish(
-        filesystem: @mutable PosixFilesystem,
-        closed: i32,
-        count: u64
-    ) -> |filesystem|::IoResult {
-        transition closed == 0 {
-            true -> (|filesystem|::IoResult::Ok { count: count }),
-            false -> failed(closed)
-        }
-    }
-
-    machine names(
+    machine scan_entries(
         filesystem: @mutable PosixFilesystem,
         records: @mutable [u8; 1024],
         file_descriptor: i32,
@@ -2462,38 +1216,11 @@ machine posix_filesystem_scan_names(
     {
         let entry: PosixDirectoryItem = posix_filesystem_next_child(filesystem, records, file_descriptor);
         transition entry {
-            PosixDirectoryItem::Error { kind } -> (|filesystem|::IoResult::Error { kind: kind }),
-            PosixDirectoryItem::End -> (|filesystem|::IoResult::Ok { count: count }),
-            PosixDirectoryItem::Child { name_start, name_length, dtype } -> child(filesystem, records, file_descriptor, first_only, count)
-        }
-    }
-
-    machine child(
-        filesystem: @mutable PosixFilesystem,
-        records: @mutable [u8; 1024],
-        file_descriptor: i32,
-        first_only: bool8,
-        count: u64
-    ) -> |filesystem|::IoResult
-        terminates?
-    {
-        transition first_only {
-            true -> (|filesystem|::IoResult::Ok { count: 1 }),
-            false -> increment(filesystem, records, file_descriptor, count)
-        }
-    }
-
-    machine increment(
-        filesystem: @mutable PosixFilesystem,
-        records: @mutable [u8; 1024],
-        file_descriptor: i32,
-        count: u64
-    ) -> |filesystem|::IoResult
-        terminates?
-    {
-        transition count < 18446744073709551615 {
-            true -> names(filesystem, records, file_descriptor, false, count + 1),
-            false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other })
+            PosixDirectoryItem::Error { kind } -> |filesystem|::IoResult::Error { kind: kind },
+            PosixDirectoryItem::End -> |filesystem|::IoResult::Ok { count: count },
+            PosixDirectoryItem::Child { .. } if first_only -> |filesystem|::IoResult::Ok { count: 1 },
+            PosixDirectoryItem::Child { .. } if count < 18446744073709551615 -> scan_entries(filesystem, records, file_descriptor, false, count + 1),
+            PosixDirectoryItem::Child { .. } -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }
         }
     }
 }
@@ -2509,32 +1236,18 @@ machine posix_filesystem_read_dir_nth(
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
 {
     let descriptor: i32 = |raw_filesystem|::PosixFilesystemHost::open(path, 0);
-    transition descriptor >= 0 {
-        true -> read(filesystem, descriptor, total_count),
-        _ -> failed(descriptor)
-    }
-
-    machine read(
-        filesystem: @mutable PosixFilesystem,
-        descriptor: i32,
-        total_count: u64
-    ) -> |filesystem|::DirEntryResult
-        terminates?
-    {
-        let result: |filesystem|::DirEntryResult = posix_filesystem_read_dir_entry_fd(filesystem, descriptor, total_count);
-        let closed: i32 = |raw_filesystem|::PosixFilesystemHost::close(descriptor);
-        transition closed == 0 {
-            true -> result,
-            _ -> failed(closed)
+    let outcome: |filesystem|::DirEntryResult = match descriptor >= 0 {
+        false -> |filesystem|::DirEntryResult::Error { kind: posix_filesystem_error_i32(descriptor) },
+        true -> {
+            let result: |filesystem|::DirEntryResult = posix_filesystem_read_dir_entry_fd(filesystem, descriptor, total_count);
+            let closed: i32 = |raw_filesystem|::PosixFilesystemHost::close(descriptor);
+            match closed == 0 {
+                true -> result,
+                false -> |filesystem|::DirEntryResult::Error { kind: posix_filesystem_error_i32(closed) }
+            }
         }
-    }
-
-    machine failed(
-        result: i32
-    ) -> |filesystem|::DirEntryResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(result);
-        |filesystem|::DirEntryResult::Error { kind: kind }
-    }
+    };
+    outcome
 }
 
 machine posix_filesystem_read_dir_entry_fd(
@@ -2549,270 +1262,112 @@ machine posix_filesystem_read_dir_entry_fd(
     posix_filesystem_start_directory(filesystem);
     mutable records: [u8; 1024];
     let seek_rc: i64 = |raw_filesystem|::PosixFilesystemHost::seek(directory_descriptor, 0, 0);
-    transition seek_rc >= 0 {
+    let outcome: |filesystem|::DirEntryResult = match seek_rc >= 0 {
         true -> posix_filesystem_select_child(filesystem, @mutable records, directory_descriptor, total_count),
-        false -> failed(filesystem, seek_rc)
-    }
-
-    machine failed(
-        filesystem: @mutable PosixFilesystem,
-        total: i64
-    ) -> |filesystem|::DirEntryResult {
-        filesystem.rda_rc = |numeric|::narrow_i64_to_i32_wrapping(total);
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i64(total);
-        |filesystem|::DirEntryResult::Error { kind: kind }
-    }
+        false -> {
+            filesystem.rda_rc = |numeric|::narrow_i64_to_i32_wrapping(seek_rc);
+            |filesystem|::DirEntryResult::Error { kind: posix_filesystem_error_i64(seek_rc) }
+        }
+    };
+    outcome
 }
 
 machine posix_filesystem_select_child(
     filesystem: @mutable PosixFilesystem,
     records: @mutable [u8; 1024],
-    dfd: i32,
-    total_count: u64
+    directory_descriptor: i32,
+    remaining: u64
 ) -> |filesystem|::DirEntryResult
     terminates?
     reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
 {
-    filesystem.directory_descriptor = dfd;
-    transition {
-        _ -> read(filesystem, records, dfd, total_count)
+    filesystem.directory_descriptor = directory_descriptor;
+    let entry: PosixDirectoryItem = posix_filesystem_next_child(filesystem, records, directory_descriptor);
+    transition entry {
+        PosixDirectoryItem::Error { kind } -> |filesystem|::DirEntryResult::Error { kind: kind },
+        PosixDirectoryItem::End -> |filesystem|::DirEntryResult::End,
+        PosixDirectoryItem::Child { .. } if remaining > 0 -> posix_filesystem_select_child(filesystem, records, directory_descriptor, remaining - 1),
+        PosixDirectoryItem::Child { name_start, name_length, dtype } -> materialize_entry(filesystem, records, name_start, name_length, dtype)
     }
 
-    machine read(
+    machine materialize_entry(
         filesystem: @mutable PosixFilesystem,
         records: @mutable [u8; 1024],
-        directory_descriptor: i32,
-        remaining: u64
-    ) -> |filesystem|::DirEntryResult
-        terminates?
-    {
-        let entry: PosixDirectoryItem = posix_filesystem_next_child(filesystem, records, directory_descriptor);
-        transition entry {
-            PosixDirectoryItem::Error { kind } -> (|filesystem|::DirEntryResult::Error { kind: kind }),
-            PosixDirectoryItem::End -> |filesystem|::DirEntryResult::End,
-            PosixDirectoryItem::Child { name_start, name_length, dtype } ->
-                child(filesystem, records, directory_descriptor, remaining, name_start, name_length, dtype)
-        }
-    }
-
-    machine rdef_err(
-        filesystem: @mutable PosixFilesystem,
-        total: i64
+        start: u64,
+        length: u64,
+        dtype: u8
     ) -> |filesystem|::DirEntryResult {
-        filesystem.rda_rc = |numeric|::narrow_i64_to_i32_wrapping(total);
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i64(total);
-        |filesystem|::DirEntryResult::Error { kind: kind }
+        let outcome: |filesystem|::DirEntryResult = match start < 1024 && length <= 255 && length <= 1024 - start {
+            false -> {
+                filesystem.rda_rc = -5;
+                |filesystem|::DirEntryResult::Error { kind: |filesystem|::ErrorKind::Other }
+            },
+            true -> {
+                copy_name(filesystem, records, start, length, 0);
+                filesystem.entry_name[length] = 0;
+                // DT_UNKNOWN is an absent optimization hint, never a file kind. Query
+                // relative to the same open directory and inspect the symlink itself.
+                match dtype == 0 {
+                    false ->
+                        |filesystem|::DirEntryResult::Ok {
+                            entry: |filesystem|::DirEntry {
+                                name: filesystem.entry_name,
+                                name_len: length,
+                                is_dir: dtype == 4,
+                                is_file: dtype == 8
+                            }
+                        },
+                    true -> {
+                        let stat_status: i32 = |raw_filesystem|::PosixFilesystemHost::read_metadata_at(
+                            filesystem.directory_descriptor,
+                            @filesystem.entry_name[0..length],
+                            @mutable filesystem.stat_buf,
+                            |raw_filesystem|::PosixFilesystemTarget::metadata_no_follow_flag()
+                        );
+                        match stat_status == 0 {
+                            false -> {
+                                filesystem.rda_rc = stat_status;
+                                |filesystem|::DirEntryResult::Error { kind: posix_filesystem_error_i32(stat_status) }
+                            },
+                            true -> {
+                                let kind: PosixDirectoryKind = |raw_filesystem|::PosixFilesystemTarget::decode_directory_kind(filesystem);
+                                |filesystem|::DirEntryResult::Ok {
+                                    entry: |filesystem|::DirEntry {
+                                        name: filesystem.entry_name,
+                                        name_len: length,
+                                        is_dir: kind in PosixDirectoryKind::Directory,
+                                        is_file: kind in PosixDirectoryKind::Regular
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
     }
 
-    machine child(
+    machine copy_name(
         filesystem: @mutable PosixFilesystem,
-        records: @mutable [u8; 1024],
-        directory_descriptor: i32,
-        remaining: u64,
+        records: @[u8; 1024],
         start: u64,
         length: u64,
-        dtype: u8
-    ) -> |filesystem|::DirEntryResult
-        terminates?
-    {
-        transition remaining > 0 {
-            true -> read(filesystem, records, directory_descriptor, remaining - 1),
-            false -> take(filesystem, records, start, length, dtype)
-        }
-    }
-
-    machine take(
-        filesystem: @mutable PosixFilesystem,
-        records: @mutable [u8; 1024],
-        start: u64,
-        length: u64,
-        dtype: u8
-    ) -> |filesystem|::DirEntryResult
-        terminates?
-    {
-        filesystem.rd_dtype = dtype;
-        filesystem.rd_j = length;
-        transition start < 1024 && length <= 255 {
-            true -> copy(filesystem, records, start, length, 0),
-            false -> rdef_malformed(filesystem)
-        }
-    }
-
-    machine copy(
-        filesystem: @mutable PosixFilesystem,
-        records: @mutable [u8; 1024],
-        start: u64,
-        length: u64,
-        at: u64
-    ) -> |filesystem|::DirEntryResult
-        requires start < 1024 && length <= 255
-        terminates?
-    {
-        transition at < length {
-            true -> byte(filesystem, records, start, length, at),
-            false -> finish(filesystem, length)
-        }
-    }
-
-    machine byte(
-        filesystem: @mutable PosixFilesystem,
-        records: @mutable [u8; 1024],
-        start: u64,
-        length: u64,
-        at: u64
-    ) -> |filesystem|::DirEntryResult
-        requires start < 1024 && length <= 255 && at < length
-        terminates?
-    {
-        let index: u64 = start + at;
-        transition index < 1024 {
-            true -> store(filesystem, records, start, length, at, index),
-            false -> rdef_malformed(filesystem)
-        }
-    }
-
-    machine store(
-        filesystem: @mutable PosixFilesystem,
-        records: @mutable [u8; 1024],
-        start: u64,
-        length: u64,
-        at: u64,
         index: u64
-    ) -> |filesystem|::DirEntryResult
-        requires start < 1024 && length <= 255 && at < length && index < 1024
-        terminates?
+    )
+        requires start < 1024 && length <= 255 && length <= 1024 - start && index <= length
+        terminates by length - index
     {
-        filesystem.entry_name[at] = records[index];
-        transition {
-            _ -> copy(filesystem, records, start, length, at + 1)
+        match index < length {
+            true -> {
+                filesystem.entry_name[index] = records[start + index];
+            },
+            false -> {}
+        };
+        transition index < length {
+            true -> copy_name(filesystem, records, start, length, index + 1),
+            false -> {}
         }
-    }
-
-    machine finish(
-        filesystem: @mutable PosixFilesystem,
-        length: u64
-    ) -> |filesystem|::DirEntryResult
-        requires length <= 255
-    {
-        filesystem.entry_name[length] = 0;
-        rdef_build(filesystem)
-    }
-
-    machine rdef_build(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::DirEntryResult {
-        // DT_UNKNOWN is an absent optimization hint, never a file kind. Query
-        // relative to the same open directory and inspect the symlink itself.
-        transition filesystem.rd_dtype == 0 {
-            true -> rdef_unknown(filesystem),
-            _ -> rdef_known(filesystem)
-        }
-    }
-
-    machine rdef_unknown(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::DirEntryResult {
-        let name_length: u64 = filesystem.rd_j;
-        transition name_length < 256 {
-            true -> rdef_metadata(filesystem, name_length),
-            _ -> rdef_malformed(filesystem)
-        }
-    }
-
-    machine rdef_metadata(
-        filesystem: @mutable PosixFilesystem,
-        name_length: u64
-    ) -> |filesystem|::DirEntryResult
-        requires name_length <= 255
-    {
-        let outcome: i32 = |raw_filesystem|::PosixFilesystemHost::read_metadata_at(
-            filesystem.directory_descriptor,
-            @filesystem.entry_name[0..name_length],
-            @mutable filesystem.stat_buf,
-            |raw_filesystem|::PosixFilesystemTarget::metadata_no_follow_flag()
-        );
-        transition outcome == 0 {
-            true -> rdef_classify(filesystem),
-            _ -> rdef_err(filesystem, outcome as i64)
-        }
-    }
-
-    machine rdef_classify(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::DirEntryResult {
-        let kind: PosixDirectoryKind = |raw_filesystem|::PosixFilesystemTarget::decode_directory_kind(filesystem);
-        transition kind {
-            PosixDirectoryKind::Directory -> rdef_ok_dir(filesystem),
-            PosixDirectoryKind::Regular -> rdef_ok_file(filesystem),
-            PosixDirectoryKind::Other -> rdef_ok_other(filesystem)
-        }
-    }
-
-    machine rdef_known(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::DirEntryResult {
-        transition filesystem.rd_dtype == 4 {
-            true -> rdef_ok_dir(filesystem),
-            _ -> rdef_maybe_file(filesystem)
-        }
-    }
-
-    machine rdef_ok_dir(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::DirEntryResult {
-        let name_len: u64 = filesystem.rd_j;
-        |filesystem|::DirEntryResult::Ok {
-            entry: |filesystem|::DirEntry {
-                name: filesystem.entry_name,
-                name_len: name_len,
-                is_dir: true,
-                is_file: false
-            }
-        }
-    }
-
-    machine rdef_maybe_file(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::DirEntryResult {
-        transition filesystem.rd_dtype == 8 {
-            true -> rdef_ok_file(filesystem),
-            _ -> rdef_ok_other(filesystem)
-        }
-    }
-
-    machine rdef_ok_file(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::DirEntryResult {
-        let name_len: u64 = filesystem.rd_j;
-        |filesystem|::DirEntryResult::Ok {
-            entry: |filesystem|::DirEntry {
-                name: filesystem.entry_name,
-                name_len: name_len,
-                is_dir: false,
-                is_file: true
-            }
-        }
-    }
-
-    machine rdef_ok_other(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::DirEntryResult {
-        let name_len: u64 = filesystem.rd_j;
-        |filesystem|::DirEntryResult::Ok {
-            entry: |filesystem|::DirEntry {
-                name: filesystem.entry_name,
-                name_len: name_len,
-                is_dir: false,
-                is_file: false
-            }
-        }
-    }
-
-    machine rdef_malformed(
-        filesystem: @mutable PosixFilesystem
-    ) -> |filesystem|::DirEntryResult {
-        filesystem.rda_rc = 0 - 5;
-        |filesystem|::DirEntryResult::Error { kind: |filesystem|::ErrorKind::Other }
     }
 }
 
@@ -2829,72 +1384,59 @@ machine posix_filesystem_remove_dir_all(
     // only for trees deeper than 256 levels, keeping full 4096-level depth
     // without allocating 16 KiB on every remove_dir_all call.
     mutable stack: [i32; 256];
-    filesystem.read_flags = |raw_filesystem|::PosixFilesystemTarget::directory_descent_flags();
-    let dfd: i32 = |raw_filesystem|::PosixFilesystemHost::open(path, filesystem.read_flags);
-    transition dfd >= 0 {
-        true -> rda_run(filesystem, @mutable stack[..], dfd, path),
-        _ -> rda_err(filesystem, @mutable stack[..], path, dfd)
-    }
-
-    machine rda_run(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32],
-        directory_descriptor: i32,
-        path: @[u8] in |paths|::Path
-    ) -> |filesystem|::UnitResult
-        requires stack.length == 256
-        terminates?
-    {
-        filesystem.rda_depth = 1;
-        stack[0] = directory_descriptor;
-        let drained: i32 = posix_filesystem_rda_drain(filesystem, stack);
-        filesystem.rda_rc = drained;
-        transition {
-            drained == 0 -> rda_rmdir(filesystem, stack, path),
-            drained == 2 -> posix_filesystem_rda_run_deep(filesystem, stack, path),
-            _ -> rda_err(filesystem, stack, path, drained)
+    let descent_flags: i32 = |raw_filesystem|::PosixFilesystemTarget::directory_descent_flags();
+    let directory_descriptor: i32 = |raw_filesystem|::PosixFilesystemHost::open(path, descent_flags);
+    let outcome: |filesystem|::UnitResult = match directory_descriptor >= 0 {
+        false -> |filesystem|::UnitResult::Error { kind: posix_filesystem_error_i32(directory_descriptor) },
+        true -> {
+            filesystem.rda_depth = 1;
+            stack[0] = directory_descriptor;
+            let drained: i32 = posix_filesystem_rda_drain(filesystem, @mutable stack[..], descent_flags);
+            filesystem.rda_rc = drained;
+            match drained {
+                0 -> finish_remove_root(filesystem, @mutable stack[..], path),
+                2 -> posix_filesystem_rda_run_deep(filesystem, @stack[..], path, descent_flags),
+                _ -> release_and_fail(filesystem, @mutable stack[..], drained)
+            }
         }
-    }
+    };
+    outcome
+}
 
-    machine rda_rmdir(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32],
-        path: @[u8] in |paths|::Path
-    ) -> |filesystem|::UnitResult
-        requires stack.length <= 4096
-    {
-        let return_code: i32 = |raw_filesystem|::PosixFilesystemHost::remove_dir(path);
-        transition return_code == 0 {
-            true -> rda_ok(),
-            _ -> rda_err(filesystem, stack, path, return_code)
-        }
-    }
+machine finish_remove_root(
+    filesystem: @mutable PosixFilesystem,
+    stack: @mutable [i32],
+    path: @[u8] in |paths|::Path
+) -> |filesystem|::UnitResult
+    requires stack.length <= 4096
+    reaches |authority|::FilesystemNamespaceMutation
+{
+    let return_code: i32 = |raw_filesystem|::PosixFilesystemHost::remove_dir(path);
+    let outcome: |filesystem|::UnitResult = match return_code == 0 {
+        true -> |filesystem|::UnitResult::Ok,
+        false -> release_and_fail(filesystem, stack, return_code)
+    };
+    outcome
+}
 
-    machine rda_ok(
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-
-    machine rda_err(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32],
-        path: @[u8] in |paths|::Path,
-        result: i32
-    ) -> |filesystem|::UnitResult
-        requires stack.length <= 4096
-    {
-        // A failed walk owns every directory still on the stack. Stop on the
-        // first failure and close them, rather than retrying and leaking opens.
-        posix_filesystem_release_directory_stack(filesystem, stack, stack.length);
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(result);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
+machine release_and_fail(
+    filesystem: @mutable PosixFilesystem,
+    stack: @mutable [i32],
+    result: i32
+) -> |filesystem|::UnitResult
+    requires stack.length <= 4096
+{
+    // A failed walk owns every directory still on the stack. Stop on the
+    // first failure and close them, rather than retrying and leaking opens.
+    posix_filesystem_release_directory_stack(filesystem, stack, stack.length);
+    |filesystem|::UnitResult::Error { kind: posix_filesystem_error_i32(result) }
 }
 
 machine posix_filesystem_rda_run_deep(
     filesystem: @mutable PosixFilesystem,
     small_stack: @[i32],
-    path: @[u8] in |paths|::Path
+    path: @[u8] in |paths|::Path,
+    descent_flags: i32
 ) -> |filesystem|::UnitResult
     requires small_stack.length == 256
     terminates?
@@ -2902,24 +1444,24 @@ machine posix_filesystem_rda_run_deep(
 {
     mutable large_stack: [i32; 4096];
     copy_fd_stack(small_stack, @mutable large_stack[..], 0);
-    let depth: u64 = filesystem.rda_depth;
-    let status: i32 = match depth == 256 {
+    let status: i32 = match filesystem.rda_depth == 256 {
         true -> {
             large_stack[256] = filesystem.rda_sub;
             filesystem.rda_depth = 257;
-            let drained: i32 = posix_filesystem_rda_drain(filesystem, @mutable large_stack[..]);
+            let drained: i32 = posix_filesystem_rda_drain(filesystem, @mutable large_stack[..], descent_flags);
             filesystem.rda_rc = drained;
             drained
         },
-        _ -> {
-            let closed: i32 = |raw_filesystem|::PosixFilesystemHost::close(filesystem.rda_sub);
+        false -> {
+            _ = |raw_filesystem|::PosixFilesystemHost::close(filesystem.rda_sub);
             -5
         }
     };
-    transition status == 0 {
-        true -> finish_rmdir(filesystem, @mutable large_stack[..], path),
-        _ -> fail_deep(filesystem, @mutable large_stack[..], status)
-    }
+    let outcome: |filesystem|::UnitResult = match status == 0 {
+        true -> finish_remove_root(filesystem, @mutable large_stack[..], path),
+        false -> release_and_fail(filesystem, @mutable large_stack[..], status)
+    };
+    outcome
 
     machine copy_fd_stack(
         source: @[i32],
@@ -2934,38 +1476,12 @@ machine posix_filesystem_rda_run_deep(
             true -> {
                 destination[entry_index] = source[entry_index];
             },
-            _ -> {}
+            false -> {}
         };
         transition entry_index < 256 {
             true -> copy_fd_stack(source, destination, entry_index + 1),
-            _ -> {}
+            false -> {}
         }
-    }
-
-    machine finish_rmdir(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32],
-        path: @[u8] in |paths|::Path
-    ) -> |filesystem|::UnitResult
-        requires stack.length <= 4096
-    {
-        let return_code: i32 = |raw_filesystem|::PosixFilesystemHost::remove_dir(path);
-        transition return_code == 0 {
-            true -> |filesystem|::UnitResult::Ok,
-            _ -> fail_deep(filesystem, stack, return_code)
-        }
-    }
-
-    machine fail_deep(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32],
-        result: i32
-    ) -> |filesystem|::UnitResult
-        requires stack.length <= 4096
-    {
-        posix_filesystem_release_directory_stack(filesystem, stack, stack.length);
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(result);
-        |filesystem|::UnitResult::Error { kind: kind }
     }
 }
 
@@ -2974,321 +1490,147 @@ machine posix_filesystem_rda_run_deep(
 // since another process may keep adding entries.
 machine posix_filesystem_rda_drain(
     filesystem: @mutable PosixFilesystem,
-    stack: @mutable [i32]
+    stack: @mutable [i32],
+    descent_flags: i32
 ) -> i32
     requires stack.length <= 4096
     terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
 {
-    posix_filesystem_rda_step(filesystem, stack, 0);
+    posix_filesystem_rda_step(filesystem, stack, descent_flags);
     transition filesystem.rda_verdict == 1 {
-        true -> posix_filesystem_rda_drain(filesystem, stack),
-        _ -> rdd_settle(filesystem)
-    }
-
-    machine rdd_settle(
-        filesystem: @mutable PosixFilesystem
-    ) -> i32 {
-        transition filesystem.rda_verdict == 0 {
-            true -> rdd_done(),
-            _ -> rdd_fail(filesystem)
-        }
-    }
-
-    machine rdd_done(
-    ) -> i32 {
-        0
-    }
-
-    machine rdd_fail(
-        filesystem: @mutable PosixFilesystem
-    ) -> i32 {
-        filesystem.rda_verdict
+        true -> posix_filesystem_rda_drain(filesystem, stack, descent_flags),
+        false -> filesystem.rda_verdict
     }
 }
 
 machine posix_filesystem_rda_step(
     filesystem: @mutable PosixFilesystem,
     stack: @mutable [i32],
-    step: u64
+    descent_flags: i32
 )
     requires stack.length <= 4096
     terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
 {
-    filesystem.rda_rc = 0 - 5;
-    transition filesystem.rda_depth == 0 {
-        true -> rds_alldone(filesystem),
-        _ -> rds_read(filesystem, stack)
-    }
-
-    machine rds_alldone(
-        filesystem: @mutable PosixFilesystem
-    ) {
-        filesystem.rda_verdict = 0;
-    }
-
-    machine rds_read(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32]
-    )
-        requires stack.length <= 4096
-        terminates?
-    {
-        transition filesystem.rda_depth >= 1 && filesystem.rda_depth - 1 < stack.length {
-            true -> rds_read_go(filesystem, stack),
-            _ -> rds_fail(filesystem)
+    filesystem.rda_rc = -5;
+    let depth: u64 = filesystem.rda_depth;
+    match {
+        depth == 0 -> {
+            filesystem.rda_verdict = 0;
+        },
+        depth >= 1 && depth - 1 < stack.length -> {
+            let current_fd: i32 = stack[depth - 1];
+            filesystem.rda_fd = current_fd;
+            match posix_filesystem_read_dir_entry_fd(filesystem, current_fd, 0) {
+                |filesystem|::DirEntryResult::Error { .. } -> {
+                    filesystem.rda_verdict = filesystem.rda_rc;
+                },
+                |filesystem|::DirEntryResult::End -> {
+                    let close_status: i32 = |raw_filesystem|::PosixFilesystemHost::close(filesystem.rda_fd);
+                    match filesystem.rda_depth >= 1 {
+                        false -> {
+                            filesystem.rda_verdict = filesystem.rda_rc;
+                        },
+                        true -> {
+                            filesystem.rda_depth = filesystem.rda_depth - 1;
+                            // The descriptor has already been released from our stack. Do not
+                            // retry close: the OS may have reused it even when close reports error.
+                            match {
+                                close_status != 0 -> {
+                                    filesystem.rda_rc = close_status;
+                                    filesystem.rda_verdict = close_status;
+                                },
+                                filesystem.rda_depth == 0 -> {
+                                    filesystem.rda_verdict = 1;
+                                },
+                                filesystem.rda_depth >= 1 && filesystem.rda_depth - 1 < stack.length -> {
+                                    let parent_fd: i32 = stack[filesystem.rda_depth - 1];
+                                    filesystem.rda_fd = parent_fd;
+                                    match posix_filesystem_read_dir_entry_fd(filesystem, parent_fd, 0) {
+                                        |filesystem|::DirEntryResult::End -> {
+                                            filesystem.rda_verdict = 1;
+                                        },
+                                        |filesystem|::DirEntryResult::Error { .. } -> {
+                                            filesystem.rda_verdict = filesystem.rda_rc;
+                                        },
+                                        |filesystem|::DirEntryResult::Ok { entry } ->
+                                            match entry.name_len < 256 {
+                                                false -> {
+                                                    filesystem.rda_verdict = filesystem.rda_rc;
+                                                },
+                                                true -> {
+                                                    let removed: i32 = |raw_filesystem|::PosixFilesystemHost::unlink_at(
+                                                        parent_fd,
+                                                        @entry.name[0..entry.name_len],
+                                                        |raw_filesystem|::PosixFilesystemTarget::remove_directory_flag()
+                                                    );
+                                                    filesystem.rda_rc = removed;
+                                                    filesystem.rda_verdict = match removed == 0 {
+                                                        true -> 1,
+                                                        false -> removed
+                                                    };
+                                                }
+                                            }
+                                    };
+                                },
+                                _ -> {
+                                    filesystem.rda_verdict = filesystem.rda_rc;
+                                }
+                            };
+                        }
+                    };
+                },
+                |filesystem|::DirEntryResult::Ok { entry } ->
+                    match entry.name_len < 256 {
+                        false -> {
+                            filesystem.rda_verdict = filesystem.rda_rc;
+                        },
+                        true ->
+                            match entry.is_dir {
+                                false -> {
+                                    let unlinked: i32 = |raw_filesystem|::PosixFilesystemHost::unlink_at(filesystem.rda_fd, @entry.name[0..entry.name_len], 0);
+                                    filesystem.rda_rc = unlinked;
+                                    filesystem.rda_verdict = match unlinked == 0 {
+                                        true -> 1,
+                                        false -> unlinked
+                                    };
+                                },
+                                true -> {
+                                    let child_fd: i32 = |raw_filesystem|::PosixFilesystemHost::open_at(
+                                        filesystem.rda_fd,
+                                        @entry.name[0..entry.name_len],
+                                        descent_flags
+                                    );
+                                    filesystem.rda_sub = child_fd;
+                                    filesystem.rda_rc = child_fd;
+                                    match {
+                                        child_fd < 0 -> {
+                                            filesystem.rda_verdict = child_fd;
+                                        },
+                                        filesystem.rda_depth < stack.length -> {
+                                            stack[filesystem.rda_depth] = child_fd;
+                                            filesystem.rda_depth = filesystem.rda_depth + 1;
+                                            filesystem.rda_verdict = 1;
+                                        },
+                                        stack.length < 4096 -> {
+                                            filesystem.rda_verdict = 2;
+                                        },
+                                        _ -> {
+                                            _ = |raw_filesystem|::PosixFilesystemHost::close(child_fd);
+                                            filesystem.rda_rc = -24;
+                                            filesystem.rda_verdict = -24;
+                                        }
+                                    };
+                                }
+                            }
+                    }
+            };
+        },
+        _ -> {
+            filesystem.rda_verdict = filesystem.rda_rc;
         }
-    }
-
-    machine rds_read_go(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32]
-    )
-        requires stack.length <= 4096
-        requires filesystem.rda_depth >= 1
-        requires filesystem.rda_depth - 1 < stack.length
-        terminates?
-    {
-        filesystem.rda_fd = stack[filesystem.rda_depth - 1];
-
-        let file_descriptor: i32 = filesystem.rda_fd;
-        let result: |filesystem|::DirEntryResult = posix_filesystem_read_dir_entry_fd(filesystem, file_descriptor, 0);
-        transition result {
-            |filesystem|::DirEntryResult::End -> rds_pop(filesystem, stack),
-            |filesystem|::DirEntryResult::Ok { entry } -> rds_entry(filesystem, stack, entry),
-            |filesystem|::DirEntryResult::Error { kind } -> rds_fail(filesystem)
-        }
-    }
-
-    machine rds_pop(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32]
-    )
-        requires stack.length <= 4096
-        terminates?
-    {
-        filesystem.rda_close_rc = |raw_filesystem|::PosixFilesystemHost::close(filesystem.rda_fd);
-        transition filesystem.rda_depth >= 1 {
-            true -> rds_pop_go(filesystem, stack),
-            _ -> rds_fail(filesystem)
-        }
-    }
-
-    machine rds_pop_go(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32]
-    )
-        requires stack.length <= 4096 && filesystem.rda_depth >= 1
-        terminates?
-    {
-        filesystem.rda_depth = filesystem.rda_depth - 1;
-        transition filesystem.rda_close_rc == 0 {
-            true -> rds_popped(filesystem, stack),
-            _ -> rds_close_failed(filesystem, stack)
-        }
-    }
-
-    machine rds_close_failed(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32]
-    ) {
-        // The descriptor has already been released from our stack. Do not
-        // retry close: the OS may have reused it even when close reports error.
-        filesystem.rda_rc = filesystem.rda_close_rc;
-        transition {
-            _ -> rds_fail(filesystem)
-        }
-    }
-
-    machine rds_popped(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32]
-    )
-        requires stack.length <= 4096
-        terminates?
-    {
-        transition filesystem.rda_depth == 0 {
-            true -> rds_continue(filesystem),
-            _ -> rds_parent(filesystem, stack)
-        }
-    }
-
-    machine rds_parent(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32]
-    )
-        requires stack.length <= 4096
-        terminates?
-    {
-        transition filesystem.rda_depth >= 1 && filesystem.rda_depth - 1 < stack.length {
-            true -> rds_parent_go(filesystem, stack),
-            _ -> rds_fail(filesystem)
-        }
-    }
-
-    machine rds_parent_go(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32]
-    )
-        requires stack.length <= 4096
-        requires filesystem.rda_depth >= 1
-        requires filesystem.rda_depth - 1 < stack.length
-        terminates?
-    {
-        filesystem.rda_fd = stack[filesystem.rda_depth - 1];
-
-        let file_descriptor: i32 = filesystem.rda_fd;
-        let result: |filesystem|::DirEntryResult = posix_filesystem_read_dir_entry_fd(filesystem, file_descriptor, 0);
-        transition result {
-            |filesystem|::DirEntryResult::Ok { entry } -> rds_rm_child(filesystem, stack, entry),
-            |filesystem|::DirEntryResult::End -> rds_continue(filesystem),
-            |filesystem|::DirEntryResult::Error { kind } -> rds_fail(filesystem)
-        }
-    }
-
-    machine rds_rm_child(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32],
-        entry: |filesystem|::DirEntry
-    ) {
-        transition entry.name_len < 256 {
-            true -> rds_rm_child_go(filesystem, stack, entry, entry.name_len),
-            _ -> rds_fail(filesystem)
-        }
-    }
-
-    machine rds_rm_child_go(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32],
-        entry: |filesystem|::DirEntry,
-        name_length: u64
-    )
-        requires name_length <= 255
-    {
-        filesystem.rda_rc = |raw_filesystem|::PosixFilesystemHost::unlink_at(
-            filesystem.rda_fd,
-            @entry.name[0..name_length],
-            |raw_filesystem|::PosixFilesystemTarget::remove_directory_flag()
-        );
-        transition filesystem.rda_rc == 0 {
-            true -> rds_continue(filesystem),
-            _ -> rds_fail(filesystem)
-        }
-    }
-
-    machine rds_entry(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32],
-        entry: |filesystem|::DirEntry
-    )
-        requires stack.length <= 4096
-    {
-        transition entry.name_len < 256 {
-            true -> rds_kind(filesystem, stack, entry, entry.name_len),
-            _ -> rds_fail(filesystem)
-        }
-    }
-
-    machine rds_kind(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32],
-        entry: |filesystem|::DirEntry,
-        name_length: u64
-    )
-        requires stack.length <= 4096 && name_length <= 255
-    {
-        transition entry.is_dir {
-            true -> rds_descend(filesystem, stack, entry, name_length),
-            false -> rds_unlink(filesystem, stack, entry, name_length)
-        }
-    }
-
-    machine rds_unlink(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32],
-        entry: |filesystem|::DirEntry,
-        name_length: u64
-    )
-        requires name_length <= 255
-    {
-        filesystem.rda_rc = |raw_filesystem|::PosixFilesystemHost::unlink_at(filesystem.rda_fd, @entry.name[0..name_length], 0);
-        transition filesystem.rda_rc == 0 {
-            true -> rds_continue(filesystem),
-            _ -> rds_fail(filesystem)
-        }
-    }
-
-    machine rds_descend(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32],
-        entry: |filesystem|::DirEntry,
-        name_length: u64
-    )
-        requires stack.length <= 4096 && name_length <= 255
-    {
-        filesystem.rda_sub = |raw_filesystem|::PosixFilesystemHost::open_at(filesystem.rda_fd, @entry.name[0..name_length], filesystem.read_flags);
-        filesystem.rda_rc = filesystem.rda_sub;
-        transition filesystem.rda_sub >= 0 {
-            true -> rds_push(filesystem, stack),
-            _ -> rds_fail(filesystem)
-        }
-    }
-
-    machine rds_push(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32]
-    )
-        requires stack.length <= 4096
-    {
-        transition {
-            filesystem.rda_depth < stack.length -> rds_push_go(filesystem, stack),
-            stack.length < 4096 -> rds_need_grow(filesystem),
-            _ -> rds_full(filesystem, stack)
-        }
-    }
-
-    machine rds_need_grow(
-        filesystem: @mutable PosixFilesystem
-    ) {
-        filesystem.rda_verdict = 2;
-    }
-
-    machine rds_full(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32]
-    ) {
-        let closed: i32 = |raw_filesystem|::PosixFilesystemHost::close(filesystem.rda_sub);
-        filesystem.rda_rc = -24;
-        transition {
-            _ -> rds_fail(filesystem)
-        }
-    }
-
-    machine rds_push_go(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32]
-    )
-        requires stack.length <= 4096 && filesystem.rda_depth < stack.length
-    {
-        stack[filesystem.rda_depth] = filesystem.rda_sub;
-        filesystem.rda_depth = filesystem.rda_depth + 1;
-        transition {
-            _ -> rds_continue(filesystem)
-        }
-    }
-
-    machine rds_continue(
-        filesystem: @mutable PosixFilesystem
-    ) {
-        filesystem.rda_verdict = 1;
-    }
-
-    machine rds_fail(
-        filesystem: @mutable PosixFilesystem
-    ) {
-        filesystem.rda_verdict = filesystem.rda_rc;
-    }
+    };
 }
 
 machine posix_filesystem_release_directory_stack(
@@ -3299,411 +1641,30 @@ machine posix_filesystem_release_directory_stack(
     requires stack.length <= 4096 && remaining <= stack.length
     terminates by remaining
 {
+    match remaining > 0 {
+        true -> {
+            let index: u64 = remaining - 1;
+            match index < filesystem.rda_depth {
+                true -> {
+                    _ = |raw_filesystem|::PosixFilesystemHost::close(stack[index]);
+                },
+                false -> {}
+            };
+        },
+        false -> {
+            filesystem.rda_depth = 0;
+        }
+    };
     transition remaining > 0 {
-        true -> entry(filesystem, stack, remaining),
-        _ -> done(filesystem)
-    }
-
-    machine entry(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32],
-        remaining: u64
-    )
-        requires stack.length <= 4096 && remaining >= 1 && remaining <= stack.length
-        terminates by remaining
-    {
-        let index: u64 = remaining - 1;
-        transition {
-            _ -> present(filesystem, stack, index)
-        }
-    }
-
-    machine present(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32],
-        index: u64
-    )
-        requires stack.length <= 4096 && index < stack.length
-        terminates by index
-    {
-        transition index < filesystem.rda_depth {
-            true -> close(filesystem, stack, index),
-            _ -> next(filesystem, stack, index)
-        }
-    }
-
-    machine close(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32],
-        index: u64
-    )
-        requires stack.length <= 4096 && index < stack.length
-        terminates by index
-    {
-        let descriptor: i32 = stack[index];
-        let closed: i32 = |raw_filesystem|::PosixFilesystemHost::close(descriptor);
-        transition {
-            _ -> next(filesystem, stack, index)
-        }
-    }
-
-    machine next(
-        filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32],
-        remaining: u64
-    )
-        requires stack.length <= 4096 && remaining < stack.length
-        terminates by remaining
-    {
-        transition {
-            _ -> posix_filesystem_release_directory_stack(filesystem, stack, remaining)
-        }
-    }
-
-    machine done(
-        filesystem: @mutable PosixFilesystem
-    ) {
-        filesystem.rda_depth = 0;
+        true -> posix_filesystem_release_directory_stack(filesystem, stack, remaining - 1),
+        false -> {}
     }
 }
-
-machine posix_filesystem_read_at(
-    filesystem: @mutable PosixFilesystem,
-    file: |filesystem|::File,
-    buffer: @mutable [u8],
-    count: u64,
-    offset: i64
-) -> |filesystem|::IoResult
-    reaches |authority|::FilesystemContentRead
-{
-    transition count <= buffer.length {
-        true -> transfer(filesystem, file, buffer, count, offset),
-        false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput })
-    }
-
-    machine transfer(
-        filesystem: @mutable PosixFilesystem,
-        file: |filesystem|::File,
-        buffer: @mutable [u8],
-        count: u64,
-        offset: i64
-    ) -> |filesystem|::IoResult {
-        filesystem.file_fd = posix_filesystem_descriptor(file);
-        let total_count: i64 = |raw_filesystem|::PosixFilesystemHost::read_at(filesystem.file_fd, buffer, count, offset);
-        transition total_count >= 0 {
-            true -> ok(total_count),
-            _ -> err(total_count)
-        }
-    }
-
-    machine ok(
-        total_count: i64
-    ) -> |filesystem|::IoResult
-        requires total_count >= 0
-    {
-        let converted_count: u64 = total_count as u64;
-        |filesystem|::IoResult::Ok { count: converted_count }
-    }
-
-    machine err(
-        total_count: i64
-    ) -> |filesystem|::IoResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i64(total_count);
-        |filesystem|::IoResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_write_at(
-    filesystem: @mutable PosixFilesystem,
-    file: |filesystem|::File,
-    bytes: @[u8],
-    offset: i64
-) -> |filesystem|::IoResult
-    reaches |authority|::FilesystemContentWrite
-{
-    filesystem.file_fd = posix_filesystem_descriptor(file);
-    let total_count: i64 = |raw_filesystem|::PosixFilesystemHost::write_at(filesystem.file_fd, bytes, offset);
-    transition total_count >= 0 {
-        true -> ok(total_count),
-        _ -> err(total_count)
-    }
-
-    machine ok(
-        total_count: i64
-    ) -> |filesystem|::IoResult
-        requires total_count >= 0
-    {
-        let converted_count: u64 = total_count as u64;
-        |filesystem|::IoResult::Ok { count: converted_count }
-    }
-
-    machine err(
-        total_count: i64
-    ) -> |filesystem|::IoResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i64(total_count);
-        |filesystem|::IoResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_hard_link(
-    filesystem: @mutable PosixFilesystem,
-    original: @[u8] in |paths|::Path,
-    link: @[u8] in |paths|::Path
-) -> |filesystem|::UnitResult
-    reaches |authority|::FilesystemNamespaceMutation
-{
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::hard_link(original, link);
-    transition rc == 0 {
-        true -> ok(),
-        _ -> err(rc)
-    }
-
-    machine ok(
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-
-    machine err(
-        return_code: i32
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_set_times(
-    filesystem: @mutable PosixFilesystem,
-    file: |filesystem|::File,
-    accessed: i64,
-    modified: i64
-) -> |filesystem|::UnitResult
-    reaches |authority|::FilesystemMetadataMutation
-{
-    filesystem.times_buf[0] = |numeric|::narrow_i64_to_u8_wrapping(accessed);
-    filesystem.times_buf[1] = |numeric|::narrow_i64_to_u8_wrapping(accessed >> 8);
-    filesystem.times_buf[2] = |numeric|::narrow_i64_to_u8_wrapping(accessed >> 16);
-    filesystem.times_buf[3] = |numeric|::narrow_i64_to_u8_wrapping(accessed >> 24);
-    filesystem.times_buf[4] = |numeric|::narrow_i64_to_u8_wrapping(accessed >> 32);
-    filesystem.times_buf[5] = |numeric|::narrow_i64_to_u8_wrapping(accessed >> 40);
-    filesystem.times_buf[6] = |numeric|::narrow_i64_to_u8_wrapping(accessed >> 48);
-    filesystem.times_buf[7] = |numeric|::narrow_i64_to_u8_wrapping(accessed >> 56);
-    filesystem.times_buf[16] = |numeric|::narrow_i64_to_u8_wrapping(modified);
-    filesystem.times_buf[17] = |numeric|::narrow_i64_to_u8_wrapping(modified >> 8);
-    filesystem.times_buf[18] = |numeric|::narrow_i64_to_u8_wrapping(modified >> 16);
-    filesystem.times_buf[19] = |numeric|::narrow_i64_to_u8_wrapping(modified >> 24);
-    filesystem.times_buf[20] = |numeric|::narrow_i64_to_u8_wrapping(modified >> 32);
-    filesystem.times_buf[21] = |numeric|::narrow_i64_to_u8_wrapping(modified >> 40);
-    filesystem.times_buf[22] = |numeric|::narrow_i64_to_u8_wrapping(modified >> 48);
-    filesystem.times_buf[23] = |numeric|::narrow_i64_to_u8_wrapping(modified >> 56);
-    filesystem.file_fd = posix_filesystem_descriptor(file);
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::set_file_times(filesystem.file_fd, @filesystem.times_buf);
-    transition rc == 0 {
-        true -> ok(),
-        _ -> err(rc)
-    }
-
-    machine ok(
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-
-    machine err(
-        return_code: i32
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_canonicalize(
-    filesystem: @mutable PosixFilesystem,
-    path: @[u8] in |paths|::Path,
-    buffer: @mutable [u8]
-) -> |filesystem|::UnitResult
-    reaches |authority|::FilesystemMetadataQuery
-{
-    let rc: i64 = posix_canonicalize(path, buffer);
-    transition rc > 0 {
-        true -> ok(),
-        _ -> err(rc)
-    }
-
-    machine ok(
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-
-    machine err(
-        return_code: i64
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i64(return_code);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_lock(
-    filesystem: @mutable PosixFilesystem,
-    file: |filesystem|::File
-) -> |filesystem|::UnitResult {
-    filesystem.file_fd = posix_filesystem_descriptor(file);
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::lock_file(filesystem.file_fd, 2);
-    transition rc == 0 {
-        true -> ok(),
-        _ -> err(rc)
-    }
-
-    machine ok(
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-
-    machine err(
-        return_code: i32
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_lock_shared(
-    filesystem: @mutable PosixFilesystem,
-    file: |filesystem|::File
-) -> |filesystem|::UnitResult {
-    filesystem.file_fd = posix_filesystem_descriptor(file);
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::lock_file(filesystem.file_fd, 1);
-    transition rc == 0 {
-        true -> ok(),
-        _ -> err(rc)
-    }
-
-    machine ok(
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-
-    machine err(
-        return_code: i32
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_try_lock(
-    filesystem: @mutable PosixFilesystem,
-    file: |filesystem|::File
-) -> |filesystem|::TryLockResult {
-    filesystem.file_fd = posix_filesystem_descriptor(file);
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::lock_file(filesystem.file_fd, 6);
-    filesystem.lock_errno = posix_filesystem_native_error_code_i32(rc);
-    transition rc == 0 {
-        true -> acquired(),
-        _ -> contended(filesystem, rc)
-    }
-
-    machine acquired(
-    ) -> |filesystem|::TryLockResult {
-        |filesystem|::TryLockResult::Acquired
-    }
-
-    machine contended(
-        filesystem: @mutable PosixFilesystem,
-        return_code: i32
-    ) -> |filesystem|::TryLockResult {
-        let blocked: bool8 = filesystem.lock_errno == |raw_filesystem|::PosixFilesystemTarget::would_block_error();
-        transition blocked {
-            true -> would_block(),
-            _ -> failed(return_code)
-        }
-    }
-
-    machine would_block(
-    ) -> |filesystem|::TryLockResult {
-        |filesystem|::TryLockResult::WouldBlock
-    }
-
-    machine failed(
-        return_code: i32
-    ) -> |filesystem|::TryLockResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::TryLockResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_try_lock_shared(
-    filesystem: @mutable PosixFilesystem,
-    file: |filesystem|::File
-) -> |filesystem|::TryLockResult {
-    filesystem.file_fd = posix_filesystem_descriptor(file);
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::lock_file(filesystem.file_fd, 5);
-    filesystem.lock_errno = posix_filesystem_native_error_code_i32(rc);
-    transition rc == 0 {
-        true -> acquired(),
-        _ -> contended(filesystem, rc)
-    }
-
-    machine acquired(
-    ) -> |filesystem|::TryLockResult {
-        |filesystem|::TryLockResult::Acquired
-    }
-
-    machine contended(
-        filesystem: @mutable PosixFilesystem,
-        return_code: i32
-    ) -> |filesystem|::TryLockResult {
-        let blocked: bool8 = filesystem.lock_errno == |raw_filesystem|::PosixFilesystemTarget::would_block_error();
-        transition blocked {
-            true -> would_block(),
-            _ -> failed(return_code)
-        }
-    }
-
-    machine would_block(
-    ) -> |filesystem|::TryLockResult {
-        |filesystem|::TryLockResult::WouldBlock
-    }
-
-    machine failed(
-        return_code: i32
-    ) -> |filesystem|::TryLockResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::TryLockResult::Error { kind: kind }
-    }
-}
-
-machine posix_filesystem_unlock(
-    filesystem: @mutable PosixFilesystem,
-    file: |filesystem|::File
-) -> |filesystem|::UnitResult {
-    filesystem.file_fd = posix_filesystem_descriptor(file);
-    let rc: i32 = |raw_filesystem|::PosixFilesystemHost::lock_file(filesystem.file_fd, 8);
-    transition rc == 0 {
-        true -> ok(),
-        _ -> err(rc)
-    }
-
-    machine ok(
-    ) -> |filesystem|::UnitResult {
-        |filesystem|::UnitResult::Ok
-    }
-
-    machine err(
-        return_code: i32
-    ) -> |filesystem|::UnitResult {
-        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(return_code);
-        |filesystem|::UnitResult::Error { kind: kind }
-    }
-}
-
-// `realpath` resolves into a private `PATH_MAX` buffer; bytes are copied into
-// the caller's slice only after verifying the resolved length fits.
 
 // `libc` stores `errno` in thread-local memory and returns its address from
 // `__errno_location` (glibc) or `___error` (libSystem). This trait returns a
 // shared reference to that `i32` slot; `posix_errno` copies the value out
 // immediately so no reference outlives the next libc call.
-
-// Return the `errno` set by the immediately preceding failed libc call.
 machine posix_errno(
 ) -> i32 {
     posix_errno_value(|posix_libc_io|::PosixErrno::slot())
@@ -3715,6 +1676,8 @@ machine posix_errno_value(
     $slot
 }
 
+// `realpath` resolves into a private `PATH_MAX` buffer; bytes are copied into
+// the caller's slice only after verifying the resolved length fits.
 // Native bindings for `PosixCanonicalLibc` are configured in `system/build.omg`.
 machine posix_canonicalize(
     path: @[u8] in |paths|::Path,
@@ -3725,117 +1688,59 @@ machine posix_canonicalize(
     mutable terminated: [u8; 4096];
     mutable resolved: [u8; 4096];
     let fits: bool8 = |raw_filesystem|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    transition fits {
-        true -> resolve(@terminated, @mutable resolved, output),
-        false -> failed()
-    }
+    let outcome: i64 = match fits {
+        // Local buffer limit, not the target's `ENAMETOOLONG` value.
+        // `ERANGE` is 34 on both Linux and macOS.
+        false -> -34,
+        true ->
+            match |posix_libc_io|::PosixCanonicalLibc::resolve(@terminated, @mutable resolved) != 0 {
+                false -> 0 - |numeric|::widen_i32_to_i64(posix_errno()),
+                true -> {
+                    let length: u64 = find_nul(@resolved, 0);
+                    match length < output.length && length < 4096 {
+                        false -> -34,
+                        true -> {
+                            copy_bytes(@resolved, output, length, 0);
+                            1
+                        }
+                    }
+                }
+            }
+    };
+    outcome
 
-    machine resolve(
-        source: @[u8; 4096],
-        destination: @mutable [u8; 4096],
-        output: @mutable [u8]
-    ) -> i64 {
-        let result: u64 = |posix_libc_io|::PosixCanonicalLibc::resolve(source, destination);
-        transition result != 0 {
-            true -> count(destination, output, 0, 4096),
-            false -> os_error()
-        }
-    }
-
-    machine count(
+    machine find_nul(
         resolved: @[u8; 4096],
-        output: @mutable [u8],
-        index: u64,
-        remaining_count: u64
-    ) -> i64
-        requires index <= 4096 && remaining_count == 4096 - index
-        terminates by remaining_count
+        index: u64
+    ) -> u64
+        requires index <= 4096
+        terminates by 4096 - index
     {
-        transition index < 4096 {
-            true -> inspect(resolved, output, index, remaining_count),
-            false -> failed()
-        }
-    }
-
-    machine inspect(
-        resolved: @[u8; 4096],
-        output: @mutable [u8],
-        index: u64,
-        remaining_count: u64
-    ) -> i64
-        requires index < 4096 && remaining_count == 4096 - index
-        terminates by remaining_count
-    {
-        transition resolved[index] == 0 {
-            true -> capacity(resolved, output, index),
-            false -> count(resolved, output, index + 1, remaining_count - 1)
-        }
-    }
-
-    machine capacity(
-        resolved: @[u8; 4096],
-        output: @mutable [u8],
-        length: u64
-    ) -> i64 {
-        transition length < output.length && length < 4096 {
-            true -> copy(resolved, output, length, 0, length + 1),
-            false -> small_output()
-        }
-    }
-
-    machine copy(
-        resolved: @[u8; 4096],
-        output: @mutable [u8],
-        length: u64,
-        index: u64,
-        remaining_count: u64
-    ) -> i64
-        requires length < 4096 && index <= length + 1 && remaining_count == length + 1 - index
-        terminates by remaining_count
-    {
-        transition index <= length && index < 4096 && index < output.length && remaining_count > 0 {
-            true -> store(resolved, output, length, index, remaining_count),
-            false -> (1)
-        }
-    }
-
-    machine store(
-        resolved: @[u8; 4096],
-        output: @mutable [u8],
-        length: u64,
-        index: u64,
-        remaining_count: u64
-    ) -> i64
-        requires length < 4096 && index <= length && index < 4096 && index < output.length && remaining_count > 0 && remaining_count == length + 1 - index
-        terminates by remaining_count
-    {
-        output[index] = resolved[index];
         transition {
-            _ -> copy(resolved, output, length, index + 1, remaining_count - 1)
+            index == 4096 -> 4096,
+            resolved[index] == 0 -> index,
+            _ -> find_nul(resolved, index + 1)
         }
     }
 
-    machine small_output(
-    ) -> i64 {
-        -34
+    machine copy_bytes(
+        resolved: @[u8; 4096],
+        output: @mutable [u8],
+        length: u64,
+        index: u64
+    )
+        requires length < 4096 && length < output.length && index <= length + 1
+        terminates by length + 1 - index
+    {
+        match index <= length {
+            true -> {
+                output[index] = resolved[index];
+            },
+            false -> {}
+        };
+        transition index <= length {
+            true -> copy_bytes(resolved, output, length, index + 1),
+            false -> {}
+        }
     }
-
-    machine os_error(
-    ) -> i64 {
-        posix_canonical_error()
-    }
-
-    // Local buffer limit, not the target's `ENAMETOOLONG` value.
-    // `ERANGE` is 34 on both Linux and macOS.
-    machine failed(
-    ) -> i64 {
-        -34
-    }
-}
-
-// Negated `errno` from a failed `realpath` call.
-machine posix_canonical_error(
-) -> i64 {
-    let code: i64 = |numeric|::widen_i32_to_i64(posix_errno());
-    0 - code
 }

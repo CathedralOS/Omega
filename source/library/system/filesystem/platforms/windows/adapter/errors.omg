@@ -40,18 +40,11 @@ machine windows_filesystem_error(
 machine windows_filesystem_status_error(
     status: i64
 ) -> |filesystem|::ErrorKind {
-    transition status < 0 && status >= -4294967295 {
-        true -> native(status),
+    let outcome: |filesystem|::ErrorKind = match status < 0 && status >= -4294967295 {
+        true -> windows_filesystem_error(|numeric|::narrow_i64_to_u32_exact(0 - status)),
         false -> |filesystem|::ErrorKind::Other
-    }
-
-    machine native(
-        status: i64
-    ) -> |filesystem|::ErrorKind
-        requires status < 0 && status >= -4294967295
-    {
-        windows_filesystem_error(|numeric|::narrow_i64_to_u32_exact(0 - status))
-    }
+    };
+    outcome
 }
 
 public machine windows_filesystem_unit(
@@ -59,7 +52,9 @@ public machine windows_filesystem_unit(
 ) -> |filesystem|::UnitResult {
     let outcome: |filesystem|::UnitResult = match status == 0 {
         true -> |filesystem|::UnitResult::Ok,
-        false -> (|filesystem|::UnitResult::Error { kind: windows_filesystem_status_error(|numeric|::widen_i32_to_i64(status)) })
+        false -> |filesystem|::UnitResult::Error {
+                kind: windows_filesystem_status_error(|numeric|::widen_i32_to_i64(status))
+            }
     };
     outcome
 }
@@ -68,27 +63,15 @@ public machine windows_filesystem_transferred(
     status: i64,
     requested: u64
 ) -> |filesystem|::IoResult {
-    transition status >= 0 {
-        true -> nonnegative(status, requested),
-        false -> failed(status)
-    }
-
-    machine failed(
-        status: i64
-    ) -> |filesystem|::IoResult {
-        |filesystem|::IoResult::Error { kind: windows_filesystem_status_error(status) }
-    }
-
-    machine nonnegative(
-        status: i64,
-        requested: u64
-    ) -> |filesystem|::IoResult
-        requires status >= 0
-    {
-        let count: u64 = |numeric|::narrow_i64_to_u64_exact(status);
-        transition count <= requested {
-            true -> (|filesystem|::IoResult::Ok { count: count }),
-            false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other })
+    let outcome: |filesystem|::IoResult = match status >= 0 {
+        false -> |filesystem|::IoResult::Error { kind: windows_filesystem_status_error(status) },
+        true -> {
+            let count: u64 = |numeric|::narrow_i64_to_u64_exact(status);
+            match count <= requested {
+                true -> |filesystem|::IoResult::Ok { count: count },
+                false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }
+            }
         }
-    }
+    };
+    outcome
 }

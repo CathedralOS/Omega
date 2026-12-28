@@ -169,24 +169,14 @@ machine map_checked(
         true -> size,
         false -> requested
     };
-    let span: Span = aligned_span(size, offset, length);
-    transition span {
-        Span::Valid { start, mapped_length, skip } -> blocks? install(file, start, mapped_length, length, skip),
-        Span::Invalid -> MapResult::Error
-    }
-
-    machine install(
-        file: |filesystem|::File,
-        start: u64,
-        mapped_length: u64,
-        length: u64,
-        skip: u64
-    ) -> MapResult
-        blocks?
-    {
-        let origin: u64 = blocks? NativeMapping::install(file, start, mapped_length);
-        blocks? install_view(origin, mapped_length, length, skip, false)
-    }
+    let outcome: MapResult = match aligned_span(size, offset, length) {
+        Span::Invalid -> MapResult::Error,
+        Span::Valid { start, mapped_length, skip } -> {
+            let origin: u64 = blocks? NativeMapping::install(file, start, mapped_length);
+            blocks? install_view(origin, mapped_length, length, skip, false)
+        }
+    };
+    outcome
 }
 
 public machine map_writable(
@@ -198,24 +188,14 @@ public machine map_writable(
     reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery
 {
     let size: u64 = blocks? file_size(file);
-    let span: Span = aligned_span(size, offset, length);
-    transition span {
-        Span::Valid { start, mapped_length, skip } -> blocks? install(file, start, mapped_length, length, skip),
-        Span::Invalid -> MapResult::Error
-    }
-
-    machine install(
-        file: |filesystem|::File,
-        start: u64,
-        mapped_length: u64,
-        length: u64,
-        skip: u64
-    ) -> MapResult
-        blocks?
-    {
-        let origin: u64 = blocks? NativeMapping::install_shared(file, start, mapped_length);
-        blocks? install_view(origin, mapped_length, length, skip, true)
-    }
+    let outcome: MapResult = match aligned_span(size, offset, length) {
+        Span::Invalid -> MapResult::Error,
+        Span::Valid { start, mapped_length, skip } -> {
+            let origin: u64 = blocks? NativeMapping::install_shared(file, start, mapped_length);
+            blocks? install_view(origin, mapped_length, length, skip, true)
+        }
+    };
+    outcome
 }
 
 machine install_view(
@@ -228,7 +208,7 @@ machine install_view(
     blocks?
     reaches |virtual_memory|::OsPageMemory
 {
-    transition {
+    let outcome: MapResult = match {
         origin == 0 -> MapResult::Error,
         skip <= 18446744073709551615u64 - origin && mapped_length <= 18446744073709551615u64 - origin ->
             MapResult::Ok {
@@ -242,18 +222,12 @@ machine install_view(
                     } as + Region::Installed
                 }
             },
-        _ -> blocks? release_failed(origin, mapped_length)
-    }
-
-    machine release_failed(
-        origin: u64,
-        mapped_length: u64
-    ) -> MapResult
-        blocks?
-    {
-        _ = blocks? NativeMapping::release(origin, mapped_length);
-        MapResult::Error
-    }
+        _ -> {
+            _ = blocks? NativeMapping::release(origin, mapped_length);
+            MapResult::Error
+        }
+    };
+    outcome
 }
 
 public machine write(

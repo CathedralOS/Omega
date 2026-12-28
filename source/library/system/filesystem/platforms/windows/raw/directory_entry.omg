@@ -24,44 +24,33 @@ machine windows_filesystem_native_directory_nth(
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
 {
     let handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent = blocks? |directory|::windows_directory_open(path);
-    transition (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 {
-        true -> blocks? query(handle, ordinal),
-        false -> (windows_directory_entry_error())
-    }
-
-    machine query(
-        handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
-        ordinal: u64
-    ) -> |windows_filesystem|::WindowsDirectoryEntryResult
-        requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
-        blocks?
-        terminates?
-    {
-        let result: |windows_filesystem|::WindowsDirectoryEntryResult = blocks? windows_directory_select(handle, ordinal);
-        let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(|numeric|::narrow_i64_to_u64_wrapping(handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent));
-        transition released == 0 {
-            true -> (result),
-            false -> failed_close(result)
+    let outcome: |windows_filesystem|::WindowsDirectoryEntryResult = match (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 {
+        false -> windows_directory_entry_error(),
+        true -> {
+            let selected: |windows_filesystem|::WindowsDirectoryEntryResult = blocks? windows_directory_select(handle, ordinal);
+            let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(|numeric|::narrow_i64_to_u64_wrapping(handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent));
+            match released == 0 {
+                true -> selected,
+                false ->
+                    match selected {
+                        |windows_filesystem|::WindowsDirectoryEntryResult::Error { code } ->
+                            |windows_filesystem|::WindowsDirectoryEntryResult::Error { code: code },
+                        _ -> windows_directory_entry_error()
+                    }
+            }
         }
-    }
-
-    machine failed_close(
-        result: |windows_filesystem|::WindowsDirectoryEntryResult
-    ) -> |windows_filesystem|::WindowsDirectoryEntryResult {
-        transition result {
-            |windows_filesystem|::WindowsDirectoryEntryResult::Error { code } -> (|windows_filesystem|::WindowsDirectoryEntryResult::Error { code: code }),
-            _ -> (windows_directory_entry_error())
-        }
-    }
+    };
+    outcome
 }
 
 machine windows_directory_entry_error(
 ) -> |windows_filesystem|::WindowsDirectoryEntryResult {
-    let code: u32 = |windows_native_io|::WindowsFilesystemIo::c_get_last_error();
-    transition code != 0 {
-        true -> (|windows_filesystem|::WindowsDirectoryEntryResult::Error { code: code }),
-        false -> (|windows_filesystem|::WindowsDirectoryEntryResult::Error { code: 31 })
-    }
+    let error_code: u32 = |windows_native_io|::WindowsFilesystemIo::c_get_last_error();
+    let outcome: |windows_filesystem|::WindowsDirectoryEntryResult = match error_code != 0 {
+        true -> |windows_filesystem|::WindowsDirectoryEntryResult::Error { code: error_code },
+        false -> |windows_filesystem|::WindowsDirectoryEntryResult::Error { code: 31 }
+    };
+    outcome
 }
 
 machine windows_directory_select(
@@ -74,9 +63,7 @@ machine windows_directory_select(
     reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
 {
     mutable output: |directory_native|::WindowsNativeDirectoryEntryInfo;
-    transition {
-        _ -> blocks? next(handle, ordinal, @mutable output, 0)
-    }
+    blocks? next(handle, ordinal, @mutable output, 0)
 
     machine next(
         handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
@@ -89,45 +76,24 @@ machine windows_directory_select(
         terminates?
     {
         let step: |directory|::WindowsDirectoryStep = blocks? windows_directory_next_entry(handle, output, 0);
-        transition step {
-            |directory|::WindowsDirectoryStep::Error { code } -> (|windows_filesystem|::WindowsDirectoryEntryResult::Error { code: code }),
-            |directory|::WindowsDirectoryStep::End -> |windows_filesystem|::WindowsDirectoryEntryResult::End,
-            |directory|::WindowsDirectoryStep::Name { length } -> blocks? name(handle, ordinal, output, position, length)
-        }
-    }
-
-    machine name(
-        handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
-        ordinal: u64,
-        output: @mutable |directory_native|::WindowsNativeDirectoryEntryInfo,
-        position: u64,
-        length: u64
-    ) -> |windows_filesystem|::WindowsDirectoryEntryResult
-        requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && position <= ordinal
-        blocks?
-        terminates?
-    {
-        let dot: bool8 = windows_directory_entry_dot(output, length);
-        transition dot {
-            true -> blocks? next(handle, ordinal, output, position),
-            false -> blocks? selected(handle, ordinal, output, position, length)
-        }
-    }
-
-    machine selected(
-        handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
-        ordinal: u64,
-        output: @mutable |directory_native|::WindowsNativeDirectoryEntryInfo,
-        position: u64,
-        length: u64
-    ) -> |windows_filesystem|::WindowsDirectoryEntryResult
-        requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && position <= ordinal
-        blocks?
-        terminates?
-    {
-        transition position < ordinal {
-            true -> blocks? next(handle, ordinal, output, position + 1),
-            false -> (windows_directory_encode_entry::<4096>(@output.characters, length, output.attributes))
+        let name_length: u64 = match step {
+            |directory|::WindowsDirectoryStep::Name { length } -> length,
+            _ -> 0
+        };
+        let is_dot: bool8 = match step {
+            |directory|::WindowsDirectoryStep::Name { length } -> windows_directory_entry_dot(output, length),
+            _ -> false
+        };
+        let error_code: u32 = match step {
+            |directory|::WindowsDirectoryStep::Error { code } -> code,
+            _ -> 31
+        };
+        transition {
+            step in |directory|::WindowsDirectoryStep::End -> |windows_filesystem|::WindowsDirectoryEntryResult::End,
+            step in |directory|::WindowsDirectoryStep::Error -> |windows_filesystem|::WindowsDirectoryEntryResult::Error { code: error_code },
+            is_dot -> blocks? next(handle, ordinal, output, position),
+            position < ordinal -> blocks? next(handle, ordinal, output, position + 1),
+            _ -> windows_directory_encode_entry::<4096>(@output.characters, name_length, output.attributes)
         }
     }
 }
@@ -143,77 +109,45 @@ machine windows_directory_next_entry(
 {
     mutable completion: |windows_native_io|::WindowsFilesystemIoStatus;
     let status: i32 = blocks? |directory_native|::WindowsFilesystemDirectoryIo::next_entry(handle, 0, 0, 0, @mutable completion, output, 8256, 1, 1, 0, restart);
-    transition status == 0 {
-        true -> (windows_directory_decode_entry(output, completion.information)),
-        false -> other(status)
-    }
-
-    machine other(
-        status: i32
-    ) -> |directory|::WindowsDirectoryStep {
-        transition status == -2147483642 || status == -1073741809 {
-            true -> |directory|::WindowsDirectoryStep::End,
-            false -> failed(status)
-        }
-    }
-
-    machine failed(
-        status: i32
-    ) -> |directory|::WindowsDirectoryStep {
-        |directory|::WindowsDirectoryStep::Error {
-            code: |windows_native_io|::WindowsFilesystemIo::c_status_to_error(status)
-        }
-    }
+    let outcome: |directory|::WindowsDirectoryStep = match status == 0 {
+        true -> windows_directory_decode_entry(output, completion.information),
+        false ->
+            match status == -2147483642 || status == -1073741809 {
+                true -> |directory|::WindowsDirectoryStep::End,
+                false -> |directory|::WindowsDirectoryStep::Error {
+                        code: |windows_native_io|::WindowsFilesystemIo::c_status_to_error(status)
+                    }
+            }
+    };
+    outcome
 }
 
 machine windows_directory_decode_entry(
     output: @|directory_native|::WindowsNativeDirectoryEntryInfo,
     returned: u64
 ) -> |directory|::WindowsDirectoryStep {
-    transition returned >= 64 && returned <= 8256 {
-        true -> record(output, returned),
-        false -> (|directory|::WindowsDirectoryStep::Error { code: 122 })
-    }
-
-    machine record(
-        output: @|directory_native|::WindowsNativeDirectoryEntryInfo,
-        returned: u64
-    ) -> |directory|::WindowsDirectoryStep
-        requires returned >= 64 && returned <= 8256
-    {
-        let bytes: u64 = |numeric|::widen_u32_to_u64(output.name_bytes);
-        transition (output.control & 4294967295) == 0 && bytes > 0 && bytes <= 8192 && bytes % 2 == 0 && bytes <= returned - 64 {
-            true -> (|directory|::WindowsDirectoryStep::Name { length: bytes / 2 }),
-            false -> (|directory|::WindowsDirectoryStep::Error { code: 31 })
+    let outcome: |directory|::WindowsDirectoryStep = match returned >= 64 && returned <= 8256 {
+        false -> |directory|::WindowsDirectoryStep::Error { code: 122 },
+        true -> {
+            let byte_count: u64 = |numeric|::widen_u32_to_u64(output.name_bytes);
+            match (output.control & 4294967295) == 0 && byte_count > 0 && byte_count <= 8192 && byte_count % 2 == 0 && byte_count <= returned - 64 {
+                true -> |directory|::WindowsDirectoryStep::Name { length: byte_count / 2 },
+                false -> |directory|::WindowsDirectoryStep::Error { code: 31 }
+            }
         }
-    }
+    };
+    outcome
 }
 
 machine windows_directory_entry_dot(
     output: @|directory_native|::WindowsNativeDirectoryEntryInfo,
     length: u64
 ) -> bool8 {
-    transition length == 1 || length == 2 {
-        true -> first(output, length),
+    let outcome: bool8 = match (length == 1 || length == 2) && output.characters[0] == 46 {
+        true -> length == 1 || output.characters[1] == 46,
         false -> false
-    }
-
-    machine first(
-        output: @|directory_native|::WindowsNativeDirectoryEntryInfo,
-        length: u64
-    ) -> bool8 {
-        transition output.characters[0] == 46 {
-            true -> second(output, length),
-            false -> false
-        }
-    }
-
-    machine second(
-        output: @|directory_native|::WindowsNativeDirectoryEntryInfo,
-        length: u64
-    ) -> bool8 {
-        length == 1 || output.characters[1] == 46
-    }
+    };
+    outcome
 }
 
 machine windows_directory_encode_entry<const Units: u64>(
@@ -263,67 +197,29 @@ machine windows_directory_sync_disk(
 {
     let disk: i64 in |metadata_native|::WindowsDiskFileOrAbsent = blocks? |classifier|::windows_classify_metadata_disk_file(handle);
     let raw: i64 = disk as - |metadata_native|::WindowsDiskFileOrAbsent;
-    let checked: i64 = blocks? check(raw);
+    let checked: i64 = match raw != 0 && raw != -1 {
+        false -> 0,
+        true -> {
+            mutable completion: |windows_native_io|::WindowsFilesystemIoStatus;
+            mutable mode: u32 = 0;
+            let status: i32 = blocks? |windows_native_io|::WindowsFilesystemIo::c_file_mode(raw, @mutable completion, @mutable mode, 4, 16);
+            match status == 0 {
+                true ->
+                    match completion.information == 4 && (mode & 48) != 0 {
+                        true -> raw,
+                        false -> {
+                            |windows_native_io|::WindowsFilesystemIo::c_set_last_error(87);
+                            0
+                        }
+                    },
+                false -> {
+                    |windows_native_io|::WindowsFilesystemIo::c_set_last_error(|windows_native_io|::WindowsFilesystemIo::c_status_to_error(status));
+                    0
+                }
+            }
+        }
+    };
     checked as + |metadata_native|::WindowsSyncDiskOrAbsent
-
-    machine check(
-        handle: i64
-    ) -> i64
-        ensures result != -1
-        blocks?
-    {
-        transition handle != 0 && handle != -1 {
-            true -> blocks? query(handle),
-            false -> 0
-        }
-    }
-
-    machine query(
-        handle: i64
-    ) -> i64
-        requires handle != -1
-        ensures result != -1
-        blocks?
-    {
-        mutable completion: |windows_native_io|::WindowsFilesystemIoStatus;
-        mutable mode: u32 = 0;
-        let status: i32 = blocks? |windows_native_io|::WindowsFilesystemIo::c_file_mode(handle, @mutable completion, @mutable mode, 4, 16);
-        transition status == 0 {
-            true -> checked(handle, completion.information, mode),
-            false -> failed_status(status)
-        }
-    }
-
-    machine checked(
-        handle: i64,
-        returned: u64,
-        mode: u32
-    ) -> i64
-        requires handle != -1
-        ensures result != -1
-    {
-        transition returned == 4 && (mode & 48) != 0 {
-            true -> (handle),
-            false -> failed(87)
-        }
-    }
-
-    machine failed_status(
-        status: i32
-    ) -> i64
-        ensures result != -1
-    {
-        failed(|windows_native_io|::WindowsFilesystemIo::c_status_to_error(status))
-    }
-
-    machine failed(
-        code: u32
-    ) -> i64
-        ensures result != -1
-    {
-        |windows_native_io|::WindowsFilesystemIo::c_set_last_error(code);
-        0
-    }
 }
 
 // Duplicate before classification. The duplicate pins this exact file object
@@ -336,72 +232,37 @@ machine windows_directory_page(
     blocks?
 {
     let pinned: u64 = |control|::windows_filesystem_native_duplicate_handle(handle);
-    transition pinned != 0 {
-        true -> blocks? query(pinned, output),
-        false -> error()
-    }
-
-    machine query(
-        pinned: u64,
-        output: @mutable |windows_filesystem|::WindowsDirectoryPage
-    ) -> |windows_filesystem|::WindowsDirectoryPageResult
-        blocks?
-    {
-        let disk: i64 in |metadata_native|::WindowsSyncDiskOrAbsent = blocks? windows_directory_sync_disk(pinned);
-        let result: |windows_filesystem|::WindowsDirectoryPageResult = blocks? classified(disk, output);
-        let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(pinned);
-        transition released == 0 {
-            true -> result,
-            false -> release_error(result)
+    let outcome: |windows_filesystem|::WindowsDirectoryPageResult = match pinned != 0 {
+        false -> |windows_filesystem|::WindowsDirectoryPageResult::Error { code: |control|::windows_filesystem_native_last_error() },
+        true -> {
+            let disk: i64 in |metadata_native|::WindowsSyncDiskOrAbsent = blocks? windows_directory_sync_disk(pinned);
+            let page_result: |windows_filesystem|::WindowsDirectoryPageResult = match (disk as - |metadata_native|::WindowsSyncDiskOrAbsent) != 0 {
+                false -> |windows_filesystem|::WindowsDirectoryPageResult::Error { code: |control|::windows_filesystem_native_last_error() },
+                true -> {
+                    let succeeded: i32 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::directory_page(disk, 14, output, 1024);
+                    match succeeded != 0 {
+                        true -> |windows_filesystem|::WindowsDirectoryPageResult::Filled,
+                        false -> {
+                            let error_code: u32 = |control|::windows_filesystem_native_last_error();
+                            match error_code == 18 || error_code == 2 {
+                                true -> |windows_filesystem|::WindowsDirectoryPageResult::End,
+                                false -> |windows_filesystem|::WindowsDirectoryPageResult::Error { code: error_code }
+                            }
+                        }
+                    }
+                }
+            };
+            let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(pinned);
+            match released == 0 {
+                true -> page_result,
+                false ->
+                    match page_result {
+                        |windows_filesystem|::WindowsDirectoryPageResult::Error { code } ->
+                            |windows_filesystem|::WindowsDirectoryPageResult::Error { code: code },
+                        _ -> |windows_filesystem|::WindowsDirectoryPageResult::Error { code: |control|::windows_filesystem_native_last_error() }
+                    }
+            }
         }
-    }
-
-    machine release_error(
-        result: |windows_filesystem|::WindowsDirectoryPageResult
-    ) -> |windows_filesystem|::WindowsDirectoryPageResult {
-        transition result {
-            |windows_filesystem|::WindowsDirectoryPageResult::Error { code } -> (|windows_filesystem|::WindowsDirectoryPageResult::Error { code: code }),
-            _ -> error()
-        }
-    }
-
-    machine classified(
-        disk: i64 in |metadata_native|::WindowsSyncDiskOrAbsent,
-        output: @mutable |windows_filesystem|::WindowsDirectoryPage
-    ) -> |windows_filesystem|::WindowsDirectoryPageResult
-        blocks?
-    {
-        transition (disk as - |metadata_native|::WindowsSyncDiskOrAbsent) != 0 {
-            true -> blocks? read(disk, output),
-            false -> error()
-        }
-    }
-
-    machine read(
-        disk: i64 in |metadata_native|::WindowsSyncDiskOrAbsent,
-        output: @mutable |windows_filesystem|::WindowsDirectoryPage
-    ) -> |windows_filesystem|::WindowsDirectoryPageResult
-        requires (disk as - |metadata_native|::WindowsSyncDiskOrAbsent) != 0
-        blocks?
-    {
-        let ok: i32 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::directory_page(disk, 14, output, 1024);
-        transition ok != 0 {
-            true -> |windows_filesystem|::WindowsDirectoryPageResult::Filled,
-            false -> query_error()
-        }
-    }
-
-    machine query_error(
-    ) -> |windows_filesystem|::WindowsDirectoryPageResult {
-        let code: u32 = |control|::windows_filesystem_native_last_error();
-        transition code == 18 || code == 2 {
-            true -> |windows_filesystem|::WindowsDirectoryPageResult::End,
-            false -> (|windows_filesystem|::WindowsDirectoryPageResult::Error { code: code })
-        }
-    }
-
-    machine error(
-    ) -> |windows_filesystem|::WindowsDirectoryPageResult {
-        |windows_filesystem|::WindowsDirectoryPageResult::Error { code: |control|::windows_filesystem_native_last_error() }
-    }
+    };
+    outcome
 }

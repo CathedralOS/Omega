@@ -193,13 +193,7 @@ public machine posix_open<const Io: LinuxPosixFilesystemIo>(
 ) -> i32
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
 {
-    mutable terminated: [u8; 4096];
-    let fits: bool8 = |raw_filesystem_host|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = Io::openat(-100, @terminated, flags, 0);
-    transition fits {
-        true -> outcome,
-        _ -> (-36)
-    }
+    posix_open_create::<Io>(path, flags, 0)
 }
 
 public machine posix_open_create<const Io: LinuxPosixFilesystemIo>(
@@ -211,11 +205,11 @@ public machine posix_open_create<const Io: LinuxPosixFilesystemIo>(
 {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_filesystem_host|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = Io::openat(-100, @terminated, flags, mode);
-    transition fits {
-        true -> outcome,
-        _ -> (-36)
-    }
+    let outcome: i32 = match fits {
+        true -> Io::openat(-100, @terminated, flags, mode),
+        false -> -36
+    };
+    outcome
 }
 
 public machine posix_create<const Io: LinuxPosixFilesystemIo>(
@@ -224,13 +218,7 @@ public machine posix_create<const Io: LinuxPosixFilesystemIo>(
 ) -> i32
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
 {
-    mutable terminated: [u8; 4096];
-    let fits: bool8 = |raw_filesystem_host|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = Io::openat(-100, @terminated, 577, mode);
-    transition fits {
-        true -> outcome,
-        _ -> (-36)
-    }
+    posix_open_create::<Io>(path, 577, mode)
 }
 
 public machine posix_read<const Io: LinuxPosixFilesystemIo>(
@@ -286,13 +274,7 @@ public machine posix_remove<const Io: LinuxPosixFilesystemIo>(
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation
 {
-    mutable terminated: [u8; 4096];
-    let fits: bool8 = |raw_filesystem_host|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = Io::unlinkat(-100, @terminated, 0);
-    transition fits {
-        true -> outcome,
-        _ -> (-36)
-    }
+    posix_unlink_at::<Io>(-100, path as - |paths|::Path, 0)
 }
 
 public machine posix_seek<const Io: LinuxPosixFilesystemIo>(
@@ -309,13 +291,7 @@ public machine posix_create_dir<const Io: LinuxPosixFilesystemIo>(
 ) -> i32
     reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
 {
-    mutable terminated: [u8; 4096];
-    let fits: bool8 = |raw_filesystem_host|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = Io::mkdirat(-100, @terminated, mode);
-    transition fits {
-        true -> outcome,
-        _ -> (-36)
-    }
+    posix_create_dir_name::<Io>(path as - |paths|::Path, mode)
 }
 
 public machine posix_remove_dir<const Io: LinuxPosixFilesystemIo>(
@@ -323,13 +299,7 @@ public machine posix_remove_dir<const Io: LinuxPosixFilesystemIo>(
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation
 {
-    mutable terminated: [u8; 4096];
-    let fits: bool8 = |raw_filesystem_host|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = Io::unlinkat(-100, @terminated, 512);
-    transition fits {
-        true -> outcome,
-        _ -> (-36)
-    }
+    posix_remove_dir_name::<Io>(path as - |paths|::Path)
 }
 
 public machine posix_create_dir_name<const Io: LinuxPosixFilesystemIo>(
@@ -340,11 +310,11 @@ public machine posix_create_dir_name<const Io: LinuxPosixFilesystemIo>(
 {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_filesystem_host|::posix_terminated_path(name, @mutable terminated[..]);
-    let outcome: i32 = Io::mkdirat(-100, @terminated, mode);
-    transition fits {
-        true -> outcome,
-        _ -> (-36)
-    }
+    let outcome: i32 = match fits {
+        true -> Io::mkdirat(-100, @terminated, mode),
+        false -> -36
+    };
+    outcome
 }
 
 public machine posix_open_at<const Io: LinuxPosixFilesystemIo>(
@@ -356,11 +326,11 @@ public machine posix_open_at<const Io: LinuxPosixFilesystemIo>(
 {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_filesystem_host|::posix_terminated_path(name, @mutable terminated[..]);
-    let outcome: i32 = Io::openat(dirfd, @terminated, flags, 0);
-    transition fits {
-        true -> outcome,
-        _ -> (-36)
-    }
+    let outcome: i32 = match fits {
+        true -> Io::openat(dirfd, @terminated, flags, 0),
+        false -> -36
+    };
+    outcome
 }
 
 public machine posix_unlink_at<const Io: LinuxPosixFilesystemIo>(
@@ -372,11 +342,11 @@ public machine posix_unlink_at<const Io: LinuxPosixFilesystemIo>(
 {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_filesystem_host|::posix_terminated_path(name, @mutable terminated[..]);
-    let outcome: i32 = Io::unlinkat(dirfd, @terminated, flags);
-    transition fits {
-        true -> outcome,
-        _ -> (-36)
-    }
+    let outcome: i32 = match fits {
+        true -> Io::unlinkat(dirfd, @terminated, flags),
+        false -> -36
+    };
+    outcome
 }
 
 public machine posix_set_permissions<const Io: LinuxPosixFilesystemIo>(
@@ -387,11 +357,11 @@ public machine posix_set_permissions<const Io: LinuxPosixFilesystemIo>(
 {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_filesystem_host|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = Io::fchmodat(-100, @terminated, mode);
-    transition fits {
-        true -> outcome,
-        _ -> (-36)
-    }
+    let outcome: i32 = match fits {
+        true -> Io::fchmodat(-100, @terminated, mode),
+        false -> -36
+    };
+    outcome
 }
 
 public machine posix_set_file_permissions<const Io: LinuxPosixFilesystemIo>(
@@ -413,11 +383,11 @@ public machine posix_rename<const Io: LinuxPosixFilesystemIo>(
     mutable second: [u8; 4096];
     let first_fits: bool8 = |raw_filesystem_host|::posix_terminated_path(from as - |paths|::Path, @mutable first[..]);
     let second_fits: bool8 = |raw_filesystem_host|::posix_terminated_path(to as - |paths|::Path, @mutable second[..]);
-    let outcome: i32 = Io::renameat(-100, @first, -100, @second);
-    transition first_fits && second_fits {
-        true -> outcome,
-        _ -> (-36)
-    }
+    let outcome: i32 = match first_fits && second_fits {
+        true -> Io::renameat(-100, @first, -100, @second),
+        false -> -36
+    };
+    outcome
 }
 
 public machine posix_hard_link<const Io: LinuxPosixFilesystemIo>(
@@ -430,11 +400,11 @@ public machine posix_hard_link<const Io: LinuxPosixFilesystemIo>(
     mutable second: [u8; 4096];
     let first_fits: bool8 = |raw_filesystem_host|::posix_terminated_path(original as - |paths|::Path, @mutable first[..]);
     let second_fits: bool8 = |raw_filesystem_host|::posix_terminated_path(link as - |paths|::Path, @mutable second[..]);
-    let outcome: i32 = Io::linkat(-100, @first, -100, @second, 0);
-    transition first_fits && second_fits {
-        true -> outcome,
-        _ -> (-36)
-    }
+    let outcome: i32 = match first_fits && second_fits {
+        true -> Io::linkat(-100, @first, -100, @second, 0),
+        false -> -36
+    };
+    outcome
 }
 
 public machine posix_symlink<const Io: LinuxPosixFilesystemIo>(
@@ -447,11 +417,11 @@ public machine posix_symlink<const Io: LinuxPosixFilesystemIo>(
     mutable second: [u8; 4096];
     let first_fits: bool8 = |raw_filesystem_host|::posix_terminated_path(target as - |paths|::Path, @mutable first[..]);
     let second_fits: bool8 = |raw_filesystem_host|::posix_terminated_path(link as - |paths|::Path, @mutable second[..]);
-    let outcome: i32 = Io::symlinkat(@first, -100, @second);
-    transition first_fits && second_fits {
-        true -> outcome,
-        _ -> (-36)
-    }
+    let outcome: i32 = match first_fits && second_fits {
+        true -> Io::symlinkat(@first, -100, @second),
+        false -> -36
+    };
+    outcome
 }
 
 public machine posix_read_link<const Io: LinuxPosixFilesystemIo>(
@@ -463,22 +433,15 @@ public machine posix_read_link<const Io: LinuxPosixFilesystemIo>(
 {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_filesystem_host|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    transition fits {
-        true -> posix_read_link_transfer::<Io>(terminated, buffer, count),
-        _ -> -36
-    }
-}
-
-machine posix_read_link_transfer<const Io: LinuxPosixFilesystemIo>(
-    terminated: [u8; 4096],
-    buffer: @mutable [u8],
-    count: u64
-) -> i64
-    reaches |authority|::FilesystemMetadataQuery
-{
-    // readlinkat's bufsiz is a signed int, not an arbitrary staging limit.
-    let capacity: u64 = |math|::min_u64(|math|::min_u64(count, buffer.length), 2147483647);
-    Io::readlinkat(-100, @terminated, @mutable buffer[0..capacity])
+    let outcome: i64 = match fits {
+        false -> -36,
+        true -> {
+            // readlinkat's bufsiz is a signed int, not an arbitrary staging limit.
+            let capacity: u64 = |math|::min_u64(|math|::min_u64(count, buffer.length), 2147483647);
+            Io::readlinkat(-100, @terminated, @mutable buffer[0..capacity])
+        }
+    };
+    outcome
 }
 
 public machine posix_read_dir<const Io: LinuxPosixFilesystemIo>(
@@ -499,13 +462,7 @@ public machine posix_remove_name<const Io: LinuxPosixFilesystemIo>(
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation
 {
-    mutable terminated: [u8; 4096];
-    let fits: bool8 = |raw_filesystem_host|::posix_terminated_path(path, @mutable terminated[..]);
-    let outcome: i32 = Io::unlinkat(-100, @terminated, 0);
-    transition fits {
-        true -> outcome,
-        _ -> (-36)
-    }
+    posix_unlink_at::<Io>(-100, path, 0)
 }
 
 public machine posix_remove_dir_name<const Io: LinuxPosixFilesystemIo>(
@@ -515,11 +472,11 @@ public machine posix_remove_dir_name<const Io: LinuxPosixFilesystemIo>(
 {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_filesystem_host|::posix_terminated_path(path, @mutable terminated[..]);
-    let outcome: i32 = Io::unlinkat(-100, @terminated, 512);
-    transition fits {
-        true -> outcome,
-        _ -> (-36)
-    }
+    let outcome: i32 = match fits {
+        true -> Io::unlinkat(-100, @terminated, 512),
+        false -> -36
+    };
+    outcome
 }
 
 public machine posix_read_file_metadata<const Io: LinuxPosixFilesystemIo>(
@@ -541,21 +498,11 @@ public machine posix_query_metadata_at<const Io: LinuxPosixFilesystemIo>(
 {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_filesystem_host|::posix_terminated_path(name, @mutable terminated[..]);
-    transition fits {
-        true -> posix_query_metadata_at_call::<Io>(directory_descriptor, terminated, buffer, flags),
-        _ -> -36
-    }
-}
-
-machine posix_query_metadata_at_call<const Io: LinuxPosixFilesystemIo>(
-    directory_descriptor: i32,
-    terminated: [u8; 4096],
-    buffer: @mutable [u8; 144],
-    flags: i32
-) -> i32
-    reaches |authority|::FilesystemMetadataQuery
-{
-    Io::newfstatat(directory_descriptor, @terminated, buffer, flags)
+    let outcome: i32 = match fits {
+        true -> Io::newfstatat(directory_descriptor, @terminated, buffer, flags),
+        false -> -36
+    };
+    outcome
 }
 
 public machine posix_set_len<const Io: LinuxPosixFilesystemIo>(
@@ -611,11 +558,11 @@ public machine posix_change_owner<const Io: LinuxPosixFilesystemIo>(
 {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_filesystem_host|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = Io::fchownat(-100, @terminated, uid, gid, 0);
-    transition fits {
-        true -> outcome,
-        _ -> (-36)
-    }
+    let outcome: i32 = match fits {
+        true -> Io::fchownat(-100, @terminated, uid, gid, 0),
+        false -> -36
+    };
+    outcome
 }
 
 public machine posix_change_owner_no_follow<const Io: LinuxPosixFilesystemIo>(
@@ -627,11 +574,11 @@ public machine posix_change_owner_no_follow<const Io: LinuxPosixFilesystemIo>(
 {
     mutable terminated: [u8; 4096];
     let fits: bool8 = |raw_filesystem_host|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = Io::fchownat(-100, @terminated, uid, gid, 256);
-    transition fits {
-        true -> outcome,
-        _ -> (-36)
-    }
+    let outcome: i32 = match fits {
+        true -> Io::fchownat(-100, @terminated, uid, gid, 256),
+        false -> -36
+    };
+    outcome
 }
 
 public machine posix_change_file_owner<const Io: LinuxPosixFilesystemIo>(
