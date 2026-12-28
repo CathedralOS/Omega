@@ -2328,6 +2328,7 @@ dependencies = [
  "machine-code",
  "native-object",
  "native-pcc-witness",
+ "operation-operands",
  "optimization-core",
  "physical-program",
  "physical-recipes",

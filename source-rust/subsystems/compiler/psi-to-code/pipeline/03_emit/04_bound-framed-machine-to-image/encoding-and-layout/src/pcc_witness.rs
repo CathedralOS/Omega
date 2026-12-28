@@ -781,19 +781,9 @@ fn resolve_span_obligation(
             }
         }
     }
-    if let Some(hint) = inlined_hint {
-        return (hint, obligation);
-    }
-    if let Some((&first_op, rest)) = span_operations.split_first() {
-        let first_owner = contracts.resolve_inlined_operation(machine, first_op).0;
-        if rest
-            .iter()
-            .all(|&op_id| contracts.resolve_inlined_operation(machine, op_id).0 == first_owner)
-        {
-            return (first_owner, obligation);
-        }
-    }
-    (machine, obligation)
+    // An inlined operation can carry a caller's obligation after fusion.
+    // Only obligation provenance or an explicit inline hint changes its owner.
+    (inlined_hint.unwrap_or(machine), obligation)
 }
 
 /// Whether the bytes immediately preceding an x86-64 `ud2` at `trap_position`
@@ -967,4 +957,40 @@ pub(crate) fn finalize_witness(
     }
 
     builder.finish(text_bytes).map(Arc::from)
+}
+
+#[test]
+fn inlined_operation_does_not_own_caller_obligations() {
+    use operation_operands::place_facts::{
+        InlinedObligationOrigin, InlinedOperationOrigin, InlinedProvenanceOrigins,
+    };
+    let caller = MachineId::new(1).unwrap();
+    let callee = MachineId::new(2).unwrap();
+    let operation = OperationId::new(71).unwrap();
+    let origin_operation = OperationId::new(3).unwrap();
+    let local = ObligationId::new(5).unwrap();
+    let renamed = ObligationId::new(100).unwrap();
+    let original = ObligationId::new(7).unwrap();
+    let origins = InlinedProvenanceOrigins::from_parts(
+        vec![InlinedOperationOrigin {
+            operation,
+            origin_machine: callee,
+            origin_operation,
+        }],
+        vec![],
+        vec![],
+        vec![InlinedObligationOrigin {
+            operation,
+            obligation: renamed,
+            origin_machine: callee,
+            origin_operation,
+            origin_obligation: original,
+        }],
+    );
+    let contracts =
+        SelectedProgramContracts::default().with_inlined_origins([(caller, origins)].into());
+    let resolve = |id, hint| resolve_span_obligation(caller, &contracts, &[operation], hint, id);
+    assert_eq!(resolve(renamed, None), (callee, original));
+    assert_eq!(resolve(original, Some(callee)), (callee, original));
+    assert_eq!(resolve(local, None), (caller, local));
 }
