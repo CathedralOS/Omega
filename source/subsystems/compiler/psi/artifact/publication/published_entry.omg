@@ -1005,11 +1005,9 @@ public machine pub_canonicalize_slices(
             true -> {
                 let relocation_start: u64 = exported_data[export_index].reloc_start as u64;
                 let relocation_count: u64 = exported_data[export_index].reloc_len as u64;
-                match relocation_count > 1u64 && relocation_start <= relocs.length && relocation_count <= relocs.length - relocation_start {
-                    true -> {
-                        let relocation_end: u64 = relocation_start + relocation_count;
-                        sort_relocation_slice(@mutable relocs[relocation_start..relocation_end]);
-                    },
+                let relocation_end: u64 = relocation_start +| relocation_count;
+                match relocation_count > 1u64 && relocation_start <= relocation_end && relocation_end <= relocs.length {
+                    true -> sort_relocation_slice(@mutable relocs[relocation_start..relocation_end]),
                     false -> {}
                 };
                 sort_all_export_relocations(exported_data, relocs, export_count, export_index + 1u64)
