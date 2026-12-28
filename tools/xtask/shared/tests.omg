@@ -485,3 +485,113 @@ public machine test_exclusive_create_symlink_stat_and_path_list_lookup()
     };
     require_true(win_demo_ok && win_tool_ok && win_explicit_ext_ok && win_missing_ok && posix_non_exec_rejected && posix_missing_ok);
 }
+
+public machine test_ascii_hex_path_spans_and_capture_wait()
+    satisfies SharedPureTests::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    require_true(|byte_buffer|::ascii_to_lower(65u8) == 97u8);
+    require_true(|byte_buffer|::ascii_to_lower(90u8) == 122u8);
+    require_true(|byte_buffer|::ascii_to_lower(97u8) == 97u8);
+    require_true(|byte_buffer|::lower_hex_digit(0u8) == 48u8);
+    require_true(|byte_buffer|::lower_hex_digit(10u8) == 97u8);
+    require_true(|byte_buffer|::lower_hex_digit(15u8) == 102u8);
+    require_true(|byte_buffer|::hex_nibble_value(48u8) == 0i8);
+    require_true(|byte_buffer|::hex_nibble_value(65u8) == 10i8);
+    require_true(|byte_buffer|::hex_nibble_value(102u8) == 15i8);
+    require_true(|byte_buffer|::hex_nibble_value(122u8) == -1i8);
+
+    require_true(|byte_buffer|::bytes_starts_with_ignore_ascii_case("OmegaCompiler", "omega"));
+    require_true(!|byte_buffer|::bytes_starts_with_ignore_ascii_case("Om", "omega"));
+    require_true(|byte_buffer|::bytes_equal_ignore_ascii_case("xTask", "XTASK"));
+    require_true(!|byte_buffer|::bytes_equal_ignore_ascii_case("xTask", "xTasks"));
+    require_true(|byte_buffer|::trim_end_cr_length("line\r") == 4u64);
+    require_true(|byte_buffer|::trim_end_cr_length("line") == 4u64);
+
+    let parent_span: |byte_buffer|::ByteSpan = |byte_buffer|::path_parent_span("/repo/tools/xtask/main.omg");
+    require_true(|byte_buffer|::bytes_equal(@"/repo/tools/xtask/main.omg" [parent_span.start..parent_span.end], "/repo/tools/xtask"));
+    let root_parent: |byte_buffer|::ByteSpan = |byte_buffer|::path_parent_span("/main.omg");
+    require_true(|byte_buffer|::bytes_equal(@"/main.omg" [root_parent.start..root_parent.end], "/"));
+    let file_span: |byte_buffer|::ByteSpan = |byte_buffer|::path_file_name_span("/repo/tools/xtask/main.omg");
+    require_true(|byte_buffer|::bytes_equal(@"/repo/tools/xtask/main.omg" [file_span.start..file_span.end], "main.omg"));
+
+    mutable slice_out: [u8; 64];
+    let unc_len: u64 = |byte_buffer|::strip_windows_verbatim_to_slice("\\\\?\\UNC\\server\\share\\file.omg", @mutable slice_out[..]);
+    require_true(|byte_buffer|::bytes_equal(@slice_out[0..unc_len], "\\\\server\\share\\file.omg"));
+    let drive_buf: |byte_buffer|::ByteBuffer = |byte_buffer|::strip_windows_verbatim_path("\\\\?\\C:\\Omega\\build.omg");
+    require_true(|byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@drive_buf), "C:\\Omega\\build.omg"));
+    |byte_buffer|::buffer_release(move drive_buf);
+
+    mutable decimal_buf: [u8; 24];
+    let u_len: u64 = |byte_buffer|::format_u64_decimal(123456789u64, @mutable decimal_buf[..]);
+    require_true(|byte_buffer|::bytes_equal(@decimal_buf[0..u_len], "123456789"));
+    let i_len: u64 = |byte_buffer|::format_i64_decimal(-42i64, @mutable decimal_buf[..]);
+    require_true(|byte_buffer|::bytes_equal(@decimal_buf[0..i_len], "-42"));
+
+    require_true(|process|::capture_wait_ms(100u64, 500u64, 1000u64, false) == 100u32);
+    require_true(|process|::capture_wait_ms(500u64, 500u64, 1000u64, true) == 0u32);
+    require_true(|process|::capture_wait_ms(100u64, 150u64, 1000u64, true) == 50u32);
+    require_true(|process|::capture_wait_ms(100u64, 500u64, 1000u64, true) == 100u32);
+}
+
+public machine test_first_line_parent_dir_metadata_and_file_lock()
+    satisfies SharedHostTests::run
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+{
+    require_true(blocks? |host_io|::ensure_parent_directory("lock_probe/nested/lines.txt"));
+    let wrote_lines: bool8 = match blocks? |host_io|::write_whole_file("lock_probe/nested/lines.txt", "first line\nsecond line\n") {
+        |host_io|::FileWriteOutcome::Ok -> true,
+        |host_io|::FileWriteOutcome::Failed { kind as _ } -> false
+    };
+    require_true(wrote_lines);
+
+    let first_line_ok: bool8 = match blocks? |host_io|::read_first_line("lock_probe/nested/lines.txt") {
+        |host_io|::FileReadOutcome::Ok { contents } -> {
+            let matched: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@contents), "first line");
+            |byte_buffer|::buffer_release(move contents);
+            matched
+        },
+        |host_io|::FileReadOutcome::Missing -> false,
+        |host_io|::FileReadOutcome::Failed { kind as _ } -> false
+    };
+    let meta_ok: bool8 = match blocks? |host_io|::query_metadata_path("lock_probe/nested/lines.txt") {
+        |host_io|::MetadataQueryResult::Ok { metadata } -> |filesystem|::metadata_is_file(@metadata),
+        |host_io|::MetadataQueryResult::NotFound -> false,
+        |host_io|::MetadataQueryResult::Failed -> false
+    };
+    let meta_missing: bool8 = match blocks? |host_io|::query_symlink_metadata("lock_probe/nested/absent.txt") {
+        |host_io|::MetadataQueryResult::NotFound -> true,
+        |host_io|::MetadataQueryResult::Ok { metadata as _ } -> false,
+        |host_io|::MetadataQueryResult::Failed -> false
+    };
+    require_true(first_line_ok && meta_ok && meta_missing);
+
+    let lock_roundtrip: bool8 = match blocks? |host_io|::try_lock_exclusive_file("lock_probe/nested/state.lock") {
+        |host_io|::LockOpenOutcome::Ok { file } -> {
+            let wrote_locked: bool8 = blocks? |host_io|::write_truncated_locked_file(file, "pid=1\n");
+            blocks? |host_io|::unlock_and_close_file(file);
+            wrote_locked
+        },
+        |host_io|::LockOpenOutcome::Busy -> false,
+        |host_io|::LockOpenOutcome::Failed -> false
+    };
+    require_true(lock_roundtrip);
+
+    let lock_contents_ok: bool8 = match blocks? |host_io|::read_whole_file("lock_probe/nested/state.lock") {
+        |host_io|::FileReadOutcome::Ok { contents } -> {
+            let matched: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@contents), "pid=1\n");
+            |byte_buffer|::buffer_release(move contents);
+            matched
+        },
+        |host_io|::FileReadOutcome::Missing -> false,
+        |host_io|::FileReadOutcome::Failed { kind as _ } -> false
+    };
+    require_true(lock_contents_ok);
+}

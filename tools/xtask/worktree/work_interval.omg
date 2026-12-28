@@ -1,9 +1,5 @@
 // Attribution work-interval state (`<git-dir>/omega-work-interval.json`).
 
-use foundation/bytes.omg as legacy_bytes;
-use foundation/execution.omg;
-use foundation/filesystem_helpers.omg;
-use foundation/platform.omg as host_platform;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
@@ -11,10 +7,10 @@ use {omega}/language/core/process/program_launch.omg;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as filesystem_paths;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
+use {xtask_shared}/host_platform.omg;
 use {xtask_shared}/json_codec.omg;
 use {xtask_shared}/process.omg;
 
@@ -33,80 +29,6 @@ data IntervalPathOutcome {
     case Ok(file_path: |byte_buffer|::ByteBuffer);
 }
 
-machine allocate_legacy_buffer(
-    min_capacity: u64
-) -> |legacy_bytes|::DynamicBytes
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let allocation: |legacy_bytes|::BufferCreateOutcome = |legacy_bytes|::buffer_allocate(min_capacity);
-    transition move allocation {
-        |legacy_bytes|::BufferCreateOutcome::Failed -> {
-            crash Abort;
-        },
-        |legacy_bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer
-    }
-}
-
-machine run_git_trimmed(
-    repository_root: @[u8],
-    arguments: @[@[u8]]
-) -> |process|::GitTrimmedOutcome
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
-{
-    let empty_environment: [@[u8]; 0] = [];
-    let output: |execution|::CommandOutput = blocks? |execution|::run_command_with_timeout(
-        "git",
-        arguments,
-        repository_root,
-        @empty_environment[..],
-        30000u64,
-        allocate_legacy_buffer(4096u64),
-        allocate_legacy_buffer(1024u64)
-    );
-    let succeeded: bool8 = output.succeeded && !output.stdout_truncated;
-    let |execution|::CommandOutput {
-        succeeded as _,
-        spawn_failed as _,
-        timed_out as _,
-        exit_code as _,
-        elapsed_milliseconds as _,
-        stdout_truncated as _,
-        stderr_truncated as _,
-        stdout as captured_stdout,
-        stderr as captured_stderr
-    } = move output;
-    |legacy_bytes|::buffer_release(move captured_stderr);
-    let outcome: |process|::GitTrimmedOutcome = match succeeded {
-        false -> {
-            |legacy_bytes|::buffer_release(move captured_stdout);
-            |process|::GitTrimmedOutcome::Failed
-        },
-        true -> {
-            let copied: |byte_buffer|::ByteBuffer = copy_trimmed_legacy(@captured_stdout);
-            |legacy_bytes|::buffer_release(move captured_stdout);
-            |process|::GitTrimmedOutcome::Ok { output: move copied }
-        }
-    };
-    move outcome
-
-    machine copy_trimmed_legacy(
-        source: @|legacy_bytes|::DynamicBytes
-    ) -> |byte_buffer|::ByteBuffer
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let storage: @[u8] = |pages|::as_slice::<u8>(@source.run);
-        let used: @[u8] = @storage[0..|byte_buffer|::min_u64(source.length, storage.length)];
-        |byte_buffer|::buffer_from_bytes(|byte_buffer|::trim_ascii_bytes(used))
-    }
-}
-
 machine resolve_interval_file_path(
     repository_root: @[u8]
 ) -> IntervalPathOutcome
@@ -117,7 +39,7 @@ machine resolve_interval_file_path(
     reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     let git_arguments: [@[u8]; 2] = ["rev-parse", "--absolute-git-dir"];
-    let outcome: IntervalPathOutcome = match blocks? run_git_trimmed(repository_root, @git_arguments[..]) {
+    let outcome: IntervalPathOutcome = match blocks? |process|::run_git_trimmed(repository_root, @git_arguments[..]) {
         |process|::GitTrimmedOutcome::Failed -> IntervalPathOutcome::Missing,
         |process|::GitTrimmedOutcome::Ok { output as git_dir_buffer } -> {
             let is_windows: bool8 = |host_platform|::HostPlatform::is_windows();
@@ -326,7 +248,7 @@ machine validate_source_commit(
         reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
         let git_arguments: [@[u8]; 3] = ["rev-parse", "--verify", spec_slice];
-        let outcome: bool8 = match blocks? run_git_trimmed(repo_root, @git_arguments[..]) {
+        let outcome: bool8 = match blocks? |process|::run_git_trimmed(repo_root, @git_arguments[..]) {
             |process|::GitTrimmedOutcome::Failed -> false,
             |process|::GitTrimmedOutcome::Ok { output as resolved_commit } -> {
                 let equal: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@resolved_commit), expected_commit);
@@ -481,12 +403,12 @@ public machine begin(
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let epoch_now: i64 = |filesystem_helpers|::unix_now_seconds();
+    let epoch_now: i64 = |host_io|::unix_now_seconds();
     let outcome: IntervalBoolOutcome = match epoch_now <= 0i64 {
         true -> IntervalBoolOutcome::Failed,
         false -> {
             let head_arguments: [@[u8]; 3] = ["rev-parse", "--verify", "HEAD^{commit}"];
-            match blocks? run_git_trimmed(repository_root, @head_arguments[..]) {
+            match blocks? |process|::run_git_trimmed(repository_root, @head_arguments[..]) {
                 |process|::GitTrimmedOutcome::Failed -> IntervalBoolOutcome::Failed,
                 |process|::GitTrimmedOutcome::Ok { output as head_commit } -> {
                     let result: IntervalBoolOutcome = blocks? write_interval_record(repository_root, |byte_buffer|::buffer_as_bytes(@head_commit), epoch_now);

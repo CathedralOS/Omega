@@ -30,37 +30,43 @@ public boundary trait HostPlatform {
 public WindowsX86_64Platform satisfies HostPlatform {
     machine target_name(
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         "windows_x86_64"
     }
 
     machine is_windows(
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         true
     }
 
     machine is_linux(
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         false
     }
 
     machine is_macos(
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         false
     }
 
     machine executable_suffix(
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         ".exe"
     }
 
     machine target_id(
     ) -> u64
-        reaches none {
+        reaches none
+    {
         5u64
     }
 }
@@ -68,37 +74,43 @@ public WindowsX86_64Platform satisfies HostPlatform {
 public WindowsArm64Platform satisfies HostPlatform {
     machine target_name(
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         "windows_arm64"
     }
 
     machine is_windows(
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         true
     }
 
     machine is_linux(
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         false
     }
 
     machine is_macos(
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         false
     }
 
     machine executable_suffix(
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         ".exe"
     }
 
     machine target_id(
     ) -> u64
-        reaches none {
+        reaches none
+    {
         6u64
     }
 }
@@ -106,37 +118,43 @@ public WindowsArm64Platform satisfies HostPlatform {
 public LinuxX86_64Platform satisfies HostPlatform {
     machine target_name(
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         "linux_x86_64"
     }
 
     machine is_windows(
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         false
     }
 
     machine is_linux(
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         true
     }
 
     machine is_macos(
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         false
     }
 
     machine executable_suffix(
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         ""
     }
 
     machine target_id(
     ) -> u64
-        reaches none {
+        reaches none
+    {
         1u64
     }
 }
@@ -144,37 +162,43 @@ public LinuxX86_64Platform satisfies HostPlatform {
 public LinuxArm64Platform satisfies HostPlatform {
     machine target_name(
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         "linux_arm64"
     }
 
     machine is_windows(
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         false
     }
 
     machine is_linux(
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         true
     }
 
     machine is_macos(
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         false
     }
 
     machine executable_suffix(
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         ""
     }
 
     machine target_id(
     ) -> u64
-        reaches none {
+        reaches none
+    {
         2u64
     }
 }
@@ -182,37 +206,43 @@ public LinuxArm64Platform satisfies HostPlatform {
 public MacosArm64Platform satisfies HostPlatform {
     machine target_name(
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         "macos_arm64"
     }
 
     machine is_windows(
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         false
     }
 
     machine is_linux(
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         false
     }
 
     machine is_macos(
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         true
     }
 
     machine executable_suffix(
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         ""
     }
 
     machine target_id(
     ) -> u64
-        reaches none {
+        reaches none
+    {
         3u64
     }
 }
@@ -220,37 +250,43 @@ public MacosArm64Platform satisfies HostPlatform {
 public MacosX86_64Platform satisfies HostPlatform {
     machine target_name(
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         "macos_x86_64"
     }
 
     machine is_windows(
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         false
     }
 
     machine is_linux(
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         false
     }
 
     machine is_macos(
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         true
     }
 
     machine executable_suffix(
     ) -> @[u8]
-        reaches none {
+        reaches none
+    {
         ""
     }
 
     machine target_id(
     ) -> u64
-        reaches none {
+        reaches none
+    {
         4u64
     }
 }

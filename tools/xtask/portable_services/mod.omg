@@ -1420,7 +1420,7 @@ public machine usage_text(
 }
 
 public machine run_cli_from_list(
-    arguments: @|dynamic_storage|::StringList,
+    arguments: @|text_list|::TextList,
     start_index: u64
 ) -> i32
     blocks?
@@ -1432,7 +1432,7 @@ public machine run_cli_from_list(
     blocks? parse_arguments(arguments, start_index, false, false)
 
     machine parse_arguments(
-        arguments: @|dynamic_storage|::StringList,
+        arguments: @|text_list|::TextList,
         position: u64,
         observe: bool8,
         list_mode: bool8
@@ -1442,11 +1442,11 @@ public machine run_cli_from_list(
         terminates?
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
-        let argument_count: u64 = |dynamic_storage|::string_list_count(arguments);
+        let argument_count: u64 = |text_list|::text_list_count(arguments);
         let outcome: i32 = match position >= argument_count {
             true -> blocks? execute(observe, list_mode),
             false -> {
-                let current_arg: @[u8] = |dynamic_storage|::string_list_item(arguments, position);
+                let current_arg: @[u8] = |text_list|::text_list_at(arguments, position);
                 match {
                     |byte_buffer|::bytes_equal(current_arg, "--observe") -> blocks? parse_arguments(arguments, position + 1u64, true, list_mode),
                     |byte_buffer|::bytes_equal(current_arg, "--list") -> blocks? parse_arguments(arguments, position + 1u64, observe, true),
@@ -1667,9 +1667,8 @@ public machine run_cli(
 {
     mutable entries: |text_list|::TextList = |text_list|::text_list_create();
     push_slices(arguments, 0u64, @mutable entries);
-    let argument_list: |dynamic_storage|::StringList = |dynamic_storage|::StringList { entries: move entries };
-    let exit_code: i32 = blocks? run_cli_from_list(@argument_list, 0u64);
-    |dynamic_storage|::string_list_release(move argument_list);
+    let exit_code: i32 = blocks? run_cli_from_list(@entries, 0u64);
+    |text_list|::text_list_release(move entries);
     exit_code
 
     machine push_slices(

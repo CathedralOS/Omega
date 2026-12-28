@@ -448,7 +448,7 @@ machine write_repository_file(
 }
 
 public machine run_cli_from_list(
-    arguments: @|dynamic_storage|::StringList,
+    arguments: @|text_list|::TextList,
     start_index: u64
 ) -> i32
     blocks?
@@ -461,7 +461,7 @@ public machine run_cli_from_list(
     blocks? parse_arguments(arguments, start_index, @mutable options)
 
     machine parse_arguments(
-        argument_list: @|dynamic_storage|::StringList,
+        argument_list: @|text_list|::TextList,
         position: u64,
         parsed: @mutable CheckRulesOptions
     ) -> i32
@@ -471,7 +471,7 @@ public machine run_cli_from_list(
         terminates?
         reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |clock_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
-        let total_arguments: u64 = |dynamic_storage|::string_list_count(argument_list);
+        let total_arguments: u64 = |text_list|::text_list_count(argument_list);
         let outcome: i32 = match position >= total_arguments {
             true ->
                 blocks? execute_check_rules(
@@ -488,7 +488,7 @@ public machine run_cli_from_list(
                     }
                 ),
             false -> {
-                let current: @[u8] = |dynamic_storage|::string_list_item(argument_list, position);
+                let current: @[u8] = |text_list|::text_list_at(argument_list, position);
                 match |byte_buffer|::bytes_equal(current, "--base") {
                     true ->
                         match (position + 1u64) < total_arguments {
@@ -586,9 +586,8 @@ public machine run_cli(
 {
     mutable entries: |text_list|::TextList = |text_list|::text_list_create();
     copy_arguments(arguments, 0u64, @mutable entries);
-    let wrapped: |dynamic_storage|::StringList = |dynamic_storage|::StringList { entries: move entries };
-    let exit_code: i32 = blocks? run_cli_from_list(@wrapped, 0u64);
-    |dynamic_storage|::string_list_release(move wrapped);
+    let exit_code: i32 = blocks? run_cli_from_list(@entries, 0u64);
+    |text_list|::text_list_release(move entries);
     exit_code
 
     machine copy_arguments(
@@ -613,7 +612,7 @@ public machine run_cli(
 }
 
 machine execute_check_rules(
-    arguments: @|dynamic_storage|::StringList,
+    arguments: @|text_list|::TextList,
     options: CheckRulesOptions
 ) -> i32
     blocks?
@@ -744,7 +743,7 @@ machine load_task_boards(
 
 machine run_check_or_dangling_update(
     repository_root: @[u8],
-    arguments: @|dynamic_storage|::StringList,
+    arguments: @|text_list|::TextList,
     options: CheckRulesOptions
 ) -> i32
     blocks?
@@ -858,7 +857,7 @@ machine write_dangling_baseline(
 machine run_full_checks(
     repository_root: @[u8],
     dangling: @|dynamic_storage|::CountMap,
-    arguments: @|dynamic_storage|::StringList,
+    arguments: @|text_list|::TextList,
     options: CheckRulesOptions
 ) -> i32
     blocks?
@@ -892,7 +891,7 @@ machine run_full_checks(
                     |board|::dangling_task_violations(dangling, @baseline_dangling, @mutable violations);
                     |dynamic_storage|::count_map_release(move baseline_dangling);
                     let base_buffer: |byte_buffer|::ByteBuffer = match options.has_base {
-                        true -> |byte_buffer|::buffer_from_bytes(|dynamic_storage|::string_list_item(arguments, options.base_index)),
+                        true -> |byte_buffer|::buffer_from_bytes(|text_list|::text_list_at(arguments, options.base_index)),
                         false -> |byte_buffer|::buffer_create(0u64)
                     };
                     let base_outcome: GitTextOutcome = blocks? pr_diff_base(repository_root, options.has_base, |byte_buffer|::buffer_as_bytes(@base_buffer));
@@ -986,7 +985,7 @@ machine run_diff_and_metadata_checks(
     repository_root: @[u8],
     base_revision: @[u8],
     dangling_baseline_text: @[u8],
-    arguments: @|dynamic_storage|::StringList,
+    arguments: @|text_list|::TextList,
     options: CheckRulesOptions,
     violations: @mutable |text_list|::TextList
 ) -> |byte_buffer|::ByteBuffer
@@ -1200,7 +1199,7 @@ machine check_dangling_increase(
 
 machine check_tasks_and_pr_metadata(
     repository_root: @[u8],
-    arguments: @|dynamic_storage|::StringList,
+    arguments: @|text_list|::TextList,
     options: CheckRulesOptions,
     violations: @mutable |text_list|::TextList
 )
@@ -1237,14 +1236,14 @@ machine check_tasks_and_pr_metadata(
                     |byte_buffer|::buffer_release(move agents_text);
                 }
             };
-            |commit_metadata|::subject_violations(|dynamic_storage|::string_list_item(arguments, options.title_index), @allowed_lanes, violations);
+            |commit_metadata|::subject_violations(|text_list|::text_list_at(arguments, options.title_index), @allowed_lanes, violations);
             |text_list|::string_set_release(move allowed_lanes);
         }
     };
     match options.has_body_file {
         false -> {},
         true -> {
-            let body_path: @[u8] = |dynamic_storage|::string_list_item(arguments, options.body_file_index);
+            let body_path: @[u8] = |text_list|::text_list_at(arguments, options.body_file_index);
             let body_storage: |byte_buffer|::ByteBuffer = match blocks? |dynamic_storage|::read_utf8_file(body_path) {
                 |host_io|::FileReadOutcome::Ok { contents } -> move contents,
                 |host_io|::FileReadOutcome::Missing -> |byte_buffer|::buffer_create(0u64),
@@ -1255,7 +1254,7 @@ machine check_tasks_and_pr_metadata(
                 false -> {},
                 true -> {
                     let body_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@body_storage);
-                    let title_slice: @[u8] = |dynamic_storage|::string_list_item(arguments, options.title_index);
+                    let title_slice: @[u8] = |text_list|::text_list_at(arguments, options.title_index);
                     |commit_metadata|::gate_violations(title_slice, body_slice, violations);
                     |commit_metadata|::proof_violations(title_slice, body_slice, violations);
                     blocks? |commit_metadata|::spec_violations(title_slice, body_slice, repository_root, violations);

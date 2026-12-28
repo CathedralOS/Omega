@@ -1,8 +1,6 @@
 // Lexical audit of bootstrap source manifests and shell step lists (`rust-producer-omission`).
 // Mirrors `tools/xtask/src/rust_producer_omission.rs`.
 
-use foundation/platform.omg as host_platform;
-use foundation/string_list.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
@@ -15,6 +13,7 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
+use {xtask_shared}/host_platform.omg;
 use {xtask_shared}/text_list.omg;
 
 data LineSplit [copy] {
@@ -1396,7 +1395,7 @@ machine atomic_write_file(
 // --- Public CLI entry points ---
 
 public machine run_cli(
-    arguments: @|string_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> i32
     blocks?
@@ -1410,7 +1409,7 @@ public machine run_cli(
 
 public machine run_cli_from_dir(
     start_directory: @[u8],
-    arguments: @|string_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> i32
     blocks?
@@ -1419,6 +1418,7 @@ public machine run_cli_from_dir(
     crashes? Abort
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
+    let total_args: u64 = |text_list|::text_list_count(arguments);
     mutable manifest_paths: |text_list|::TextList = |text_list|::text_list_create();
     mutable step_paths: |text_list|::TextList = |text_list|::text_list_create();
     let initial_options: CommandOptions = CommandOptions {
@@ -1429,19 +1429,19 @@ public machine run_cli_from_dir(
         record_argument_index: 0u64,
         expected_omitted: true
     };
-    let options: CommandOptions = parse_arguments(arguments, arg_start, initial_options, @mutable manifest_paths, @mutable step_paths);
+    let options: CommandOptions = parse_arguments(arguments, arg_start, total_args, initial_options, @mutable manifest_paths, @mutable step_paths);
     let exit_code: i32 = match options.valid {
         false -> 2i32,
         true ->
             match |text_list|::text_list_is_empty(@manifest_paths) && |text_list|::text_list_is_empty(@step_paths) {
                 true -> error_exit("nothing to audit: supply --manifest or --steps", 2i32),
                 false -> {
-                    let root_buffer: |byte_buffer|::ByteBuffer = match options.has_root && options.root_argument_index < arguments.count {
-                        true -> |byte_buffer|::buffer_from_bytes(|string_list|::list_get(arguments, options.root_argument_index)),
+                    let root_buffer: |byte_buffer|::ByteBuffer = match options.has_root && options.root_argument_index < total_args {
+                        true -> |byte_buffer|::buffer_from_bytes(|text_list|::text_list_at(arguments, options.root_argument_index)),
                         false -> |byte_buffer|::buffer_create(1u64)
                     };
-                    let record_buffer: |byte_buffer|::ByteBuffer = match options.has_record && options.record_argument_index < arguments.count {
-                        true -> |byte_buffer|::buffer_from_bytes(|string_list|::list_get(arguments, options.record_argument_index)),
+                    let record_buffer: |byte_buffer|::ByteBuffer = match options.has_record && options.record_argument_index < total_args {
+                        true -> |byte_buffer|::buffer_from_bytes(|text_list|::text_list_at(arguments, options.record_argument_index)),
                         false -> |byte_buffer|::buffer_create(1u64)
                     };
                     let audit_code: i32 = blocks? execute_audit(
@@ -1474,8 +1474,9 @@ public machine run_cli_from_dir(
     }
 
     machine parse_arguments(
-        arguments: @|string_list|::DynamicStringList,
+        arguments: @|text_list|::TextList,
         argument_index: u64,
+        argument_total: u64,
         current_options: CommandOptions,
         collected_manifests: @mutable |text_list|::TextList,
         collected_steps: @mutable |text_list|::TextList
@@ -1484,12 +1485,12 @@ public machine run_cli_from_dir(
         reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
         crashes? Abort
     {
-        let next_options: CommandOptions = match argument_index < arguments.count {
+        let next_options: CommandOptions = match argument_index < argument_total {
             false -> current_options,
             true -> {
-                let option_name: @[u8] = |string_list|::list_get(arguments, argument_index);
+                let option_name: @[u8] = |text_list|::text_list_at(arguments, argument_index);
                 let value_index: u64 = argument_index + 1u64;
-                match value_index < arguments.count {
+                match value_index < argument_total {
                     false -> {
                         |stderr|::ErrorConsole::write("rust producer omission: missing value for ");
                         |stderr|::ErrorConsole::write_line(option_name);
@@ -1503,7 +1504,7 @@ public machine run_cli_from_dir(
                         }
                     },
                     true -> {
-                        let option_value: @[u8] = |string_list|::list_get(arguments, value_index);
+                        let option_value: @[u8] = |text_list|::text_list_at(arguments, value_index);
                         match {
                             |byte_buffer|::bytes_equal(option_name, "--manifest") -> {
                                 |text_list|::text_list_append(collected_manifests, option_value);
@@ -1560,9 +1561,9 @@ public machine run_cli_from_dir(
             }
         };
         transition {
-            argument_index >= arguments.count -> next_options,
+            argument_index >= argument_total -> next_options,
             !next_options.valid -> next_options,
-            _ -> parse_arguments(arguments, argument_index + 2u64, next_options, collected_manifests, collected_steps)
+            _ -> parse_arguments(arguments, argument_index + 2u64, argument_total, next_options, collected_manifests, collected_steps)
         }
     }
 

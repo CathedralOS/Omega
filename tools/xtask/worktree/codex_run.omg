@@ -1,11 +1,5 @@
 // Isolated `codex exec` launcher (`omega-xtask codex-run`).
 
-use foundation/bytes.omg as legacy_bytes;
-use foundation/execution.omg;
-use foundation/filesystem_helpers.omg;
-use foundation/platform.omg as host_platform;
-use foundation/repository.omg;
-use foundation/string_list.omg;
 use worktree/worktree.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -16,10 +10,12 @@ use {system}/console/stderr.omg;
 use {system}/arguments/arguments.omg as process_arguments;
 use {system}/process_list/process_list.omg;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
+use {xtask_shared}/host_platform.omg;
+use {xtask_shared}/process.omg;
+use {xtask_shared}/text_list.omg;
 
 public machine default_model(
 ) -> @[u8]
@@ -186,7 +182,7 @@ machine read_temp_directory(
 }
 
 public machine run_cli(
-    arguments: @|string_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     argument_start: u64
 ) -> i32
     blocks?
@@ -195,21 +191,23 @@ public machine run_cli(
     crashes? Abort
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let outcome: i32 = match argument_start >= arguments.count {
+    let argument_count: u64 = |text_list|::text_list_count(arguments);
+    let outcome: i32 = match argument_start >= argument_count {
         true -> {
             |stderr|::ErrorConsole::write("codex-run: ");
             |stderr|::ErrorConsole::write_line(usage_text());
             2i32
         },
-        false -> blocks? parse_and_execute(arguments, argument_start)
+        false -> blocks? parse_and_execute(arguments, argument_count, argument_start)
     };
     outcome
 
     machine parse_and_execute(
-        argument_list: @|string_list|::DynamicStringList,
+        argument_list: @|text_list|::TextList,
+        argument_count: u64,
         start_index: u64
     ) -> i32
-        requires start_index <= argument_list.count
+        requires start_index <= argument_count
         blocks?
         terminates?
         crashes? Trap
@@ -229,7 +227,7 @@ public machine run_cli(
             has_out_file: false,
             out_file: |byte_buffer|::buffer_create(128u64)
         };
-        parse_arguments(argument_list, start_index, @mutable options);
+        parse_arguments(argument_list, argument_count, start_index, @mutable options);
         let exit_code: i32 = match options.parse_status != 0i32 {
             true ->
                 match options.parse_status == -1i32 {
@@ -242,52 +240,40 @@ public machine run_cli(
         exit_code
     }
 
-    machine argument_slice<'view>(
-        argument_list: @'view |string_list|::DynamicStringList,
-        argument_index: u64
-    ) -> @'view [u8]
-        reaches none
-    {
-        let backing: @'view [u8] = |pages|::as_slice::<u8>(@argument_list.text.run);
-        let used_length: u64 = |byte_buffer|::min_u64(argument_list.text.length, backing.length);
-        let span: |string_list|::StringSpanRange = |string_list|::list_span(argument_list, argument_index, used_length);
-        let clamped_end: u64 = |byte_buffer|::min_u64(span.end, used_length);
-        let clamped_start: u64 = |byte_buffer|::min_u64(span.start, clamped_end);
-        @backing[clamped_start..clamped_end]
-    }
-
     machine parse_arguments(
-        argument_list: @|string_list|::DynamicStringList,
+        argument_list: @|text_list|::TextList,
+        argument_count: u64,
         argument_index: u64,
         options: @mutable CodexOptions
     )
-        requires argument_index <= argument_list.count
-        terminates by argument_list.count - argument_index
+        requires argument_index <= argument_count
+        terminates by argument_count - argument_index
         crashes? Abort
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |virtual_memory|::OsPageMemory
     {
-        let next_index: u64 = match argument_index >= argument_list.count || options.parse_status != 0i32 {
-            true -> argument_list.count,
-            false -> parse_one_argument(argument_list, argument_index, options)
+        let next_index: u64 = match argument_index >= argument_count || options.parse_status != 0i32 {
+            true -> argument_count,
+            false -> parse_one_argument(argument_list, argument_count, argument_index, options)
         };
-        let done: bool8 = next_index >= argument_list.count || options.parse_status != 0i32 || next_index <= argument_index;
+        let done: bool8 = next_index >= argument_count || options.parse_status != 0i32 || next_index <= argument_index;
         transition done {
             true -> {},
-            false -> parse_arguments(argument_list, next_index, options)
+            false -> parse_arguments(argument_list, argument_count, next_index, options)
         }
     }
 
     machine parse_one_argument(
-        argument_list: @|string_list|::DynamicStringList,
+        argument_list: @|text_list|::TextList,
+        argument_count: u64,
         argument_index: u64,
         options: @mutable CodexOptions
     ) -> u64
-        requires argument_index < argument_list.count
-        ensures result <= argument_list.count
+        requires argument_index < argument_count
+        ensures result <= argument_count
         crashes? Abort
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |virtual_memory|::OsPageMemory
     {
-        let raw_argument: @[u8] = argument_slice(argument_list, argument_index);
+        let raw_argument: @[u8] = |text_list|::text_list_at(argument_list, argument_index);
         let next_index: u64 = match |byte_buffer|::bytes_equal(raw_argument, "-h") || |byte_buffer|::bytes_equal(raw_argument, "--help") || |byte_buffer|::bytes_equal(
                 raw_argument,
                 "help"
@@ -295,7 +281,7 @@ public machine run_cli(
             true -> {
                 |console|::Console::write_line(usage_text());
                 options.parse_status = -1i32;
-                argument_list.count
+                argument_count
             },
             false -> {
                 let equals_offset: u64 = |byte_buffer|::find_byte(raw_argument, 61u8);
@@ -318,21 +304,21 @@ public machine run_cli(
                         |stderr|::ErrorConsole::write_line("`\n");
                         |stderr|::ErrorConsole::write_line(usage_text());
                         options.parse_status = 2i32;
-                        argument_list.count
+                        argument_count
                     },
                     false ->
-                        match !has_inline && argument_index + 1u64 >= argument_list.count {
+                        match !has_inline && argument_index + 1u64 >= argument_count {
                             true -> {
                                 |stderr|::ErrorConsole::write("codex-run: missing value for `");
                                 |stderr|::ErrorConsole::write(flag_name);
                                 |stderr|::ErrorConsole::write_line("`");
                                 options.parse_status = 2i32;
-                                argument_list.count
+                                argument_count
                             },
                             false -> {
                                 match has_inline {
                                     true -> apply_flag_value(flag_name, @raw_argument[equals_offset + 1u64..raw_argument.length], options),
-                                    false -> apply_flag_value(flag_name, argument_slice(argument_list, argument_index + 1u64), options)
+                                    false -> apply_flag_value(flag_name, |text_list|::text_list_at(argument_list, argument_index + 1u64), options)
                                 };
                                 match has_inline {
                                     true -> argument_index + 1u64,
@@ -519,22 +505,6 @@ public machine run_cli(
         outcome
     }
 
-    machine alloc_legacy(
-        min_capacity: u64
-    ) -> |legacy_bytes|::DynamicBytes
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let allocation: |legacy_bytes|::BufferCreateOutcome = |legacy_bytes|::buffer_allocate(min_capacity);
-        transition move allocation {
-            |legacy_bytes|::BufferCreateOutcome::Failed -> {
-                crash Abort;
-            },
-            |legacy_bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer
-        }
-    }
-
     machine fast_forward_and_launch(
         options: @CodexOptions,
         worktree_path: @[u8],
@@ -547,14 +517,9 @@ public machine run_cli(
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
         let fetch_arguments: [@[u8]; 2] = ["origin", "main"];
-        let fetch_result: |execution|::CommandOutput = blocks? |repository|::with_git_fetch(
-            worktree_path,
-            @fetch_arguments[..],
-            alloc_legacy(512u64),
-            alloc_legacy(512u64)
-        );
-        let fetch_ok: bool8 = fetch_result.succeeded;
-        |execution|::release_command_output(move fetch_result);
+        let fetch_result: |process|::CommandResult = blocks? |process|::with_git_fetch(worktree_path, @fetch_arguments[..]);
+        let fetch_ok: bool8 = |process|::command_result_succeeded(@fetch_result);
+        |process|::command_result_release(move fetch_result);
         let outcome: i32 = match fetch_ok {
             false -> {
                 |stderr|::ErrorConsole::write("codex-run: `git fetch origin main` failed in `");
@@ -564,14 +529,9 @@ public machine run_cli(
             },
             true -> {
                 let checkout_arguments: [@[u8]; 3] = ["checkout", "--detach", "origin/main"];
-                let checkout_result: |execution|::CommandOutput = blocks? |repository|::run_git(
-                    worktree_path,
-                    @checkout_arguments[..],
-                    alloc_legacy(512u64),
-                    alloc_legacy(512u64)
-                );
-                let checkout_ok: bool8 = checkout_result.succeeded;
-                |execution|::release_command_output(move checkout_result);
+                let checkout_result: |process|::CommandResult = blocks? |process|::run_git_command(worktree_path, @checkout_arguments[..]);
+                let checkout_ok: bool8 = |process|::command_result_succeeded(@checkout_result);
+                |process|::command_result_release(move checkout_result);
                 match checkout_ok {
                     false -> {
                         |stderr|::ErrorConsole::write("codex-run: `git checkout --detach origin/main` failed in `");
@@ -645,11 +605,7 @@ public machine run_cli(
         crashes? Abort
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
     {
-        let parent_ready: bool8 = match blocks? |filesystem_helpers|::ensure_parent_directory(output_file_slice) {
-            |filesystem_helpers|::WriteOutcome::Ok -> true,
-            |filesystem_helpers|::WriteOutcome::InvalidPath -> false,
-            |filesystem_helpers|::WriteOutcome::Failed -> false
-        };
+        let parent_ready: bool8 = blocks? |host_io|::ensure_parent_directory(output_file_slice);
         let exit_code: i32 = match parent_ready {
             false -> {
                 |stderr|::ErrorConsole::write("codex-run: cannot create output directory for `");
@@ -663,7 +619,7 @@ public machine run_cli(
                     |byte_buffer|::buffer_as_bytes(@options.effort),
                     "\""
                 );
-                let launch_outcome: |execution|::InheritedStdinOutcome = blocks? spawn_codex(
+                let launch_outcome: |process|::InheritedStdinOutcome = blocks? spawn_codex(
                     |byte_buffer|::buffer_as_bytes(@options.model),
                     |byte_buffer|::buffer_as_bytes(@effort_config),
                     worktree_path,
@@ -672,19 +628,19 @@ public machine run_cli(
                 );
                 |byte_buffer|::buffer_release(move effort_config);
                 match launch_outcome {
-                    |execution|::InheritedStdinOutcome::SpawnFailed -> {
+                    |process|::InheritedStdinOutcome::SpawnFailed -> {
                         |stderr|::ErrorConsole::write_line("codex-run: cannot spawn `codex`");
                         1i32
                     },
-                    |execution|::InheritedStdinOutcome::WaitFailed -> {
+                    |process|::InheritedStdinOutcome::WaitFailed -> {
                         |stderr|::ErrorConsole::write_line("codex-run: cannot wait for `codex`");
                         1i32
                     },
-                    |execution|::InheritedStdinOutcome::WriteFailed { exit_code as _ } -> {
+                    |process|::InheritedStdinOutcome::WriteFailed { exit_code as _ } -> {
                         |stderr|::ErrorConsole::write_line("codex-run: failed writing prompt to `codex` stdin");
                         1i32
                     },
-                    |execution|::InheritedStdinOutcome::Completed { exit_code as raw_code } -> {
+                    |process|::InheritedStdinOutcome::Completed { exit_code as raw_code } -> {
                         blocks? print_receipt(worktree_path, output_file_slice, raw_code);
                         clamp_exit_code_u8(raw_code)
                     }
@@ -700,7 +656,7 @@ public machine run_cli(
         worktree_path: @[u8],
         output_file_slice: @[u8],
         prompt_bytes: @[u8]
-    ) -> |execution|::InheritedStdinOutcome
+    ) -> |process|::InheritedStdinOutcome
         blocks?
         terminates?
         crashes? Trap
@@ -721,7 +677,7 @@ public machine run_cli(
             "-"
         ];
         let empty_environment: [@[u8]; 0] = [];
-        blocks? |execution|::run_inherited_with_stdin("codex", @codex_arguments[..], worktree_path, @empty_environment[..], prompt_bytes)
+        blocks? |process|::run_inherited_with_stdin("codex", @codex_arguments[..], worktree_path, @empty_environment[..], prompt_bytes)
     }
 
     machine print_receipt(

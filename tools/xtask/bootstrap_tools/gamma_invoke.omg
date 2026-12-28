@@ -5,7 +5,6 @@
 // closed on stdout overflow or unfinished stdin on zero exit, publishes output
 // atomically, and propagates the full 32-bit child exit code.
 
-use foundation/string_list.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
@@ -19,6 +18,7 @@ use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
+use {xtask_shared}/text_list.omg;
 
 const DEFAULT_TIMEOUT_SECONDS: u64 = 120u64;
 const MAX_CAPTURED_BYTES: u64 = 18446744073709551615u64;
@@ -1604,7 +1604,7 @@ machine atomic_write_file(
 }
 
 public machine run_cli(
-    arguments: @|string_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> i32
     blocks?
@@ -1613,6 +1613,7 @@ public machine run_cli(
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
+    let total_args: u64 = |text_list|::text_list_count(arguments);
     mutable parsed_options: InvocationOptions = InvocationOptions {
         has_evaluator: false,
         evaluator_index: 0u64,
@@ -1624,29 +1625,29 @@ public machine run_cli(
         output_index: 0u64,
         timeout_duration: TimeoutDuration { seconds: DEFAULT_TIMEOUT_SECONDS, subsec_nanos: 0u32 }
     };
-    let parse_ok: bool8 = match arg_start <= arguments.count {
-        true -> parse_arguments(arguments, arg_start, @mutable parsed_options),
+    let parse_ok: bool8 = match arg_start <= total_args {
+        true -> parse_arguments(arguments, arg_start, total_args, @mutable parsed_options),
         false -> false
     };
     let outcome: i32 = match parse_ok {
         false -> 2i32,
         true ->
-            match !parsed_options.has_evaluator || !parsed_options.has_source || !parsed_options.has_output || parsed_options.evaluator_index >= arguments.count
-                    || parsed_options.source_index >= arguments.count || parsed_options.output_index >= arguments.count {
+            match !parsed_options.has_evaluator || !parsed_options.has_source || !parsed_options.has_output || parsed_options.evaluator_index >= total_args
+                    || parsed_options.source_index >= total_args || parsed_options.output_index >= total_args {
                 true -> print_usage(),
                 false -> {
-                    let evaluator_path: @[u8] = |string_list|::list_get(arguments, parsed_options.evaluator_index);
-                    let source_path: @[u8] = |string_list|::list_get(arguments, parsed_options.source_index);
-                    let output_path: @[u8] = |string_list|::list_get(arguments, parsed_options.output_index);
+                    let evaluator_path: @[u8] = |text_list|::text_list_at(arguments, parsed_options.evaluator_index);
+                    let source_path: @[u8] = |text_list|::text_list_at(arguments, parsed_options.source_index);
+                    let output_path: @[u8] = |text_list|::text_list_at(arguments, parsed_options.output_index);
                     match evaluator_path.length == 0u64 || source_path.length == 0u64 || output_path.length == 0u64 {
                         true -> print_usage(),
                         false ->
-                            match parsed_options.has_input && parsed_options.input_index < arguments.count {
+                            match parsed_options.has_input && parsed_options.input_index < total_args {
                                 true ->
                                     blocks? invoke_parsed(
                                         evaluator_path,
                                         source_path,
-                                        |string_list|::list_get(arguments, parsed_options.input_index),
+                                        |text_list|::text_list_at(arguments, parsed_options.input_index),
                                         output_path,
                                         parsed_options.timeout_duration
                                     ),
@@ -1667,27 +1668,28 @@ public machine run_cli(
     }
 
     machine parse_arguments(
-        argument_list: @|string_list|::DynamicStringList,
+        argument_list: @|text_list|::TextList,
         argument_index: u64,
+        argument_total: u64,
         options: @mutable InvocationOptions
     ) -> bool8
-        requires argument_index <= argument_list.count
-        terminates by argument_list.count - argument_index
+        requires argument_index <= argument_total
+        terminates by argument_total - argument_index
         reaches |process_authority|::StandardError
     {
-        let step_ok: bool8 = match argument_index >= argument_list.count {
+        let step_ok: bool8 = match argument_index >= argument_total {
             true -> true,
             false -> {
-                let flag_text: @[u8] = |string_list|::list_get(argument_list, argument_index);
+                let flag_text: @[u8] = |text_list|::text_list_at(argument_list, argument_index);
                 let value_index: u64 = argument_index + 1u64;
-                match value_index >= argument_list.count {
+                match value_index >= argument_total {
                     true -> {
                         |stderr|::ErrorConsole::write("gamma-invoke: missing value for ");
                         |stderr|::ErrorConsole::write_line(flag_text);
                         false
                     },
                     false -> {
-                        let value_text: @[u8] = |string_list|::list_get(argument_list, value_index);
+                        let value_text: @[u8] = |text_list|::text_list_at(argument_list, value_index);
                         match {
                             |byte_buffer|::bytes_equal(flag_text, "--evaluator") -> {
                                 options.has_evaluator = true;
@@ -1730,9 +1732,9 @@ public machine run_cli(
             }
         };
         transition {
-            argument_index >= argument_list.count -> true,
+            argument_index >= argument_total -> true,
             !step_ok -> false,
-            _ -> parse_arguments(argument_list, argument_index + 2u64, options)
+            _ -> parse_arguments(argument_list, argument_index + 2u64, argument_total, options)
         }
     }
 

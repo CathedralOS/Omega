@@ -2,35 +2,19 @@
 // Mirrors the legacy `tools/xtask/src/main.rs` command surface and strictly names the portable IR `Psi`.
 
 use bootstrap_tools/alpha_forge.omg;
-use worktree/branch_cleanup.omg;
-use foundation/bytes.omg;
-use worktree/claims.omg;
-use worktree/codex_run.omg;
-use doctor.omg;
-use foundation/filesystem_helpers.omg;
-use fmt/fmt.omg;
 use bootstrap_tools/gamma_invoke.omg;
-use worktree/provenance.omg;
 use bootstrap_tools/rust_producer_omission.omg;
 use bootstrap_tools/source_closure.omg;
-use foundation/string_list.omg;
+use doctor.omg;
+use fmt/fmt.omg;
+use worktree/branch_cleanup.omg;
+use worktree/claims.omg;
+use worktree/codex_run.omg;
+use worktree/provenance.omg;
 use worktree/worktree.omg;
-use {xtask_bench}/bench.omg;
-use {xtask_omg_boundary}/mod.omg as boundary_mod;
-use {xtask_portable_services}/mod.omg as portable_services;
-use {xtask_qualify}/qualify.omg;
-use {xtask_release_bundle}/release_bundle.omg;
-use {xtask_rules}/audit_diff.omg;
-use {xtask_rules}/dynamic_storage.omg;
-use {xtask_rules}/mod.omg as rules_mod;
-use {xtask_samples}/samples.omg;
-use {xtask_shared}/text_list.omg as shared_text_list;
-use {xtask_status}/status.omg;
-use {xtask_vm}/vm.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
-use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/console/console.omg;
@@ -38,6 +22,19 @@ use {system}/console/stderr.omg;
 use {system}/process_list/process_list.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use {xtask_bench}/bench.omg;
+use {xtask_omg_boundary}/mod.omg as boundary_mod;
+use {xtask_portable_services}/mod.omg as portable_services;
+use {xtask_qualify}/qualify.omg;
+use {xtask_release_bundle}/release_bundle.omg;
+use {xtask_rules}/audit_diff.omg;
+use {xtask_rules}/mod.omg as rules_mod;
+use {xtask_samples}/samples.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
+use {xtask_shared}/text_list.omg;
+use {xtask_status}/status.omg;
+use {xtask_vm}/vm.omg;
 
 public machine usage_text(
 ) -> @[u8]
@@ -46,43 +43,45 @@ public machine usage_text(
     "usage: ./target/release/xtask <command> [options]\n\nverification and gates:\n  check-rules               Verify commit lane, PR provenance, ratchets, and board hygiene\n  check-boundary            Verify native/runtime production dependency and Psi/Omega boundaries\n    [--root <dir>] [--ownership | --evaluate <build.omg>... [--target <name> | --all-hosted] [--profile <name>] [-- <build arguments>...]]\n  check-portable-services   Diff system's POSIX and Windows adapters for each portable call against a baseline\n  sample-gate               Run differential native + Psi sample verification\n  status-pack               Pack sample-gate JSON reports into the public /status/ snapshot\n  qualify                   Run exact sample selections with retained producer evidence\n  bench                     Run suite/v1, runtime/v1, diff/gate, collect-dashboard, and validate benchmark data\n  audit-diff                Emit a compact raw-diff review packet with stale-main overlap and risk flags\n  rust-producer-omission    Audit declared bootstrap dependencies (developer-only)\n  vm                        Run LAN VM jobs under vm-heavy, fetch artifacts, and orchestrate measurements\n\nformatting:\n  fmt                       Format all workspace targets in bounded rustfmt/omega-source-format chunks\n\ncoordination and workspace:\n  doctor                    Run host toolchain and repository preflight checks\n  claims                    Check PR overlap, manage work claims and hand off failures\n  branch-cleanup            Report (or, with --delete, delete) stale merged remote branches\n  worktree                  List, acquire/recycle, release, or clean isolated `.agents/worktree/` checkouts\n  codex-run                 Acquire an isolated worktree and run `codex exec` with piped prompt EOF\n  provenance                Emit the canonical model-audit footer from the active session transcript\n  release-bundle            Build and smoke-test a native archive\n\nbootstrap tools:\n  alpha-forge               Resolve an Alpha Windows .hex listing into the seed image\n  gamma-invoke              Frame Gamma source and run one evaluator\n  source-closure            Check and concatenate an ordered source-closure manifest"
 }
 
-machine convert_args_tail_to_text_list(
-    source_args: @|string_list|::DynamicStringList,
+machine copy_args_tail(
+    source_args: @|text_list|::TextList,
     start_index: u64
-) -> |shared_text_list|::TextList
+) -> |text_list|::TextList
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
     terminates?
 {
-    mutable collected: |shared_text_list|::TextList = |shared_text_list|::text_list_create();
-    append_tail_step(source_args, start_index, @mutable collected);
+    mutable collected: |text_list|::TextList = |text_list|::text_list_create();
+    let total_count: u64 = |text_list|::text_list_count(source_args);
+    append_tail_step(source_args, total_count, start_index, @mutable collected);
     move collected
 
     machine append_tail_step(
-        source_args: @|string_list|::DynamicStringList,
+        source_args: @|text_list|::TextList,
+        total_count: u64,
         entry_index: u64,
-        destination: @mutable |shared_text_list|::TextList
+        destination: @mutable |text_list|::TextList
     )
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates?
     {
-        match entry_index < source_args.count {
+        match entry_index < total_count {
             false -> {},
-            true -> |shared_text_list|::text_list_append(destination, |string_list|::list_get(source_args, entry_index))
+            true -> |text_list|::text_list_append(destination, |text_list|::text_list_at(source_args, entry_index))
         };
-        transition entry_index < source_args.count {
+        transition entry_index < total_count {
             false -> {},
-            true -> append_tail_step(source_args, entry_index +| 1u64, destination)
+            true -> append_tail_step(source_args, total_count, entry_index +| 1u64, destination)
         }
     }
 }
 
-machine dispatch_x5_subcommand(
+machine dispatch_tail_subcommand(
     subcommand_kind: u64,
-    arguments: @|string_list|::DynamicStringList
+    arguments: @|text_list|::TextList
 ) -> i32
     blocks?
     terminates?
@@ -90,95 +89,20 @@ machine dispatch_x5_subcommand(
     crashes? Abort
     reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |core_wait|::WaitWake + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let x5_args: |shared_text_list|::TextList = convert_args_tail_to_text_list(arguments, 1u64);
+    let tail_args: |text_list|::TextList = copy_args_tail(arguments, 1u64);
     let exit_code: i32 = match subcommand_kind {
-        0u64 -> blocks? |samples|::run_sample_gate_cli(@x5_args),
-        1u64 -> (blocks? |status|::run_status_pack_from(@x5_args, 0u64)) as i32,
-        2u64 -> blocks? |qualify|::run_qualify_cli(@x5_args),
-        3u64 -> blocks? |bench|::run_bench_cli(@x5_args),
-        4u64 -> (blocks? |release_bundle|::run_subcommand_args(@x5_args, 0u64)) as i32,
-        _ -> blocks? |vm|::run_vm_cli(@x5_args)
+        0u64 -> blocks? |samples|::run_sample_gate_cli(@tail_args),
+        1u64 -> blocks? |qualify|::run_qualify_cli(@tail_args),
+        2u64 -> blocks? |bench|::run_bench_cli(@tail_args),
+        _ -> blocks? |vm|::run_vm_cli(@tail_args)
     };
-    |shared_text_list|::text_list_release(move x5_args);
+    |text_list|::text_list_release(move tail_args);
     exit_code
-}
-
-machine convert_args_tail_to_dyn_list(
-    source_args: @|string_list|::DynamicStringList,
-    start_index: u64
-) -> |dynamic_storage|::StringListOutcome
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-    terminates?
-{
-    let outcome: |dynamic_storage|::StringListOutcome = match |dynamic_storage|::string_list_new() {
-        |dynamic_storage|::StringListOutcome::Failed -> |dynamic_storage|::StringListOutcome::Failed,
-        |dynamic_storage|::StringListOutcome::Ok { list as initial_list } -> push_step(source_args, start_index, move initial_list)
-    };
-    outcome
-
-    machine push_step(
-        source_args: @|string_list|::DynamicStringList,
-        entry_index: u64,
-        target: |dynamic_storage|::StringList
-    ) -> |dynamic_storage|::StringListOutcome
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-        terminates?
-    {
-        let outcome: |dynamic_storage|::StringListOutcome = match entry_index < source_args.count {
-            false -> |dynamic_storage|::StringListOutcome::Ok { list: move target },
-            true -> {
-                let item: @[u8] = |string_list|::list_get(source_args, entry_index);
-                match |dynamic_storage|::string_list_push(move target, item) {
-                    |dynamic_storage|::StringListPushOutcome::Failed { list as failed_list } -> {
-                        |dynamic_storage|::string_list_release(move failed_list);
-                        |dynamic_storage|::StringListOutcome::Failed
-                    },
-                    |dynamic_storage|::StringListPushOutcome::Ok { list as updated_list } -> push_step(source_args, entry_index +| 1u64, move updated_list)
-                }
-            }
-        };
-        outcome
-    }
-}
-
-machine dispatch_x3_subcommand(
-    subcommand_kind: u64,
-    arguments: @|string_list|::DynamicStringList
-) -> i32
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
-{
-    let outcome: i32 = match convert_args_tail_to_dyn_list(arguments, 1u64) {
-        |dynamic_storage|::StringListOutcome::Failed -> {
-            |stderr|::ErrorConsole::write_line("xtask: out of memory collecting arguments");
-            2
-        },
-        |dynamic_storage|::StringListOutcome::Ok { list as dyn_args } -> {
-            let exit_code: i32 = match subcommand_kind == 0u64 {
-                true -> blocks? |rules_mod|::run_cli_from_list(@dyn_args, 0u64),
-                false ->
-                    match subcommand_kind == 1u64 {
-                        true -> blocks? |audit_diff|::run_cli_from_list(@dyn_args, 0u64),
-                        false -> blocks? |portable_services|::run_cli_from_list(@dyn_args, 0u64)
-                    }
-            };
-            |dynamic_storage|::string_list_release(move dyn_args);
-            exit_code
-        }
-    };
-    outcome
 }
 
 data CollectArgsOutcome {
     case Failed;
-    case Ok(list: |string_list|::DynamicStringList);
+    case Ok(list: |text_list|::TextList);
 }
 
 machine collect_cli_arguments(
@@ -188,63 +112,56 @@ machine collect_cli_arguments(
     reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
     terminates?
 {
-    // Argument 0 is the program name; collect arguments starting at index 1 into a growable VM string list.
-    let outcome: CollectArgsOutcome = match |string_list|::list_allocate() {
-        |string_list|::StringListCreateOutcome::Failed -> CollectArgsOutcome::Failed,
-        |string_list|::StringListCreateOutcome::Ok { list as init_list } ->
-            match |bytes|::buffer_allocate(4096u64) {
-                |bytes|::BufferCreateOutcome::Failed -> {
-                    |string_list|::list_release(move init_list);
-                    CollectArgsOutcome::Failed
-                },
-                |bytes|::BufferCreateOutcome::Ok { buffer as scratch_buffer } -> step(1u64, move init_list, move scratch_buffer)
-            }
-    };
-    outcome
+    // Argument 0 is the program name; collect arguments starting at index 1 into a TextList.
+    let initial_list: |text_list|::TextList = |text_list|::text_list_create();
+    step(1u64, move initial_list)
 
     machine step(
         index: u64,
-        list: |string_list|::DynamicStringList,
-        scratch_arg: |bytes|::DynamicBytes
+        list: |text_list|::TextList
     ) -> CollectArgsOutcome
         crashes? Trap
         crashes? Abort
         reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
         terminates?
     {
-        mutable reused: |bytes|::DynamicBytes = move scratch_arg;
-        |bytes|::buffer_clear(@mutable reused);
-        let outcome: CollectArgsOutcome = match |filesystem_helpers|::read_argument_to_buffer(index, move reused) {
-            |filesystem_helpers|::ArgReadOutcome::End { buffer as done_buffer } -> {
-                |bytes|::buffer_release(move done_buffer);
-                CollectArgsOutcome::Ok { list: move list }
-            },
-            |filesystem_helpers|::ArgReadOutcome::Failed { buffer as fail_buffer } -> {
-                |bytes|::buffer_release(move fail_buffer);
-                |string_list|::list_release(move list);
-                CollectArgsOutcome::Failed
-            },
-            |filesystem_helpers|::ArgReadOutcome::Ok { buffer as arg_buffer } -> {
-                let raw_argument_bytes: @[u8] = |pages|::as_slice::<u8>(@arg_buffer.run);
-                let argument_slice: @[u8] = @raw_argument_bytes[0..|bytes|::min_u64(arg_buffer.length, raw_argument_bytes.length)];
-                let pushed: |string_list|::StringListAppendOutcome = |string_list|::list_push(move list, argument_slice);
-                match pushed {
-                    |string_list|::StringListAppendOutcome::Failed { list as failed_list } -> {
-                        |bytes|::buffer_release(move arg_buffer);
-                        |string_list|::list_release(move failed_list);
-                        CollectArgsOutcome::Failed
-                    },
-                    |string_list|::StringListAppendOutcome::Ok { list as updated_list } -> step(index +| 1u64, move updated_list, move arg_buffer)
-                }
-            }
-        };
-        outcome
+        let read_result: |host_io|::ArgReadOutcome = |host_io|::read_process_argument(index);
+        transition move read_result {
+            |host_io|::ArgReadOutcome::End -> CollectArgsOutcome::Ok { list: move list },
+            |host_io|::ArgReadOutcome::Failed -> fail_collect(move list),
+            |host_io|::ArgReadOutcome::Ok { value as arg_buffer } -> append_and_continue(index, move list, move arg_buffer)
+        }
+    }
+
+    machine fail_collect(
+        list: |text_list|::TextList
+    ) -> CollectArgsOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |text_list|::text_list_release(move list);
+        CollectArgsOutcome::Failed
+    }
+
+    machine append_and_continue(
+        index: u64,
+        list: |text_list|::TextList,
+        arg_buffer: |byte_buffer|::ByteBuffer
+    ) -> CollectArgsOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
+        terminates?
+    {
+        mutable updated: |text_list|::TextList = move list;
+        |text_list|::text_list_append(@mutable updated, |byte_buffer|::buffer_as_bytes(@arg_buffer));
+        |byte_buffer|::buffer_release(move arg_buffer);
+        step(index +| 1u64, move updated)
     }
 }
 
 machine dispatch_command(
     subcommand: @[u8],
-    arguments: @|string_list|::DynamicStringList
+    arguments: @|text_list|::TextList
 ) -> i32
     blocks?
     terminates?
@@ -252,159 +169,43 @@ machine dispatch_command(
     crashes? Abort
     reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |core_wait|::WaitWake + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let outcome: i32 = match |bytes|::slice_equal(subcommand, "-h") || |bytes|::slice_equal(subcommand, "--help") || |bytes|::slice_equal(subcommand, "help") {
-        true -> {
+    let is_help: bool8 = |byte_buffer|::bytes_equal(subcommand, "-h") || |byte_buffer|::bytes_equal(subcommand, "--help") || |byte_buffer|::bytes_equal(
+        subcommand,
+        "help"
+    );
+    let outcome: i32 = match {
+        is_help -> {
             |console|::Console::write_line(usage_text());
             0
         },
-        false ->
-            match |bytes|::slice_equal(subcommand, "alpha-forge") {
-                true -> blocks? |alpha_forge|::run_cli(arguments, 1u64),
-                false ->
-                    match |bytes|::slice_equal(subcommand, "gamma-invoke") {
-                        true -> blocks? |gamma_invoke|::run_cli(arguments, 1u64),
-                        false ->
-                            match |bytes|::slice_equal(subcommand, "source-closure") {
-                                true -> blocks? |source_closure|::run_cli(arguments, 1u64),
-                                false ->
-                                    match |bytes|::slice_equal(subcommand, "rust-producer-omission") {
-                                        true -> blocks? |rust_producer_omission|::run_cli(arguments, 1u64),
-                                        false ->
-                                            match |bytes|::slice_equal(subcommand, "doctor") {
-                                                true -> blocks? |doctor|::run_cli(arguments, 1u64),
-                                                false ->
-                                                    match |bytes|::slice_equal(subcommand, "fmt") {
-                                                        true -> blocks? |fmt|::run_cli(arguments, 1u64),
-                                                        false ->
-                                                            match |bytes|::slice_equal(subcommand, "provenance") {
-                                                                true -> blocks? |provenance|::run_cli(arguments, 1u64),
-                                                                false ->
-                                                                    match |bytes|::slice_equal(subcommand, "worktree") {
-                                                                        true -> blocks? |worktree|::run_cli(arguments, 1u64),
-                                                                        false ->
-                                                                            match |bytes|::slice_equal(subcommand, "codex-run") {
-                                                                                true -> blocks? |codex_run|::run_cli(arguments, 1u64),
-                                                                                false ->
-                                                                                    match |bytes|::slice_equal(subcommand, "claims") {
-                                                                                        true -> blocks? |claims|::run_cli(arguments, 1u64),
-                                                                                        false ->
-                                                                                            match |bytes|::slice_equal(subcommand, "branch-cleanup") {
-                                                                                                true -> blocks? |branch_cleanup|::run_cli(arguments, 1u64),
-                                                                                                false ->
-                                                                                                    match |bytes|::slice_equal(subcommand, "check-rules") {
-                                                                                                        true -> blocks? dispatch_x3_subcommand(0u64, arguments),
-                                                                                                        false ->
-                                                                                                            match |bytes|::slice_equal(subcommand, "audit-diff") {
-                                                                                                                true ->
-                                                                                                                    blocks? dispatch_x3_subcommand(
-                                                                                                                        1u64,
-                                                                                                                        arguments
-                                                                                                                    ),
-                                                                                                                false ->
-                                                                                                                    match |bytes|::slice_equal(
-                                                                                                                            subcommand,
-                                                                                                                            "check-portable-services"
-                                                                                                                        ) {
-                                                                                                                        true ->
-                                                                                                                            blocks? dispatch_x3_subcommand(
-                                                                                                                                2u64,
-                                                                                                                                arguments
-                                                                                                                            ),
-                                                                                                                        false ->
-                                                                                                                            match |bytes|::slice_equal(
-                                                                                                                                    subcommand,
-                                                                                                                                    "check-boundary"
-                                                                                                                                ) {
-                                                                                                                                true ->
-                                                                                                                                    blocks? |boundary_mod|::run_cli(),
-                                                                                                                                false ->
-                                                                                                                                    match |bytes|::slice_equal(
-                                                                                                                                            subcommand,
-                                                                                                                                            "sample-gate"
-                                                                                                                                        ) {
-                                                                                                                                        true ->
-                                                                                                                                            blocks? dispatch_x5_subcommand(
-                                                                                                                                                0u64,
-                                                                                                                                                arguments
-                                                                                                                                            ),
-                                                                                                                                        false ->
-                                                                                                                                            match |bytes|::slice_equal(
-                                                                                                                                                    subcommand,
-                                                                                                                                                    "status-pack"
-                                                                                                                                                ) {
-                                                                                                                                                true ->
-                                                                                                                                                    blocks? dispatch_x5_subcommand(
-                                                                                                                                                        1u64,
-                                                                                                                                                        arguments
-                                                                                                                                                    ),
-                                                                                                                                                false ->
-                                                                                                                                                    match |bytes|::slice_equal(
-                                                                                                                                                            subcommand,
-                                                                                                                                                            "qualify"
-                                                                                                                                                        ) {
-                                                                                                                                                        true ->
-                                                                                                                                                            blocks? dispatch_x5_subcommand(
-                                                                                                                                                                2u64,
-                                                                                                                                                                arguments
-                                                                                                                                                            ),
-                                                                                                                                                        false ->
-                                                                                                                                                            match |bytes|::slice_equal(
-                                                                                                                                                                    subcommand,
-                                                                                                                                                                    "bench"
-                                                                                                                                                                ) {
-                                                                                                                                                                true ->
-                                                                                                                                                                    blocks? dispatch_x5_subcommand(
-                                                                                                                                                                        3u64,
-                                                                                                                                                                        arguments
-                                                                                                                                                                    ),
-                                                                                                                                                                false ->
-                                                                                                                                                                    match |bytes|::slice_equal(
-                                                                                                                                                                            subcommand,
-                                                                                                                                                                            "release-bundle"
-                                                                                                                                                                        ) {
-                                                                                                                                                                        true ->
-                                                                                                                                                                            blocks? dispatch_x5_subcommand(
-                                                                                                                                                                                4u64,
-                                                                                                                                                                                arguments
-                                                                                                                                                                            ),
-                                                                                                                                                                        false ->
-                                                                                                                                                                            match |bytes|::slice_equal(
-                                                                                                                                                                                    subcommand,
-                                                                                                                                                                                    "vm"
-                                                                                                                                                                                ) {
-                                                                                                                                                                                true ->
-                                                                                                                                                                                    blocks? dispatch_x5_subcommand(
-                                                                                                                                                                                        5u64,
-                                                                                                                                                                                        arguments
-                                                                                                                                                                                    ),
-                                                                                                                                                                                false -> {
-                                                                                                                                                                                    |stderr|::ErrorConsole::write("xtask: unknown command `");
-                                                                                                                                                                                    |stderr|::ErrorConsole::write(subcommand);
-                                                                                                                                                                                    |stderr|::ErrorConsole::write_line("`\n");
-                                                                                                                                                                                    |stderr|::ErrorConsole::write_line(usage_text());
-                                                                                                                                                                                    2
-                                                                                                                                                                                }
-                                                                                                                                                                            }
-                                                                                                                                                                    }
-                                                                                                                                                            }
-                                                                                                                                                    }
-                                                                                                                                            }
-                                                                                                                                    }
-                                                                                                                            }
-                                                                                                                    }
-                                                                                                            }
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+        |byte_buffer|::bytes_equal(subcommand, "alpha-forge") -> blocks? |alpha_forge|::run_cli(arguments, 1u64),
+        |byte_buffer|::bytes_equal(subcommand, "gamma-invoke") -> blocks? |gamma_invoke|::run_cli(arguments, 1u64),
+        |byte_buffer|::bytes_equal(subcommand, "source-closure") -> blocks? |source_closure|::run_cli(arguments, 1u64),
+        |byte_buffer|::bytes_equal(subcommand, "rust-producer-omission") -> blocks? |rust_producer_omission|::run_cli(arguments, 1u64),
+        |byte_buffer|::bytes_equal(subcommand, "doctor") -> blocks? |doctor|::run_cli(arguments, 1u64),
+        |byte_buffer|::bytes_equal(subcommand, "fmt") -> blocks? |fmt|::run_cli(arguments, 1u64),
+        |byte_buffer|::bytes_equal(subcommand, "provenance") -> blocks? |provenance|::run_cli(arguments, 1u64),
+        |byte_buffer|::bytes_equal(subcommand, "worktree") -> blocks? |worktree|::run_cli(arguments, 1u64),
+        |byte_buffer|::bytes_equal(subcommand, "codex-run") -> blocks? |codex_run|::run_cli(arguments, 1u64),
+        |byte_buffer|::bytes_equal(subcommand, "claims") -> blocks? |claims|::run_cli(arguments, 1u64),
+        |byte_buffer|::bytes_equal(subcommand, "branch-cleanup") -> blocks? |branch_cleanup|::run_cli(arguments, 1u64),
+        |byte_buffer|::bytes_equal(subcommand, "check-rules") -> blocks? |rules_mod|::run_cli_from_list(arguments, 1u64),
+        |byte_buffer|::bytes_equal(subcommand, "audit-diff") -> blocks? |audit_diff|::run_cli_from_list(arguments, 1u64),
+        |byte_buffer|::bytes_equal(subcommand, "check-portable-services") -> blocks? |portable_services|::run_cli_from_list(arguments, 1u64),
+        |byte_buffer|::bytes_equal(subcommand, "check-boundary") -> blocks? |boundary_mod|::run_cli(),
+        |byte_buffer|::bytes_equal(subcommand, "sample-gate") -> blocks? dispatch_tail_subcommand(0u64, arguments),
+        |byte_buffer|::bytes_equal(subcommand, "status-pack") -> (blocks? |status|::run_status_pack_from(arguments, 1u64)) as i32,
+        |byte_buffer|::bytes_equal(subcommand, "qualify") -> blocks? dispatch_tail_subcommand(1u64, arguments),
+        |byte_buffer|::bytes_equal(subcommand, "bench") -> blocks? dispatch_tail_subcommand(2u64, arguments),
+        |byte_buffer|::bytes_equal(subcommand, "release-bundle") -> (blocks? |release_bundle|::run_subcommand_args(arguments, 1u64)) as i32,
+        |byte_buffer|::bytes_equal(subcommand, "vm") -> blocks? dispatch_tail_subcommand(3u64, arguments),
+        _ -> {
+            |stderr|::ErrorConsole::write("xtask: unknown command `");
+            |stderr|::ErrorConsole::write(subcommand);
+            |stderr|::ErrorConsole::write_line("`\n");
+            |stderr|::ErrorConsole::write_line(usage_text());
+            2
+        }
     };
     outcome
 }
@@ -416,27 +217,41 @@ public machine main()
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_exit|::ProcessExit + |process_list|::ProcessListHost + |core_wait|::WaitWake + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
 {
-    match collect_cli_arguments() {
-        CollectArgsOutcome::Failed -> {
-            |stderr|::ErrorConsole::write_line("xtask: failed to read command arguments");
-            |process_exit|::ProcessExit::exit_process(2);
-        },
-        CollectArgsOutcome::Ok { list as arguments } ->
-            match arguments.count == 0u64 {
-                true -> {
-                    |console|::Console::write_line(usage_text());
-                    |string_list|::list_release(move arguments);
-                    |process_exit|::ProcessExit::exit_process(0);
-                },
-                false -> {
-                    let raw_text: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
-                    let full_text: @[u8] = @raw_text[0..|bytes|::min_u64(arguments.text.length, raw_text.length)];
-                    let span: |string_list|::StringSpanRange = |string_list|::list_span(@arguments, 0u64, full_text.length);
-                    let subcommand: @[u8] = @full_text[span.start..span.end];
-                    let exit_code: i32 = blocks? dispatch_command(subcommand, @arguments);
-                    |string_list|::list_release(move arguments);
-                    |process_exit|::ProcessExit::exit_process(exit_code);
-                }
+    let collected: CollectArgsOutcome = collect_cli_arguments();
+    transition move collected {
+        CollectArgsOutcome::Failed -> fail_argument_read(),
+        CollectArgsOutcome::Ok { list as arguments } -> blocks? run_collected_arguments(move arguments)
+    }
+
+    machine fail_argument_read()
+        reaches |process_authority|::StandardError + |process_exit|::ProcessExit
+    {
+        |stderr|::ErrorConsole::write_line("xtask: failed to read command arguments");
+        |process_exit|::ProcessExit::exit_process(2);
+    }
+
+    machine run_collected_arguments(
+        arguments: |text_list|::TextList
+    )
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |process_authority|::ProcessArguments + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_exit|::ProcessExit + |process_list|::ProcessListHost + |core_wait|::WaitWake + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+    {
+        let empty: bool8 = |text_list|::text_list_is_empty(@arguments);
+        match empty {
+            true -> {
+                |console|::Console::write_line(usage_text());
+                |text_list|::text_list_release(move arguments);
+                |process_exit|::ProcessExit::exit_process(0);
+            },
+            false -> {
+                let subcommand: @[u8] = |text_list|::text_list_at(@arguments, 0u64);
+                let exit_code: i32 = blocks? dispatch_command(subcommand, @arguments);
+                |text_list|::text_list_release(move arguments);
+                |process_exit|::ProcessExit::exit_process(exit_code);
             }
-    };
+        };
+    }
 }

@@ -1,11 +1,5 @@
 // Host environment doctor (`./target/release/xtask doctor [--json <path>]`).
 
-use foundation/bytes.omg as legacy_bytes;
-use foundation/execution.omg;
-use foundation/filesystem_helpers.omg;
-use foundation/platform.omg as host_platform;
-use foundation/repository.omg;
-use foundation/string_list.omg;
 use host_ceiling/host_ceiling.omg as ceiling;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -19,10 +13,12 @@ use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as filesystem_paths;
 use {system}/process_list/process_list.omg;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
+use {xtask_shared}/host_platform.omg;
+use {xtask_shared}/process.omg;
+use {xtask_shared}/text_list.omg;
 
 public data SemverTriplet [copy] {
     valid: bool8;
@@ -91,43 +87,6 @@ machine nextest_install_fix(
             "install/update cargo-nextest via PowerShell: `Invoke-WebRequest \"https://github.com/nextest-rs/nextest/releases/latest/download/cargo-nextest-x86_64-pc-windows-msvc.zip\" -OutFile \"$env:TEMP\\nextest.zip\"; Expand-Archive \"$env:TEMP\\nextest.zip\" \"$HOME\\.cargo\\bin\" -Force` — needed for `mbx nextest run`",
         false -> "run `bash tools/agent_setup.sh` — needed for `mbx nextest run`"
     }
-}
-
-machine allocate_legacy_buffer(
-    min_capacity: u64
-) -> |legacy_bytes|::DynamicBytes
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let allocation: |legacy_bytes|::BufferCreateOutcome = |legacy_bytes|::buffer_allocate(min_capacity);
-    transition move allocation {
-        |legacy_bytes|::BufferCreateOutcome::Failed -> {
-            crash Abort;
-        },
-        |legacy_bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer
-    }
-}
-
-machine copy_legacy_bytes(
-    source: @|legacy_bytes|::DynamicBytes
-) -> |byte_buffer|::ByteBuffer
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let storage: @[u8] = |pages|::as_slice::<u8>(@source.run);
-    |byte_buffer|::buffer_from_bytes(@storage[0..|byte_buffer|::min_u64(source.length, storage.length)])
-}
-
-machine copy_trimmed_legacy_bytes(
-    source: @|legacy_bytes|::DynamicBytes
-) -> |byte_buffer|::ByteBuffer
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let storage: @[u8] = |pages|::as_slice::<u8>(@source.run);
-    let used: @[u8] = @storage[0..|byte_buffer|::min_u64(source.length, storage.length)];
-    |byte_buffer|::buffer_from_bytes(trim_doctor_whitespace(used))
 }
 
 machine is_doctor_whitespace(
@@ -248,21 +207,18 @@ machine release_doctor_check(
 machine convert_ceiling_check(
     entry: |ceiling|::CheckEntry
 ) -> DoctorCheck
-    crashes? Trap
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
+    reaches none
 {
-    let converted: DoctorCheck = clone_ceiling_check(@entry);
-    |ceiling|::release_check_entry(move entry);
-    move converted
+    let status: @[u8] = classify_status(@entry);
+    let |ceiling|::CheckEntry { name as _, status as _, detail, has_fix, fix } = move entry;
+    make_check("host-ceiling", status, move detail, has_fix, move fix)
 
-    machine clone_ceiling_check(
+    machine classify_status(
         source: @|ceiling|::CheckEntry
-    ) -> DoctorCheck
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
+    ) -> @[u8]
+        reaches none
     {
-        let status: @[u8] = match |byte_buffer|::bytes_equal(source.status, "ok") {
+        let label: @[u8] = match |byte_buffer|::bytes_equal(source.status, "ok") {
             true -> "ok",
             false ->
                 match |byte_buffer|::bytes_equal(source.status, "warn") {
@@ -270,7 +226,7 @@ machine convert_ceiling_check(
                     false -> "fail"
                 }
         };
-        make_check("host-ceiling", status, copy_legacy_bytes(@source.detail), source.has_fix, copy_legacy_bytes(@source.fix))
+        label
     }
 }
 
@@ -641,36 +597,26 @@ machine run_doctor_command(
         "GIT_HTTP_LOW_SPEED_LIMIT=100",
         "GIT_HTTP_LOW_SPEED_TIME=20"
     ];
-    let raw_output: |execution|::CommandOutput = blocks? |execution|::run_command_with_timeout(
-        program,
-        arguments,
-        working_directory,
-        @environment[..],
-        30000u64,
-        allocate_legacy_buffer(4096u64),
-        allocate_legacy_buffer(4096u64)
-    );
-    let ran: bool8 = !raw_output.spawn_failed;
+    let raw_output: |process|::CommandResult = blocks? |process|::run_captured_command(program, arguments, working_directory, @environment[..], 30000u64);
+    let ran: bool8 = raw_output.spawned;
     let raw_code: u32 = raw_output.exit_code;
     let signed_code: i32 = match raw_code <= 2147483647u32 {
         true -> raw_code as i32,
         false -> (-1i32) - ((4294967295u32 - raw_code) as i32)
     };
-    let |execution|::CommandOutput {
-        succeeded as _,
-        spawn_failed as _,
+    let |process|::CommandResult {
+        spawned as _,
         timed_out as _,
+        exited as _,
+        signaled as _,
         exit_code as _,
-        elapsed_milliseconds as _,
-        stdout_truncated as _,
-        stderr_truncated as _,
-        stdout as captured_stdout,
-        stderr as captured_stderr
+        stdout_bytes as captured_stdout,
+        stderr_bytes as captured_stderr
     } = move raw_output;
-    let trimmed_stdout: |byte_buffer|::ByteBuffer = copy_trimmed_legacy_bytes(@captured_stdout);
-    let trimmed_stderr: |byte_buffer|::ByteBuffer = copy_trimmed_legacy_bytes(@captured_stderr);
-    |legacy_bytes|::buffer_release(move captured_stdout);
-    |legacy_bytes|::buffer_release(move captured_stderr);
+    let trimmed_stdout: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(trim_doctor_whitespace(|byte_buffer|::buffer_as_bytes(@captured_stdout)));
+    let trimmed_stderr: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(trim_doctor_whitespace(|byte_buffer|::buffer_as_bytes(@captured_stderr)));
+    |byte_buffer|::buffer_release(move captured_stdout);
+    |byte_buffer|::buffer_release(move captured_stderr);
     DoctorCommandOutcome {
         ran: ran,
         exit_code: signed_code,
@@ -900,28 +846,32 @@ machine check_rust_link(
         crashes? Abort
         reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
     {
-        let outcome: PathBufferOutcome = match |filesystem_helpers|::read_temp_dir_to_buffer(is_windows, allocate_legacy_buffer(512u64)) {
-            |filesystem_helpers|::EnvReadOutcome::Ok { buffer as found } -> {
-                let copy: |byte_buffer|::ByteBuffer = copy_legacy_bytes(@found);
-                |legacy_bytes|::buffer_release(move found);
-                match |byte_buffer|::buffer_length(@copy) > 0u64 {
-                    true -> PathBufferOutcome::Ok { path: move copy },
-                    false -> {
-                        |byte_buffer|::buffer_release(move copy);
-                        PathBufferOutcome::Missing
-                    }
-                }
-            },
-            |filesystem_helpers|::EnvReadOutcome::Missing { buffer as dropped } -> {
-                |legacy_bytes|::buffer_release(move dropped);
-                PathBufferOutcome::Missing
-            },
-            |filesystem_helpers|::EnvReadOutcome::Failed { buffer as dropped } -> {
-                |legacy_bytes|::buffer_release(move dropped);
-                PathBufferOutcome::Missing
+        let lookup: |host_io|::BufferLookup = |host_io|::read_temp_dir(is_windows);
+        transition move lookup {
+            |host_io|::BufferLookup::Missing -> PathBufferOutcome::Missing,
+            |host_io|::BufferLookup::Found { value } -> keep_temp_dir(move value)
+        }
+
+        machine keep_temp_dir(
+            found: |byte_buffer|::ByteBuffer
+        ) -> PathBufferOutcome
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let non_empty: bool8 = |byte_buffer|::buffer_length(@found) > 0u64;
+            transition non_empty {
+                true -> PathBufferOutcome::Ok { path: move found },
+                false -> drop_empty_temp(move found)
             }
-        };
-        move outcome
+        }
+
+        machine drop_empty_temp(
+            empty_buf: |byte_buffer|::ByteBuffer
+        ) -> PathBufferOutcome
+            reaches |virtual_memory|::OsPageMemory
+        {
+            |byte_buffer|::buffer_release(move empty_buf);
+            PathBufferOutcome::Missing
+        }
     }
 
     machine reserve_scratch_dir(
@@ -934,18 +884,12 @@ machine check_rust_link(
         crashes? Abort
         reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |process_list|::ProcessListHost + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
-        let outcome: PathBufferOutcome = match blocks? |execution|::reserve_unique_directory(parent_dir, allocate_legacy_buffer(512u64)) {
-            |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as dropped } -> {
-                |legacy_bytes|::buffer_release(move dropped);
-                PathBufferOutcome::Missing
-            },
-            |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as created } -> {
-                let copy: |byte_buffer|::ByteBuffer = copy_legacy_bytes(@created);
-                |legacy_bytes|::buffer_release(move created);
-                PathBufferOutcome::Ok { path: move copy }
-            }
-        };
-        move outcome
+        let pid: u64 = |process_list|::ProcessListHost::current_id() as u64;
+        let reserved: |host_io|::BufferLookup = blocks? |host_io|::reserve_unique_directory(parent_dir, pid);
+        transition move reserved {
+            |host_io|::BufferLookup::Missing -> PathBufferOutcome::Missing,
+            |host_io|::BufferLookup::Found { value } -> PathBufferOutcome::Ok { path: move value }
+        }
     }
 
     machine remove_tree_best_effort(
@@ -1522,11 +1466,7 @@ machine write_report_json(
         crashes? Abort
         reaches |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     {
-        let parent_ok: bool8 = match blocks? |filesystem_helpers|::ensure_parent_directory(target_path) {
-            |filesystem_helpers|::WriteOutcome::Ok -> true,
-            |filesystem_helpers|::WriteOutcome::InvalidPath -> false,
-            |filesystem_helpers|::WriteOutcome::Failed -> false
-        };
+        let parent_ok: bool8 = blocks? |host_io|::ensure_parent_directory(target_path);
         let written: bool8 = match parent_ok {
             false -> {
                 |stderr|::ErrorConsole::write("doctor: cannot create parent directory for ");
@@ -1548,7 +1488,7 @@ machine write_report_json(
 }
 
 public machine run_cli(
-    arguments: @|string_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     argument_start: u64
 ) -> i32
     blocks?
@@ -1557,8 +1497,18 @@ public machine run_cli(
     crashes? Abort
     reaches |core_wait|::WaitWake + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let start_clamped: u64 = |byte_buffer|::min_u64(argument_start, arguments.count);
-    let options: DoctorOptions = parse_options(arguments, start_clamped, DoctorOptions { parse_status: 0i32, has_json_path: false, json_path_index: 0u64 });
+    let argument_count: u64 = |text_list|::text_list_count(arguments);
+    let start_clamped: u64 = |byte_buffer|::min_u64(argument_start, argument_count);
+    let options: DoctorOptions = parse_options(
+        arguments,
+        argument_count,
+        start_clamped,
+        DoctorOptions {
+            parse_status: 0i32,
+            has_json_path: false,
+            json_path_index: 0u64
+        }
+    );
     let exit_code: i32 = match options.parse_status != 0i32 {
         true ->
             match options.parse_status == -1i32 {
@@ -1566,17 +1516,19 @@ public machine run_cli(
                 false -> options.parse_status
             },
         false ->
-            match blocks? |repository|::discover_current_repository(allocate_legacy_buffer(1024u64)) {
-                |repository|::RepoDiscoverOutcome::NotFound { root_buffer as dropped } -> {
-                    |legacy_bytes|::buffer_release(move dropped);
+            match blocks? |process|::discover_current_repository() {
+                |process|::RepoRootOutcome::NotFound -> {
                     |stderr|::ErrorConsole::write_line("doctor: could not locate Omega repository root");
                     1i32
                 },
-                |repository|::RepoDiscoverOutcome::Found { root_buffer as repo_legacy } -> {
-                    let repo_buffer: |byte_buffer|::ByteBuffer = copy_legacy_bytes(@repo_legacy);
-                    |legacy_bytes|::buffer_release(move repo_legacy);
+                |process|::RepoRootOutcome::Ok { root_path as repo_buffer } -> {
                     let code: i32 = match options.has_json_path {
-                        true -> blocks? execute_doctor(|byte_buffer|::buffer_as_bytes(@repo_buffer), true, argument_slice(arguments, options.json_path_index)),
+                        true ->
+                            blocks? execute_doctor(
+                                |byte_buffer|::buffer_as_bytes(@repo_buffer),
+                                true,
+                                |text_list|::text_list_at(arguments, options.json_path_index)
+                            ),
                         false -> blocks? execute_doctor(|byte_buffer|::buffer_as_bytes(@repo_buffer), false, "")
                     };
                     |byte_buffer|::buffer_release(move repo_buffer);
@@ -1586,36 +1538,23 @@ public machine run_cli(
     };
     exit_code
 
-    machine argument_slice<'view>(
-        argument_list: @'view |string_list|::DynamicStringList,
-        argument_index: u64
-    ) -> @'view [u8]
-        reaches none
-    {
-        let backing: @'view [u8] = |pages|::as_slice::<u8>(@argument_list.text.run);
-        let used_length: u64 = |byte_buffer|::min_u64(argument_list.text.length, backing.length);
-        let span: |string_list|::StringSpanRange = |string_list|::list_span(argument_list, argument_index, used_length);
-        let clamped_end: u64 = |byte_buffer|::min_u64(span.end, used_length);
-        let clamped_start: u64 = |byte_buffer|::min_u64(span.start, clamped_end);
-        @backing[clamped_start..clamped_end]
-    }
-
     machine parse_options(
-        argument_list: @|string_list|::DynamicStringList,
+        argument_list: @|text_list|::TextList,
+        argument_count: u64,
         argument_index: u64,
         state: DoctorOptions
     ) -> DoctorOptions
-        requires argument_index <= argument_list.count
-        terminates by argument_list.count - argument_index
+        requires argument_index <= argument_count
+        terminates by argument_count - argument_index
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError
     {
         mutable keep_going: bool8 = false;
         mutable next_index: u64 = argument_index;
         mutable next_state: DoctorOptions = state;
-        match argument_index >= argument_list.count {
+        match argument_index >= argument_count {
             true -> {},
             false -> {
-                let current_arg: @[u8] = argument_slice(argument_list, argument_index);
+                let current_arg: @[u8] = |text_list|::text_list_at(argument_list, argument_index);
                 match {
                     |byte_buffer|::bytes_equal(current_arg, "-h") || |byte_buffer|::bytes_equal(current_arg, "--help") -> {
                         |console|::Console::write_line("usage: ./target/release/xtask doctor [--json <path>]");
@@ -1626,7 +1565,7 @@ public machine run_cli(
                         };
                     },
                     |byte_buffer|::bytes_equal(current_arg, "--json") ->
-                        match argument_index + 1u64 >= argument_list.count {
+                        match argument_index + 1u64 >= argument_count {
                             true -> {
                                 |stderr|::ErrorConsole::write_line("doctor: `--json` requires a path");
                                 next_state = DoctorOptions {
@@ -1661,8 +1600,8 @@ public machine run_cli(
         transition {
             !keep_going -> next_state,
             next_index <= argument_index -> next_state,
-            next_index > argument_list.count -> next_state,
-            _ -> parse_options(argument_list, next_index, next_state)
+            next_index > argument_count -> next_state,
+            _ -> parse_options(argument_list, argument_count, next_index, next_state)
         }
     }
 

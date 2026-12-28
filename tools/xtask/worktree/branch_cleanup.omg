@@ -1,9 +1,5 @@
 // Stale remote branch cleanup (`xtask branch-cleanup`).
 
-use foundation/bytes.omg as legacy_bytes;
-use foundation/execution.omg;
-use foundation/filesystem_helpers.omg;
-use foundation/string_list.omg as legacy_list;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/program_launch.omg;
@@ -11,11 +7,11 @@ use {system}/console/console.omg;
 use {system}/console/stderr.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
 use {xtask_shared}/json_codec.omg;
+use {xtask_shared}/process.omg;
 use {xtask_shared}/text_list.omg;
 
 public const CATEGORY_MERGED_PR: u64 = 0u64;
@@ -117,11 +113,11 @@ public machine is_protected_branch_base(
 public machine is_protected_branch_name(
     branch_name: @[u8],
     default_branch: @[u8],
-    linked: @|legacy_list|::DynamicStringList
+    linked: @|text_list|::TextList
 ) -> bool8
     reaches none
 {
-    is_protected_branch_base(branch_name, default_branch) || |legacy_list|::list_contains(linked, branch_name)
+    is_protected_branch_base(branch_name, default_branch) || |text_list|::text_list_contains(linked, branch_name)
 }
 
 public machine is_explicit_probe_branch(
@@ -170,23 +166,23 @@ public machine category_title(
 
 public machine parse_nonnegative_hours_seconds(
     text: @[u8]
-) -> |legacy_bytes|::I64ParseOutcome
+) -> |byte_buffer|::ParsedI64
     reaches none
 {
     let trimmed: @[u8] = |byte_buffer|::trim_ascii_bytes(text);
-    let outcome: |legacy_bytes|::I64ParseOutcome = match trimmed.length == 0u64 {
-        true -> |legacy_bytes|::I64ParseOutcome::Invalid,
+    let outcome: |byte_buffer|::ParsedI64 = match trimmed.length == 0u64 {
+        true -> |byte_buffer|::ParsedI64::Invalid,
         false -> {
             let dot_position: u64 = |byte_buffer|::find_byte_from(trimmed, 46u8, 0u64);
             match dot_position >= trimmed.length {
                 true ->
                     match |byte_buffer|::parse_u64_decimal(trimmed) {
-                        |byte_buffer|::ParsedU64::Invalid -> |legacy_bytes|::I64ParseOutcome::Invalid,
+                        |byte_buffer|::ParsedU64::Invalid -> |byte_buffer|::ParsedI64::Invalid,
                         |byte_buffer|::ParsedU64::Ok { value } -> to_checked_seconds(value *| 3600u64)
                     },
                 false ->
                     match dot_position == 0u64 && trimmed.length == 1u64 {
-                        true -> |legacy_bytes|::I64ParseOutcome::Invalid,
+                        true -> |byte_buffer|::ParsedI64::Invalid,
                         false -> {
                             let whole_hours: u64 = match dot_position == 0u64 {
                                 true -> 0u64,
@@ -198,14 +194,14 @@ public machine parse_nonnegative_hours_seconds(
                             };
                             let fraction_slice: @[u8] = @trimmed[(dot_position + 1u64)..trimmed.length];
                             match whole_hours == 18446744073709551615u64 {
-                                true -> |legacy_bytes|::I64ParseOutcome::Invalid,
+                                true -> |byte_buffer|::ParsedI64::Invalid,
                                 false ->
                                     match fraction_slice.length == 0u64 {
                                         true -> to_checked_seconds(whole_hours *| 3600u64),
                                         false -> {
                                             let digit_count: u64 = |byte_buffer|::min_u64(fraction_slice.length, 4u64);
                                             match |byte_buffer|::parse_u64_decimal(@fraction_slice[0..digit_count]) {
-                                                |byte_buffer|::ParsedU64::Invalid -> |legacy_bytes|::I64ParseOutcome::Invalid,
+                                                |byte_buffer|::ParsedU64::Invalid -> |byte_buffer|::ParsedI64::Invalid,
                                                 |byte_buffer|::ParsedU64::Ok { value as fraction_value } -> {
                                                     let denominator: u64 = power_of_ten(digit_count, 1u64);
                                                     let fraction_seconds: u64 = (fraction_value *| 3600u64) / denominator;
@@ -224,12 +220,12 @@ public machine parse_nonnegative_hours_seconds(
 
     machine to_checked_seconds(
         seconds: u64
-    ) -> |legacy_bytes|::I64ParseOutcome
+    ) -> |byte_buffer|::ParsedI64
         reaches none
     {
         transition seconds <= 9223372036854775807u64 {
-            true -> |legacy_bytes|::I64ParseOutcome::Ok { value: seconds as i64 },
-            false -> |legacy_bytes|::I64ParseOutcome::Invalid
+            true -> |byte_buffer|::ParsedI64::Ok { value: seconds as i64 },
+            false -> |byte_buffer|::ParsedI64::Invalid
         }
     }
 
@@ -327,8 +323,8 @@ public machine classify_branch(
     commit_sha: @[u8],
     commit_time: i64,
     default_branch: @[u8],
-    linked: @|legacy_list|::DynamicStringList,
-    merged_set: @|legacy_list|::DynamicStringList,
+    linked: @|text_list|::TextList,
+    merged_set: @|text_list|::TextList,
     has_open_pr: bool8,
     has_finished_pr: bool8,
     matching_pr_num: u64,
@@ -341,8 +337,8 @@ public machine classify_branch(
     let _unused_sha: @[u8] = commit_sha;
     classify_branch_flags(
         branch_name,
-        |legacy_list|::list_contains(linked, branch_name),
-        |legacy_list|::list_contains(merged_set, branch_name),
+        |text_list|::text_list_contains(linked, branch_name),
+        |text_list|::text_list_contains(merged_set, branch_name),
         commit_time,
         default_branch,
         has_open_pr,
@@ -352,18 +348,6 @@ public machine classify_branch(
         cutoff,
         include_unmerged
     )
-}
-
-machine legacy_item_at<'view>(
-    list: @'view |legacy_list|::DynamicStringList,
-    index: u64
-) -> @'view [u8]
-    reaches none
-{
-    let raw: @'view [u8] = |pages|::as_slice::<u8>(@list.text.run);
-    let full: @'view [u8] = @raw[0..|byte_buffer|::min_u64(list.text.length, raw.length)];
-    let span: |legacy_list|::StringSpanRange = |legacy_list|::list_span(list, index, full.length);
-    @full[span.start..span.end]
 }
 
 machine alloc_typed_buffer<T [copy]>(
@@ -409,71 +393,30 @@ machine run_command_captured(
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let stdout_alloc: |legacy_bytes|::BufferCreateOutcome = |legacy_bytes|::buffer_allocate(4096u64);
-    let legacy_stdout: |legacy_bytes|::DynamicBytes = match move stdout_alloc {
-        |legacy_bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer,
-        |legacy_bytes|::BufferCreateOutcome::Failed -> {
-            crash Abort;
-        }
-    };
-    let stderr_alloc: |legacy_bytes|::BufferCreateOutcome = |legacy_bytes|::buffer_allocate(1024u64);
-    let legacy_stderr: |legacy_bytes|::DynamicBytes = match move stderr_alloc {
-        |legacy_bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer,
-        |legacy_bytes|::BufferCreateOutcome::Failed -> {
-            |legacy_bytes|::buffer_release(move legacy_stdout);
-            crash Abort;
-        }
-    };
     let empty_env: [@[u8]; 0] = [];
-    let raw_output: |execution|::CommandOutput = blocks? |execution|::run_command_with_timeout(
-        program,
-        arguments,
-        working_directory,
-        @empty_env[..],
-        120000u64,
-        move legacy_stdout,
-        move legacy_stderr
-    );
-    let succeeded: bool8 = raw_output.succeeded;
-    let spawn_failed: bool8 = raw_output.spawn_failed;
+    let raw_output: |process|::CommandResult = blocks? |process|::run_captured_command(program, arguments, working_directory, @empty_env[..], 120000u64);
+    let succeeded: bool8 = |process|::command_result_succeeded(@raw_output);
+    let spawn_failed: bool8 = !raw_output.spawned;
     let timed_out: bool8 = raw_output.timed_out;
-    let stdout_truncated: bool8 = raw_output.stdout_truncated;
     let exit_code: u32 = raw_output.exit_code;
-    let |execution|::CommandOutput {
-        succeeded as _,
-        spawn_failed as _,
+    let |process|::CommandResult {
+        spawned as _,
         timed_out as _,
+        exited as _,
+        signaled as _,
         exit_code as _,
-        elapsed_milliseconds as _,
-        stdout_truncated as _,
-        stderr_truncated as _,
-        stdout as raw_stdout,
-        stderr as raw_stderr
+        stdout_bytes,
+        stderr_bytes
     } = move raw_output;
-    let stdout_copy: |byte_buffer|::ByteBuffer = copy_legacy_buffer(@raw_stdout);
-    let stderr_copy: |byte_buffer|::ByteBuffer = copy_legacy_buffer(@raw_stderr);
-    |legacy_bytes|::buffer_release(move raw_stdout);
-    |legacy_bytes|::buffer_release(move raw_stderr);
     CommandCapture {
         succeeded: succeeded,
         spawn_failed: spawn_failed,
         timed_out: timed_out,
-        stdout_truncated: stdout_truncated,
+        stdout_truncated: false,
         exit_code: exit_code,
-        stdout: move stdout_copy,
-        stderr: move stderr_copy
+        stdout: move stdout_bytes,
+        stderr: move stderr_bytes
     }
-}
-
-machine copy_legacy_buffer(
-    source: @|legacy_bytes|::DynamicBytes
-) -> |byte_buffer|::ByteBuffer
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let raw: @[u8] = |pages|::as_slice::<u8>(@source.run);
-    let active_length: u64 = |byte_buffer|::min_u64(source.length, raw.length);
-    |byte_buffer|::buffer_from_bytes(@raw[0..active_length])
 }
 
 machine release_command_capture(
@@ -503,30 +446,11 @@ machine read_env_value(
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
 {
-    let alloc_result: |legacy_bytes|::BufferCreateOutcome = |legacy_bytes|::buffer_allocate(128u64);
-    let legacy_buffer: |legacy_bytes|::DynamicBytes = match move alloc_result {
-        |legacy_bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer,
-        |legacy_bytes|::BufferCreateOutcome::Failed -> {
-            crash Abort;
-        }
-    };
-    let read_result: |filesystem_helpers|::EnvReadOutcome = |filesystem_helpers|::read_env_to_buffer(name, move legacy_buffer);
-    let result_buffer: |byte_buffer|::ByteBuffer = match move read_result {
-        |filesystem_helpers|::EnvReadOutcome::Ok { buffer } -> {
-            let copied: |byte_buffer|::ByteBuffer = copy_legacy_buffer(@buffer);
-            |legacy_bytes|::buffer_release(move buffer);
-            move copied
-        },
-        |filesystem_helpers|::EnvReadOutcome::Missing { buffer } -> {
-            |legacy_bytes|::buffer_release(move buffer);
-            |byte_buffer|::buffer_create(64u64)
-        },
-        |filesystem_helpers|::EnvReadOutcome::Failed { buffer } -> {
-            |legacy_bytes|::buffer_release(move buffer);
-            |byte_buffer|::buffer_create(64u64)
-        }
-    };
-    move result_buffer
+    let lookup: |host_io|::BufferLookup = |host_io|::read_env_value(name);
+    transition move lookup {
+        |host_io|::BufferLookup::Found { value } -> move value,
+        |host_io|::BufferLookup::Missing -> |byte_buffer|::buffer_create(64u64)
+    }
 }
 
 machine emit_cleanup_stderr(
@@ -571,7 +495,7 @@ machine decode_json_string_field(
 }
 
 public machine run_cli(
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
     arg_start: u64
 ) -> i32
     blocks?
@@ -580,6 +504,7 @@ public machine run_cli(
     crashes? Abort
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
+    let argument_count: u64 = |text_list|::text_list_count(arguments);
     mutable options: CleanupOptions = CleanupOptions {
         has_repository: false,
         repository_arg_index: 0u64,
@@ -599,32 +524,33 @@ public machine run_cli(
         out_directory_arg_index: 0u64,
         do_delete: false
     };
-    let parse_code: i32 = match arg_start <= arguments.count {
-        true -> parse_cleanup_args(arguments, arg_start, @mutable options),
+    let parse_code: i32 = match arg_start <= argument_count {
+        true -> parse_cleanup_args(arguments, argument_count, arg_start, @mutable options),
         false -> 0i32
     };
     transition parse_code != 0i32 {
         true -> parse_code,
-        false -> blocks? resolve_options_and_execute(arguments, options)
+        false -> blocks? resolve_options_and_execute(arguments, argument_count, options)
     }
 }
 
 machine parse_cleanup_args(
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
+    argument_count: u64,
     index: u64,
     options: @mutable CleanupOptions
 ) -> i32
-    requires index <= arguments.count
+    requires index <= argument_count
     reaches |process_authority|::StandardError
-    terminates by arguments.count - index
+    terminates by argument_count - index
 {
     mutable keep_going: bool8 = false;
     mutable exit_code: i32 = 0i32;
     mutable next_index: u64 = index;
-    match index >= arguments.count {
+    match index >= argument_count {
         true -> {},
         false -> {
-            let advance: u64 = parse_one_argument(arguments, index, options);
+            let advance: u64 = parse_one_argument(arguments, argument_count, index, options);
             match advance == 0u64 {
                 true -> {
                     exit_code = 2i32;
@@ -642,19 +568,20 @@ machine parse_cleanup_args(
     transition {
         !should_continue -> final_exit_code,
         step_next_index <= index -> final_exit_code,
-        step_next_index > arguments.count -> final_exit_code,
-        _ -> parse_cleanup_args(arguments, step_next_index, options)
+        step_next_index > argument_count -> final_exit_code,
+        _ -> parse_cleanup_args(arguments, argument_count, step_next_index, options)
     }
 
     machine parse_one_argument(
-        arguments: @|legacy_list|::DynamicStringList,
+        arguments: @|text_list|::TextList,
+        argument_count: u64,
         index: u64,
         options: @mutable CleanupOptions
     ) -> u64
-        requires index < arguments.count
+        requires index < argument_count
         reaches |process_authority|::StandardError
     {
-        let flag: @[u8] = legacy_item_at(arguments, index);
+        let flag: @[u8] = |text_list|::text_list_at(arguments, index);
         let advance: u64 = match |byte_buffer|::bytes_equal(flag, "-h") || |byte_buffer|::bytes_equal(flag, "--help") {
             true -> {
                 |stderr|::ErrorConsole::write_line(usage_text());
@@ -678,7 +605,7 @@ machine parse_cleanup_args(
                                         options.do_delete = true;
                                         1u64
                                     },
-                                    false -> parse_value_flag(arguments, index, flag, options)
+                                    false -> parse_value_flag(arguments, argument_count, index, flag, options)
                                 }
                         }
                 }
@@ -687,12 +614,13 @@ machine parse_cleanup_args(
     }
 
     machine parse_value_flag(
-        arguments: @|legacy_list|::DynamicStringList,
+        arguments: @|text_list|::TextList,
+        argument_count: u64,
         index: u64,
         flag: @[u8],
         options: @mutable CleanupOptions
     ) -> u64
-        requires index < arguments.count
+        requires index < argument_count
         reaches |process_authority|::StandardError
     {
         let is_repo: bool8 = |byte_buffer|::bytes_equal(flag, "--repo");
@@ -711,7 +639,7 @@ machine parse_cleanup_args(
                 0u64
             },
             false ->
-                match index + 1u64 >= arguments.count {
+                match index + 1u64 >= argument_count {
                     true -> {
                         |stderr|::ErrorConsole::write(flag);
                         |stderr|::ErrorConsole::write_line(" needs a value");
@@ -719,7 +647,7 @@ machine parse_cleanup_args(
                     },
                     false -> {
                         let value_index: u64 = index + 1u64;
-                        let value_text: @[u8] = legacy_item_at(arguments, value_index);
+                        let value_text: @[u8] = |text_list|::text_list_at(arguments, value_index);
                         let value_ok: bool8 = apply_value_flag(
                             is_repo,
                             is_git_dir,
@@ -782,12 +710,12 @@ machine parse_cleanup_args(
                                         match is_min_age {
                                             true ->
                                                 match parse_nonnegative_hours_seconds(value_text) {
-                                                    |legacy_bytes|::I64ParseOutcome::Ok { value } -> {
+                                                    |byte_buffer|::ParsedI64::Ok { value } -> {
                                                         options.has_min_age = true;
                                                         options.min_age_arg_index = value_index;
                                                         options.min_age_seconds = value;
                                                     },
-                                                    |legacy_bytes|::I64ParseOutcome::Invalid -> {
+                                                    |byte_buffer|::ParsedI64::Invalid -> {
                                                         |stderr|::ErrorConsole::write_line("bad --min-age-hours");
                                                         ok = false;
                                                     }
@@ -819,7 +747,8 @@ machine parse_cleanup_args(
 }
 
 machine select_option_buffer(
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
+    argument_count: u64,
     present: bool8,
     argument_index: u64,
     fallback: @[u8]
@@ -827,15 +756,16 @@ machine select_option_buffer(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |byte_buffer|::ByteBuffer = match present && argument_index < arguments.count {
-        true -> |byte_buffer|::buffer_from_bytes(legacy_item_at(arguments, argument_index)),
+    let outcome: |byte_buffer|::ByteBuffer = match present && argument_index < argument_count {
+        true -> |byte_buffer|::buffer_from_bytes(|text_list|::text_list_at(arguments, argument_index)),
         false -> |byte_buffer|::buffer_from_bytes(fallback)
     };
     move outcome
 }
 
 machine resolve_options_and_execute(
-    arguments: @|legacy_list|::DynamicStringList,
+    arguments: @|text_list|::TextList,
+    argument_count: u64,
     options: CleanupOptions
 ) -> i32
     blocks?
@@ -844,25 +774,38 @@ machine resolve_options_and_execute(
     crashes? Abort
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
-    let git_directory_buf: |byte_buffer|::ByteBuffer = select_option_buffer(arguments, options.has_git_directory, options.git_directory_arg_index, ".");
+    let git_directory_buf: |byte_buffer|::ByteBuffer = select_option_buffer(
+        arguments,
+        argument_count,
+        options.has_git_directory,
+        options.git_directory_arg_index,
+        "."
+    );
     let git_directory: @[u8] = |byte_buffer|::buffer_as_bytes(@git_directory_buf);
-    let checkout_directory_buf: |byte_buffer|::ByteBuffer = select_option_buffer(arguments, options.has_checkout, options.checkout_arg_index, git_directory);
+    let checkout_directory_buf: |byte_buffer|::ByteBuffer = select_option_buffer(
+        arguments,
+        argument_count,
+        options.has_checkout,
+        options.checkout_arg_index,
+        git_directory
+    );
     let checkout_directory: @[u8] = |byte_buffer|::buffer_as_bytes(@checkout_directory_buf);
-    let remote_name_buf: |byte_buffer|::ByteBuffer = select_option_buffer(arguments, options.has_remote, options.remote_arg_index, "origin");
+    let remote_name_buf: |byte_buffer|::ByteBuffer = select_option_buffer(arguments, argument_count, options.has_remote, options.remote_arg_index, "origin");
     let remote_name: @[u8] = |byte_buffer|::buffer_as_bytes(@remote_name_buf);
-    let min_age_text_buf: |byte_buffer|::ByteBuffer = select_option_buffer(arguments, options.has_min_age, options.min_age_arg_index, "48");
+    let min_age_text_buf: |byte_buffer|::ByteBuffer = select_option_buffer(arguments, argument_count, options.has_min_age, options.min_age_arg_index, "48");
     let min_age_text: @[u8] = |byte_buffer|::buffer_as_bytes(@min_age_text_buf);
     let out_directory_buf: |byte_buffer|::ByteBuffer = select_option_buffer(
         arguments,
+        argument_count,
         options.has_out_directory,
         options.out_directory_arg_index,
         "branch-cleanup"
     );
     let out_directory: @[u8] = |byte_buffer|::buffer_as_bytes(@out_directory_buf);
-    let exit_code: i32 = match options.has_repository && options.repository_arg_index < arguments.count {
+    let exit_code: i32 = match options.has_repository && options.repository_arg_index < argument_count {
         true ->
             blocks? execute_cleanup(
-                legacy_item_at(arguments, options.repository_arg_index),
+                |text_list|::text_list_at(arguments, options.repository_arg_index),
                 git_directory,
                 checkout_directory,
                 remote_name,
@@ -1532,7 +1475,7 @@ machine collect_linked_branches(
         match index >= source.length {
             true -> {},
             false -> {
-                |byte_buffer|::buffer_append_byte(destination, |legacy_bytes|::ascii_to_lower(source[index]));
+                |byte_buffer|::buffer_append_byte(destination, |byte_buffer|::ascii_to_lower(source[index]));
             }
         };
         transition index >= source.length {
@@ -1612,7 +1555,7 @@ machine collect_linked_branches(
     {
         let can_check: bool8 = lower_needle.length > 0u64 && position < haystack.length && lower_needle.length <= haystack.length - position;
         let matched_here: bool8 = match can_check {
-            true -> |legacy_bytes|::starts_with_ignore_ascii_case(@haystack[position..haystack.length], lower_needle),
+            true -> |byte_buffer|::bytes_starts_with_ignore_ascii_case(@haystack[position..haystack.length], lower_needle),
             false -> false
         };
         let answer: u64 = match lower_needle.length == 0u64 || matched_here {
@@ -1902,10 +1845,10 @@ machine collect_pull_requests(
     {
         let repo_span: |json_codec|::JsonSpan = |json_codec|::json_find_object_field(body, head_span, "repo");
         let outcome: bool8 = match !repo_span.found {
-            true -> |legacy_bytes|::equals_ignore_ascii_case("", repository),
+            true -> |byte_buffer|::bytes_equal_ignore_ascii_case("", repository),
             false -> {
                 let full_name: |byte_buffer|::ByteBuffer = decode_json_string_field(body, repo_span, "full_name");
-                let same: bool8 = |legacy_bytes|::equals_ignore_ascii_case(|byte_buffer|::buffer_as_bytes(@full_name), repository);
+                let same: bool8 = |byte_buffer|::bytes_equal_ignore_ascii_case(|byte_buffer|::buffer_as_bytes(@full_name), repository);
                 |byte_buffer|::buffer_release(move full_name);
                 same
             }
@@ -1951,7 +1894,7 @@ machine classify_delete_and_write_reports(
     reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     let total_branches: u64 = |text_list|::text_list_count(branch_names);
-    let now_seconds: i64 = |filesystem_helpers|::unix_now_seconds();
+    let now_seconds: i64 = |host_io|::unix_now_seconds();
     let cutoff: i64 = now_seconds -| min_age_seconds;
 
     mutable rows: |dynamic_buffer|::DynamicBuffer<BranchRow> = alloc_typed_buffer::<BranchRow>(total_branches);

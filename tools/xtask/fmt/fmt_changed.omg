@@ -1,19 +1,16 @@
 // Differential `--check --base <rev>` support for `fmt`.
 
-use foundation/bytes.omg as legacy_bytes;
-use foundation/execution.omg;
-use foundation/filesystem_helpers.omg;
-use foundation/platform.omg as host_platform;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/console/stderr.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
+use {xtask_shared}/host_platform.omg;
+use {xtask_shared}/process.omg;
 
 public data LineRange [copy] {
     start: u64;
@@ -367,22 +364,6 @@ public machine report_rustfmt_diff(
     };
     outcome
 
-    machine allocate_legacy_buffer(
-        min_capacity: u64
-    ) -> |legacy_bytes|::DynamicBytes
-        crashes? Trap
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let allocation: |legacy_bytes|::BufferCreateOutcome = |legacy_bytes|::buffer_allocate(min_capacity);
-        transition move allocation {
-            |legacy_bytes|::BufferCreateOutcome::Failed -> {
-                crash Abort;
-            },
-            |legacy_bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer
-        }
-    }
-
     machine diff_against_file(
         formatted_bytes: @[u8],
         target_path: @[u8],
@@ -408,60 +389,33 @@ public machine report_rustfmt_diff(
             "-",
             target_path
         ];
-        let output: |execution|::CommandOutput = blocks? |execution|::run_command_with_stdin(
+        let output: |process|::CommandResult = blocks? |process|::run_captured_with_stdin(
             "git",
             @diff_arguments[..],
             ".",
             @empty_environment[..],
             formatted_bytes,
-            30000u64,
-            allocate_legacy_buffer(16384u64),
-            allocate_legacy_buffer(4096u64)
+            30000u64
         );
-        let exit_status: u32 = output.exit_code;
-        let |execution|::CommandOutput {
-            succeeded as _,
-            spawn_failed as _,
-            timed_out as _,
-            exit_code as _,
-            elapsed_milliseconds as _,
-            stdout_truncated as _,
-            stderr_truncated as _,
-            stdout as captured_output,
-            stderr as captured_diagnostics
-        } = move output;
-        let formatting_matches: bool8 = handle_diff_status(exit_status, @captured_output, @captured_diagnostics, target_path, changed_ranges);
-        |legacy_bytes|::buffer_release(move captured_output);
-        |legacy_bytes|::buffer_release(move captured_diagnostics);
-        formatting_matches
-    }
-
-    machine handle_diff_status(
-        exit_status: u32,
-        captured_output: @|legacy_bytes|::DynamicBytes,
-        captured_diagnostics: @|legacy_bytes|::DynamicBytes,
-        target_path: @[u8],
-        changed_ranges: @LineRangeList
-    ) -> bool8
-        crashes? Abort
-        reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
-    {
-        let outcome: bool8 = match exit_status {
-            0u32 -> true,
-            1u32 -> {
-                let output_storage: @[u8] = |pages|::as_slice::<u8>(@captured_output.run);
-                let diff_bytes: @[u8] = @output_storage[0..|byte_buffer|::min_u64(captured_output.length, output_storage.length)];
-                emit_intersected_hunks(diff_bytes, target_path, changed_ranges)
-            },
-            _ -> {
-                let diag_storage: @[u8] = |pages|::as_slice::<u8>(@captured_diagnostics.run);
-                let diag_bytes: @[u8] = @diag_storage[0..|byte_buffer|::min_u64(captured_diagnostics.length, diag_storage.length)];
+        let formatting_matches: bool8 = match !output.spawned || output.timed_out || output.signaled || !output.exited {
+            true -> {
                 |stderr|::ErrorConsole::write("fmt: ");
-                |stderr|::ErrorConsole::write_line(diag_bytes);
+                |stderr|::ErrorConsole::write_line(|process|::command_result_stderr(@output));
                 false
-            }
+            },
+            false ->
+                match output.exit_code {
+                    0u32 -> true,
+                    1u32 -> emit_intersected_hunks(|process|::command_result_stdout(@output), target_path, changed_ranges),
+                    _ -> {
+                        |stderr|::ErrorConsole::write("fmt: ");
+                        |stderr|::ErrorConsole::write_line(|process|::command_result_stderr(@output));
+                        false
+                    }
+                }
         };
-        outcome
+        |process|::command_result_release(move output);
+        formatting_matches
     }
 
     machine emit_intersected_hunks(
@@ -620,34 +574,38 @@ public machine resolve_omega_binary(
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
 {
-    let env_scratch: |legacy_bytes|::DynamicBytes = match |legacy_bytes|::buffer_allocate(1024u64) {
-        |legacy_bytes|::BufferCreateOutcome::Failed -> {
-            crash Abort;
-        },
-        |legacy_bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer
-    };
-    let outcome: |byte_buffer|::ByteBuffer = match |filesystem_helpers|::read_env_to_buffer("OMEGA_BIN", move env_scratch) {
-        |filesystem_helpers|::EnvReadOutcome::Ok { buffer as found } -> {
-            let env_copy: |byte_buffer|::ByteBuffer = copy_legacy_bytes(@found);
-            |legacy_bytes|::buffer_release(move found);
-            match |byte_buffer|::buffer_length(@env_copy) > 0u64 {
-                true -> move env_copy,
-                false -> {
-                    |byte_buffer|::buffer_release(move env_copy);
-                    blocks? resolve_repository_or_fallback(repository_root)
-                }
-            }
-        },
-        |filesystem_helpers|::EnvReadOutcome::Missing { buffer as dropped } -> {
-            |legacy_bytes|::buffer_release(move dropped);
-            blocks? resolve_repository_or_fallback(repository_root)
-        },
-        |filesystem_helpers|::EnvReadOutcome::Failed { buffer as dropped } -> {
-            |legacy_bytes|::buffer_release(move dropped);
-            blocks? resolve_repository_or_fallback(repository_root)
+    let env_lookup: |host_io|::BufferLookup = |host_io|::read_env_value("OMEGA_BIN");
+    transition move env_lookup {
+        |host_io|::BufferLookup::Missing -> blocks? resolve_repository_or_fallback(repository_root),
+        |host_io|::BufferLookup::Found { value } -> blocks? use_env_if_non_empty(move value, repository_root)
+    }
+
+    machine use_env_if_non_empty(
+        candidate: |byte_buffer|::ByteBuffer,
+        repo_root: @[u8]
+    ) -> |byte_buffer|::ByteBuffer
+        blocks?
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let non_empty: bool8 = |byte_buffer|::buffer_length(@candidate) > 0u64;
+        transition non_empty {
+            true -> move candidate,
+            false -> blocks? drop_and_resolve_repo(move candidate, repo_root)
         }
-    };
-    move outcome
+    }
+
+    machine drop_and_resolve_repo(
+        empty_value: |byte_buffer|::ByteBuffer,
+        repo_root: @[u8]
+    ) -> |byte_buffer|::ByteBuffer
+        blocks?
+        crashes? Abort
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        |byte_buffer|::buffer_release(move empty_value);
+        blocks? resolve_repository_or_fallback(repo_root)
+    }
 
     machine resolve_repository_or_fallback(
         repo_root: @[u8]
@@ -662,25 +620,21 @@ public machine resolve_omega_binary(
         };
         let candidate: |byte_buffer|::ByteBuffer = |host_io|::path_join(repo_root, relative_binary);
         let exists: bool8 = blocks? |host_io|::path_exists(|byte_buffer|::buffer_as_bytes(@candidate));
-        let outcome: |byte_buffer|::ByteBuffer = match exists {
+        transition exists {
             true -> move candidate,
-            false -> {
-                |byte_buffer|::buffer_release(move candidate);
-                |byte_buffer|::buffer_from_bytes("omega")
-            }
-        };
-        move outcome
+            false -> drop_and_fallback_omega(move candidate)
+        }
     }
-}
 
-machine copy_legacy_bytes(
-    source: @|legacy_bytes|::DynamicBytes
-) -> |byte_buffer|::ByteBuffer
-    crashes? Abort
-    reaches |virtual_memory|::OsPageMemory
-{
-    let storage: @[u8] = |pages|::as_slice::<u8>(@source.run);
-    |byte_buffer|::buffer_from_bytes(@storage[0..|byte_buffer|::min_u64(source.length, storage.length)])
+    machine drop_and_fallback_omega(
+        missing_candidate: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::ByteBuffer
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |byte_buffer|::buffer_release(move missing_candidate);
+        |byte_buffer|::buffer_from_bytes("omega")
+    }
 }
 
 public machine run_git_capture(
@@ -694,55 +648,41 @@ public machine run_git_capture(
     reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
 {
     let empty_environment: [@[u8]; 0] = [];
-    let stdout_init: |legacy_bytes|::DynamicBytes = match |legacy_bytes|::buffer_allocate(16384u64) {
-        |legacy_bytes|::BufferCreateOutcome::Failed -> {
-            crash Abort;
-        },
-        |legacy_bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer
-    };
-    let stderr_init: |legacy_bytes|::DynamicBytes = match |legacy_bytes|::buffer_allocate(4096u64) {
-        |legacy_bytes|::BufferCreateOutcome::Failed -> {
-            |legacy_bytes|::buffer_release(move stdout_init);
-            crash Abort;
-        },
-        |legacy_bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer
-    };
-    let output: |execution|::CommandOutput = blocks? |execution|::run_command_with_timeout(
-        "git",
-        arguments,
-        repository_root,
-        @empty_environment[..],
-        60000u64,
-        move stdout_init,
-        move stderr_init
-    );
-    let succeeded: bool8 = output.succeeded && !output.stdout_truncated;
-    let |execution|::CommandOutput {
-        succeeded as _,
-        spawn_failed as _,
+    let output: |process|::CommandResult = blocks? |process|::run_captured_command("git", arguments, repository_root, @empty_environment[..], 60000u64);
+    let succeeded: bool8 = |process|::command_result_succeeded(@output);
+    let |process|::CommandResult {
+        spawned as _,
         timed_out as _,
+        exited as _,
+        signaled as _,
         exit_code as _,
-        elapsed_milliseconds as _,
-        stdout_truncated as _,
-        stderr_truncated as _,
-        stdout as captured_stdout,
-        stderr as captured_stderr
+        stdout_bytes,
+        stderr_bytes
     } = move output;
-    let outcome: GitCaptureOutcome = match succeeded {
-        true -> {
-            let copied: |byte_buffer|::ByteBuffer = copy_legacy_bytes(@captured_stdout);
-            |legacy_bytes|::buffer_release(move captured_stdout);
-            |legacy_bytes|::buffer_release(move captured_stderr);
-            GitCaptureOutcome::Ok { output: move copied }
-        },
-        false -> {
-            let copied: |byte_buffer|::ByteBuffer = copy_legacy_bytes(@captured_stderr);
-            |legacy_bytes|::buffer_release(move captured_stdout);
-            |legacy_bytes|::buffer_release(move captured_stderr);
-            GitCaptureOutcome::Failed { stderr: move copied }
-        }
-    };
-    move outcome
+    transition succeeded {
+        true -> finish_git_ok(move stdout_bytes, move stderr_bytes),
+        false -> finish_git_failed(move stdout_bytes, move stderr_bytes)
+    }
+
+    machine finish_git_ok(
+        stdout_bytes: |byte_buffer|::ByteBuffer,
+        stderr_bytes: |byte_buffer|::ByteBuffer
+    ) -> GitCaptureOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |byte_buffer|::buffer_release(move stderr_bytes);
+        GitCaptureOutcome::Ok { output: move stdout_bytes }
+    }
+
+    machine finish_git_failed(
+        stdout_bytes: |byte_buffer|::ByteBuffer,
+        stderr_bytes: |byte_buffer|::ByteBuffer
+    ) -> GitCaptureOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |byte_buffer|::buffer_release(move stdout_bytes);
+        GitCaptureOutcome::Failed { stderr: move stderr_bytes }
+    }
 }
 
 public machine git_merge_base(

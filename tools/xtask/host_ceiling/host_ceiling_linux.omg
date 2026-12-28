@@ -2,14 +2,13 @@
 // `/proc/self/stat`, and `{system}/cpu_topology`).
 // Mirrors `tools/xtask/src/host_ceiling.rs` (`mod platform` on Linux).
 
-use foundation/bytes.omg;
-use foundation/filesystem_helpers.omg;
 use host_ceiling/host_ceiling.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {system}/cpu_topology/cpu_topology.omg as topology;
 use {system}/virtual_memory/virtual_memory.omg;
-use {system}/virtual_memory/pages.omg;
+use {xtask_shared}/byte_buffer.omg;
+use {xtask_shared}/host_io.omg;
 
 public machine parse_slice_quota_from_text(
     groups_text: @[u8],
@@ -30,7 +29,7 @@ public machine parse_slice_quota_from_text(
 
 public machine extract_omega_slice_span(
     groups_text: @[u8]
-) -> |bytes|::ByteSpan
+) -> |byte_buffer|::ByteSpan
     ensures result.start <= result.end && result.end <= groups_text.length
     reaches none
 {
@@ -39,50 +38,44 @@ public machine extract_omega_slice_span(
     machine find_line_span(
         text: @[u8],
         start: u64
-    ) -> |bytes|::ByteSpan
+    ) -> |byte_buffer|::ByteSpan
         requires start <= text.length
         ensures result.start <= result.end && result.end <= text.length
         reaches none
         terminates by text.length - start
     {
-        let outcome: |bytes|::ByteSpan = match start >= text.length {
-            true -> |bytes|::ByteSpan { start: 0u64, end: 0u64 },
+        let outcome: |byte_buffer|::ByteSpan = match start >= text.length {
+            true -> |byte_buffer|::ByteSpan { start: 0u64, end: 0u64 },
             false -> {
-                let raw_end: u64 = match |bytes|::find_byte_from(text, 10u8, start) {
-                    |bytes|::FindOutcome::Found { index } -> index,
-                    |bytes|::FindOutcome::NotFound -> text.length
-                };
-                let line_end: u64 = match raw_end >= start && raw_end <= text.length {
-                    true -> raw_end,
-                    false -> text.length
-                };
+                let line_end: u64 = |byte_buffer|::find_byte_from(text, 10u8, start);
                 let raw_line: @[u8] = @text[start..line_end];
-                let line_length: u64 = |bytes|::trim_end_cr_length(raw_line);
+                let line_length: u64 = |byte_buffer|::trim_end_cr_length(raw_line);
                 let line: @[u8] = @raw_line[0..line_length];
-                match |bytes|::starts_with(line, "0::") && line.length >= 3u64 {
+                match |byte_buffer|::bytes_starts_with(line, "0::") && line.length >= 3u64 {
                     true -> {
                         let cgroup_rel: @[u8] = @line[3..line.length];
-                        match |bytes|::find_subslice_from(cgroup_rel, "/omega-host.slice", 0u64) {
-                            |bytes|::FindOutcome::Found { index } -> {
-                                let end_rel: u64 = |bytes|::min_u64(index +| 17u64, cgroup_rel.length);
-                                let span_start: u64 = |bytes|::min_u64(start +| 3u64, text.length);
-                                let span_end: u64 = |bytes|::min_u64(span_start +| end_rel, text.length);
+                        let match_offset: u64 = |byte_buffer|::find_bytes_from(cgroup_rel, "/omega-host.slice", 0u64);
+                        match match_offset < cgroup_rel.length {
+                            true -> {
+                                let end_rel: u64 = |byte_buffer|::min_u64(match_offset +| 17u64, cgroup_rel.length);
+                                let span_start: u64 = |byte_buffer|::min_u64(start +| 3u64, text.length);
+                                let span_end: u64 = |byte_buffer|::min_u64(span_start +| end_rel, text.length);
                                 match span_start <= span_end {
-                                    true -> |bytes|::ByteSpan { start: span_start, end: span_end },
-                                    false -> |bytes|::ByteSpan { start: span_start, end: span_start }
+                                    true -> |byte_buffer|::ByteSpan { start: span_start, end: span_end },
+                                    false -> |byte_buffer|::ByteSpan { start: span_start, end: span_start }
                                 }
                             },
-                            |bytes|::FindOutcome::NotFound ->
+                            false ->
                                 match line_end < text.length {
                                     true -> find_line_span(text, line_end + 1u64),
-                                    false -> |bytes|::ByteSpan { start: 0u64, end: 0u64 }
+                                    false -> |byte_buffer|::ByteSpan { start: 0u64, end: 0u64 }
                                 }
                         }
                     },
                     false ->
                         match line_end < text.length {
                             true -> find_line_span(text, line_end + 1u64),
-                            false -> |bytes|::ByteSpan { start: 0u64, end: 0u64 }
+                            false -> |byte_buffer|::ByteSpan { start: 0u64, end: 0u64 }
                         }
                 }
             }
@@ -98,12 +91,12 @@ public machine extract_omega_slice_path(
     ensures result <= out_path.length
     reaches none
 {
-    let found_span: |bytes|::ByteSpan = extract_omega_slice_span(groups_text);
+    let found_span: |byte_buffer|::ByteSpan = extract_omega_slice_span(groups_text);
     let outcome: u64 = match found_span.start < found_span.end {
         false -> 0u64,
         true -> {
-            let copied: u64 = |bytes|::copy_bytes(out_path, @groups_text[found_span.start..found_span.end]);
-            |bytes|::min_u64(copied, out_path.length)
+            let copied: u64 = |byte_buffer|::copy_bytes_into(out_path, @groups_text[found_span.start..found_span.end]);
+            |byte_buffer|::min_u64(copied, out_path.length)
         }
     };
     outcome
@@ -114,10 +107,7 @@ public machine parse_cpu_max_value(
 ) -> |host_ceiling|::OptionalCount
     reaches none
 {
-    let cpu_quota_source: @[u8] = cpu_max_text;
-    let cpu_quota_bounds: |bytes|::ByteSpan = |bytes|::trim_ascii_span(cpu_quota_source);
-    let cpu_quota_view: @[u8] = @cpu_quota_source[cpu_quota_bounds.start..cpu_quota_bounds.end];
-    let trimmed: @[u8] = cpu_quota_view;
+    let trimmed: @[u8] = |byte_buffer|::trim_ascii_bytes(cpu_max_text);
     let space_pos: u64 = skip_non_space(trimmed, 0u64);
     let outcome: |host_ceiling|::OptionalCount = match space_pos == 0u64 || space_pos >= trimmed.length {
         true -> |host_ceiling|::OptionalCount { has_value: false, value: 0u64 },
@@ -126,13 +116,13 @@ public machine parse_cpu_max_value(
             let rest_start: u64 = skip_space(trimmed, space_pos);
             let rest_end: u64 = skip_non_space(trimmed, rest_start);
             let period_slice: @[u8] = @trimmed[rest_start..rest_end];
-            match |bytes|::parse_u64_decimal(quota_slice) {
-                |bytes|::U64ParseOutcome::Invalid -> |host_ceiling|::OptionalCount { has_value: false, value: 0u64 },
-                |bytes|::U64ParseOutcome::Ok { value as quota } ->
-                    match |bytes|::parse_u64_decimal(period_slice) {
-                        |bytes|::U64ParseOutcome::Invalid -> |host_ceiling|::OptionalCount { has_value: false, value: 0u64 },
-                        |bytes|::U64ParseOutcome::Ok { value as period } -> {
-                            let safe_period: u64 = |bytes|::max_u64(period, 1u64);
+            match |byte_buffer|::parse_u64_decimal(quota_slice) {
+                |byte_buffer|::ParsedU64::Invalid -> |host_ceiling|::OptionalCount { has_value: false, value: 0u64 },
+                |byte_buffer|::ParsedU64::Ok { value as quota } ->
+                    match |byte_buffer|::parse_u64_decimal(period_slice) {
+                        |byte_buffer|::ParsedU64::Invalid -> |host_ceiling|::OptionalCount { has_value: false, value: 0u64 },
+                        |byte_buffer|::ParsedU64::Ok { value as period } -> {
+                            let safe_period: u64 = |byte_buffer|::max_u64(period, 1u64);
                             |host_ceiling|::OptionalCount { has_value: true, value: quota / safe_period }
                         }
                     }
@@ -150,7 +140,7 @@ public machine parse_cpu_max_value(
         reaches none
         terminates by text.length - position
     {
-        let selected_branch: bool8 = position < text.length && !|bytes|::is_ascii_whitespace(text[position]);
+        let selected_branch: bool8 = position < text.length && !|byte_buffer|::is_ascii_whitespace(text[position]);
         transition selected_branch {
             true -> skip_non_space(text, position + 1u64),
             false -> position
@@ -166,7 +156,7 @@ public machine parse_cpu_max_value(
         reaches none
         terminates by text.length - position
     {
-        let selected_branch: bool8 = position < text.length && |bytes|::is_ascii_whitespace(text[position]);
+        let selected_branch: bool8 = position < text.length && |byte_buffer|::is_ascii_whitespace(text[position]);
         transition selected_branch {
             true -> skip_space(text, position + 1u64),
             false -> position
@@ -192,24 +182,13 @@ public machine parse_proc_status_cpus_allowed(
         let outcome: |host_ceiling|::OptionalCount = match start >= text.length {
             true -> |host_ceiling|::OptionalCount { has_value: false, value: 0u64 },
             false -> {
-                let raw_end: u64 = match |bytes|::find_byte_from(text, 10u8, start) {
-                    |bytes|::FindOutcome::Found { index } -> index,
-                    |bytes|::FindOutcome::NotFound -> text.length
-                };
-                let line_end: u64 = match raw_end >= start && raw_end <= text.length {
-                    true -> raw_end,
-                    false -> text.length
-                };
+                let line_end: u64 = |byte_buffer|::find_byte_from(text, 10u8, start);
                 let status_raw_line: @[u8] = @text[start..line_end];
-                let status_line_length: u64 = |bytes|::trim_end_cr_length(status_raw_line);
-                let status_line_view: @[u8] = @status_raw_line[0..status_line_length];
-                let line: @[u8] = status_line_view;
-                match |bytes|::starts_with(line, "Cpus_allowed:") && line.length >= 13u64 {
+                let status_line_length: u64 = |byte_buffer|::trim_end_cr_length(status_raw_line);
+                let line: @[u8] = @status_raw_line[0..status_line_length];
+                match |byte_buffer|::bytes_starts_with(line, "Cpus_allowed:") && line.length >= 13u64 {
                     true -> {
-                        let processor_mask_source: @[u8] = @line[13..line.length];
-                        let processor_mask_bounds: |bytes|::ByteSpan = |bytes|::trim_ascii_span(processor_mask_source);
-                        let processor_mask_view: @[u8] = @processor_mask_source[processor_mask_bounds.start..processor_mask_bounds.end];
-                        let mask_text: @[u8] = processor_mask_view;
+                        let mask_text: @[u8] = |byte_buffer|::trim_ascii_bytes(@line[13..line.length]);
                         let bit_count: u64 = count_hex_mask_bits(mask_text, 0u64, mask_text.length, 0u64);
                         |host_ceiling|::OptionalCount { has_value: bit_count > 0u64, value: bit_count }
                     },
@@ -237,7 +216,7 @@ public machine parse_proc_status_cpus_allowed(
         let outcome: u64 = match remaining > 0u64 {
             false -> total,
             true -> {
-                let nibble: i8 = |bytes|::hex_nibble_value(mask_text[index]);
+                let nibble: i8 = |byte_buffer|::hex_nibble_value(mask_text[index]);
                 let pop: u64 = match nibble >= 0i8 && nibble < 16i8 {
                     false -> 0u64,
                     true -> {
@@ -274,13 +253,10 @@ public machine parse_proc_stat_nice_optional(
 ) -> OptionalNice
     reaches none
 {
-    let outcome: OptionalNice = match |bytes|::last_byte_index(stat_text, 41u8) {
-        |bytes|::FindOutcome::NotFound -> OptionalNice { has_value: false, value: 0i64 },
-        |bytes|::FindOutcome::Found { index } ->
-            match stat_text.length > 0u64 && index < stat_text.length - 1u64 {
-                false -> OptionalNice { has_value: false, value: 0i64 },
-                true -> extract_field_16(@stat_text[(index + 1u64)..stat_text.length], 0u64, 0u64)
-            }
+    let paren_offset: u64 = |byte_buffer|::rfind_byte(stat_text, 41u8);
+    let outcome: OptionalNice = match stat_text.length > 0u64 && paren_offset < stat_text.length - 1u64 {
+        false -> OptionalNice { has_value: false, value: 0i64 },
+        true -> extract_field_16(@stat_text[(paren_offset + 1u64)..stat_text.length], 0u64, 0u64)
     };
     outcome
 
@@ -300,9 +276,9 @@ public machine parse_proc_stat_nice_optional(
                 let token_end: u64 = skip_token(after_comm, token_start);
                 match field_index == 16u64 {
                     true ->
-                        match |bytes|::parse_i64_decimal(@after_comm[token_start..token_end]) {
-                            |bytes|::I64ParseOutcome::Ok { value } -> OptionalNice { has_value: true, value: value },
-                            |bytes|::I64ParseOutcome::Invalid -> OptionalNice { has_value: false, value: 0i64 }
+                        match |byte_buffer|::parse_i64_decimal(@after_comm[token_start..token_end]) {
+                            |byte_buffer|::ParsedI64::Ok { value } -> OptionalNice { has_value: true, value: value },
+                            |byte_buffer|::ParsedI64::Invalid -> OptionalNice { has_value: false, value: 0i64 }
                         },
                     false ->
                         match token_end > position {
@@ -324,7 +300,7 @@ public machine parse_proc_stat_nice_optional(
         reaches none
         terminates by text.length - position
     {
-        let selected_branch: bool8 = position < text.length && |bytes|::is_ascii_whitespace(text[position]);
+        let selected_branch: bool8 = position < text.length && |byte_buffer|::is_ascii_whitespace(text[position]);
         transition selected_branch {
             true -> skip_spaces(text, position + 1u64),
             false -> position
@@ -340,7 +316,7 @@ public machine parse_proc_stat_nice_optional(
         reaches none
         terminates by text.length - position
     {
-        let selected_branch: bool8 = position < text.length && !|bytes|::is_ascii_whitespace(text[position]);
+        let selected_branch: bool8 = position < text.length && !|byte_buffer|::is_ascii_whitespace(text[position]);
         transition selected_branch {
             true -> skip_token(text, position + 1u64),
             false -> position
@@ -358,7 +334,7 @@ public LinuxHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
         reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     {
         let topo: |topology|::CpuTopology = |topology|::query();
-        let logical_cpus: u64 = |bytes|::max_u64(topo.logical_cores, 1u64);
+        let logical_cpus: u64 = |byte_buffer|::max_u64(topo.logical_cores, 1u64);
         let cgroup_obs: |host_ceiling|::HostCeilingObservation = blocks? try_observe_cgroup(logical_cpus);
         transition cgroup_obs.has_cpus {
             true -> cgroup_obs,
@@ -397,34 +373,19 @@ public LinuxHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     {
-        let outcome: |host_ceiling|::HostCeilingObservation = match |bytes|::buffer_allocate(4096u64) {
-            |bytes|::BufferCreateOutcome::Failed -> make_empty_observation(logical_cpus),
-            |bytes|::BufferCreateOutcome::Ok { buffer as cgroup_buffer } ->
-                match blocks? |filesystem_helpers|::read_entire_file_exact("/proc/self/cgroup", move cgroup_buffer) {
-                    |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded_cgroup } -> {
-                        let cgroup_bytes: @[u8] = |pages|::as_slice::<u8>(@loaded_cgroup.run);
-                        let cgroup_slice: @[u8] = @cgroup_bytes[0..|bytes|::min_u64(loaded_cgroup.length, cgroup_bytes.length)];
-                        let slice_span: |bytes|::ByteSpan = extract_omega_slice_span(cgroup_slice);
-                        let result: |host_ceiling|::HostCeilingObservation = match slice_span.start < slice_span.end {
-                            false -> make_empty_observation(logical_cpus),
-                            true -> blocks? read_slice_cpu_max(logical_cpus, @cgroup_slice[slice_span.start..slice_span.end])
-                        };
-                        |bytes|::buffer_release(move loaded_cgroup);
-                        result
-                    },
-                    |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as failed } -> {
-                        |bytes|::buffer_release(move failed);
-                        make_empty_observation(logical_cpus)
-                    },
-                    |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as failed } -> {
-                        |bytes|::buffer_release(move failed);
-                        make_empty_observation(logical_cpus)
-                    },
-                    |filesystem_helpers|::BytesReadOutcome::Failed { buffer as failed } -> {
-                        |bytes|::buffer_release(move failed);
-                        make_empty_observation(logical_cpus)
-                    }
-                }
+        let outcome: |host_ceiling|::HostCeilingObservation = match blocks? |host_io|::read_whole_file("/proc/self/cgroup") {
+            |host_io|::FileReadOutcome::Missing -> make_empty_observation(logical_cpus),
+            |host_io|::FileReadOutcome::Failed { kind as _ } -> make_empty_observation(logical_cpus),
+            |host_io|::FileReadOutcome::Ok { contents as loaded_cgroup } -> {
+                let cgroup_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@loaded_cgroup);
+                let slice_span: |byte_buffer|::ByteSpan = extract_omega_slice_span(cgroup_slice);
+                let result: |host_ceiling|::HostCeilingObservation = match slice_span.start < slice_span.end {
+                    false -> make_empty_observation(logical_cpus),
+                    true -> blocks? read_slice_cpu_max(logical_cpus, @cgroup_slice[slice_span.start..slice_span.end])
+                };
+                |byte_buffer|::buffer_release(move loaded_cgroup);
+                result
+            }
         };
         outcome
     }
@@ -439,97 +400,37 @@ public LinuxHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     {
-        let outcome: |host_ceiling|::HostCeilingObservation = match |bytes|::buffer_allocate(512u64) {
-            |bytes|::BufferCreateOutcome::Failed -> make_empty_observation(logical_cpus),
-            |bytes|::BufferCreateOutcome::Ok { buffer as path_buffer } ->
-                match |bytes|::buffer_append_bytes(move path_buffer, "/sys/fs/cgroup") {
-                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                        |bytes|::buffer_release(move failed);
-                        make_empty_observation(logical_cpus)
-                    },
-                    |bytes|::BufferAppendOutcome::Ok { buffer as ok_prefix } ->
-                        match |bytes|::buffer_append_bytes(move ok_prefix, slice_path) {
-                            |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                                |bytes|::buffer_release(move failed);
-                                make_empty_observation(logical_cpus)
-                            },
-                            |bytes|::BufferAppendOutcome::Ok { buffer as ok_slice } ->
-                                match |bytes|::buffer_append_bytes(move ok_slice, "/cpu.max") {
-                                    |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
-                                        |bytes|::buffer_release(move failed);
-                                        make_empty_observation(logical_cpus)
-                                    },
-                                    |bytes|::BufferAppendOutcome::Ok { buffer as ready_path } ->
-                                        blocks? read_cpu_max_from_ready_path(logical_cpus, slice_path, move ready_path)
-                                }
+        let ready_path: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3("/sys/fs/cgroup", slice_path, "/cpu.max");
+        let result: |host_ceiling|::HostCeilingObservation = match blocks? |host_io|::read_whole_file(|byte_buffer|::buffer_as_bytes(@ready_path)) {
+            |host_io|::FileReadOutcome::Missing -> make_empty_observation(logical_cpus),
+            |host_io|::FileReadOutcome::Failed { kind as _ } -> make_empty_observation(logical_cpus),
+            |host_io|::FileReadOutcome::Ok { contents as loaded_max } -> {
+                let trimmed_max: @[u8] = |byte_buffer|::trim_ascii_bytes(|byte_buffer|::buffer_as_bytes(@loaded_max));
+                let parsed: |host_ceiling|::OptionalCount = parse_cpu_max_value(trimmed_max);
+                |byte_buffer|::buffer_release(move loaded_max);
+                match parsed.has_value {
+                    false -> make_empty_observation(logical_cpus),
+                    true ->
+                        |host_ceiling|::HostCeilingObservation {
+                            platform_kind: 3u8,
+                            logical_cpus: logical_cpus,
+                            has_cpus: true,
+                            cpus: parsed.value,
+                            affinity_ok: false,
+                            affinity_mask: 0u64,
+                            idle_class: false,
+                            has_job_affinity: false,
+                            job_affinity_mask: 0u64,
+                            is_background: false,
+                            cgroup_capped: true,
+                            nice_valid: false,
+                            nice_value: 0i64
                         }
                 }
+            }
         };
-        outcome
-
-        machine read_cpu_max_from_ready_path(
-            logical_cpus: u64,
-            slice_path: @[u8],
-            ready_path: |bytes|::DynamicBytes
-        ) -> |host_ceiling|::HostCeilingObservation
-            blocks?
-            crashes? Trap
-            crashes? Abort
-            reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
-            terminates?
-        {
-            let result: |host_ceiling|::HostCeilingObservation = match |bytes|::buffer_allocate(256u64) {
-                |bytes|::BufferCreateOutcome::Failed -> make_empty_observation(logical_cpus),
-                |bytes|::BufferCreateOutcome::Ok { buffer as cpu_max_buffer } -> {
-                    let path_bytes: @[u8] = |pages|::as_slice::<u8>(@ready_path.run);
-                    let path_slice: @[u8] = @path_bytes[0..|bytes|::min_u64(ready_path.length, path_bytes.length)];
-                    match blocks? |filesystem_helpers|::read_entire_file_exact(path_slice, move cpu_max_buffer) {
-                        |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded_max } -> {
-                            let max_bytes: @[u8] = |pages|::as_slice::<u8>(@loaded_max.run);
-                            let max_slice: @[u8] = @max_bytes[0..|bytes|::min_u64(loaded_max.length, max_bytes.length)];
-                            let trim_bounds: |bytes|::ByteSpan = |bytes|::trim_ascii_span(max_slice);
-                            let trimmed_max: @[u8] = @max_slice[trim_bounds.start..trim_bounds.end];
-                            let parsed: |host_ceiling|::OptionalCount = parse_cpu_max_value(trimmed_max);
-                            let built: |host_ceiling|::HostCeilingObservation = match parsed.has_value {
-                                false -> make_empty_observation(logical_cpus),
-                                true ->
-                                    |host_ceiling|::HostCeilingObservation {
-                                        platform_kind: 3u8,
-                                        logical_cpus: logical_cpus,
-                                        has_cpus: true,
-                                        cpus: parsed.value,
-                                        affinity_ok: false,
-                                        affinity_mask: 0u64,
-                                        idle_class: false,
-                                        has_job_affinity: false,
-                                        job_affinity_mask: 0u64,
-                                        is_background: false,
-                                        cgroup_capped: true,
-                                        nice_valid: false,
-                                        nice_value: 0i64
-                                    }
-                            };
-                            |bytes|::buffer_release(move loaded_max);
-                            built
-                        },
-                        |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as failed } -> {
-                            |bytes|::buffer_release(move failed);
-                            make_empty_observation(logical_cpus)
-                        },
-                        |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as failed } -> {
-                            |bytes|::buffer_release(move failed);
-                            make_empty_observation(logical_cpus)
-                        },
-                        |filesystem_helpers|::BytesReadOutcome::Failed { buffer as failed } -> {
-                            |bytes|::buffer_release(move failed);
-                            make_empty_observation(logical_cpus)
-                        }
-                    }
-                }
-            };
-            |bytes|::buffer_release(move ready_path);
-            result
-        }
+        |byte_buffer|::buffer_release(move ready_path);
+        result
     }
 
     machine observe_affinity_and_nice(
@@ -541,55 +442,23 @@ public LinuxHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     {
-        let affinity: |host_ceiling|::OptionalCount = match |bytes|::buffer_allocate(4096u64) {
-            |bytes|::BufferCreateOutcome::Failed -> |host_ceiling|::OptionalCount { has_value: false, value: 0u64 },
-            |bytes|::BufferCreateOutcome::Ok { buffer as status_buffer } ->
-                match blocks? |filesystem_helpers|::read_entire_file_exact("/proc/self/status", move status_buffer) {
-                    |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
-                        let status_bytes: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
-                        let status_slice: @[u8] = @status_bytes[0..|bytes|::min_u64(loaded.length, status_bytes.length)];
-                        let parsed_affinity: |host_ceiling|::OptionalCount = parse_proc_status_cpus_allowed(status_slice);
-                        |bytes|::buffer_release(move loaded);
-                        parsed_affinity
-                    },
-                    |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as failed } -> {
-                        |bytes|::buffer_release(move failed);
-                        |host_ceiling|::OptionalCount { has_value: false, value: 0u64 }
-                    },
-                    |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as failed } -> {
-                        |bytes|::buffer_release(move failed);
-                        |host_ceiling|::OptionalCount { has_value: false, value: 0u64 }
-                    },
-                    |filesystem_helpers|::BytesReadOutcome::Failed { buffer as failed } -> {
-                        |bytes|::buffer_release(move failed);
-                        |host_ceiling|::OptionalCount { has_value: false, value: 0u64 }
-                    }
-                }
+        let affinity: |host_ceiling|::OptionalCount = match blocks? |host_io|::read_whole_file("/proc/self/status") {
+            |host_io|::FileReadOutcome::Missing -> |host_ceiling|::OptionalCount { has_value: false, value: 0u64 },
+            |host_io|::FileReadOutcome::Failed { kind as _ } -> |host_ceiling|::OptionalCount { has_value: false, value: 0u64 },
+            |host_io|::FileReadOutcome::Ok { contents as loaded } -> {
+                let parsed_affinity: |host_ceiling|::OptionalCount = parse_proc_status_cpus_allowed(|byte_buffer|::buffer_as_bytes(@loaded));
+                |byte_buffer|::buffer_release(move loaded);
+                parsed_affinity
+            }
         };
-        let nice: OptionalNice = match |bytes|::buffer_allocate(1024u64) {
-            |bytes|::BufferCreateOutcome::Failed -> OptionalNice { has_value: false, value: 0i64 },
-            |bytes|::BufferCreateOutcome::Ok { buffer as stat_buffer } ->
-                match blocks? |filesystem_helpers|::read_entire_file_exact("/proc/self/stat", move stat_buffer) {
-                    |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
-                        let stat_bytes: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
-                        let stat_slice: @[u8] = @stat_bytes[0..|bytes|::min_u64(loaded.length, stat_bytes.length)];
-                        let parsed_nice: OptionalNice = parse_proc_stat_nice_optional(stat_slice);
-                        |bytes|::buffer_release(move loaded);
-                        parsed_nice
-                    },
-                    |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as failed } -> {
-                        |bytes|::buffer_release(move failed);
-                        OptionalNice { has_value: false, value: 0i64 }
-                    },
-                    |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as failed } -> {
-                        |bytes|::buffer_release(move failed);
-                        OptionalNice { has_value: false, value: 0i64 }
-                    },
-                    |filesystem_helpers|::BytesReadOutcome::Failed { buffer as failed } -> {
-                        |bytes|::buffer_release(move failed);
-                        OptionalNice { has_value: false, value: 0i64 }
-                    }
-                }
+        let nice: OptionalNice = match blocks? |host_io|::read_whole_file("/proc/self/stat") {
+            |host_io|::FileReadOutcome::Missing -> OptionalNice { has_value: false, value: 0i64 },
+            |host_io|::FileReadOutcome::Failed { kind as _ } -> OptionalNice { has_value: false, value: 0i64 },
+            |host_io|::FileReadOutcome::Ok { contents as loaded } -> {
+                let parsed_nice: OptionalNice = parse_proc_stat_nice_optional(|byte_buffer|::buffer_as_bytes(@loaded));
+                |byte_buffer|::buffer_release(move loaded);
+                parsed_nice
+            }
         };
         |host_ceiling|::HostCeilingObservation {
             platform_kind: 3u8,

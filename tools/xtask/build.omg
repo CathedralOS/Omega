@@ -10,7 +10,7 @@ use host_ceiling/host_ceiling_darwin.omg;
 use host_ceiling/host_ceiling_linux.omg;
 use host_ceiling/host_ceiling_windows.omg;
 use main.omg as app;
-use foundation/platform.omg as host_platform;
+use {xtask_shared}/host_platform.omg;
 use tests.omg as suite;
 use tests_integration.omg as integration_suite;
 use {omega}/build/dependency.omg;
