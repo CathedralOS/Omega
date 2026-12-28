@@ -150,6 +150,19 @@ pub fn plan_function_body(
     })
 }
 
+pub(crate) fn open_carried_body_facts(
+    body_facts: std::sync::Arc<physical_program::NativeBodyFacts>,
+    private_references: &[function_identity::MachineFunctionIdentity],
+) -> Result<
+    (
+        target_vocabulary::publication::SemanticEmissionFacts,
+        std::sync::Arc<installation_admission::PlannedInstallationResources>,
+    ),
+    &'static str,
+> {
+    std::sync::Arc::unwrap_or_clone(body_facts).into_framed_body_facts(private_references)
+}
+
 const fn select_nonempty_import_recipe(
     object_format: ObjectFormat,
     architecture: Architecture,
@@ -343,7 +356,7 @@ fn resources(
     }
 }
 
-fn plan_windows_internet_companion(
+pub(crate) fn plan_windows_internet_companion(
     imports: &[target::NormalizedImportLocatorRef<'_>],
 ) -> Option<crate::windows_internet::WindowsInternetProgram> {
     runtime_abi::needs_windows_internet_companion(imports.iter().copied())

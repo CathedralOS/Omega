@@ -97,6 +97,43 @@ pub(crate) struct FunctionLoopOptimizationReport {
     pub(crate) widened_loops: usize,
 }
 
+pub(crate) fn optimize_function_with_entry(
+    function: &mut SelectedFunction,
+    entry: target::X86FeatureSet,
+    environment: &ValidatedTargetRegisterEnvironment,
+    contracts: &SelectedProgramContracts,
+    machines: &mut super::MachineContexts<'_>,
+) -> bool {
+    let is_checked_assembly = contracts
+        .function_abi(function.machine)
+        .is_some_and(|abi| abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some());
+    if is_checked_assembly {
+        return false;
+    }
+    let is_x86_64 = environment.target().architecture == Architecture::X86_64;
+    let allow_runtime_versioning = is_x86_64
+        && matches!(
+            environment.target().object_format,
+            ObjectFormat::Elf | ObjectFormat::MachO | ObjectFormat::Coff
+        );
+    let mut function_rewritten = 0usize;
+    let structural = function.contracts.structural.clone();
+    if is_x86_64 && let Some(machine) = machines.for_function(function, entry) {
+        let report = optimize_with_machine(
+            function,
+            structural.as_ref(),
+            environment,
+            machine,
+            allow_runtime_versioning,
+        );
+        function_rewritten += report.widened_loops;
+    }
+    let scalar_report =
+        scalar_loop::optimize_function_scalar_loops(function, structural.as_ref(), environment);
+    function_rewritten += scalar_report.total_rewritten();
+    function_rewritten > 0
+}
+
 /// Analyze and optionally widen all qualifying counted 128- or 256-bit loops across
 /// `functions`, honoring both static deployment features and runtime
 /// `CpuFeatureProbe(Avx2)` dominance.

@@ -59,6 +59,12 @@ pub struct ValidatedPostAllocationOptimizationManifest {
 }
 
 impl ValidatedPostAllocationOptimizationManifest {
+    pub(crate) fn from_streamed_record(
+        record: std::sync::Arc<PostAllocationOptimizationManifest>,
+    ) -> Self {
+        Self { record }
+    }
+
     receipt_accessor_rows!(borrow ValidatedPostAllocationOptimizationManifest {
         record: &std::sync::Arc<PostAllocationOptimizationManifest>,
     });

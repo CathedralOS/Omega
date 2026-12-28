@@ -78,7 +78,7 @@ impl RetainedHandlerMeasurements {
         }
         Ok(Self { rows: collected })
     }
-    fn measure_guard(
+    pub(crate) fn measure_guard(
         &self,
         guard: &InstalledInterruptStackRequirement,
     ) -> Result<InstalledInterruptStackRequirement, &'static str> {

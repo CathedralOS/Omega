@@ -18,7 +18,7 @@ macro_rules! failed_display {
 
 pub(crate) use legalized_operations::{native_geometry, structural_inputs};
 #[path = "selection/selection.rs"]
-mod selection;
+pub(crate) mod selection;
 
 #[cfg(test)]
 use legalized_operations::structural_inputs::structural_reference_input::reference_formation_geometry;

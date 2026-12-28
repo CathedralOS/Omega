@@ -11,6 +11,35 @@ use physical_recipes::frame_protocol::{
 };
 use register_environment::ValidatedTargetRegisterEnvironment;
 use std::sync::Arc;
+pub(crate) struct EncodedFunctionFrameProtocol {
+    pub prologue: Vec<u8>,
+    pub epilogue: Vec<u8>,
+    pub prologue_steps: Vec<FrameProtocolStep>,
+    pub epilogue_steps: Vec<FrameProtocolStep>,
+}
+
+pub(crate) fn encode_single_frame_protocol(
+    recipe: &FrameRecipe,
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Result<EncodedFunctionFrameProtocol, TargetFrameProtocolEncodingError> {
+    let encoded = match recipe {
+        FrameRecipe::X86(recipe) => {
+            isa_x86_64::encode_planned_system_v_amd64_frame_protocol(environment.physical(), recipe)
+                .map_err(TargetFrameProtocolEncodingError::X86)?
+        }
+        FrameRecipe::Aarch64(recipe) => {
+            isa_aarch64::encode_planned_aapcs64_frame_protocol(environment.physical(), recipe)
+                .map_err(TargetFrameProtocolEncodingError::Aarch64)?
+        }
+    };
+    Ok(EncodedFunctionFrameProtocol {
+        prologue: encoded.prologue,
+        epilogue: encoded.epilogue,
+        prologue_steps: encoded.prologue_steps,
+        epilogue_steps: encoded.epilogue_steps,
+    })
+}
+
 pub(crate) fn encode_target_frame_protocols<Origin>(
     prepared: PlannedTargetFrameProtocols<Origin>,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -65,7 +94,7 @@ pub(crate) fn encode_target_frame_protocols<Origin>(
     Ok(plan)
 }
 
-fn append_steps(
+pub(crate) fn append_steps(
     arena: &mut Vec<FrameProtocolStep>,
     value: &[FrameProtocolStep],
 ) -> Result<FrameProtocolStepSpan, TargetFrameProtocolEncodingError> {
@@ -77,7 +106,7 @@ fn append_steps(
     Ok(FrameProtocolStepSpan { offset, length })
 }
 
-fn append(
+pub(crate) fn append(
     arena: &mut Vec<u8>,
     value: &[u8],
 ) -> Result<FrameProtocolByteSpan, TargetFrameProtocolEncodingError> {
@@ -100,6 +129,30 @@ pub enum FunctionBodyEncodingError {
     FrameProtocol(TargetFrameProtocolEncodingError),
     WindowsInternet(&'static str),
     FixedActivation(&'static str),
+}
+
+pub(crate) fn encode_body_bindings<FrameOrigin, ImportOrigin>(
+    body: physical_recipes::frame_protocol::PlannedFunctionBody<FrameOrigin, ImportOrigin>,
+) -> Result<
+    (
+        machine_code::import_code::EncodedBodyBindings,
+        PhysicalFrameProgram<FrameOrigin>,
+    ),
+    FunctionBodyEncodingError,
+> {
+    let bindings = machine_code::import_code::EncodedBodyBindings {
+        private_references: body.private_references.into(),
+        imports: Arc::new(crate::encoding::entries::imports::encode_import_program(
+            body.imports,
+        )),
+        windows_internet: body
+            .windows_internet
+            .map(crate::encoding::entries::windows_internet::encode_windows_internet_provider)
+            .transpose()
+            .map_err(FunctionBodyEncodingError::WindowsInternet)?
+            .map(Arc::new),
+    };
+    Ok((bindings, body.frame))
 }
 
 pub(super) fn encode_function_frame<FrameOrigin, ImportOrigin>(

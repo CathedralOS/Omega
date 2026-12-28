@@ -85,156 +85,9 @@ pub fn materialize_selected_fixed_occurrences(
     {
         return Err(FixedOccurrencesError::SourceMismatch);
     }
-    let keys = environment.selected_keys_ref();
-    let row = environment
-        .constraint(keys.copy_i64)
-        .ok_or(FixedOccurrencesError::ConstraintMismatch)?;
-    let copy_rows = CopyRows {
-        i64_row: row,
-        float64: keys
-            .copy_float64
-            .and_then(|key| environment.constraint(key)),
-        packed128: keys
-            .packed_copy_128_reg
-            .and_then(|key| environment.constraint(key)),
-        packed256: keys
-            .packed_copy_256_reg
-            .and_then(|key| environment.constraint(key)),
-        packed512: keys
-            .packed_copy_512_reg
-            .and_then(|key| environment.constraint(key)),
-    };
+    let copy_rows = resolve_copy_rows(environment)?;
     let base_plan = source.selected_plan();
     let function_count = base_plan.functions.len();
-    let process_function = |function_index: usize,
-                            scratch: &mut FixedOccurrenceScratch|
-     -> Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError> {
-        let function = &base_plan.functions[function_index];
-        let mut operand_count = 0usize;
-        let mut transport_count = 0usize;
-        let mut scan_count = 0usize;
-        let mut constrained_operand_bound = 0usize;
-        let mut tie_steps = 0usize;
-        let mut any_tied = false;
-        for block in &function.blocks {
-            scan_count = scan_count
-                .checked_add(block.instructions.len())
-                .and_then(|total| total.checked_add(1))
-                .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-            for successor in selected_instructions::terminator_successors(&block.terminator) {
-                transport_count = transport_count
-                    .checked_add(successor.bindings.len())
-                    .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-                if let Some(case) = &successor.structural_case {
-                    transport_count = transport_count
-                        .checked_add(case.payloads.len())
-                        .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-                }
-            }
-            let term = selected_instructions::terminator_instruction(&block.terminator);
-            for instruction in block.instructions.iter().chain(std::iter::once(term)) {
-                let arity = instruction.operands.len();
-                operand_count = operand_count
-                    .checked_add(arity)
-                    .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-                let mut has_fixed = false;
-                let mut ties = 0usize;
-                for operand in &instruction.operands {
-                    has_fixed |= operand.fixed_view.is_some();
-                    if operand.tied_to.is_some() {
-                        ties += 1;
-                    }
-                }
-                if has_fixed {
-                    constrained_operand_bound = constrained_operand_bound
-                        .checked_add(arity)
-                        .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-                }
-                if ties > 0 {
-                    any_tied = true;
-                }
-                let step = arity
-                    .checked_mul(2)
-                    .and_then(|base| {
-                        if ties == 0 {
-                            Some(base)
-                        } else {
-                            base.checked_add(
-                                ties.checked_mul(arity)?
-                                    .checked_mul(arity.checked_add(1)?)?
-                                    .checked_mul(2)?,
-                            )
-                        }
-                    })
-                    .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-                tie_steps = tie_steps
-                    .checked_add(step)
-                    .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-            }
-        }
-        let register_depth =
-            usize::BITS as usize - constrained_operand_bound.max(1).leading_zeros() as usize;
-        let settlement_steps = function
-            .blocks
-            .len()
-            .checked_mul(function.boundary_settlements.len())
-            .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-        let steps = scan_count
-            .checked_mul(10)
-            .and_then(|steps| {
-                steps.checked_add(operand_count.checked_mul(register_depth.checked_add(16)?)?)
-            })
-            .and_then(|steps| {
-                steps.checked_add(
-                    transport_count.checked_mul(register_depth.checked_mul(2)?.checked_add(4)?)?,
-                )
-            })
-            .and_then(|steps| {
-                steps.checked_add(
-                    function
-                        .virtual_registers
-                        .len()
-                        .checked_mul(register_depth.checked_add(4)?)?,
-                )
-            })
-            .and_then(|steps| {
-                steps.checked_add(
-                    constrained_operand_bound
-                        .checked_mul(register_depth.checked_mul(4)?.checked_add(12)?)?,
-                )
-            })
-            .and_then(|steps| steps.checked_add(tie_steps))
-            .and_then(|steps| steps.checked_add(settlement_steps))
-            .and_then(|steps| steps.checked_add(function_count))
-            .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-        let required_budget = super::required_rewrite_budget(base_plan, function, budget)
-            .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-        let registers_len = function.virtual_registers.len();
-        super::charge_steps(
-            steps,
-            required_budget,
-            || FixedOccurrencesError::IdentityOverflow,
-            || FixedOccurrencesError::WorkBudgetExceeded {
-                function: function_index,
-                required: steps,
-                limit: required_budget.validation_steps(),
-                registers: registers_len,
-                operands: operand_count,
-                transports: transport_count,
-                tie_steps,
-                settlement_steps,
-            },
-        )?;
-        rewrite_function_with_counts(
-            function,
-            copy_rows,
-            constrained_operand_bound,
-            any_tied,
-            scan_count,
-            operand_count,
-            scratch,
-        )
-    };
     let updates = crate::allocation::map_function_tiles(
         function_count,
         |index| {
@@ -243,7 +96,17 @@ pub fn materialize_selected_fixed_occurrences(
                 + function.blocks.len() * size_of::<PreparedInstruction>()
         },
         FixedOccurrenceScratch::default,
-        |scratch, index| process_function(index, scratch),
+        |scratch, index| {
+            process_single_function_fixed_occurrences(
+                base_plan,
+                &base_plan.functions[index],
+                index,
+                function_count,
+                copy_rows,
+                budget,
+                scratch,
+            )
+        },
     );
     let mut transformed = base_plan.clone();
     for (index, result) in updates.enumerate() {
@@ -257,6 +120,192 @@ pub fn materialize_selected_fixed_occurrences(
         source,
         transformed
     ))
+}
+
+/// Materialize non-local fixed-view occurrences for one streamed function using
+/// recycled worker scratch without cloning whole plans or hashing per-function
+/// rewrite receipts.
+pub(crate) fn materialize_single_function_fixed_occurrences(
+    base_plan: &SelectedInstructionPlan,
+    function: &SelectedFunction,
+    function_index: usize,
+    function_count: usize,
+    environment: &ValidatedTargetRegisterEnvironment,
+    budget: OptimizationWorkBudget,
+    scratch: &mut FixedOccurrenceScratch,
+) -> Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError> {
+    if base_plan.target != environment.target() {
+        return Err(FixedOccurrencesError::SourceMismatch);
+    }
+    let copy_rows = resolve_copy_rows(environment)?;
+    process_single_function_fixed_occurrences(
+        base_plan,
+        function,
+        function_index,
+        function_count,
+        copy_rows,
+        budget,
+        scratch,
+    )
+}
+
+fn resolve_copy_rows(
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Result<CopyRows<'_>, FixedOccurrencesError> {
+    let keys = environment.selected_keys_ref();
+    let row = environment
+        .constraint(keys.copy_i64)
+        .ok_or(FixedOccurrencesError::ConstraintMismatch)?;
+    Ok(CopyRows {
+        i64_row: row,
+        float64: keys
+            .copy_float64
+            .and_then(|key| environment.constraint(key)),
+        packed128: keys
+            .packed_copy_128_reg
+            .and_then(|key| environment.constraint(key)),
+        packed256: keys
+            .packed_copy_256_reg
+            .and_then(|key| environment.constraint(key)),
+        packed512: keys
+            .packed_copy_512_reg
+            .and_then(|key| environment.constraint(key)),
+    })
+}
+
+fn process_single_function_fixed_occurrences(
+    base_plan: &SelectedInstructionPlan,
+    function: &SelectedFunction,
+    function_index: usize,
+    function_count: usize,
+    copy_rows: CopyRows<'_>,
+    budget: OptimizationWorkBudget,
+    scratch: &mut FixedOccurrenceScratch,
+) -> Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError> {
+    let mut operand_count = 0usize;
+    let mut transport_count = 0usize;
+    let mut scan_count = 0usize;
+    let mut constrained_operand_bound = 0usize;
+    let mut tie_steps = 0usize;
+    let mut any_tied = false;
+    for block in &function.blocks {
+        scan_count = scan_count
+            .checked_add(block.instructions.len())
+            .and_then(|total| total.checked_add(1))
+            .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+        for successor in selected_instructions::terminator_successors(&block.terminator) {
+            transport_count = transport_count
+                .checked_add(successor.bindings.len())
+                .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+            if let Some(case) = &successor.structural_case {
+                transport_count = transport_count
+                    .checked_add(case.payloads.len())
+                    .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+            }
+        }
+        let term = selected_instructions::terminator_instruction(&block.terminator);
+        for instruction in block.instructions.iter().chain(std::iter::once(term)) {
+            let arity = instruction.operands.len();
+            operand_count = operand_count
+                .checked_add(arity)
+                .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+            let mut has_fixed = false;
+            let mut ties = 0usize;
+            for operand in &instruction.operands {
+                has_fixed |= operand.fixed_view.is_some();
+                if operand.tied_to.is_some() {
+                    ties += 1;
+                }
+            }
+            if has_fixed {
+                constrained_operand_bound = constrained_operand_bound
+                    .checked_add(arity)
+                    .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+            }
+            if ties > 0 {
+                any_tied = true;
+            }
+            let step = arity
+                .checked_mul(2)
+                .and_then(|base| {
+                    if ties == 0 {
+                        Some(base)
+                    } else {
+                        base.checked_add(
+                            ties.checked_mul(arity)?
+                                .checked_mul(arity.checked_add(1)?)?
+                                .checked_mul(2)?,
+                        )
+                    }
+                })
+                .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+            tie_steps = tie_steps
+                .checked_add(step)
+                .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+        }
+    }
+    let register_depth =
+        usize::BITS as usize - constrained_operand_bound.max(1).leading_zeros() as usize;
+    let settlement_steps = function
+        .blocks
+        .len()
+        .checked_mul(function.boundary_settlements.len())
+        .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+    let steps = scan_count
+        .checked_mul(10)
+        .and_then(|steps| {
+            steps.checked_add(operand_count.checked_mul(register_depth.checked_add(16)?)?)
+        })
+        .and_then(|steps| {
+            steps.checked_add(
+                transport_count.checked_mul(register_depth.checked_mul(2)?.checked_add(4)?)?,
+            )
+        })
+        .and_then(|steps| {
+            steps.checked_add(
+                function
+                    .virtual_registers
+                    .len()
+                    .checked_mul(register_depth.checked_add(4)?)?,
+            )
+        })
+        .and_then(|steps| {
+            steps.checked_add(
+                constrained_operand_bound
+                    .checked_mul(register_depth.checked_mul(4)?.checked_add(12)?)?,
+            )
+        })
+        .and_then(|steps| steps.checked_add(tie_steps))
+        .and_then(|steps| steps.checked_add(settlement_steps))
+        .and_then(|steps| steps.checked_add(function_count))
+        .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+    let required_budget = super::required_rewrite_budget(base_plan, function, budget)
+        .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+    let registers_len = function.virtual_registers.len();
+    super::charge_steps(
+        steps,
+        required_budget,
+        || FixedOccurrencesError::IdentityOverflow,
+        || FixedOccurrencesError::WorkBudgetExceeded {
+            function: function_index,
+            required: steps,
+            limit: required_budget.validation_steps(),
+            registers: registers_len,
+            operands: operand_count,
+            transports: transport_count,
+            tie_steps,
+            settlement_steps,
+        },
+    )?;
+    rewrite_function_with_counts(
+        function,
+        copy_rows,
+        constrained_operand_bound,
+        any_tied,
+        scan_count,
+        operand_count,
+        scratch,
+    )
 }
 
 fn block_index_by_id(
@@ -1046,7 +1095,7 @@ fn take_identity(next: &mut u32) -> Result<u32, FixedOccurrencesError> {
 const NO_ROSTER_INDEX: u32 = u32::MAX;
 
 #[derive(Default)]
-struct FixedOccurrenceScratch {
+pub(crate) struct FixedOccurrenceScratch {
     before: Vec<SelectedInstruction>,
     after: Vec<SelectedInstruction>,
     registers: Vec<PreparedOccurrenceRegister>,

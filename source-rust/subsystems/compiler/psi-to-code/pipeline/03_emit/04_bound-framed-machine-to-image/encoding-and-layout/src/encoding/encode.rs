@@ -87,9 +87,9 @@
 //! ```
 
 #[path = "body/body.rs"]
-mod body;
+pub(crate) mod body;
 #[path = "entries/entries.rs"]
-mod entries;
+pub(crate) mod entries;
 
 #[cfg(feature = "test-support")]
 pub mod test_support;

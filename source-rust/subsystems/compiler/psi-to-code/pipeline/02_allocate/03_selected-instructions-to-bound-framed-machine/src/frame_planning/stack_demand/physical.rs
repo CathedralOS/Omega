@@ -14,6 +14,290 @@ use target::Architecture;
 use target_vocabulary::{CallSiteOwner, NativeCallTarget};
 use terminal_semantics::callable_values::{CallableInvocationSite, CallableInvocationTarget};
 
+/// Compact per-function stack demand record captured during Stage 06 streaming.
+/// Retains unresolved callable invocation sites so `finalize_physical_stack_program`
+/// can resolve stack demand for either the root entry or any fixed-activation worker
+/// entry without retaining `SelectedFunction` or `MachineRows`.
+#[derive(Debug, Clone)]
+pub struct StreamedStackFunctionRecord {
+    pub machine: semantic_vocabulary::MachineId,
+    local_base_bytes: u32,
+    hosted_instruction: bool,
+    direct_calls: Vec<PhysicalStackCall>,
+    callable_calls: Vec<StreamedCallableStackSite>,
+    // Order tag preserving exact call order across direct and callable calls.
+    call_order: Vec<(bool, u32)>,
+    foreign_calls: Vec<PhysicalForeignStackCall>,
+}
+
+#[derive(Debug, Clone)]
+struct StreamedCallableStackSite {
+    owner: CallSiteOwner,
+    callee: semantic_vocabulary::ValueId,
+    contract: semantic_vocabulary::CallableContractId,
+    caller_live_bytes: u32,
+}
+
+pub(crate) fn capture_streamed_function(
+    target: target::NativeTarget,
+    function: &selected_instructions::SelectedFunction,
+    layout: &machine_code::FunctionTargetFrameLayout,
+    machine: post_allocation_machine::PostAllocationMachineFunction<'_>,
+) -> Result<StreamedStackFunctionRecord, &'static str> {
+    if layout.machine != function.machine {
+        return Err("physical stack function has no frame geometry");
+    }
+    if machine.machine != function.machine {
+        return Err("physical stack function has no allocated instructions");
+    }
+    let linkage = if target.architecture == Architecture::X86_64 {
+        8
+    } else {
+        0
+    };
+    let frame_bytes =
+        u32::try_from(layout.frame_size_bytes).map_err(|_| "physical frame exceeds u32")?;
+    let mut temporary = 0;
+    let mut hosted_instruction = false;
+    for instruction in machine.instructions() {
+        hosted_instruction |= target.architecture == Architecture::Aarch64
+            && instruction.alternative.key.family
+                == selected_instructions::MachineAlternativeFamily::CpuFeatureProbe;
+        if let MachineEncodedStackEffect::TemporaryBytesV1 { byte_count, .. } =
+            instruction.alternative.encoded.stack
+        {
+            temporary = temporary.max(u32::from(byte_count));
+        }
+    }
+    let local_base_bytes = frame_bytes
+        .checked_add(temporary)
+        .ok_or("physical stack peak overflows")?;
+    let caller_live_bytes = frame_bytes
+        .checked_add(linkage)
+        .ok_or("physical call stack overflows")?;
+    let sorted_calls = (!function.calls.is_sorted_by_key(|call| call.instruction)).then(|| {
+        let mut sorted = function.calls.iter().collect::<Vec<_>>();
+        sorted.sort_by_key(|call| call.instruction);
+        sorted
+    });
+    let mut direct_calls = Vec::with_capacity(function.calls.len());
+    let mut callable_calls = Vec::new();
+    let mut call_order = Vec::with_capacity(function.calls.len());
+    for instruction in function.instructions_and_terminators() {
+        let Some(selected_target) = instruction.kind.call_target() else {
+            continue;
+        };
+        let edge_caller_live_bytes =
+            if matches!(instruction.kind, SelectedInstructionKind::TailCall { .. }) {
+                0
+            } else {
+                caller_live_bytes
+            };
+        let call = if let Some(sorted) = sorted_calls.as_deref() {
+            let first = sorted.partition_point(|call| call.instruction < instruction.id);
+            sorted
+                .get(first)
+                .copied()
+                .filter(|call| call.instruction == instruction.id)
+        } else {
+            let first = function
+                .calls
+                .partition_point(|call| call.instruction < instruction.id);
+            function
+                .calls
+                .get(first)
+                .filter(|call| call.instruction == instruction.id)
+        }
+        .ok_or("physical call has no retained call contract")?;
+        match (&call.call.target, selected_target) {
+            (NativeCallTarget::Machine(target_machine), SelectedCallTarget::Machine(selected))
+                if *target_machine == selected =>
+            {
+                let edge_index = direct_calls.len() as u32;
+                direct_calls.push(PhysicalStackCall {
+                    target: *target_machine,
+                    owner: call.owner,
+                    caller_live_bytes: edge_caller_live_bytes,
+                });
+                call_order.push((false, edge_index));
+            }
+            (
+                NativeCallTarget::Callable { callee, contract },
+                SelectedCallTarget::Callable { contract: selected },
+            ) if *contract == selected => {
+                let site_index = callable_calls.len() as u32;
+                callable_calls.push(StreamedCallableStackSite {
+                    owner: call.owner,
+                    callee: *callee,
+                    contract: *contract,
+                    caller_live_bytes: edge_caller_live_bytes,
+                });
+                call_order.push((true, site_index));
+            }
+            _ => return Err("physical call changed its retained target"),
+        }
+    }
+    let roster = if function.normalized_foreign_calls.len() <= 4 {
+        None
+    } else {
+        Some(SelectedInstructionRoster::new(function.blocks.iter()))
+    };
+    let mut foreign_calls = Vec::with_capacity(function.normalized_foreign_calls.len());
+    for call in &function.normalized_foreign_calls {
+        let retained = if let Some(roster) = roster.as_ref() {
+            roster.contains(call.instruction)
+        } else {
+            function
+                .blocks
+                .instruction_block(call.instruction)
+                .is_some()
+                || function
+                    .blocks
+                    .iter()
+                    .any(|block| terminator_instruction(&block.terminator).id == call.instruction)
+        };
+        if !retained {
+            return Err("physical foreign call has no retained instruction");
+        }
+        let binding = &call.call.binding;
+        let extent = ForeignStackExtent::from_binding(binding);
+        let committed = layout
+            .frame_size_bytes
+            .checked_sub(layout.red_zone_resident_bytes)
+            .and_then(|bytes| {
+                bytes.checked_add(if binding.system_call().is_none() {
+                    u64::from(linkage)
+                } else {
+                    0
+                })
+            })
+            .ok_or("physical foreign stack extent overflows")?;
+        foreign_calls.push(PhysicalForeignStackCall {
+            owner: call.invocation_site.into(),
+            caller_live_bytes: u32::try_from(committed)
+                .map_err(|_| "physical foreign stack exceeds u32")?,
+            extent,
+            invoked_callbacks: call
+                .call
+                .callbacks
+                .iter()
+                .filter(|callback| callback.registrar_invokes_callback)
+                .map(|callback| callback.callback_function)
+                .collect(),
+        });
+    }
+    Ok(StreamedStackFunctionRecord {
+        machine: function.machine,
+        local_base_bytes,
+        hosted_instruction,
+        direct_calls,
+        callable_calls,
+        call_order,
+        foreign_calls,
+    })
+}
+
+pub fn finalize_physical_stack_program(
+    records: &[StreamedStackFunctionRecord],
+    contracts: &selected_instructions::SelectedProgramContracts,
+    psi: terminal_psi::TerminalPsiIdentity,
+    target: target::NativeTarget,
+    entry: semantic_vocabulary::MachineId,
+) -> Result<PhysicalStackProgram, &'static str> {
+    let invocations = contracts
+        .execution()
+        .and_then(|facts| facts.callable_invocations_from(entry))
+        .ok_or("stack entry has no prepared callable invocation context")?;
+    let sorted_by_machine = records
+        .windows(2)
+        .all(|pair| pair[0].machine < pair[1].machine);
+    let has_retained_function = |target_machine: semantic_vocabulary::MachineId| -> bool {
+        let probe = target_machine.get().saturating_sub(1) as usize;
+        if let Some(record) = records.get(probe)
+            && record.machine == target_machine
+        {
+            return true;
+        }
+        if sorted_by_machine {
+            records
+                .binary_search_by_key(&target_machine, |record| record.machine)
+                .is_ok()
+        } else {
+            records
+                .iter()
+                .any(|record| record.machine == target_machine)
+        }
+    };
+    let mut functions = Vec::with_capacity(records.len());
+    for record in records {
+        let mut local = record.local_base_bytes;
+        let mut calls = Vec::with_capacity(record.call_order.len());
+        for &(is_callable, edge_index) in &record.call_order {
+            if !is_callable {
+                let edge = &record.direct_calls[edge_index as usize];
+                if !has_retained_function(edge.target) {
+                    return Err("physical stack call target has no retained function");
+                }
+                let live_bytes = edge.caller_live_bytes;
+                calls.push(edge.clone());
+                local = local.max(live_bytes);
+            } else {
+                let site_record = &record.callable_calls[edge_index as usize];
+                let site = call_site(site_record.owner)?;
+                let Some(invocation) = invocations.site(record.machine, site) else {
+                    if invocations
+                        .reached_machines
+                        .binary_search(&record.machine)
+                        .is_ok()
+                    {
+                        return Err("callable stack demand lost its reached occurrence");
+                    }
+                    continue;
+                };
+                if invocation.invocation.target
+                    != CallableInvocationTarget::Value(site_record.callee, site_record.contract)
+                {
+                    return Err("callable stack demand changed its evaluated code or contract");
+                }
+                if !invocation.targets_are_resolved() {
+                    return Err(
+                        "callable stack demand has unresolved code and no physical ceiling",
+                    );
+                }
+                for &target_machine in &invocation.selected_machines {
+                    if !has_retained_function(target_machine) {
+                        return Err("physical stack call target has no retained function");
+                    }
+                    calls.push(PhysicalStackCall {
+                        target: target_machine,
+                        owner: site_record.owner,
+                        caller_live_bytes: site_record.caller_live_bytes,
+                    });
+                    local = local.max(site_record.caller_live_bytes);
+                }
+            }
+        }
+        functions.push(PhysicalStackFunction {
+            machine: record.machine,
+            local: if record.hosted_instruction {
+                LocalStackExtent::HostedInstruction {
+                    known_bytes: u64::from(local),
+                }
+            } else {
+                LocalStackExtent::Finite(u64::from(local))
+            },
+            calls,
+            foreign_calls: record.foreign_calls.clone(),
+        });
+    }
+    Ok(PhysicalStackProgram {
+        psi,
+        target,
+        entry,
+        functions,
+    })
+}
+
 pub fn plan_physical_stack_program(
     frame: &PhysicalFrameProgram,
 ) -> Result<PhysicalStackProgram, &'static str> {

@@ -358,7 +358,7 @@ fn check_address_fields(
     Ok(())
 }
 
-fn place_image_address(
+pub(crate) fn place_image_address(
     machine: MachineId,
     block: SelectedBlockId,
     instruction: &machine_code::FunctionFragmentInstructionSpan,
@@ -394,7 +394,7 @@ fn section_coordinate(
         .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)
 }
 
-fn resolve(
+pub(crate) fn resolve(
     architecture: Architecture,
     caller: MachineId,
     block: SelectedBlockId,
@@ -538,7 +538,7 @@ fn resolve(
     })
 }
 
-pub(super) fn resolve_foreign(
+pub(crate) fn resolve_foreign(
     architecture: Architecture,
     caller: MachineId,
     block: SelectedBlockId,

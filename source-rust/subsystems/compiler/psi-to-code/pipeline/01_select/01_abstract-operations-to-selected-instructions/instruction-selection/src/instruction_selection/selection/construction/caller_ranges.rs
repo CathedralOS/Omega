@@ -281,7 +281,7 @@ fn join_inputs<Key: Ord>(
     Some(range)
 }
 
-pub(super) fn expected_sites(
+pub(crate) fn expected_sites(
     contracts: &SelectedProgramContracts,
     legalized: &BoundExecutionPlan<'_>,
 ) -> Vec<MachineId> {
@@ -313,7 +313,7 @@ type CallRecord = (MachineId, Option<(Site, std::ops::Range<usize>)>);
 /// A range owns its call records and scalar argument slab. No references to
 /// selected instructions cross the selection worker boundary in these facts.
 #[derive(Default)]
-pub(super) struct CallerFacts {
+pub(crate) struct CallerFacts {
     calls: Vec<CallRecord>,
     inputs: Vec<Option<Input>>,
     formals: Vec<Formal>,
@@ -321,7 +321,7 @@ pub(super) struct CallerFacts {
 }
 
 impl CallerFacts {
-    pub(super) fn record(
+    pub(crate) fn record(
         &mut self,
         caller: &SelectedFunctionBundle,
         contracts: &SelectedProgramContracts,
@@ -397,11 +397,12 @@ impl CallerFacts {
     }
 }
 
-pub(super) struct Updates(Vec<(Parameter, ValueRange)>);
+#[derive(Default)]
+pub(crate) struct Updates(Vec<(Parameter, ValueRange)>);
 
 /// Only compact records participate in the global solve. Graph ownership
 /// stays with the producer until individual functions consume the result.
-pub(super) fn resolve(expected: &[MachineId], facts: Vec<CallerFacts>) -> Option<Updates> {
+pub(crate) fn resolve(expected: &[MachineId], facts: Vec<CallerFacts>) -> Option<Updates> {
     if expected.is_empty() {
         return Some(Updates(Vec::new()));
     }
@@ -457,7 +458,7 @@ pub(super) fn resolve(expected: &[MachineId], facts: Vec<CallerFacts>) -> Option
 impl Updates {
     // Refine a parameter and its canonical, single-definition copies together.
     // Never introduce a new register into the projected range table.
-    pub(super) fn apply(&self, bundle: &mut SelectedFunctionBundle) {
+    pub(crate) fn apply(&self, bundle: &mut SelectedFunctionBundle) {
         let machine = bundle.function.machine;
         let start = self.0.partition_point(|row| row.0.machine < machine);
         let count = self.0[start..].partition_point(|row| row.0.machine == machine);

@@ -35,7 +35,7 @@ mod layout_replay;
 mod scalar;
 
 fn check_missing_framed_reference(
-    physical: &crate::driver::register::compile_body::PreparedPhysicalBody,
+    physical: &crate::driver::register::compile_body::StreamedPhysicalBody,
     callback: function_identity::MachineFunctionIdentity,
 ) {
     let admitted = physical_program::NativeBodyFacts::retain_selected_body_facts(
@@ -81,7 +81,7 @@ fn emit_body_inspecting_physical<'execution>(
     retain_native_stage_inputs: bool,
     selections: &optimization_core::PostTerminalOptimizationSelections,
     inspect_target: impl FnOnce(&native_body_plan::NativeBodyPlan),
-    inspect_physical: impl FnOnce(&crate::driver::register::compile_body::PreparedPhysicalBody),
+    inspect_physical: impl FnOnce(&crate::driver::register::compile_body::StreamedPhysicalBody),
 ) -> (
     crate::driver::register::compile_body::BodyObject,
     provider_admission::AdmittedNativeProviders<'execution>,
@@ -104,7 +104,7 @@ fn emit_body_with_target<'execution>(
     selections: &optimization_core::PostTerminalOptimizationSelections,
     validation_limit: u64,
     inspect_target: impl FnOnce(&target_lowering::TargetLoweringOutput),
-    inspect_physical: impl FnOnce(&crate::driver::register::compile_body::PreparedPhysicalBody),
+    inspect_physical: impl FnOnce(&crate::driver::register::compile_body::StreamedPhysicalBody),
 ) -> (
     crate::driver::register::compile_body::BodyObject,
     provider_admission::AdmittedNativeProviders<'execution>,
@@ -144,7 +144,7 @@ fn emit_body_with_target<'execution>(
     if !retain_native_stage_inputs {
         target.release_replay();
     }
-    let physical = crate::driver::register::compile_body::prepare_physical_body(
+    let physical = crate::driver::register::compile_body::stream_physical_body_for_unit_fixture(
         target,
         None,
         Vec::new(),
@@ -162,12 +162,10 @@ fn emit_body_with_target<'execution>(
         }
     });
     inspect_physical(&physical);
-    // A physical program whose machine plan differs from the one the frame
-    // was planned for cannot take the installation resources.
+    // A physical program whose identity or machine plan differs from the one
+    // the frame was planned for cannot take the installation resources.
     let mut other_physical = physical.stage.program().frame.instructions.clone();
-    Arc::make_mut(&mut other_physical.machine)
-        .rows
-        .edit(|functions| functions.clear());
+    other_physical.identity[0] ^= 1;
     assert_eq!(
         installation_admission::BoundInstallationAuthority::verify(
             &other_physical,
@@ -189,58 +187,48 @@ fn emit_body_with_target<'execution>(
             None,
         )
         .unwrap();
-    let mut other_program = bound.stage.program().frame.instructions.identity;
+    let mut other_program = bound.stage.bound.program().frame.instructions.identity;
     other_program[0] ^= 1;
-    let frame_plan = bound.stage.program().frame.frame.shared_plan();
-    assert!(bound.stage.installations().matches_frame(
-        bound.stage.program().frame.instructions.identity,
+    let frame_plan = bound.stage.bound.program().frame.frame.shared_plan();
+    assert!(bound.stage.bound.installations().matches_frame(
+        bound.stage.bound.program().frame.instructions.identity,
         &frame_plan
     ));
     assert!(
         !bound
             .stage
+            .bound
             .installations()
             .matches_frame(other_program, &frame_plan)
     );
     // A separately built copy of the same plan still matches; a changed plan does not.
-    assert!(bound.stage.installations().matches_frame(
-        bound.stage.program().frame.instructions.identity,
+    assert!(bound.stage.bound.installations().matches_frame(
+        bound.stage.bound.program().frame.instructions.identity,
         &Arc::new((*frame_plan).clone())
     ));
-    assert!(!bound.stage.installations().matches_frame(
-        bound.stage.program().frame.instructions.identity,
+    assert!(!bound.stage.bound.installations().matches_frame(
+        bound.stage.bound.program().frame.instructions.identity,
         &other_frame_plan(&frame_plan),
     ));
-    let audit_frame = retain_native_stage_inputs.then(|| bound.stage.program().frame.frame.clone());
-    let (original, projection) =
-        crate::driver::register::compile_body::encode_physical_body(bound, &observation)
-            .and_then(|encoded| {
-                let original = encoded.original_encoding_weak();
-                let projection =
-                    crate::driver::register::compile_body::publish_encoded_body_for_unit_fixture(
-                        encoded,
-                        &observation,
-                    )?;
-                assert_eq!(
-                    original.upgrade().is_some(),
-                    retain_native_stage_inputs,
-                    "ordinary publication releases the encoded instruction program"
-                );
-                Ok((original, projection))
-            })
-            .unwrap_or_else(|error| match error {
-                crate::driver::register::compile_body::BodyEmissionError::Physical(error) => {
-                    panic!("constant encoding: {error}")
-                }
-                crate::driver::register::compile_body::BodyEmissionError::Installation(error) => {
-                    panic!("constant installation: {error}")
-                }
-                crate::driver::register::compile_body::BodyEmissionError::Object(errors) => {
-                    panic!("constant publication: {errors:?}")
-                }
-            });
+    let audit_frame =
+        retain_native_stage_inputs.then(|| bound.stage.bound.program().frame.frame.clone());
+    let projection = crate::driver::register::compile_body::publish_streamed_body_for_unit_fixture(
+        bound,
+        &observation,
+    )
+    .unwrap_or_else(|error| match error {
+        crate::driver::register::compile_body::BodyEmissionError::Physical(error) => {
+            panic!("constant publication: {error}")
+        }
+        crate::driver::register::compile_body::BodyEmissionError::Installation(error) => {
+            panic!("constant installation: {error}")
+        }
+        crate::driver::register::compile_body::BodyEmissionError::Object(errors) => {
+            panic!("constant publication: {errors:?}")
+        }
+    });
     assert_eq!(
-        original.upgrade().is_some(),
+        projection.originals.is_some(),
         retain_native_stage_inputs,
         "ordinary object publication releases the encoded instruction program"
     );
@@ -1352,7 +1340,6 @@ fn fixed_activation_sizes_a_staged_worker_and_does_not_substitute_a_windows_stac
     use calling_conventions::{
         CallSignature, CallingPolicy, ValueShape, evaluate_ordinary_boundary_entry_plan,
     };
-    use entry_planning::test_support::fixed_activation::plan_transfer;
     use post_allocation_machine::adapters::AdapterOperation;
     use target::TargetProfile;
     let artifact = constant_artifact(false);
@@ -1382,7 +1369,10 @@ fn fixed_activation_sizes_a_staged_worker_and_does_not_substitute_a_windows_stac
                         inbound_ordinals: &[],
                     })
                     .unwrap();
-                let (layout, transfer) = plan_transfer(frame, transport).unwrap();
+                let (layout, transfer) = physical
+                    .stage
+                    .plan_fixed_activation_transfer(transport)
+                    .unwrap();
                 let job_frame = transfer
                     .transfer()
                     .job

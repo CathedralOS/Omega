@@ -22,6 +22,7 @@ mod input;
 mod installation_resources;
 mod instruction_selection;
 mod selected;
+pub mod streaming;
 
 #[cfg(feature = "test-support")]
 pub mod test_support;
@@ -234,6 +235,20 @@ pub fn select_instructions_in<Workers: FunctionRanges>(
     Ok(body)
 }
 
+pub(crate) fn issue_joined_body_facts(
+    semantic: target_vocabulary::publication::SemanticEmissionFacts,
+    private_references: Vec<function_identity::MachineFunctionIdentity>,
+    installations: installation_admission::PlannedInstallationResources,
+) -> std::sync::Arc<physical_program::NativeBodyFacts> {
+    std::sync::Arc::new(
+        physical_program::NativeBodyFacts::retain_selected_body_facts(
+            semantic,
+            private_references,
+            installations,
+        ),
+    )
+}
+
 /// Computes `(allow_opportunistic_vector_registers, allow_vector128_copy)`.
 ///
 /// Freestanding `UefiX64` and no-vector interrupt entry policies disable both.
@@ -242,7 +257,7 @@ pub fn select_instructions_in<Workers: FunctionRanges>(
 /// can still normalize explicitly authored packed SIMD wrappers, while gating
 /// opportunistic Stage-01 128-bit VEX copies/zero-fill on
 /// `SelectedPackedVectorPromotion`.
-fn compute_vector_register_policy(
+pub(crate) fn compute_vector_register_policy(
     permits_opportunistic_vector_registers: bool,
     profile: Option<target::TargetProfile>,
     selected_packed_vector_promotion: bool,

@@ -49,7 +49,7 @@ impl std::error::Error for Error {}
 
 /// A physical measurement of this admitted private handler before arrival composition.
 #[derive(Debug, Clone)]
-pub struct MeasuredInstalledHandler(InstalledInterruptStackRequirement);
+pub struct MeasuredInstalledHandler(pub(crate) InstalledInterruptStackRequirement);
 impl MeasuredInstalledHandler {
     pub fn requirement(&self) -> &InstalledInterruptStackRequirement {
         &self.0

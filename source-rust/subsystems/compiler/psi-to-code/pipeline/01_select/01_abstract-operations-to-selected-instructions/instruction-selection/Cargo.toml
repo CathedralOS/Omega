@@ -18,6 +18,7 @@ compiler-check-site = { path = "../../../../../foundation/check-site" }
 provider-cohorts = { path = "../../../../verification/provider-admission/cohorts" }
 installation-admission = { path = "../../../../verification/installation-admission" }
 native-body-plan = { path = "../../../../representations/target-operations/body-plan" }
+function-identity = { path = "../../../../representations/function-identity" }
 physical-program = { path = "../../../../representations/post-allocation-machine/body-facts" }
 terminal-semantics = { path = "../../../../../psi/semantics" }
 access-admission = { path = "../../../../../psi/access/validated-placements" }
@@ -38,6 +39,7 @@ target = { path = "../../../../targets/target" }
 semantic-vocabulary = { path = "../../../../../foundation/semantic-records" }
 calling-conventions = { path = "../../../../targets/calling-conventions" }
 terminal-psi = { path = "../../../../../psi" }
+structural-storage = { path = "../../../../representations/structural-storage" }
 structural-storage-queries = { path = "../../../../representations/structural-storage/queries" }
 
 [dev-dependencies]

@@ -35,7 +35,7 @@ pub struct ValidatedAllocatedCalleeSavedRequirements {
 }
 
 impl ValidatedAllocatedCalleeSavedRequirements {
-    fn from_plan(plan: AllocatedCalleeSavedRequirementPlan) -> Self {
+    pub(crate) fn from_plan(plan: AllocatedCalleeSavedRequirementPlan) -> Self {
         Self {
             requirements: std::sync::Arc::new(plan),
         }

@@ -32,12 +32,38 @@ use semantic_vocabulary::{MachineId, PlaceId};
 use target_vocabulary::CallSiteOwner;
 use target_vocabulary::{LegalizedScalarArgument, NativeCallOrigin};
 
+enum FrameLookup<'a> {
+    Slice {
+        functions: &'a [machine_code::FunctionTargetFrameLayout],
+        strictly_sorted: bool,
+    },
+    Single(&'a machine_code::FunctionTargetFrameLayout),
+}
+
 struct PlanningSource<'a> {
-    program: &'a post_allocation_machine::PostAllocationMachineProgram,
-    frames: &'a machine_code::TargetFrameLayoutPlan,
+    contracts: &'a selected_instructions::SelectedProgramContracts,
+    frames: FrameLookup<'a>,
     semantic: &'a target_vocabulary::publication::EmissionProgramFacts,
-    frames_strictly_sorted: bool, // Enables direct-index + binary-search lookup in `source::frame`.
     semantic_strictly_sorted: bool, // Enables direct-index + binary-search lookup in `source::function_facts`.
+}
+
+pub(crate) fn capture_function(
+    contracts: &selected_instructions::SelectedProgramContracts,
+    frame: &machine_code::FunctionTargetFrameLayout,
+    semantic: &target_vocabulary::publication::EmissionProgramFacts,
+    semantic_strictly_sorted: bool,
+    function: &SelectedFunction,
+) -> PhysicalFunctionInternalCalls {
+    let source = PlanningSource {
+        contracts,
+        frames: FrameLookup::Single(frame),
+        semantic,
+        semantic_strictly_sorted,
+    };
+    PhysicalFunctionInternalCalls {
+        machine: function.machine,
+        publication: prepare(&source, function),
+    }
 }
 
 pub fn capture(
@@ -54,10 +80,12 @@ pub fn capture(
         .windows(2)
         .all(|pair| pair[0].machine < pair[1].machine);
     let source = PlanningSource {
-        program,
-        frames,
+        contracts: &program.contracts,
+        frames: FrameLookup::Slice {
+            functions: &frames.functions,
+            strictly_sorted: frames_strictly_sorted,
+        },
         semantic,
-        frames_strictly_sorted,
         semantic_strictly_sorted,
     };
     PhysicalInternalCallPlans {
@@ -84,7 +112,6 @@ fn prepare(
         calls: Vec::new(),
     };
     let is_hardware_entry = source
-        .program
         .contracts
         .function_abi(selected.machine)
         .is_some_and(|abi| abi.assembly_hardware_entry.is_some());

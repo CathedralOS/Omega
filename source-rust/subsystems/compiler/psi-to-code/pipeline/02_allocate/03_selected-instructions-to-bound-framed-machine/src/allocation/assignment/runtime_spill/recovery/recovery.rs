@@ -27,6 +27,7 @@ mod next_use;
 mod selection;
 mod single_function;
 
+pub(crate) use batch_loop::probe_placement;
 use batch_loop::{recover_before_legality as recover_before_legality_loop, recover_over};
 use candidates::is_recovery_candidate;
 pub(crate) use candidates::{BatchFunctionIndex, candidates, transformations};
@@ -37,13 +38,12 @@ use selection::{
 };
 #[cfg(test)]
 use selection::{candidate_position, select_roster_candidate};
-#[cfg(test)]
 pub(crate) use single_function::{
-    SingleFunctionRecovered, SingleFunctionRecoveryInput, recover_single_function,
-    recover_single_function_no_candidate_views, recover_single_function_with_search,
+    SingleFunctionRecovered, SingleFunctionRecoveryInput, SingleFunctionRecoveryScratch,
+    recover_single_function_no_candidate_views, recover_with_callees,
 };
-#[cfg(not(test))]
-use single_function::{SingleFunctionRecovered, recover_single_function_no_candidate_views};
+#[cfg(test)]
+pub(crate) use single_function::{recover_single_function, recover_single_function_with_search};
 
 use super::{
     ReleasedSpillSource, RuntimeSpillAllocation, RuntimeSpillAllocationError, RuntimeSpillFacts,
@@ -104,7 +104,7 @@ fn assign_reusing(
     )
 }
 
-pub(super) fn map_reanalysis_error(error: RecoveryReanalysisError) -> RuntimeSpillAllocationError {
+pub(crate) fn map_reanalysis_error(error: RecoveryReanalysisError) -> RuntimeSpillAllocationError {
     match error {
         RecoveryReanalysisError::Liveness(error) => RuntimeSpillAllocationError::Liveness(error),
         RecoveryReanalysisError::Ranges(error) => RuntimeSpillAllocationError::Ranges(error),
@@ -313,7 +313,7 @@ fn publish_recovery(
     })
 }
 
-fn remap_home_error_function(
+pub(crate) fn remap_home_error_function(
     error: crate::allocation::RegisterHomeError,
     function: usize,
 ) -> crate::allocation::RegisterHomeError {

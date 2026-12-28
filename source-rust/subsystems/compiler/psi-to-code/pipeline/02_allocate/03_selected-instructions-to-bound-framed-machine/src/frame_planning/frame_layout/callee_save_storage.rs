@@ -39,7 +39,7 @@ fn derive_storage_functions(
     Ok(functions)
 }
 
-fn derive_storage_function(
+pub(crate) fn derive_storage_function(
     source: &FunctionAllocatedCalleeSavedRequirements,
     catalog: &ValidatedPreservationStorageCatalog,
 ) -> Result<FunctionNonAuthoritativeCalleeSaveStorage, NonAuthoritativeCalleeSaveStorageError> {

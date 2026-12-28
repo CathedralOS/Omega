@@ -126,6 +126,57 @@ impl CurrentAllocation {
         })
     }
 
+    pub(crate) fn from_streamed_audit(
+        selected: OwnedSelectedProgram,
+        liveness: ValidatedLiveness,
+        ranges: ValidatedLiveRanges,
+        legality: ValidatedAllocationLegality,
+        homes: AssignedRegisterHomes,
+        manifest: ValidatedPostAllocationOptimizationManifest,
+        environment: ValidatedTargetRegisterEnvironment,
+        effects: PreAllocationMachineEffectPlan,
+        evidence: AllocationEvidence,
+        selections: OptimizationSelections,
+        budget: OptimizationWorkBudget,
+        history: SelectedOptimizationRecord,
+        publication: Arc<register_homes::AllocationPublicationFacts>,
+    ) -> Self {
+        let ranges_plan = ranges.plan();
+        let range_roots = register_homes::LiveRangeRoots {
+            selected: Arc::clone(&ranges_plan.selected),
+            optimization_unit: ranges_plan.optimization_unit,
+            work_schedule: ranges_plan.work_schedule,
+        };
+        let legality_plan = legality.plan();
+        let legality_roots = register_homes::AllocationLegalityRoots {
+            selected: Arc::clone(&legality_plan.selected),
+            register_environment: legality_plan.register_environment,
+        };
+        Self {
+            program: AllocatedProgram {
+                selected: selected.shared_selected_plan(),
+                homes: homes.shared_plan(),
+            },
+            selected,
+            replay_analyses: Some(ReplayAllocationAnalyses {
+                liveness,
+                ranges,
+                legality,
+            }),
+            range_roots,
+            legality_roots,
+            homes,
+            manifest,
+            environment,
+            effects: Arc::new(effects),
+            evidence,
+            selections,
+            budget,
+            history,
+            publication,
+        }
+    }
+
     pub(crate) fn publication(&self) -> &Arc<register_homes::AllocationPublicationFacts> {
         &self.publication
     }

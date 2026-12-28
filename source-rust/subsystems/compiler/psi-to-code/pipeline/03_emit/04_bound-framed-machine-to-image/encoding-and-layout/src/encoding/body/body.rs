@@ -12,9 +12,9 @@
 // emitted. Full `encoding_admission` replay (re-encoding and re-hashing every
 // row) runs only when `requirements.capture_original` marks the body for audit.
 
-mod batch_encoder;
+pub(crate) mod batch_encoder;
 mod control_encoding;
-mod frame_protocol;
+pub(crate) mod frame_protocol;
 #[path = "row_encoding/row_encoding.rs"]
 mod row_encoding;
 

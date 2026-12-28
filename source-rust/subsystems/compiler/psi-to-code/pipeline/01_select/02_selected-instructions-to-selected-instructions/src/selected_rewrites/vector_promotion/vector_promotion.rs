@@ -777,7 +777,9 @@ mod loop_unroll;
 #[path = "addressing/pair_memory.rs"]
 mod pair_memory;
 mod x86_forms;
-pub(crate) use x86_forms::{select_x86_forms, select_x86_forms_in_place};
+pub(crate) use x86_forms::{
+    select_x86_forms, select_x86_forms_for_function, select_x86_forms_in_place,
+};
 #[path = "scalar/scalar_immediates.rs"]
 mod scalar_immediates;
 mod slot_analysis;
@@ -974,6 +976,396 @@ use ymm_flow::{
     instruction_dirties_upper_ymm, is_indirect_callable_call, needs_vzeroupper_before_inst,
     propagate_dirty_ymm_backward_bfs, propagate_foreign_returns_forward_bfs, wide_vector_operation,
 };
+
+pub(crate) use encoded_scalar_specialization::{
+    EncodedScalarAnalyzeScratch, EncodedScalarObservation, EncodedScalarPlan,
+    observe_encoded_scalar_function, solve_encoded_scalar_plan,
+};
+pub(crate) use vzeroupper::{
+    VZeroUpperFunctionSummary, VZeroUpperPlan, summarize_vzeroupper_function,
+};
+
+pub(crate) struct PackedPromotionConfig {
+    pub(crate) keys: SelectedConstraintKeys,
+    pub(crate) packed_keys: PackedRegKeys,
+    pub(crate) vec128_class: RegisterClassId,
+    pub(crate) gpr64_class: RegisterClassId,
+}
+
+impl PackedPromotionConfig {
+    pub(crate) fn new(
+        environment: &ValidatedTargetRegisterEnvironment,
+    ) -> Result<Self, StructuralRewriteError> {
+        let keys = environment.selected_keys();
+        let packed_keys = PackedRegKeys::from_keys(&keys, environment).ok_or(
+            StructuralRewriteError::UnsupportedTarget {
+                optimization: optimization_core::Optimization::SelectedPackedVectorPromotion,
+            },
+        )?;
+        let copy_row = constraint_row(environment, keys.copy_i64)?;
+        if copy_row.operands.len() != 2 {
+            return Err(StructuralRewriteError::MissingConstraint(keys.copy_i64));
+        }
+        let vec128_class = constraint_row(environment, packed_keys.add_reg)?.operands[2].class;
+        let gpr64_class = copy_row.operands[0].class;
+        Ok(Self {
+            keys,
+            packed_keys,
+            vec128_class,
+            gpr64_class,
+        })
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct BaselineAddressingScratch {
+    if_convert: if_convert::IfConvertScratch,
+    cfg_cleanup: crate::selected_rewrites::cfg_cleanup::CfgCleanupScratch,
+    baseline: BaselineScratch,
+    mem_remap: ScratchRows<SelectedInstructionId, (bool, SelectedInstructionId)>,
+    address_fold: address_mode_fold::AddressFoldScratch,
+    address_cse: address_cse::AddressCseScratch,
+}
+
+#[derive(Default)]
+pub(crate) struct PackedPromotionWorkerScratch {
+    promote: block_promotion::PromoteScratch,
+}
+
+/// Runs `normalize_baseline_addressing` for a single streamed function.
+/// Returns `true` if `function` was mutated (invalidating its `SelectedValueRanges`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn normalize_baseline_addressing_one(
+    function: &mut SelectedFunction,
+    contracts: &selected_instructions::SelectedProgramContracts,
+    selected_value_ranges: Option<&selected_instructions::SelectedValueRanges>,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    gpr64_class: RegisterClassId,
+    normalize_scalar: bool,
+    allow_address_offset_fold: bool,
+    scratch: &mut BaselineAddressingScratch,
+) -> bool {
+    if is_checked_assembly_function(Some(contracts), function.machine) {
+        return false;
+    }
+    let BaselineAddressingScratch {
+        if_convert: if_convert_scratch,
+        cfg_cleanup: cfg_cleanup_scratch,
+        baseline,
+        mem_remap,
+        address_fold: address_fold_scratch,
+        address_cse: address_cse_scratch,
+    } = scratch;
+    let proved_value_ranges = crate::aegraph::EntryRanges::for_streamed_machine(
+        contracts,
+        function.machine,
+        selected_value_ranges,
+    );
+    let mut any_changed = false;
+    let mut changed = false;
+    baseline.refresh_definitions(function);
+    if address_fold_scratch.fold_load_store_addressing_modes(
+        function,
+        environment,
+        keys,
+        gpr64_class,
+        &|register| baseline.multiple.contains(register.0),
+        allow_address_offset_fold,
+    ) {
+        changed = true;
+    }
+    if allow_address_offset_fold
+        && address_cse::split_aarch64_large_address_offsets(function, environment)
+    {
+        changed = true;
+    }
+    mem_remap.clear();
+    if changed {
+        baseline.refresh_definitions(function);
+    }
+    if address_mode_fold::fold_x86_scalar_memory_alu_operands_in(
+        address_fold_scratch,
+        function,
+        environment,
+        keys,
+        |register| baseline.multiple.contains(register.0),
+        |load_id, consumer_id| {
+            let row = mem_remap.row(load_id);
+            row.clear();
+            row.push((true, consumer_id));
+        },
+    ) {
+        changed = true;
+    }
+    for (old_id, entry) in
+        cleanup::pair_aarch64_packed_128_frame_transfers(function, environment, keys)
+    {
+        mem_remap.row(old_id).push(entry);
+        changed = true;
+    }
+    if changed {
+        any_changed = true;
+        baseline.run_dce(function);
+        reconcile_memory_accesses_with(function, |id| mem_remap.get(&id), |_| false);
+        prune_dead_metadata(function);
+        renumber_function(function);
+    }
+    if normalize_scalar {
+        let mut if_converted = false;
+        for _ in 0..4 {
+            let ranges = proved_value_ranges
+                .filter(|_| !changed && !if_converted)
+                .and_then(crate::aegraph::EntryRanges::selected);
+            if !if_convert::if_convert_diamonds_in(
+                function,
+                environment,
+                keys,
+                gpr64_class,
+                if_convert::IfConvertOptions {
+                    ranges,
+                    publication: None,
+                    scratch: Some(if_convert_scratch),
+                },
+            ) {
+                break;
+            }
+            if_converted = true;
+            prune_dead_metadata(function);
+            crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
+                function,
+                cfg_cleanup_scratch,
+            );
+            crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks_with_scratch(
+                function,
+                cfg_cleanup_scratch,
+            );
+        }
+        if if_converted {
+            if_convert::fold_select_flag_reuse(function, environment, keys);
+            if ccmp::fold_select_chains_to_ccmp(function, environment, keys) {
+                if_convert::fold_select_flag_reuse(function, environment, keys);
+            }
+            baseline.run_dce(function);
+            reconcile_memory_accesses_with(function, |_| None, |_| false);
+            prune_dead_metadata(function);
+            cleanup::fuse_compare_zero_branches(function, environment, keys);
+            renumber_function(function);
+            any_changed = true;
+        }
+        if loop_unroll::unroll_tiny_constant_loops(function, environment, keys, gpr64_class) {
+            baseline.run_dce(function);
+            reconcile_memory_accesses_with(function, |_| None, |_| false);
+            prune_dead_metadata(function);
+            renumber_function(function);
+            any_changed = true;
+        }
+        let strength_reduced =
+            strength_reduce::strength_reduce_constant_multiplies(
+                function,
+                environment,
+                keys,
+                gpr64_class,
+            ) | strength_reduce::fuse_shifted_alu_and_adds(
+                function,
+                environment,
+                keys,
+                gpr64_class,
+            ) | strength_reduce::fold_range_checks(function, environment, keys, gpr64_class);
+        if strength_reduced {
+            baseline.run_dce(function);
+            reconcile_memory_accesses_with(function, |_| None, |_| false);
+            prune_dead_metadata(function);
+            renumber_function(function);
+            any_changed = true;
+        }
+        if address_cse::cse_same_block_address_offsets_and_immediates_with_scratch(
+            function,
+            None,
+            address_cse_scratch,
+        ) {
+            prune_dead_metadata(function);
+            renumber_function(function);
+            any_changed = true;
+        }
+        baseline.refresh_definitions(function);
+        if licm::hoist_scalar_bits(function, environment, |register| {
+            baseline.multiple.contains(register.0)
+        }) {
+            renumber_function(function);
+            any_changed = true;
+        }
+        if cleanup::eliminate_redundant_extensions(
+            function,
+            environment,
+            keys,
+            |register| baseline.multiple.contains(register.0),
+            proved_value_ranges,
+        ) {
+            baseline.run_dce(function);
+            reconcile_memory_accesses_with(function, |_| None, |_| false);
+            prune_dead_metadata(function);
+            renumber_function(function);
+            any_changed = true;
+        }
+    }
+    if byte_store_fusion::fuse_with_scratch(function, environment, keys, baseline)
+        | pair_memory::pair_aarch64_loads_and_stores(function, environment, keys)
+    {
+        prune_dead_metadata(function);
+        renumber_function(function);
+        any_changed = true;
+    }
+    any_changed
+}
+
+pub(crate) struct StreamedPromotionOutcome {
+    pub(crate) external_win64: bool,
+    pub(crate) late_x86_rewrites: bool,
+    pub(crate) may_have_mutated: bool,
+}
+
+/// Runs main packed-vector promotion, conversion loop vectorization, AArch64 NEON
+/// bulk-copy upgrade, and late x86 passes (`zmm`, AVX byte loops, BMI2 shifts) for
+/// a single streamed function.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn promote_and_simplify_one_function(
+    function: &mut SelectedFunction,
+    entry_features: target::X86FeatureSet,
+    late_x86_entry_features: target::X86FeatureSet,
+    run_late_x86: bool,
+    contracts: &selected_instructions::SelectedProgramContracts,
+    selected_value_ranges: Option<&selected_instructions::SelectedValueRanges>,
+    config: &PackedPromotionConfig,
+    environment: &ValidatedTargetRegisterEnvironment,
+    search_policy: Option<crate::aegraph::dp_extract::SearchPolicy>,
+    aegraph_emit_rows: Option<&crate::aegraph::EmitRows<'_>>,
+    machines: &mut MachineContexts<'_>,
+    scratch: &mut PackedPromotionWorkerScratch,
+) -> Result<StreamedPromotionOutcome, StructuralRewriteError> {
+    use selected_instruction_analyses::auto_vectorize::LoopIsa;
+    use target::X86TargetFeature;
+    let mut outcome = StreamedPromotionOutcome {
+        external_win64: false,
+        late_x86_rewrites: false,
+        may_have_mutated: false,
+    };
+    let mut isa = LoopIsa::Unavailable;
+    let admitted = {
+        let Some(machine) = machines.for_function(function, entry_features) else {
+            outcome.late_x86_rewrites = has_feature_probe(function);
+            return Ok(outcome);
+        };
+        outcome.external_win64 = machine.is_external_win64();
+        if is_checked_assembly_function(Some(contracts), function.machine) {
+            outcome.late_x86_rewrites = has_feature_probe(function);
+            return Ok(outcome);
+        }
+        let deployment = machine.deployment_x86_features();
+        outcome.late_x86_rewrites = deployment.contains(X86TargetFeature::Avx512f)
+            || deployment.contains(X86TargetFeature::Avx2)
+            || deployment.contains(X86TargetFeature::Bmi2);
+        if contracts.allows_auto_vectorization() {
+            isa = LoopIsa::for_target(contracts.profile(), machine.deployment_x86_features());
+            if slp::has_candidates(function) {
+                slp::pack(
+                    function,
+                    environment,
+                    &config.keys,
+                    machine,
+                    contracts.profile(),
+                );
+                machine.refresh(function);
+                outcome.may_have_mutated = true;
+            }
+        }
+        Some((contracts, machine))
+    };
+    let ranges = crate::aegraph::EntryRanges::for_streamed_machine(
+        contracts,
+        function.machine,
+        selected_value_ranges,
+    );
+    let (promoted_mutated, cfg_is_acyclic) = promote_function(
+        function,
+        environment,
+        &config.keys,
+        &config.packed_keys,
+        config.vec128_class,
+        config.gpr64_class,
+        PromotionMode::Explicit(ranges, admitted),
+        search_policy,
+        aegraph_emit_rows,
+        &mut scratch.promote,
+    )?;
+    outcome.may_have_mutated |= promoted_mutated;
+    if isa != LoopIsa::Unavailable && !cfg_is_acyclic {
+        use selected_instruction_analyses::auto_vectorize::{
+            LoopPass, VectorizationError, vectorize_scalar_loops,
+        };
+        let structural = function.contracts.structural.clone();
+        vectorize_scalar_loops(
+            function,
+            structural.as_ref(),
+            LoopPass::PromotedConversions { isa },
+            environment.target(),
+            &config.keys,
+            environment.constraints(),
+        )
+        .map_err(|error| match error {
+            VectorizationError::MissingConstraint(key) => {
+                StructuralRewriteError::MissingConstraint(key)
+            }
+            VectorizationError::MalformedLoop => StructuralRewriteError::custody(),
+        })?;
+        outcome.may_have_mutated = true;
+    }
+    if environment.target().architecture == target::Architecture::Aarch64
+        && let Some(vector_copy_key) = config.keys.vector_copy_bytes
+        && let Some(vector_copy_row) = environment.constraint(vector_copy_key)
+    {
+        let mut promoted_copy = false;
+        for block in &mut function.blocks {
+            for inst in &mut block.instructions {
+                if inst.kind == SelectedInstructionKind::CopyBytes {
+                    inst.kind = SelectedInstructionKind::VectorCopyBytes;
+                    inst.constraint = vector_copy_key;
+                    inst.implicit_uses = (vector_copy_row.implicit_uses.as_slice()).into();
+                    inst.implicit_defs = (vector_copy_row.implicit_defs.as_slice()).into();
+                    inst.clobbers = (vector_copy_row.clobbers.as_slice()).into();
+                    promoted_copy = true;
+                }
+            }
+        }
+        outcome.may_have_mutated |= promoted_copy;
+    }
+    outcome.late_x86_rewrites |= has_feature_probe(function);
+    if run_late_x86 && environment.target().architecture == target::Architecture::X86_64 {
+        zmm::promote_with_entries(
+            std::slice::from_mut(function),
+            std::slice::from_ref(&late_x86_entry_features),
+            contracts,
+            environment,
+            &config.keys,
+        )?;
+        promote_avx_byte_loops_with_entries(
+            std::slice::from_mut(function),
+            std::slice::from_ref(&late_x86_entry_features),
+            Some(contracts),
+            environment,
+            &config.keys,
+        );
+        promote_bmi2_shifts_with_entries(
+            std::slice::from_mut(function),
+            std::slice::from_ref(&late_x86_entry_features),
+            Some(contracts),
+            environment,
+            &config.keys,
+        );
+        outcome.may_have_mutated = true;
+    }
+    Ok(outcome)
+}
 
 #[cfg(test)]
 #[path = "tests/cfg_analysis_tests.rs"]

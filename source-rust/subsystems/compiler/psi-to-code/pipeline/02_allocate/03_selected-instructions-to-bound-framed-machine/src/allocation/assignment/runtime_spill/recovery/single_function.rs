@@ -11,13 +11,13 @@ mod frontier;
 mod shortage;
 
 pub(crate) struct SingleFunctionNoCandidateRecovered {
-    pub(super) func_idx: usize,
+    pub(crate) func_idx: usize,
     pub(crate) function: std::sync::Arc<selected_instructions::SelectedFunction>,
-    pub(super) liveness: std::sync::Arc<selected_instructions::FunctionLiveness>,
-    pub(super) materialized: bool,
+    pub(crate) liveness: std::sync::Arc<selected_instructions::FunctionLiveness>,
+    pub(crate) materialized: bool,
     pub(crate) ranges: std::sync::Arc<selected_instructions::FunctionLiveRanges>,
-    pub(super) legality: std::sync::Arc<register_homes::FunctionAllocationLegality>,
-    pub(super) recorded: Vec<PostAllocationSelectedTransformation>,
+    pub(crate) legality: std::sync::Arc<register_homes::FunctionAllocationLegality>,
+    pub(crate) recorded: Vec<PostAllocationSelectedTransformation>,
 }
 
 pub(crate) fn recover_single_function_no_candidate_views(
@@ -168,14 +168,14 @@ pub(crate) fn recover_single_function_no_candidate_views(
 }
 
 pub(crate) struct SingleFunctionRecovered {
-    pub(super) func_idx: usize,
+    pub(crate) func_idx: usize,
     pub(crate) function: std::sync::Arc<selected_instructions::SelectedFunction>,
-    pub(super) liveness: std::sync::Arc<selected_instructions::FunctionLiveness>,
-    pub(super) materialized: bool,
+    pub(crate) liveness: std::sync::Arc<selected_instructions::FunctionLiveness>,
+    pub(crate) materialized: bool,
     pub(crate) ranges: std::sync::Arc<selected_instructions::FunctionLiveRanges>,
-    pub(super) legality: std::sync::Arc<register_homes::FunctionAllocationLegality>,
+    pub(crate) legality: std::sync::Arc<register_homes::FunctionAllocationLegality>,
     pub(crate) homes: crate::allocation::FunctionRegisterHomes,
-    pub(super) recorded: Vec<PostAllocationSelectedTransformation>,
+    pub(crate) recorded: Vec<PostAllocationSelectedTransformation>,
 }
 
 #[derive(Clone)]
@@ -224,7 +224,7 @@ type Callees<'batch> = Option<(
 /// functions and retry passes so `recover_single_function_pass` avoids
 /// reallocating placement, reanalysis, index, and rewrite buffers per call.
 #[derive(Default)]
-pub(super) struct SingleFunctionRecoveryScratch {
+pub(crate) struct SingleFunctionRecoveryScratch {
     home_reuse: FunctionHomeReuse,
     batch_index_scratch: super::candidates::BatchFunctionIndexScratch,
     reanalysis_scratch: selected_instruction_analyses::ReanalysisScratch,
@@ -247,7 +247,7 @@ impl SingleFunctionRecoveryScratch {
     }
 }
 
-pub(super) fn recover_with_callees(
+pub(crate) fn recover_with_callees(
     input: SingleFunctionRecoveryInput<'_>,
     callees: Callees<'_>,
     search: selected_instruction_analyses::RecoverySearch,

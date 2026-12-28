@@ -55,8 +55,8 @@ pub use component_product::{NativeComponentProduct, NativeComponentPublicationRe
 
 pub use fragment_object_publication::{
     CohortFragmentObject, FragmentObjectProjection, FragmentObjectPublicationRequest,
-    PublishedFragmentObject, emit_fragment_object, publish_cohort_fragment_object,
-    publish_fragment_object,
+    PublishedFragmentObject, emit_fragment_object, emit_streamed_fragment_object,
+    publish_cohort_fragment_object, publish_fragment_object,
 };
 pub use image::in_image_directory;
 pub use image_emission::NativeForeignAdapterImage;

@@ -8,7 +8,6 @@
 //! unexpected steady-state spill regression.
 
 pub(crate) use allocation::AllocationTrafficMetrics as Tier3AllocationMetrics;
-use allocation::FramedNativeBody;
 
 /// Bounded budget policy governing Tier-3 allocation comparison trials.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,12 +47,6 @@ pub(crate) const fn should_run_tier3_trial(
 ) -> bool {
     trials_used < policy.max_functions_per_program
         && function_instructions >= policy.min_function_instructions
-}
-
-/// Measure actual spill stores, spill reloads, register copies, and total
-/// instructions from an allocated `FramedNativeBody`.
-pub(crate) fn measure_framed_allocation_metrics(body: &FramedNativeBody) -> Tier3AllocationMetrics {
-    body.allocation_traffic_metrics()
 }
 
 /// Compare actual post-allocation metrics between a baseline and loop-optimized

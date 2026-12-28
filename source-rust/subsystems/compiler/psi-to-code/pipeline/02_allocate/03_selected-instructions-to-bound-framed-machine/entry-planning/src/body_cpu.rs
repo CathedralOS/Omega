@@ -42,6 +42,22 @@ impl std::ops::Deref for PlannedBodyCpuState {
     }
 }
 
+pub(crate) fn plan_from_measurement(
+    frame_program: &frame_planning::PhysicalFrameProgram,
+    measurement: &installation_admission::cpu::EntryCpu,
+    entry: MachineId,
+    preemption: Preemption,
+) -> Result<PlannedBodyCpuState, String> {
+    let effects = measurement.require(entry, preemption)?.clone();
+    Ok(PlannedBodyCpuState {
+        effects,
+        physical: frame_program.instructions.identity,
+        frame: frame_program.frame.shared_plan(),
+        entry,
+        preemption,
+    })
+}
+
 pub fn plan(
     frame_program: &frame_planning::PhysicalFrameProgram,
     entry: MachineId,

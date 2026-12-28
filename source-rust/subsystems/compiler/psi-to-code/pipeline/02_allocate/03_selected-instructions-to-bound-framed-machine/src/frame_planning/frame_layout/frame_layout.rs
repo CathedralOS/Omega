@@ -45,7 +45,9 @@ mod callee_save_storage;
 mod scalar;
 mod storage;
 
-pub(crate) use callee_save_storage::stage_non_authoritative_callee_save_storage;
+pub(crate) use callee_save_storage::{
+    derive_storage_function, stage_non_authoritative_callee_save_storage,
+};
 pub use scalar::{
     Riscv64Frame, ScalarFrame, plan_riscv64_frame, plan_riscv64_frame_extended, plan_scalar_frame,
 };
@@ -224,7 +226,7 @@ fn derive_frame_layout(
 }
 
 #[derive(Clone, Copy)]
-struct TargetFrameConstants {
+pub(crate) struct TargetFrameConstants {
     target: target::NativeTarget,
     call_site: CallSiteStackContract,
     unwind: FrameUnwindPolicy,
@@ -233,7 +235,7 @@ struct TargetFrameConstants {
     red_zone_capacity: u64,
 }
 
-fn resolve_target_frame_constants(
+pub(crate) fn resolve_target_frame_constants(
     environment: &ValidatedTargetRegisterEnvironment,
     abi: FrameAbiPreservationConvention,
 ) -> Result<TargetFrameConstants, TargetFrameLayoutError> {
@@ -282,7 +284,7 @@ fn resolve_target_frame_constants(
     })
 }
 
-fn function_layout(
+pub(crate) fn function_layout(
     constants: TargetFrameConstants,
     policy: TargetFrameLayoutPolicy,
     machine: semantic_vocabulary::MachineId,

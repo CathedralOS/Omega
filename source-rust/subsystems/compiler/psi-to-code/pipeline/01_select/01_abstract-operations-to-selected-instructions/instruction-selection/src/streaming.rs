@@ -1,0 +1,1156 @@
+// Streaming per-function Stage 04 (`TargetOperations -> SelectedInstructions`)
+// session. Replaces whole-program `SelectedInstructionPlan` accumulation with:
+//   1. `PreparedSelectionSession::prepare`: binds installations, register
+//      environment, foreign scalar backing proofs, and single-pass plan facts
+//      (x86 probes, fixed activations, code layout targets) in canonical
+//      `MachineId` order.
+//   2. `run_prepass`: when interprocedural caller ranges, x86 AVX dispatch
+//      proofs, or a downstream Stage 05/06 summary prepass are active, runs
+//      selection in parallel while immediately dropping every
+//      `SelectedFunctionBundle` after extracting compact summaries.
+//   3. `take_wave_sources` + `select_wave_function`: streams each function in
+//      a wave directly into Stage 05 and drops its `LegalizedScalarFunction`
+//      before returning.
+
+use std::sync::Arc;
+
+use crate::input::{BoundExecutionPlan, SelectionInput};
+use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::native_geometry::NativeGeometries;
+use crate::instruction_selection::selection::call_abi::key_index::CallKeyIndex;
+use crate::instruction_selection::selection::constraints::require_key_rows;
+use crate::instruction_selection::selection::construction::caller_ranges::{
+    self, CallerFacts, Updates as CallerRangeUpdates,
+};
+use crate::instruction_selection::selection::construction::{
+    needs_wide_reselect, scan_plan_streaming_facts,
+};
+use crate::instruction_selection::selection::foreign_scalar_backings::{
+    BackingAnalysis, BackingProof, ForeignScalarBackings, ForeignScalarBackingsIndex,
+};
+use crate::instruction_selection::selection::identity;
+use crate::instruction_selection::selection::model::SelectedInstructionValidationReceipt;
+use crate::instruction_selection::selection::scalar_graph::{
+    self, ContractDeferral, SelectionContext, WideFeatures,
+};
+use crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch;
+use crate::selected::{OptimizedSelectionPipelineError, selection_custody_core};
+use legalized_operations::function_ranges::FunctionRanges;
+use legalized_operations::{
+    LegalizedOperationPlan, LegalizedScalarFunction, PreparationReceipt, PreparedExecutionPlan,
+};
+use optimization_core::{Optimization, OptimizationSelections, OptimizationWorkBudget};
+use register_environment::ValidatedTargetRegisterEnvironment;
+use selected_instruction_analyses::feature_availability::{X86DispatchAnalysis, dispatch_entries};
+use selected_instructions::{
+    SelectedCallSummary, SelectedFunction, SelectedInstruction, SelectedProgramContracts,
+    SelectedValueRanges, StagedOptimizedCustodyCore, terminator_instruction,
+};
+use semantic_vocabulary::MachineId;
+
+#[derive(Clone, Copy)]
+struct BoundSelectionFlags {
+    remainder_mask: bool,
+    signed_power_of_two_remainder: bool,
+    scaled_loads: bool,
+    target_tail_call_optimization: bool,
+    target_instruction_fusion: bool,
+    target_scalar_cleanup: bool,
+    x86_deployment_features: target::X86FeatureSet,
+    vnni_encoding: Option<selected_instructions::instructions::VnniEncoding>,
+    x86_aes_ni: bool,
+    x86_sha_ni: bool,
+    x86_wide_compare_exchange: bool,
+    allow_vector128_copy: bool,
+    allow_opportunistic_vector_registers: bool,
+    allow_auto_vectorize: bool,
+    has_crypto_rounds: bool,
+}
+
+enum SelectionPlanStorage {
+    Owned {
+        plan: LegalizedOperationPlan,
+        functions: Vec<Option<LegalizedScalarFunction>>, // Sorted by `MachineId`; moved out per wave and dropped after Stage 04.
+    },
+    Retained {
+        plan: Arc<PreparedExecutionPlan>,
+        sorted_indices: Vec<usize>, // Maps canonical `MachineId` order `0..count` -> `plan.scalar_functions` index.
+    },
+}
+
+/// Owned or retained function source handed to one wave worker.
+/// Dropping `WaveFunctionSource::Owned` releases the `LegalizedScalarFunction` immediately.
+pub enum WaveFunctionSource {
+    Owned(LegalizedScalarFunction),
+    Retained(usize), // Canonical sorted index into `PreparedSelectionSession`.
+}
+
+/// Output of streaming Stage 04 for one function.
+pub struct SelectedFunctionOutput {
+    pub function: SelectedFunction,
+    pub selected_value_ranges: Option<Arc<SelectedValueRanges>>,
+    pub target_op_count: u64,
+    pub selected_instruction_count: u64,
+}
+
+/// Recycled thread-local scratch owned by one streaming worker across functions in a wave.
+pub struct SelectionWorkerScratch<'session> {
+    geometries: NativeGeometries<'session>,
+    cleanup: CleanupScratch,
+    instructions: Vec<SelectedInstruction>,
+}
+
+pub struct PreparedSelectionSession {
+    storage: SelectionPlanStorage,
+    receipt: PreparationReceipt,
+    semantic: target_vocabulary::publication::SemanticEmissionFacts,
+    private_references: Vec<function_identity::MachineFunctionIdentity>,
+    installations: Arc<installation_admission::PlannedInstallationResources>,
+    installation_facts: Arc<crate::input::BoundInstallations>,
+    crypto_rounds: Vec<(MachineId, terminal_psi::CheckedCryptoRound)>,
+    register_environment: ValidatedTargetRegisterEnvironment,
+    selections: OptimizationSelections,
+    budget_per_pass: OptimizationWorkBudget,
+    flags: BoundSelectionFlags,
+    custody: StagedOptimizedCustodyCore,
+    selection_receipt: SelectedInstructionValidationReceipt,
+    call_key_index: CallKeyIndex,
+    target_facts: scalar_graph::TargetSelectionFacts,
+    unique_catalogs:
+        Vec<Option<structural_storage::structural_type_catalog::StructuralTypeCatalog>>,
+    proofs: Vec<Vec<BackingProof>>,
+    base_contracts: Arc<SelectedProgramContracts>,
+    ordered_machines: Vec<MachineId>,
+    dispatch: bool,
+    has_any_x86_probe: bool,
+    has_fixed_activations: bool,
+    code_layout_machines: Vec<MachineId>,
+    expected_caller_sites: Vec<MachineId>,
+    defer_loops: bool,
+    can_defer_contracts: bool,
+    caller_updates: CallerRangeUpdates,
+    dispatch_entries: Vec<target::X86FeatureSet>,
+    local_wide_features: Vec<Vec<target::X86FeatureSet>>, // Non-empty only for `dispatch` functions needing wide reselect.
+}
+
+impl PreparedSelectionSession {
+    pub fn prepare<Workers: FunctionRanges>(
+        input: SelectionInput,
+    ) -> Result<Self, OptimizedSelectionPipelineError> {
+        let (program, semantic, private_references) = input.body.into_selection();
+        let target_plan = program.plan.plan();
+        if target_plan.psi != semantic.program.psi || target_plan.entry != semantic.program.entry {
+            return Err(OptimizedSelectionPipelineError::BodyBindings(
+                "physical planning inputs name different programs or entries",
+            ));
+        }
+        let installations = crate::installation_resources::InstallationRequirements {
+            interrupts: semantic.admission.installed_interrupts(),
+            callbacks: semantic.admission.native_callbacks(),
+            entry_execution: input.entry_execution,
+            stack: input.stack,
+        }
+        .bind(&program.plan)
+        .map_err(OptimizedSelectionPipelineError::Installation)?;
+        let register_environment =
+            register_environment::baseline_target_register_environment(target_plan.target)
+                .map_err(OptimizedSelectionPipelineError::RegisterEnvironment)?;
+        let legalized_operations::PreparedInstructionSelection {
+            plan,
+            target_rules,
+            selections,
+            budget_per_pass,
+        } = program;
+        let receipt = plan.receipt();
+        let (storage, can_defer_contracts) = match Arc::try_unwrap(plan) {
+            Ok(prepared) => {
+                let mut owned_plan = prepared.into_plan();
+                let mut owned_functions = std::mem::take(&mut owned_plan.scalar_functions);
+                if !owned_functions.is_sorted_by_key(|function| function.machine) {
+                    owned_functions.sort_unstable_by_key(|function| function.machine);
+                }
+                let functions = owned_functions.into_iter().map(Some).collect();
+                (
+                    SelectionPlanStorage::Owned {
+                        plan: owned_plan,
+                        functions,
+                    },
+                    true,
+                )
+            }
+            Err(retained) => {
+                let scalar_functions = &retained.plan().scalar_functions;
+                let mut sorted_indices: Vec<usize> = (0..scalar_functions.len()).collect();
+                if !scalar_functions.is_sorted_by_key(|function| function.machine) {
+                    sorted_indices.sort_unstable_by_key(|&index| scalar_functions[index].machine);
+                }
+                (
+                    SelectionPlanStorage::Retained {
+                        plan: retained,
+                        sorted_indices,
+                    },
+                    false,
+                )
+            }
+        };
+
+        let target = match &storage {
+            SelectionPlanStorage::Owned { plan, .. } => plan,
+            SelectionPlanStorage::Retained { plan, .. } => plan.plan(),
+        };
+        if target.target != register_environment.target() {
+            return Err(OptimizedSelectionPipelineError::Selection(
+                SelectedInstructionError::custody(),
+            ));
+        }
+        let catalog = register_environment.constraints();
+        let constraints = &register_environment.selected_keys();
+        require_key_rows(constraints, catalog)
+            .map_err(OptimizedSelectionPipelineError::Selection)?;
+
+        let target_selections = target_rules.selections();
+        let remainder_mask =
+            target_selections.contains(Optimization::UnsignedPowerOfTwoRemainderMask);
+        let target_instruction_fusion =
+            target_selections.contains(Optimization::TargetInstructionFusion);
+        let signed_power_of_two_remainder = remainder_mask || target_instruction_fusion;
+        let allow_auto_vectorize = target_selections.contains(Optimization::AutoVectorize);
+        let scaled_loads = target_selections.contains(Optimization::X86ScaledIndexedLoad)
+            || target_instruction_fusion;
+        let target_tail_call_optimization =
+            target_selections.contains(Optimization::TargetTailCallOptimization);
+        let target_scalar_cleanup = target_selections.contains(Optimization::TargetScalarCleanup);
+        let (x86_deployment_features, vnni_encoding) =
+            if target.target.architecture == target::Architecture::X86_64 {
+                let features = semantic.admission.x86_features();
+                let vnni = if features.contains(target::X86TargetFeature::Avx512vl)
+                    && features.contains(target::X86TargetFeature::Avx512Vnni)
+                {
+                    Some(selected_instructions::instructions::VnniEncoding::Evex)
+                } else if features.contains(target::X86TargetFeature::AvxVnni) {
+                    Some(selected_instructions::instructions::VnniEncoding::Vex)
+                } else {
+                    None
+                };
+                (features, vnni)
+            } else {
+                (target::X86FeatureSet::EMPTY, None)
+            };
+        let x86_wide_compare_exchange = semantic
+            .admission
+            .x86_features()
+            .contains(target::X86TargetFeature::CompareExchange16Bytes);
+        let (allow_opportunistic_vector_registers, allow_vector128_copy) =
+            crate::compute_vector_register_policy(
+                installations.permits_opportunistic_vector_registers(),
+                target.profile,
+                selections.contains(Optimization::SelectedPackedVectorPromotion),
+            );
+        let has_crypto_rounds = target.target.architecture == target::Architecture::X86_64
+            && allow_opportunistic_vector_registers;
+        let (x86_aes_ni, x86_sha_ni) = if has_crypto_rounds {
+            let features = semantic.admission.x86_features();
+            (
+                features.contains(target::X86TargetFeature::AesNi),
+                features.contains(target::X86TargetFeature::ShaNi),
+            )
+        } else {
+            (false, false)
+        };
+        let flags = BoundSelectionFlags {
+            remainder_mask,
+            signed_power_of_two_remainder,
+            scaled_loads,
+            target_tail_call_optimization,
+            target_instruction_fusion,
+            target_scalar_cleanup,
+            x86_deployment_features,
+            vnni_encoding,
+            x86_aes_ni,
+            x86_sha_ni,
+            x86_wide_compare_exchange,
+            allow_vector128_copy,
+            allow_opportunistic_vector_registers,
+            allow_auto_vectorize,
+            has_crypto_rounds,
+        };
+
+        let installation_facts = Arc::clone(installations.facts());
+        let crypto_rounds = if has_crypto_rounds {
+            semantic.admission.crypto_rounds().to_vec()
+        } else {
+            Vec::new()
+        };
+        let installations = Arc::new(installations);
+        let bound = build_bound_plan(target, receipt, &installation_facts, &crypto_rounds, flags)?;
+        let custody =
+            selection_custody_core(&selections, budget_per_pass, &register_environment, &bound);
+        let selection_receipt = identity::receipt(&bound);
+
+        let function_refs: Vec<&LegalizedScalarFunction> = match &storage {
+            SelectionPlanStorage::Owned { functions, .. } => functions
+                .iter()
+                .map(|slot| {
+                    slot.as_ref()
+                        .expect("freshly owned scalar functions are all populated")
+                })
+                .collect(),
+            SelectionPlanStorage::Retained {
+                plan,
+                sorted_indices,
+            } => {
+                let raw = &plan.plan().scalar_functions;
+                sorted_indices.iter().map(|&index| &raw[index]).collect()
+            }
+        };
+        let ordered_machines: Vec<MachineId> = function_refs
+            .iter()
+            .map(|function| function.machine)
+            .collect();
+
+        let mut unique_catalog_pairs = Vec::new();
+        for source in &function_refs {
+            let entry = source.native_layout_inputs();
+            let key = (
+                entry.0.as_ptr() as usize,
+                entry.0.len(),
+                entry.1.owned_sequences.as_ptr() as usize,
+                entry.1.owned_sequences.len(),
+                entry.1.package_witnesses.as_ptr() as usize,
+                entry.1.package_witnesses.len(),
+                entry.1.execution_owners.as_ptr() as usize,
+                entry.1.execution_owners.len(),
+                entry.1.disable_x86_64_internal_vector128,
+            );
+            if unique_catalog_pairs
+                .last()
+                .is_some_and(|&(prev_key, _)| prev_key == key)
+            {
+                continue;
+            }
+            unique_catalog_pairs.push((
+                key,
+                source
+                    .structural
+                    .as_ref()
+                    .map(|contract| contract.structural_types.clone()),
+            ));
+        }
+        if unique_catalog_pairs.len() > 1 {
+            unique_catalog_pairs.sort_unstable_by_key(|&(key, _)| key);
+            unique_catalog_pairs.dedup_by_key(|(key, _)| *key);
+        }
+        let unique_catalogs: Vec<_> = unique_catalog_pairs
+            .into_iter()
+            .map(|(_, catalog)| catalog)
+            .collect();
+
+        let streaming_facts = scan_plan_streaming_facts(&bound, &function_refs);
+        let backings_index = ForeignScalarBackingsIndex::new(
+            target,
+            function_refs,
+            bound.callable_invocations(),
+            &streaming_facts.external_entries,
+        )
+        .map_err(OptimizedSelectionPipelineError::Selection)?;
+
+        let function_count = ordered_machines.len();
+        let proofs = {
+            let parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
+                function_count,
+                |range| {
+                    let layouts = build_geometries(&unique_catalogs, target.target)?;
+                    let analysis =
+                        BackingAnalysis::with_index(Arc::clone(&backings_index), &layouts);
+                    range
+                        .map(|index| analysis.proofs(index))
+                        .collect::<Result<Vec<_>, _>>()
+                },
+            );
+            let mut all_proofs = Vec::with_capacity(function_count);
+            for part in parts {
+                all_proofs.extend(part.map_err(OptimizedSelectionPipelineError::Selection)?);
+            }
+            all_proofs
+        };
+        drop(backings_index);
+
+        let base_contracts = SelectedProgramContracts::new(
+            target.borrowed_storage_layouts.clone(),
+            target.profile,
+            Arc::clone(&target.function_abis),
+            target.publication.clone(),
+            target.execution.clone(),
+        )
+        .map_err(|reason| {
+            OptimizedSelectionPipelineError::Selection(SelectedInstructionError::custody_because(
+                reason,
+            ))
+        })?
+        .with_opportunistic_vector_registers(bound.allow_opportunistic_vector_registers)
+        .with_x86_deployment_features(bound.x86_deployment_features)
+        .with_auto_vectorization(bound.allow_auto_vectorize)
+        .with_proved_value_ranges(target.proved_value_ranges.clone())
+        .with_inlined_origins(Arc::clone(&target.inlined_origins))
+        .with_entry_exclusions(
+            streaming_facts.external_entries,
+            bound.callable_invocations(),
+        );
+        let expected_caller_sites = caller_ranges::expected_sites(&base_contracts, &bound);
+        let defer_loops = streaming_facts.dispatch
+            && bound.allow_auto_vectorize
+            && bound.allow_opportunistic_vector_registers;
+        let call_key_index = CallKeyIndex::new(&register_environment);
+        let materialize_class = scalar_graph::row(catalog, constraints.materialize_i64)
+            .map_err(|_| {
+                OptimizedSelectionPipelineError::Selection(SelectedInstructionError::custody())
+            })?
+            .operands
+            .first()
+            .map(|operand| operand.class)
+            .ok_or_else(|| {
+                OptimizedSelectionPipelineError::Selection(SelectedInstructionError::custody())
+            })?;
+        let target_facts = scalar_graph::TargetSelectionFacts {
+            materialize_class,
+            immediate_capabilities: scalar_graph::integer_arithmetic::ImmediateCapabilities {
+                architecture: register_environment.target().architecture,
+                add_i64_immediate: catalog.constraint(constraints.add_i64_immediate).is_some(),
+                subtract_i64_immediate: catalog
+                    .constraint(constraints.subtract_i64_immediate)
+                    .is_some(),
+                compare_i64_immediate: catalog
+                    .constraint(constraints.compare_i64_immediate)
+                    .is_some(),
+            },
+            float_reg_keys: scalar_graph::ieee_float_arithmetic::NativeFloatRegKeys::resolve(
+                register_environment.target().architecture,
+                constraints,
+                catalog,
+            ),
+        };
+
+        Ok(Self {
+            storage,
+            receipt,
+            semantic,
+            private_references,
+            installations,
+            installation_facts,
+            crypto_rounds,
+            register_environment,
+            selections,
+            budget_per_pass,
+            flags,
+            custody,
+            selection_receipt,
+            call_key_index,
+            target_facts,
+            unique_catalogs,
+            proofs,
+            base_contracts: Arc::new(base_contracts),
+            ordered_machines,
+            dispatch: streaming_facts.dispatch,
+            has_any_x86_probe: streaming_facts.has_any_x86_probe,
+            has_fixed_activations: streaming_facts.has_fixed_activations,
+            code_layout_machines: streaming_facts.code_layout_machines,
+            expected_caller_sites,
+            defer_loops,
+            can_defer_contracts,
+            caller_updates: CallerRangeUpdates::default(),
+            dispatch_entries: Vec::new(),
+            local_wide_features: Vec::new(),
+        })
+    }
+
+    pub fn function_count(&self) -> usize {
+        self.ordered_machines.len()
+    }
+
+    pub fn ordered_machines(&self) -> &[MachineId] {
+        &self.ordered_machines
+    }
+
+    pub fn target(&self) -> target::NativeTarget {
+        self.plan().target
+    }
+
+    pub fn psi(&self) -> terminal_psi::TerminalPsiIdentity {
+        self.plan().psi
+    }
+
+    pub fn entry(&self) -> MachineId {
+        self.plan().entry
+    }
+
+    pub fn work_schedule(&self) -> semantic_vocabulary::WorkScheduleIdentity {
+        self.plan().work_schedule
+    }
+
+    pub fn optimization_unit(&self) -> optimization_core::OptimizationUnitIdentity {
+        self.selection_receipt.optimization_unit()
+    }
+
+    pub fn semantic(&self) -> &target_vocabulary::publication::SemanticEmissionFacts {
+        &self.semantic
+    }
+
+    pub fn installations(&self) -> &Arc<installation_admission::PlannedInstallationResources> {
+        &self.installations
+    }
+
+    pub fn clone_body_facts(&self) -> Arc<physical_program::NativeBodyFacts> {
+        crate::issue_joined_body_facts(
+            self.semantic.clone(),
+            self.private_references.clone(),
+            (*self.installations).clone(),
+        )
+    }
+
+    pub fn into_body_facts(self) -> Arc<physical_program::NativeBodyFacts> {
+        let installations = Arc::unwrap_or_clone(self.installations);
+        crate::issue_joined_body_facts(self.semantic, self.private_references, installations)
+    }
+
+    pub fn register_environment(&self) -> &ValidatedTargetRegisterEnvironment {
+        &self.register_environment
+    }
+
+    pub fn selections(&self) -> &OptimizationSelections {
+        &self.selections
+    }
+
+    pub fn budget_per_pass(&self) -> OptimizationWorkBudget {
+        self.budget_per_pass
+    }
+
+    pub fn custody(&self) -> StagedOptimizedCustodyCore {
+        self.custody
+    }
+
+    pub fn base_contracts(&self) -> &Arc<SelectedProgramContracts> {
+        &self.base_contracts
+    }
+
+    pub fn has_dispatch(&self) -> bool {
+        self.dispatch
+    }
+
+    pub fn has_any_x86_probe(&self) -> bool {
+        self.has_any_x86_probe
+    }
+
+    pub fn has_fixed_activations(&self) -> bool {
+        self.has_fixed_activations
+    }
+
+    pub fn code_layout_machines(&self) -> &[MachineId] {
+        &self.code_layout_machines
+    }
+
+    pub fn x86_deployment_features(&self) -> target::X86FeatureSet {
+        self.flags.x86_deployment_features
+    }
+
+    pub fn needs_selection_prepass(&self) -> bool {
+        !self.expected_caller_sites.is_empty() || self.dispatch
+    }
+
+    pub fn target_operation_count(&self) -> u64 {
+        match &self.storage {
+            SelectionPlanStorage::Owned { functions, .. } => functions
+                .iter()
+                .flatten()
+                .flat_map(|function| function.blocks.iter())
+                .map(|block| block.instructions.len() as u64)
+                .sum(),
+            SelectionPlanStorage::Retained { plan, .. } => plan.target_operation_count(),
+        }
+    }
+
+    fn plan(&self) -> &LegalizedOperationPlan {
+        match &self.storage {
+            SelectionPlanStorage::Owned { plan, .. } => plan,
+            SelectionPlanStorage::Retained { plan, .. } => plan.plan(),
+        }
+    }
+
+    fn bound_plan(&self) -> BoundExecutionPlan<'_> {
+        build_bound_plan(
+            self.plan(),
+            self.receipt,
+            &self.installation_facts,
+            &self.crypto_rounds,
+            self.flags,
+        )
+        .expect("bound execution plan already validated in PreparedSelectionSession::prepare")
+    }
+
+    fn source_ref(&self, sorted_index: usize) -> &LegalizedScalarFunction {
+        match &self.storage {
+            SelectionPlanStorage::Owned { functions, .. } => functions[sorted_index]
+                .as_ref()
+                .expect("scalar function still present during prepass"),
+            SelectionPlanStorage::Retained {
+                plan,
+                sorted_indices,
+            } => &plan.plan().scalar_functions[sorted_indices[sorted_index]],
+        }
+    }
+
+    /// Creates recycled per-worker selection scratch borrowing this session's
+    /// deduplicated native type geometries.
+    pub fn new_worker_scratch(
+        &self,
+    ) -> Result<SelectionWorkerScratch<'_>, OptimizedSelectionPipelineError> {
+        let geometries = build_geometries(&self.unique_catalogs, self.target())
+            .map_err(OptimizedSelectionPipelineError::Selection)?;
+        Ok(SelectionWorkerScratch {
+            geometries,
+            cleanup: CleanupScratch::new(),
+            instructions: Vec::new(),
+        })
+    }
+
+    /// Runs lightweight Pass 0 in parallel across `Workers` whenever caller
+    /// value-range refinement, x86 AVX dispatch proofs, IPRA call summaries, or
+    /// a downstream Stage 05 summary observer requires whole-body facts.
+    ///
+    /// Every `SelectedFunctionBundle` is dropped immediately after its compact
+    /// summaries are extracted, keeping Pass 0 memory proportional to worker count.
+    pub fn run_prepass<Workers, WorkerState, Summary, E>(
+        &mut self,
+        run_observer: bool,
+        collect_call_summaries: bool,
+        materialize_contracts_for_observer: bool,
+        init_worker: impl Fn() -> Result<WorkerState, E> + Sync,
+        observe_function: impl Fn(
+            &mut WorkerState,
+            usize,
+            &SelectedFunction,
+            Option<&Arc<SelectedValueRanges>>,
+        ) -> Result<Summary, E>
+        + Sync,
+    ) -> Result<(Vec<SelectedCallSummary>, Vec<Summary>), Result<OptimizedSelectionPipelineError, E>>
+    where
+        Workers: FunctionRanges,
+        Summary: Send,
+        E: Send,
+    {
+        let function_count = self.function_count();
+        let need_callers = !self.expected_caller_sites.is_empty();
+        if !need_callers && !self.dispatch && !run_observer && !collect_call_summaries {
+            return Ok((Vec::new(), Vec::new()));
+        }
+
+        let bound = self.bound_plan();
+        let mut selection = bound;
+        selection.allow_auto_vectorize &= !self.defer_loops;
+        let pass0_defer = ContractDeferral {
+            provenance: !materialize_contracts_for_observer,
+            structural: !materialize_contracts_for_observer && !self.defer_loops,
+        };
+        let constraints = &self.register_environment.selected_keys();
+        let environment = &self.register_environment;
+        let base_contracts = &self.base_contracts;
+        let call_key_index = &self.call_key_index;
+        let target_facts = self.target_facts;
+        let proofs = &self.proofs;
+        let unique_catalogs = &self.unique_catalogs;
+        let target = bound.plan().target;
+        let dispatch = self.dispatch;
+        let deployment_features = self.flags.x86_deployment_features;
+        let dispatch_analysis =
+            dispatch.then(|| X86DispatchAnalysis::new(Some(base_contracts), None));
+
+        let step0_parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
+            function_count,
+            |range| {
+                let geometries = build_geometries(unique_catalogs, target)
+                    .map_err(|error| Ok(OptimizedSelectionPipelineError::Selection(error)))?;
+                let mut cleanup = CleanupScratch::new();
+                let mut instructions = Vec::new();
+                let mut worker_state = if run_observer {
+                    Some(init_worker().map_err(Err)?)
+                } else {
+                    None
+                };
+                let mut caller_facts = CallerFacts::default();
+                let mut dispatch_summaries = Vec::new();
+                let mut wide_features_rows = Vec::new();
+                let mut call_summaries = Vec::new();
+                let mut observed = Vec::new();
+
+                for sorted_index in range {
+                    let source = self.source_ref(sorted_index);
+                    let backings = ForeignScalarBackings(&proofs[sorted_index]);
+                    let (declarations, inputs) = source.native_layout_inputs();
+                    let normalize_entry_integers =
+                        base_contracts.requires_entry_integer_normalization(source.machine);
+                    let bundle = scalar_graph::build(
+                        sorted_index,
+                        source,
+                        geometries.get(declarations, inputs).ok_or_else(|| {
+                            Ok(OptimizedSelectionPipelineError::Selection(
+                                SelectedInstructionError::custody(),
+                            ))
+                        })?,
+                        SelectionContext {
+                            constraints,
+                            environment,
+                            call_key_index,
+                            backings: &backings,
+                            input: &selection,
+                            wide_features: None,
+                            normalize_entry_integers,
+                            defer_contracts: pass0_defer,
+                            target_facts,
+                        },
+                        &mut cleanup,
+                        &mut instructions,
+                    )
+                    .map_err(|error| Ok(OptimizedSelectionPipelineError::Selection(error)))?;
+
+                    if let Some(analysis) = &dispatch_analysis {
+                        dispatch_summaries.push(analysis.summarize(&bundle.function));
+                        let may_reselect = needs_wide_reselect(source, deployment_features, None);
+                        if may_reselect {
+                            wide_features_rows.push((sorted_index, bundle.local_wide_features));
+                        } else {
+                            if need_callers {
+                                caller_facts.record(&bundle, base_contracts, &bound, environment);
+                            }
+                            if collect_call_summaries {
+                                call_summaries.push((
+                                    sorted_index,
+                                    selected_call_summary_of(&bundle.function),
+                                ));
+                            }
+                            if let Some(state) = worker_state.as_mut() {
+                                let summary = observe_function(
+                                    state,
+                                    sorted_index,
+                                    &bundle.function,
+                                    bundle.transport.selected_value_ranges.as_ref(),
+                                )
+                                .map_err(Err)?;
+                                observed.push((sorted_index, summary));
+                            }
+                        }
+                    } else {
+                        if need_callers {
+                            caller_facts.record(&bundle, base_contracts, &bound, environment);
+                        }
+                        if collect_call_summaries {
+                            call_summaries
+                                .push((sorted_index, selected_call_summary_of(&bundle.function)));
+                        }
+                        if let Some(state) = worker_state.as_mut() {
+                            let summary = observe_function(
+                                state,
+                                sorted_index,
+                                &bundle.function,
+                                bundle.transport.selected_value_ranges.as_ref(),
+                            )
+                            .map_err(Err)?;
+                            observed.push((sorted_index, summary));
+                        }
+                    }
+                    // `bundle` drops here — zero whole-program SelectedFunction retention.
+                }
+                Ok::<_, Result<OptimizedSelectionPipelineError, E>>((
+                    caller_facts,
+                    dispatch_summaries,
+                    wide_features_rows,
+                    call_summaries,
+                    observed,
+                ))
+            },
+        );
+
+        let mut all_caller_facts = Vec::new();
+        let mut all_dispatch_summaries =
+            Vec::with_capacity(if dispatch { function_count } else { 0 });
+        let mut reselect_candidates: Vec<(usize, Vec<target::X86FeatureSet>)> = Vec::new();
+        let mut call_summaries_indexed: Vec<Option<SelectedCallSummary>> = if collect_call_summaries
+        {
+            (0..function_count).map(|_| None).collect()
+        } else {
+            Vec::new()
+        };
+        let mut observed_indexed: Vec<Option<Summary>> = if run_observer {
+            (0..function_count).map(|_| None).collect()
+        } else {
+            Vec::new()
+        };
+
+        for part in step0_parts {
+            let (callers, summaries, wide_rows, call_sums, obs) = part?;
+            if need_callers {
+                all_caller_facts.push(callers);
+            }
+            all_dispatch_summaries.extend(summaries);
+            reselect_candidates.extend(wide_rows);
+            for (sorted_index, summary) in call_sums {
+                call_summaries_indexed[sorted_index] = Some(summary);
+            }
+            for (sorted_index, summary) in obs {
+                observed_indexed[sorted_index] = Some(summary);
+            }
+        }
+
+        if dispatch {
+            all_dispatch_summaries.sort_unstable_by_key(|summary| summary.machine());
+            let entries = dispatch_entries(&all_dispatch_summaries, base_contracts);
+            drop(all_dispatch_summaries);
+
+            let mut local_wide_features = vec![Vec::new(); function_count];
+            for (sorted_index, blocks) in &reselect_candidates {
+                local_wide_features[*sorted_index] = blocks.clone();
+            }
+
+            if !reselect_candidates.is_empty()
+                && (need_callers || collect_call_summaries || run_observer)
+            {
+                let step1_parts = legalized_operations::function_ranges::map_ranges::<Workers, _>(
+                    reselect_candidates.len(),
+                    |range| {
+                        let geometries =
+                            build_geometries(unique_catalogs, target).map_err(|error| {
+                                Ok(OptimizedSelectionPipelineError::Selection(error))
+                            })?;
+                        let mut cleanup = CleanupScratch::new();
+                        let mut instructions = Vec::new();
+                        let mut worker_state = if run_observer {
+                            Some(init_worker().map_err(Err)?)
+                        } else {
+                            None
+                        };
+                        let mut caller_facts = CallerFacts::default();
+                        let mut call_sums = Vec::new();
+                        let mut obs = Vec::new();
+                        for candidate_pos in range {
+                            let (sorted_index, ref local_blocks) =
+                                reselect_candidates[candidate_pos];
+                            let source = self.source_ref(sorted_index);
+                            let backings = ForeignScalarBackings(&proofs[sorted_index]);
+                            let proof = WideFeatures {
+                                entry: entries[sorted_index],
+                                blocks: local_blocks,
+                            };
+                            let wide =
+                                needs_wide_reselect(source, deployment_features, Some(&proof))
+                                    .then_some(proof);
+                            let (declarations, inputs) = source.native_layout_inputs();
+                            let bundle = scalar_graph::build(
+                                sorted_index,
+                                source,
+                                geometries.get(declarations, inputs).ok_or_else(|| {
+                                    Ok(OptimizedSelectionPipelineError::Selection(
+                                        SelectedInstructionError::custody(),
+                                    ))
+                                })?,
+                                SelectionContext {
+                                    constraints,
+                                    environment,
+                                    call_key_index,
+                                    backings: &backings,
+                                    input: &selection,
+                                    wide_features: wide,
+                                    normalize_entry_integers: base_contracts
+                                        .requires_entry_integer_normalization(source.machine),
+                                    defer_contracts: pass0_defer,
+                                    target_facts,
+                                },
+                                &mut cleanup,
+                                &mut instructions,
+                            )
+                            .map_err(|error| {
+                                Ok(OptimizedSelectionPipelineError::Selection(error))
+                            })?;
+                            if need_callers {
+                                caller_facts.record(&bundle, base_contracts, &bound, environment);
+                            }
+                            if collect_call_summaries {
+                                call_sums.push((
+                                    sorted_index,
+                                    selected_call_summary_of(&bundle.function),
+                                ));
+                            }
+                            if let Some(state) = worker_state.as_mut() {
+                                let summary = observe_function(
+                                    state,
+                                    sorted_index,
+                                    &bundle.function,
+                                    bundle.transport.selected_value_ranges.as_ref(),
+                                )
+                                .map_err(Err)?;
+                                obs.push((sorted_index, summary));
+                            }
+                        }
+                        Ok::<_, Result<OptimizedSelectionPipelineError, E>>((
+                            caller_facts,
+                            call_sums,
+                            obs,
+                        ))
+                    },
+                );
+                for part in step1_parts {
+                    let (callers, call_sums, obs) = part?;
+                    if need_callers {
+                        all_caller_facts.push(callers);
+                    }
+                    for (sorted_index, summary) in call_sums {
+                        call_summaries_indexed[sorted_index] = Some(summary);
+                    }
+                    for (sorted_index, summary) in obs {
+                        observed_indexed[sorted_index] = Some(summary);
+                    }
+                }
+            }
+            self.dispatch_entries = entries;
+            self.local_wide_features = local_wide_features;
+        }
+
+        if need_callers {
+            self.caller_updates =
+                caller_ranges::resolve(&self.expected_caller_sites, all_caller_facts).ok_or_else(
+                    || {
+                        Ok(OptimizedSelectionPipelineError::Selection(
+                            SelectedInstructionError::custody(),
+                        ))
+                    },
+                )?;
+        }
+
+        let final_call_summaries = call_summaries_indexed
+            .into_iter()
+            .map(|slot| slot.expect("every function produced a call summary"))
+            .collect();
+        let final_observed = observed_indexed
+            .into_iter()
+            .map(|slot| slot.expect("every function was observed during prepass"))
+            .collect();
+        Ok((final_call_summaries, final_observed))
+    }
+
+    /// Takes ownership of the legalized sources for one wave so each worker can
+    /// drop its `LegalizedScalarFunction` immediately after Stage 04.
+    pub fn take_wave_sources(&mut self, wave_indices: &[usize]) -> Vec<WaveFunctionSource> {
+        match &mut self.storage {
+            SelectionPlanStorage::Owned { functions, .. } => wave_indices
+                .iter()
+                .map(|&sorted_index| {
+                    WaveFunctionSource::Owned(
+                        functions[sorted_index]
+                            .take()
+                            .expect("each function is selected in exactly one wave"),
+                    )
+                })
+                .collect(),
+            SelectionPlanStorage::Retained { .. } => wave_indices
+                .iter()
+                .map(|&sorted_index| WaveFunctionSource::Retained(sorted_index))
+                .collect(),
+        }
+    }
+
+    /// Runs Stage 04 for one function in a wave, applies resolved interprocedural
+    /// caller value ranges and deferred loop vectorization, moves deferred
+    /// contracts, and drops `source` immediately when exclusively owned.
+    pub fn select_wave_function(
+        &self,
+        sorted_index: usize,
+        mut source: WaveFunctionSource,
+        scratch: &mut SelectionWorkerScratch<'_>,
+    ) -> Result<SelectedFunctionOutput, OptimizedSelectionPipelineError> {
+        let bound = self.bound_plan();
+        let mut selection = bound;
+        selection.allow_auto_vectorize &= !self.defer_loops;
+        let defer_contracts = ContractDeferral {
+            provenance: self.can_defer_contracts,
+            structural: self.can_defer_contracts && !self.defer_loops,
+        };
+        let source_ref = match &source {
+            WaveFunctionSource::Owned(function) => function,
+            WaveFunctionSource::Retained(index) => self.source_ref(*index),
+        };
+        let target_op_count: u64 = source_ref
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len() as u64)
+            .sum();
+        let wide_features = if self.dispatch {
+            let local_blocks = &self.local_wide_features[sorted_index];
+            let proof = WideFeatures {
+                entry: self.dispatch_entries[sorted_index],
+                blocks: local_blocks,
+            };
+            needs_wide_reselect(source_ref, self.flags.x86_deployment_features, Some(&proof))
+                .then_some(proof)
+        } else {
+            None
+        };
+        let constraints = &self.register_environment.selected_keys();
+        let backings = ForeignScalarBackings(&self.proofs[sorted_index]);
+        let (declarations, inputs) = source_ref.native_layout_inputs();
+        let geometry = scratch
+            .geometries
+            .get(declarations, inputs)
+            .ok_or_else(|| {
+                OptimizedSelectionPipelineError::Selection(SelectedInstructionError::custody())
+            })?;
+        let mut bundle = scalar_graph::build(
+            sorted_index,
+            source_ref,
+            geometry,
+            SelectionContext {
+                constraints,
+                environment: &self.register_environment,
+                call_key_index: &self.call_key_index,
+                backings: &backings,
+                input: &selection,
+                wide_features,
+                normalize_entry_integers: self
+                    .base_contracts
+                    .requires_entry_integer_normalization(source_ref.machine),
+                defer_contracts,
+                target_facts: self.target_facts,
+            },
+            &mut scratch.cleanup,
+            &mut scratch.instructions,
+        )
+        .map_err(OptimizedSelectionPipelineError::Selection)?;
+
+        self.caller_updates.apply(&mut bundle);
+
+        if self.defer_loops {
+            let mut loop_input = bound;
+            loop_input.x86_deployment_features = self.dispatch_entries[sorted_index];
+            let original_blocks = bundle.function.blocks.len();
+            scalar_graph::vectorize_selected_loops(
+                &mut bundle.function,
+                &loop_input,
+                constraints,
+                &self.register_environment,
+                None,
+            )
+            .map_err(OptimizedSelectionPipelineError::Selection)?;
+            if bundle.function.blocks.len() != original_blocks {
+                bundle.transport.selected_value_ranges = None;
+            }
+        }
+
+        if defer_contracts.provenance || defer_contracts.structural {
+            let WaveFunctionSource::Owned(ref mut owned_source) = source else {
+                return Err(OptimizedSelectionPipelineError::BodyBindings(
+                    "deferred contracts require exclusive ownership of the prepared plan",
+                ));
+            };
+            let contracts = Arc::get_mut(&mut bundle.function.contracts)
+                .expect("freshly selected function contracts must be unique");
+            if defer_contracts.provenance {
+                contracts.provenance = std::mem::take(&mut owned_source.provenance);
+            }
+            if defer_contracts.structural {
+                contracts.structural = owned_source.structural.take();
+            }
+        }
+        // Release the legalized function immediately before downstream stages run.
+        drop(source);
+
+        let selected_instruction_count: u64 = bundle
+            .function
+            .blocks
+            .iter()
+            .map(|block| (block.instructions.len() + 1) as u64)
+            .sum();
+        Ok(SelectedFunctionOutput {
+            function: bundle.function,
+            selected_value_ranges: bundle.transport.selected_value_ranges,
+            target_op_count,
+            selected_instruction_count,
+        })
+    }
+}
+
+fn build_bound_plan<'input>(
+    plan: &'input LegalizedOperationPlan,
+    receipt: PreparationReceipt,
+    installation_facts: &'input crate::input::BoundInstallations,
+    crypto_rounds: &'input [(MachineId, terminal_psi::CheckedCryptoRound)],
+    flags: BoundSelectionFlags,
+) -> Result<BoundExecutionPlan<'input>, OptimizedSelectionPipelineError> {
+    let mut bound = BoundExecutionPlan::bind(plan, receipt, installation_facts)
+        .map_err(OptimizedSelectionPipelineError::Binding)?;
+    bound.remainder_mask = flags.remainder_mask;
+    bound.signed_power_of_two_remainder = flags.signed_power_of_two_remainder;
+    bound.scaled_loads = flags.scaled_loads;
+    bound.target_tail_call_optimization = flags.target_tail_call_optimization;
+    bound.target_instruction_fusion = flags.target_instruction_fusion;
+    bound.target_scalar_cleanup = flags.target_scalar_cleanup;
+    bound.x86_deployment_features = flags.x86_deployment_features;
+    bound.vnni_encoding = flags.vnni_encoding;
+    bound.x86_wide_compare_exchange = flags.x86_wide_compare_exchange;
+    bound.allow_vector128_copy = flags.allow_vector128_copy;
+    bound.allow_opportunistic_vector_registers = flags.allow_opportunistic_vector_registers;
+    bound.allow_auto_vectorize = flags.allow_auto_vectorize;
+    if flags.has_crypto_rounds {
+        bound.crypto_rounds = crypto_rounds;
+        bound.x86_aes_ni = flags.x86_aes_ni;
+        bound.x86_sha_ni = flags.x86_sha_ni;
+    }
+    Ok(bound)
+}
+
+fn build_geometries<'catalog>(
+    unique_catalogs: &'catalog [Option<
+        structural_storage::structural_type_catalog::StructuralTypeCatalog,
+    >],
+    target: target::NativeTarget,
+) -> Result<NativeGeometries<'catalog>, SelectedInstructionError> {
+    NativeGeometries::new(
+        unique_catalogs.iter().map(|catalog| {
+            catalog
+                .as_ref()
+                .map_or((&[][..], Default::default()), |catalog| {
+                    (catalog.as_slice(), catalog.storage_inputs())
+                })
+        }),
+        target,
+    )
+    .map_err(|_| SelectedInstructionError::custody())
+}
+
+/// Computes the exact `SelectedCallSummary` for one selected function so wave
+/// scheduling and IPRA match `SelectedFunctions::prepare_call_summaries`.
+pub fn selected_call_summary_of(function: &SelectedFunction) -> SelectedCallSummary {
+    let mut direct = Vec::new();
+    let mut has_call = false;
+    for block in &function.blocks {
+        for instruction in block
+            .instructions
+            .iter()
+            .chain(std::iter::once(terminator_instruction(&block.terminator)))
+        {
+            if let Some(target) = instruction.kind.call_target() {
+                has_call = true;
+                if let Some(machine) = target.machine() {
+                    direct.push((
+                        machine,
+                        !matches!(
+                            instruction.kind,
+                            selected_instructions::SelectedInstructionKind::TailCall { .. }
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    SelectedCallSummary {
+        machine: function.machine,
+        register_count: function.virtual_registers.len(),
+        has_call,
+        direct,
+    }
+}

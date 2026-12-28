@@ -6,4 +6,8 @@
 // entry-specific (`plan_physical_stack_program_for_entry`) stack-demand planning.
 
 mod physical;
-pub use physical::{plan_physical_stack_program, plan_physical_stack_program_for_entry};
+pub(crate) use physical::capture_streamed_function;
+pub use physical::{
+    StreamedStackFunctionRecord, finalize_physical_stack_program, plan_physical_stack_program,
+    plan_physical_stack_program_for_entry,
+};

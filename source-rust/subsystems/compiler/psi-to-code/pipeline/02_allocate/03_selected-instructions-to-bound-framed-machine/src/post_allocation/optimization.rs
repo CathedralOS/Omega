@@ -81,6 +81,14 @@ impl DeclaredFormRules {
         self.executors.iter().any(|rule| (rule.admits)(kind))
     }
 
+    pub(crate) const fn complete_selection(&self) -> OptimizationSelectionIdentity {
+        self.complete_selection
+    }
+
+    pub(crate) const fn phase_selections(&self) -> OptimizationSelectionIdentity {
+        self.phase_selections
+    }
+
     /// Apply every selected rule to one freshly lowered function using only the
     /// candidate instructions recorded during streaming lowering.
     pub(crate) fn run_with_candidates(

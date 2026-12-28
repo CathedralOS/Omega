@@ -84,6 +84,24 @@ fn port_write_machine(
     row.machine
 }
 
+pub(super) fn produce_streamed_function(
+    instructions: &[machine_code::function_metadata::PhysicalPortWrite],
+    fragment: &machine_code::FunctionFragment,
+    publication: &target_vocabulary::NativeFunctionPublication,
+) -> Result<Vec<PortEffectRecord>, Error> {
+    let mut spans = Vec::new();
+    let mut placed = Vec::with_capacity(instructions.len());
+    append_function_effects_with_spans(
+        instructions.iter(),
+        fragment,
+        publication,
+        0,
+        &mut spans,
+        &mut placed,
+    )?;
+    Ok(placed.into_iter().map(|row| row.effect).collect())
+}
+
 pub(super) fn produce(
     container: &ObjectEmissionInput,
     rosters: &source::FunctionRosters<'_>,

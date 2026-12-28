@@ -10,43 +10,57 @@ pub fn capture<'input>(
 ) -> Result<ImageAddressOrigins, &'static str> {
     let mut rows = Vec::new();
     for function in functions {
-        for block in &function.blocks {
-            for instruction in &block.instructions {
-                let SelectedInstructionKind::ImageAddress { reference } = instruction.kind else {
-                    continue;
-                };
-                if !ImageAddressOrigins::indexes(reference) {
-                    continue;
-                }
-                // Selection and rewrites prepend absorbed operations before the owner.
-                let [.., operation] = instruction.provenance.operations.as_slice() else {
-                    return Err("current image address has no exact source occurrence");
-                };
-                let output = instruction
-                    .operand(0)
-                    .filter(|operand| {
-                        matches!(
-                            operand.access,
-                            RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                        )
-                    })
-                    .ok_or("current image address has no result operand")?;
-                let register = function
-                    .virtual_registers
-                    .get(output.virtual_register.0 as usize)
-                    .filter(|register| register.id == output.virtual_register)
-                    .ok_or("current image address has an unreadable result register")?;
-                rows.push(ImageAddressOrigin {
-                    machine: function.machine,
-                    block: block.id,
-                    instruction: instruction.id,
-                    operation: *operation,
-                    reference,
-                    result: register.scalar_type,
-                });
+        capture_function(function, &mut rows)?;
+    }
+    finalize_image_origins(rows)
+}
+
+pub(crate) fn capture_function(
+    function: &PhysicalFunction,
+    rows: &mut Vec<ImageAddressOrigin>,
+) -> Result<(), &'static str> {
+    for block in &function.blocks {
+        for instruction in &block.instructions {
+            let SelectedInstructionKind::ImageAddress { reference } = instruction.kind else {
+                continue;
+            };
+            if !ImageAddressOrigins::indexes(reference) {
+                continue;
             }
+            // Selection and rewrites prepend absorbed operations before the owner.
+            let [.., operation] = instruction.provenance.operations.as_slice() else {
+                return Err("current image address has no exact source occurrence");
+            };
+            let output = instruction
+                .operand(0)
+                .filter(|operand| {
+                    matches!(
+                        operand.access,
+                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                    )
+                })
+                .ok_or("current image address has no result operand")?;
+            let register = function
+                .virtual_registers
+                .get(output.virtual_register.0 as usize)
+                .filter(|register| register.id == output.virtual_register)
+                .ok_or("current image address has an unreadable result register")?;
+            rows.push(ImageAddressOrigin {
+                machine: function.machine,
+                block: block.id,
+                instruction: instruction.id,
+                operation: *operation,
+                reference,
+                result: register.scalar_type,
+            });
         }
     }
+    Ok(())
+}
+
+pub(crate) fn finalize_image_origins(
+    mut rows: Vec<ImageAddressOrigin>,
+) -> Result<ImageAddressOrigins, &'static str> {
     // Sort by `(machine, block, instruction)` key and reject duplicates so every
     // indexed image address has a unique instruction owner.
     if rows.len() > 1 {

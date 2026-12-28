@@ -211,7 +211,7 @@ pub(super) fn promote_avx_byte_loops_with_entries(
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct PackedRegKeys {
+pub(crate) struct PackedRegKeys {
     pub(super) load_128: RegisterConstraintKey,
     pub(super) store_128: RegisterConstraintKey,
     pub(super) load_64: RegisterConstraintKey,

@@ -7,14 +7,14 @@ use selected_instruction_analyses::FunctionMachineContext;
 use selected_instructions::{SelectedFunction, SelectedProgramContracts};
 use target::X86FeatureSet;
 
-pub(super) struct MachineContexts<'program> {
+pub(crate) struct MachineContexts<'program> {
     contracts: &'program SelectedProgramContracts,
     environment: &'program ValidatedTargetRegisterEnvironment,
     current: Option<(X86FeatureSet, FunctionMachineContext)>,
 }
 
 impl<'program> MachineContexts<'program> {
-    pub(super) fn new(
+    pub(crate) fn new(
         contracts: &'program SelectedProgramContracts,
         environment: &'program ValidatedTargetRegisterEnvironment,
     ) -> Self {
@@ -29,7 +29,7 @@ impl<'program> MachineContexts<'program> {
     /// The deployment is constant across this program. Without that feature
     /// at entry or any local probe, no successor can establish it. Leave
     /// the previous context untouched on a miss, and refresh on every hit.
-    pub(super) fn for_feature(
+    pub(crate) fn for_feature(
         &mut self,
         function: &SelectedFunction,
         entry: X86FeatureSet,
@@ -55,7 +55,7 @@ impl<'program> MachineContexts<'program> {
         self.for_function(function, entry)
     }
 
-    pub(super) fn for_function(
+    pub(crate) fn for_function(
         &mut self,
         function: &SelectedFunction,
         entry: X86FeatureSet,

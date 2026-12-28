@@ -375,7 +375,6 @@ pub(crate) fn emit<'a>(
         let pcc_index = native_pcc_verifier::PsiVerificationIndex::from_artifact(artifact);
         let object = physical
             .bind(&Default::default())?
-            .encode()?
             .publish_object(&pcc_index)?;
         let slot = target::component_export_slot(
             artifact.view().identity().vocabulary_marker.get(),

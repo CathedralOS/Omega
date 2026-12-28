@@ -266,7 +266,7 @@ mod instructions;
 mod produce;
 mod validate;
 
-pub(crate) use produce::check_exits;
+pub(crate) use produce::{StreamedExitCheckContext, check_exits, check_streamed_function_exits};
 use validate::{check_ordinary_exit_roster, check_validation_context};
 
 #[cfg(test)]

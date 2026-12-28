@@ -103,8 +103,9 @@ pub(crate) fn emit_realization_object(
         }
         BodyEmissionError::Object(diagnostics) => diagnostics,
     };
-    let physical = compile_body::prepare_physical_body(target, None, requirements, observation)
-        .map_err(root_error)?;
+    let physical =
+        compile_body::stream_physical_body(target, None, requirements, false, observation)
+            .map_err(root_error)?;
     let private_bodies = prepared_callbacks.finish_physical()?;
     let program_entry = physical.stage.facts().semantic.admission.program_entry();
     if is_shared_library {
@@ -205,24 +206,20 @@ pub(crate) fn emit_realization_object(
         .transpose()?;
     let handlers =
         super::callback_thunks::retained_handler_measurements(&physical, &private_bodies)?;
-    let root_instructions = observation.timings.is_enabled().then(|| {
-        physical
-            .stage
-            .program()
-            .frame
-            .instructions
-            .instruction_count()
-    });
+    let root_instructions = observation
+        .timings
+        .is_enabled()
+        .then(|| physical.stage.total_instructions());
     let physical = observation.timings.measure_counted(
         artifacts::compile_timings::StageMeta::new("Native binding", "PreparedRoot", "BoundRoot"),
         || physical.bind(&handlers, physical_root),
         |result| {
             let input = root_instructions.unwrap_or(0);
             match result {
-                Ok(bound) => artifacts::compile_timings::BoundaryCounts::new(
+                Ok(_) => artifacts::compile_timings::BoundaryCounts::new(
                     input,
                     "machine_instructions",
-                    bound.stage.program().frame.instructions.instruction_count(),
+                    input,
                     "machine_instructions",
                 ),
                 Err(_) => {
@@ -275,12 +272,10 @@ pub(crate) fn emit_realization_object(
     }
     .try_map(
         |body| {
-            let encoded =
-                compile_body::encode_physical_body(body, observation).map_err(root_error)?;
-            compile_body::publish_encoded_body_with_index(encoded, pcc_index, observation)
+            compile_body::publish_streamed_body_with_index(body, pcc_index, observation)
                 .map_err(root_error)
         },
-        |body| body.encode()?.publish_object(pcc_index),
+        |body| body.publish_object(pcc_index),
     )?;
     let mut private_functions = Vec::with_capacity(objects.private.len());
     let mut private_inputs = Vec::new();
@@ -367,8 +362,9 @@ pub(crate) fn emit_cohort_realization_object(
         }
         BodyEmissionError::Object(diagnostics) => diagnostics,
     };
-    let physical = compile_body::prepare_physical_body(target, None, requirements, observation)
-        .map_err(root_error)?;
+    let physical =
+        compile_body::stream_physical_body(target, None, requirements, false, observation)
+            .map_err(root_error)?;
     let private_bodies = prepared_callbacks.finish_physical()?;
     let native_target = physical.stage.program().frame.instructions.target;
     let mut max_known_stack_bytes = 0u64;
@@ -449,12 +445,10 @@ pub(crate) fn emit_cohort_realization_object(
     }
     .try_map(
         |body| {
-            let encoded =
-                compile_body::encode_physical_body(body, observation).map_err(root_error)?;
-            compile_body::publish_encoded_body_with_index(encoded, pcc_index, observation)
+            compile_body::publish_streamed_body_with_index(body, pcc_index, observation)
                 .map_err(root_error)
         },
-        |body| body.encode()?.publish_object(pcc_index),
+        |body| body.publish_object(pcc_index),
     )?;
     let mut private_functions = Vec::with_capacity(objects.private.len());
     for body in objects.private {

@@ -20,7 +20,7 @@ use machine_code::fragment_origins::{
     FragmentFunctionOrigin, FragmentInstructionOrigin, FragmentOrigins,
 };
 
-fn hash_span_bytes(bytes: &[u8]) -> u64 {
+pub(crate) fn hash_span_bytes(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64 ^ (bytes.len() as u64);
     for &byte in bytes {
         hash ^= u64::from(byte);
@@ -471,7 +471,7 @@ fn collect_selected_direct_callees(
     callees
 }
 
-fn emit_function_from_selected(
+pub(crate) fn emit_function_from_selected(
     selected: &selected_instructions::SelectedFunction,
     resolved: &ResolvedSelectedFunctionLayout,
     mut writer: FrameWriter<'_>,

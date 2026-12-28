@@ -120,7 +120,10 @@ pub(crate) use object_artifact::{
     ObjectCompilerPrivateFunction, ObjectPortEffect, ObjectScalarStack, ObjectUnitStack,
 };
 
-pub use function_fragments::prepare_object_for_image;
+pub use function_fragments::{
+    StreamedFunctionProjection, prepare_object_for_image, prepare_streamed_object_for_image,
+    project_streamed_function,
+};
 
 #[path = "entries/hosted/hosted_cohort.rs"]
 mod hosted_cohort;

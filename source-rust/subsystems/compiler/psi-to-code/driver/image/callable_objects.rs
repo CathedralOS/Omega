@@ -20,9 +20,8 @@ struct CallableCustody {
     architecture: target::Architecture,
 }
 
-pub(super) type CallablePhysicalProduct = CallableProduct<compile_body::PreparedPhysicalBody>;
-pub(super) type BoundCallable = CallableProduct<compile_body::BoundPhysicalBody>;
-pub(super) type EncodedCallable = CallableProduct<compile_body::EncodedBody>;
+pub(super) type CallablePhysicalProduct = CallableProduct<compile_body::StreamedPhysicalBody>;
+pub(super) type BoundCallable = CallableProduct<compile_body::BoundStreamedBody>;
 
 fn callable_error(architecture: target::Architecture, error: BodyEmissionError) -> Vec<Diagnostic> {
     match error {
@@ -54,10 +53,11 @@ pub(super) fn prepare_callable_physical(
         .plan()
         .target
         .architecture;
-    let body = compile_body::prepare_physical_body(
+    let body = compile_body::stream_physical_body(
         optimized_target,
         execution,
         requirements,
+        true,
         &observation,
     )
     .map_err(|error| callable_error(architecture, error))?;
@@ -82,17 +82,6 @@ impl CallablePhysicalProduct {
     }
 }
 impl BoundCallable {
-    pub(super) fn encode(self) -> Result<EncodedCallable, Vec<Diagnostic>> {
-        let body = compile_body::encode_physical_body(self.body, &self.custody.observation)
-            .map_err(|error| callable_error(self.custody.architecture, error))?;
-        Ok(CallableProduct {
-            body,
-            custody: self.custody,
-        })
-    }
-}
-
-impl EncodedCallable {
     pub(super) fn publish_object(
         self,
         pcc_index: &native_pcc_verifier::PsiVerificationIndex,
@@ -105,7 +94,7 @@ impl EncodedCallable {
             projection,
             originals,
             ..
-        } = compile_body::publish_encoded_body_with_index(self.body, pcc_index, &observation)
+        } = compile_body::publish_streamed_body_with_index(self.body, pcc_index, &observation)
             .map_err(|error| callable_error(architecture, error))?;
         observation.complete();
         Ok(CallableObjectProduct {

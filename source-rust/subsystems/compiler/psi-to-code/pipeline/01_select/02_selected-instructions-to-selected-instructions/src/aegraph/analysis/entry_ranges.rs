@@ -19,8 +19,15 @@ impl<'a> EntryRanges<'a> {
         contracts: &'a SelectedProgramContracts,
         machine: MachineId,
     ) -> Option<Self> {
+        Self::for_streamed_machine(contracts, machine, contracts.selected_value_ranges(machine))
+    }
+
+    pub(crate) fn for_streamed_machine(
+        contracts: &'a SelectedProgramContracts,
+        machine: MachineId,
+        selected: Option<&'a SelectedValueRanges>,
+    ) -> Option<Self> {
         let checked = contracts.proved_value_ranges().machine(machine);
-        let selected = contracts.selected_value_ranges(machine);
         if checked.is_none() && selected.is_none() {
             return None;
         }

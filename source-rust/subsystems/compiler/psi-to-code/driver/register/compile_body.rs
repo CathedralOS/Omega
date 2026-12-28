@@ -1,9 +1,14 @@
 //! Run stages 03 through 15 for application entries and private callables.
-//! Callers bind measured handlers between frame planning and instruction encoding.
+//! Hosted `x86_64` and `aarch64` bodies stream stages 04 through 08 per function
+//! (in bottom-up IPRA waves when IPRA is active) so `LegalizedScalarFunction`,
+//! `SelectedFunction`, `FunctionLiveness`, `FunctionLiveRanges`,
+//! `FunctionRegisterHomes`, `MachineRows`, `SelectedFormEncoding`,
+//! `ResolvedSelectedFunctionLayout`, and `FunctionFragment` are dropped
+//! immediately per function instead of accumulating whole-program plans.
+//! Callers bind measured handlers between frame planning and publication.
 //! Validators can request the original stage inputs for verification.
-// Support module for `driver::register`: drives per-body lowering, selection,
-// optimization, allocation, encoding, and fragment publication while keeping
-// optional audit originals synchronized across every stage boundary.
+
+use std::sync::Arc;
 
 use crate::driver::observations::{NativePipelineObservation, NativePipelineStage};
 use artifacts::compile_timings::{BoundaryCounts, StageMeta};
@@ -60,13 +65,9 @@ pub fn plan_native_body(
     )
 }
 
-// All four stage snapshots are retained together or all omitted; a mismatch
-// indicates a broken retention contract across stages 04-07.
-struct PhysicalPlanningOriginals {
+struct StreamedAuditOriginals {
     target_operations: RetainedTargetOperations,
-    selection: std::sync::Arc<selected_rewrites::RetainedSelection>,
-    allocation: allocation::RetainedAllocation,
-    machine: allocation::RetainedPostAllocationMachine,
+    selection: Arc<selected_rewrites::RetainedSelection>,
 }
 
 #[derive(Debug)]
@@ -145,34 +146,49 @@ pub(crate) fn unimplemented_optimization(
     ]
 }
 
-pub(crate) type PreparedPhysicalBody = PhysicalBody<entry_planning::PreparedFunctionBody>;
-pub(crate) type BoundPhysicalBody = PhysicalBody<entry_planning::BoundFunctionBody>;
-
-pub(crate) struct PhysicalBody<Stage> {
-    pub stage: Stage,
-    originals: Option<PhysicalPlanningOriginals>, // `Some` iff `retain_original` was set during stage 04.
+/// Compact streamed body produced after stages 04–08 finish per function.
+/// Holds NO whole-program `SelectedFunction`, `MachineRows`, `SelectedFormEncoding`,
+/// `ResolvedMachineLayout`, or `FunctionFragment` on normal builds.
+pub(crate) struct StreamedPhysicalBody {
+    pub stage: entry_planning::streaming::StreamedPreparedBody,
+    emission_session: placement::streaming::PreparedEmissionSession,
+    emissions: Vec<placement::streaming::StreamedFunctionEmission>,
+    projections: Vec<image_emission::StreamedFunctionProjection>,
+    audit_originals: Option<StreamedAuditOriginals>,
 }
 
-impl PreparedPhysicalBody {
+/// Bound streamed body ready for final text placement, object assembly, PCC
+/// verification, and image projection.
+pub(crate) struct BoundStreamedBody {
+    pub stage: entry_planning::streaming::StreamedBoundBody,
+    emission_session: placement::streaming::PreparedEmissionSession,
+    emissions: Vec<placement::streaming::StreamedFunctionEmission>,
+    projections: Vec<image_emission::StreamedFunctionProjection>,
+    audit_originals: Option<StreamedAuditOriginals>,
+    total_instructions: u64,
+}
+
+impl StreamedPhysicalBody {
     pub(crate) fn bind(
         self,
         handlers: &entry_planning::RetainedHandlerMeasurements,
         root: Option<installation_conditions::InstalledPhysicalStackRoot>,
-    ) -> Result<BoundPhysicalBody, Vec<diagnostics::Diagnostic>> {
-        let stage = entry_planning::plan(entry_planning::FunctionBodyBinding {
-            body: self.stage,
-            handlers,
-            root,
-        })
-        .map_err(|reason| {
-            vec![
-                diagnostics::Diagnostic::error(reason)
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
-            ]
-        })?;
-        Ok(PhysicalBody {
+    ) -> Result<BoundStreamedBody, Vec<diagnostics::Diagnostic>> {
+        let total_instructions = self.stage.total_instructions();
+        let stage =
+            entry_planning::streaming::bind_streamed_function_body(self.stage, handlers, root)
+                .map_err(|reason| {
+                    vec![diagnostics::Diagnostic::error(reason).with_refusal_kind(
+                        diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed,
+                    )]
+                })?;
+        Ok(BoundStreamedBody {
             stage,
-            originals: self.originals,
+            emission_session: self.emission_session,
+            emissions: self.emissions,
+            projections: self.projections,
+            audit_originals: self.audit_originals,
+            total_instructions,
         })
     }
 }
@@ -239,7 +255,7 @@ impl Sources<'_> {
 }
 
 pub(crate) fn stream_functions<Output: FunctionEmitter>(
-    plan: std::sync::Arc<legalized_operations::PreparedExecutionPlan>,
+    plan: Arc<legalized_operations::PreparedExecutionPlan>,
     observation: &NativePipelineObservation,
     init: impl Fn() -> Output + Sync + Send,
 ) -> Result<Vec<EmittedRange<Output>>, String> {
@@ -324,7 +340,7 @@ pub(crate) fn stream_functions<Output: FunctionEmitter>(
             timings,
         ))
     };
-    let outcomes = match std::sync::Arc::try_unwrap(plan) {
+    let outcomes = match Arc::try_unwrap(plan) {
         Ok(prepared) => {
             let mut functions = prepared.into_plan().scalar_functions;
             legalized_operations::function_ranges::map_chunks_mut::<super::RegisterWorkers, _, _>(
@@ -350,52 +366,6 @@ pub(crate) fn stream_functions<Output: FunctionEmitter>(
     Ok(ranges)
 }
 
-/// The register pipeline owns target custody and all three stage transitions.
-/// Each ISA supplies its selected forms, rewrites and physical binding.
-pub(super) fn prepare_register_body<S, O, F, E>(
-    target: TargetLoweringOutput,
-    observation: &NativePipelineObservation,
-    invalid: impl FnOnce(&'static str) -> E,
-    select: impl FnOnce(native_body_plan::NativeBodyPlan) -> Result<(S, u64), E>,
-    optimize: impl FnOnce(S) -> Result<(O, u64), E>,
-    allocate: impl FnOnce(O) -> Result<(F, u64), E>,
-) -> Result<(F, Option<RetainedTargetOperations>), E> {
-    let (plan, target_operations) = checked_target(target).map_err(invalid)?;
-
-    fn counts<T, E>(
-        input: u64,
-        unit: &'static str,
-        result: &Result<(T, u64), E>,
-    ) -> BoundaryCounts {
-        match result {
-            Ok((_, count)) => BoundaryCounts::new(input, unit, *count, "machine_instructions"),
-            Err(_) => BoundaryCounts::input(input, unit),
-        }
-    }
-    observation.enter(NativePipelineStage::InstructionSelection);
-    let operations = instruction_count(observation, || {
-        plan.execution_plan().target_operation_count()
-    });
-    let (selected, selected_count) = observation.timings.measure_counted(
-        StageMeta::new("Native 04", "TargetOperations", "SelectedInstructions"),
-        || select(plan),
-        |result| counts(operations, "target_ops", result),
-    )?;
-    observation.enter(NativePipelineStage::SelectedOptimization);
-    let (optimized, optimized_count) = observation.timings.measure_counted(
-        StageMeta::new("Native 05", "SelectedInstructions", "OptimizedInstructions"),
-        || optimize(selected),
-        |result| counts(selected_count, "machine_instructions", result),
-    )?;
-    observation.enter(NativePipelineStage::RegisterAllocation);
-    let (allocated, _) = observation.timings.measure_counted(
-        StageMeta::new("Native 06", "OptimizedInstructions", "FramedBody"),
-        || allocate(optimized),
-        |result| counts(optimized_count, "machine_instructions", result),
-    )?;
-    Ok((allocated, target_operations))
-}
-
 fn instruction_count(observation: &NativePipelineObservation, count: impl FnOnce() -> u64) -> u64 {
     if observation.timings.is_enabled() {
         count()
@@ -404,278 +374,78 @@ fn instruction_count(observation: &NativePipelineObservation, count: impl FnOnce
     }
 }
 
-pub(crate) fn prepare_physical_body(
-    target: TargetLoweringOutput,
-    entry_execution: Option<provider_admission::AdmittedInstalledEntryExecution>,
-    requirements: Vec<installation_conditions::InstalledInterruptStackRequirement>,
-    observation: &NativePipelineObservation,
-) -> Result<PreparedPhysicalBody, BodyEmissionError> {
-    let body_error = |reason| {
-        BodyEmissionError::Object(vec![
-            diagnostics::Diagnostic::error(reason)
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
-        ])
-    };
-
-    let ((allocation, selection_replay), target_operations) = prepare_register_body(
-        target,
-        observation,
-        body_error,
-        |plan| {
-            let selected = instruction_selection::select_instructions_in::<super::RegisterWorkers>(
-                instruction_selection::SelectionInput {
-                    body: plan,
-                    entry_execution,
-                    stack: requirements,
-                },
-            )
-            .map_err(|error| match error {
-                OptimizedSelectionPipelineError::RegisterEnvironment(reason) => {
-                    OptimizedVerifiedPhysicalPipelineError::RegisterEnvironment(reason).into()
-                }
-                OptimizedSelectionPipelineError::BodyBindings(reason) => body_error(reason),
-                OptimizedSelectionPipelineError::Installation(reason) => {
-                    BodyEmissionError::Installation(reason)
-                }
-                other @ OptimizedSelectionPipelineError::Binding(_)
-                | other @ OptimizedSelectionPipelineError::Selection(_) => {
-                    OptimizedVerifiedPhysicalPipelineError::Selection(other).into()
-                }
-            })?;
-
-            let count = instruction_count(observation, || selected.instruction_count());
-            Ok((selected, count))
-        },
-        |selected| {
-            let optimized = selected_rewrites::optimize_selected_instructions_in::<
-                super::RegisterWorkers,
-            >(selected, &[])
-            .map_err(OptimizedVerifiedPhysicalPipelineError::SelectedOptimization)?;
-            let count = instruction_count(observation, || optimized.program.instruction_count());
-            Ok((optimized, count))
-        },
-        |optimized| {
-            let allocation = allocation::stage_register_allocation_in::<super::RegisterWorkers>(
-                optimized.program,
-            )
-            .map_err(|error| match error {
-                allocation::RegisterAllocationError::Frame(frame_error) => match frame_error {
-                    allocation::PhysicalFrameError::CalleeSaveStorage(error) => {
-                        BodyEmissionError::from(
-                            FunctionRelativeOptimizationRealizationError::CalleeSaveStorage(error),
-                        )
-                    }
-                    allocation::PhysicalFrameError::FrameLayout(error) => BodyEmissionError::from(
-                        FunctionRelativeOptimizationRealizationError::FrameLayout(error),
-                    ),
-                    allocation::PhysicalFrameError::FrameProtocol(error) => {
-                        BodyEmissionError::from(
-                            FunctionRelativeOptimizationRealizationError::FrameProtocol(error),
-                        )
-                    }
-                },
-                other @ allocation::RegisterAllocationError::RecoveryCatalog(_)
-                | other @ allocation::RegisterAllocationError::FixedSegments(_)
-                | other @ allocation::RegisterAllocationError::FixedViewCopies(_)
-                | other @ allocation::RegisterAllocationError::FixedViewHomes(_)
-                | other @ allocation::RegisterAllocationError::Reanalysis(_)
-                | other @ allocation::RegisterAllocationError::Rematerialization(_)
-                | other @ allocation::RegisterAllocationError::RuntimeSpill(_)
-                | other @ allocation::RegisterAllocationError::Legality(_)
-                | other @ allocation::RegisterAllocationError::Homes(_)
-                | other @ allocation::RegisterAllocationError::Admission(_)
-                | other @ allocation::RegisterAllocationError::PostAllocationMachine(_) => {
-                    OptimizedVerifiedPhysicalPipelineError::RegisterAllocation(other).into()
-                }
-            })?;
-
-            let count = instruction_count(observation, || allocation.program.instruction_count());
-            if std::env::var_os("OMEGA_LOOP_OPT_TIER3_TRIAL").is_some_and(|value| value == "1") {
-                let policy = super::tier3_trial::Tier3TrialPolicy::default();
-                let body_instructions = allocation.program.instruction_count();
-                if super::tier3_trial::should_run_tier3_trial(0, body_instructions, policy) {
-                    let metrics =
-                        super::tier3_trial::measure_framed_allocation_metrics(&allocation.program);
-                    let verdict =
-                        super::tier3_trial::compare_allocation_metrics(metrics, metrics, policy);
-                    eprintln!(
-                        "OMEGA_LOOP_OPT_TIER3_TRIAL instructions={} spills={} copies={} verdict={verdict:?}",
-                        metrics.total_instructions,
-                        metrics.total_spills(),
-                        metrics.register_copies,
-                    );
-                }
-            }
-            Ok(((allocation, optimized.replay), count))
-        },
-    )?;
-    let originals = match (
-        target_operations,
-        selection_replay,
-        allocation.machine_replay,
-        allocation.replay,
-    ) {
-        (Some(target_operations), Some(selection), Some(machine), Some(allocation)) => {
-            Some(PhysicalPlanningOriginals {
-                target_operations,
-                selection,
-                allocation,
-                machine,
-            })
-        }
-        (None, None, None, None) => None,
-        _ => {
-            return Err(BodyEmissionError::Object(vec![
-                diagnostics::Diagnostic::error(
-                    "target, selection, allocation and machine lowering disagree on requested replay evidence",
-                )
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
-            ]));
-        }
-    };
-    let stage = entry_planning::plan(entry_planning::FunctionBodyPlanning(allocation.program))
-        .map_err(|error| match error {
-            entry_planning::BodyPreparationError::Imports(reason) => body_error(reason),
-        })?;
-    Ok(PreparedPhysicalBody { stage, originals })
+fn body_error(reason: impl Into<String>) -> BodyEmissionError {
+    BodyEmissionError::Object(vec![
+        diagnostics::Diagnostic::error(reason.into())
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
+    ])
 }
 
-pub(crate) struct EncodedBody {
-    program: encoded_body::EncodedFunctionBody<
-        machine_code::layout::EncodedBodyPublication<entry_planning::BoundBodyPublication>,
-    >,
-    originals: Option<PhysicalPlanningOriginals>, // Paired with `program.current()` and `baseline_for_audit` during publication.
-}
-
-#[cfg(test)]
-impl EncodedBody {
-    pub(crate) fn original_encoding_weak(
-        &self,
-    ) -> std::sync::Weak<machine_code::SelectedFormEncoding> {
-        std::sync::Arc::downgrade(&self.program.current().encoding)
+fn map_selection_error(error: OptimizedSelectionPipelineError) -> BodyEmissionError {
+    match error {
+        OptimizedSelectionPipelineError::RegisterEnvironment(reason) => {
+            OptimizedVerifiedPhysicalPipelineError::RegisterEnvironment(reason).into()
+        }
+        OptimizedSelectionPipelineError::BodyBindings(reason) => body_error(reason),
+        OptimizedSelectionPipelineError::Installation(reason) => {
+            BodyEmissionError::Installation(reason)
+        }
+        other @ OptimizedSelectionPipelineError::Binding(_)
+        | other @ OptimizedSelectionPipelineError::Selection(_) => {
+            OptimizedVerifiedPhysicalPipelineError::Selection(other).into()
+        }
     }
 }
 
-pub(crate) fn encode_physical_body(
-    prepared: BoundPhysicalBody,
-    observation: &NativePipelineObservation,
-) -> Result<EncodedBody, BodyEmissionError> {
-    let BoundPhysicalBody { stage, originals } = prepared;
-    observation.enter(NativePipelineStage::SelectedFormEncoding);
-    let bound_instructions = observation
-        .timings
-        .is_enabled()
-        .then(|| stage.program().frame.instructions.instruction_count());
-    let program = observation
-        .timings
-        .measure_counted(
-            StageMeta::new("Native 07", "BoundBody", "EncodedBody"),
-            || placement::encoding::encode(stage),
-            |result| {
-                let input = bound_instructions.unwrap_or(0);
-                match result {
-                    Ok(encoded) => BoundaryCounts::new(
-                        input,
-                        "machine_instructions",
-                        encoded.current().encoding.rows().len() as u64,
-                        "machine_instructions",
-                    ),
-                    Err(_) => BoundaryCounts::input(input, "machine_instructions"),
-                }
-            },
-        )
-        .map_err(|error| match error {
+fn map_allocation_error(error: allocation::RegisterAllocationError) -> BodyEmissionError {
+    match error {
+        allocation::RegisterAllocationError::Frame(frame_error) => match frame_error {
+            allocation::PhysicalFrameError::CalleeSaveStorage(error) => BodyEmissionError::from(
+                FunctionRelativeOptimizationRealizationError::CalleeSaveStorage(error),
+            ),
+            allocation::PhysicalFrameError::FrameLayout(error) => BodyEmissionError::from(
+                FunctionRelativeOptimizationRealizationError::FrameLayout(error),
+            ),
+            allocation::PhysicalFrameError::FrameProtocol(error) => BodyEmissionError::from(
+                FunctionRelativeOptimizationRealizationError::FrameProtocol(error),
+            ),
+        },
+        other @ allocation::RegisterAllocationError::RecoveryCatalog(_)
+        | other @ allocation::RegisterAllocationError::FixedSegments(_)
+        | other @ allocation::RegisterAllocationError::FixedViewCopies(_)
+        | other @ allocation::RegisterAllocationError::FixedViewHomes(_)
+        | other @ allocation::RegisterAllocationError::Reanalysis(_)
+        | other @ allocation::RegisterAllocationError::Rematerialization(_)
+        | other @ allocation::RegisterAllocationError::RuntimeSpill(_)
+        | other @ allocation::RegisterAllocationError::Legality(_)
+        | other @ allocation::RegisterAllocationError::Homes(_)
+        | other @ allocation::RegisterAllocationError::Admission(_)
+        | other @ allocation::RegisterAllocationError::PostAllocationMachine(_) => {
+            OptimizedVerifiedPhysicalPipelineError::RegisterAllocation(other).into()
+        }
+    }
+}
+
+fn map_streamed_emission_error(
+    error: placement::streaming::StreamedEmissionError,
+) -> BodyEmissionError {
+    match error {
+        placement::streaming::StreamedEmissionError::Encoding(error) => match error {
             placement::encoding::FunctionBodyEncodingError::Encoding(error) => {
                 OptimizedVerifiedPhysicalPipelineError::Encoding(error).into()
             }
-            placement::encoding::FunctionBodyEncodingError::BodyContracts(reason) => {
-                BodyEmissionError::Object(vec![
-                    diagnostics::Diagnostic::error(reason).with_refusal_kind(
-                        diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed,
-                    ),
-                ])
+            placement::encoding::FunctionBodyEncodingError::BodyContracts(reason)
+            | placement::encoding::FunctionBodyEncodingError::WindowsInternet(reason)
+            | placement::encoding::FunctionBodyEncodingError::FixedActivation(reason) => {
+                body_error(reason)
             }
             placement::encoding::FunctionBodyEncodingError::FrameProtocol(error) => {
                 BodyEmissionError::from(
                     FunctionRelativeOptimizationRealizationError::FrameProtocol(error),
                 )
             }
-            placement::encoding::FunctionBodyEncodingError::WindowsInternet(reason)
-            | placement::encoding::FunctionBodyEncodingError::FixedActivation(reason) => {
-                BodyEmissionError::Object(vec![
-                    diagnostics::Diagnostic::error(reason).with_refusal_kind(
-                        diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed,
-                    ),
-                ])
-            }
-        })?;
-    Ok(EncodedBody { program, originals })
-}
-
-pub(crate) struct BodyObject {
-    pub projection: native_artifact::FragmentObjectProjection,
-    pub originals: Option<std::sync::Arc<published_object_verification::RetainedPhysicalInputs>>,
-    #[cfg(test)]
-    pub pcc_witness: std::sync::Arc<[u8]>,
-}
-
-pub(crate) fn publish_encoded_body_with_index(
-    encoded: EncodedBody,
-    pcc_index: &native_pcc_verifier::PsiVerificationIndex,
-    observation: &NativePipelineObservation,
-) -> Result<BodyObject, BodyEmissionError> {
-    publish_encoded_body_inner(encoded, Some(pcc_index), observation)
-}
-
-#[cfg(test)]
-pub(crate) fn publish_encoded_body_for_unit_fixture(
-    encoded: EncodedBody,
-    observation: &NativePipelineObservation,
-) -> Result<BodyObject, BodyEmissionError> {
-    publish_encoded_body_inner(encoded, None, observation)
-}
-
-fn publish_encoded_body_inner(
-    encoded: EncodedBody,
-    pcc_index: Option<&native_pcc_verifier::PsiVerificationIndex>,
-    observation: &NativePipelineObservation,
-) -> Result<BodyObject, BodyEmissionError> {
-    let EncodedBody { program, originals } = encoded;
-    observation.enter(NativePipelineStage::ResolvedLayout);
-    let originals = originals.map(|earlier| (earlier, program.current().clone()));
-    let encoded_instructions = observation
-        .timings
-        .is_enabled()
-        .then(|| program.current().encoding.rows().len() as u64);
-    let placement::PublishedBodyResolution {
-        published,
-        baseline_for_audit,
-        pcc_witness,
-        ..
-    } = observation
-        .timings
-        .measure_counted(
-            StageMeta::new("Native 08", "EncodedBody", "BodyObjects"),
-            || {
-                placement::publish_function_body(
-                    program,
-                    observation.counter(NativePipelineStage::FragmentEmission),
-                )
-            },
-            |result| {
-                let input = encoded_instructions.unwrap_or(0);
-                match result {
-                    Ok(resolution) => BoundaryCounts::new(
-                        input,
-                        "machine_instructions",
-                        resolution.published.sections().text_bytes.len() as u64,
-                        "emitted_bytes",
-                    ),
-                    Err(_) => BoundaryCounts::input(input, "machine_instructions"),
-                }
-            },
-        )
-        .map_err(|error| match error {
+        },
+        placement::streaming::StreamedEmissionError::Layout(error) => match error {
             placement::FunctionTextLayoutError::Layout(error) => {
                 OptimizedVerifiedPhysicalPipelineError::Layout(error).into()
             }
@@ -687,13 +457,619 @@ fn publish_encoded_body_inner(
             | error @ placement::FunctionTextLayoutError::Frame(_)
             | error @ placement::FunctionTextLayoutError::Placement(_)
             | error @ placement::FunctionTextLayoutError::PccWitness(_) => {
-                BodyEmissionError::Object(vec![
-                    diagnostics::Diagnostic::error(error.to_string()).with_refusal_kind(
-                        diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed,
-                    ),
-                ])
+                body_error(error.to_string())
             }
+        },
+    }
+}
+
+/// Stream hosted `x86_64` / `aarch64` stages 04 -> 05 -> 06 -> 07 -> 08 per
+/// function (in bottom-up IPRA waves when IPRA is enabled), dropping all
+/// heavy per-function IR immediately after projecting `StreamedFunctionEmission`
+/// and `StreamedFunctionProjection`.
+pub(crate) fn stream_physical_body(
+    target: TargetLoweringOutput,
+    entry_execution: Option<provider_admission::AdmittedInstalledEntryExecution>,
+    requirements: Vec<installation_conditions::InstalledInterruptStackRequirement>,
+    is_private_or_component: bool,
+    observation: &NativePipelineObservation,
+) -> Result<StreamedPhysicalBody, BodyEmissionError> {
+    stream_physical_body_inner(
+        target,
+        entry_execution,
+        requirements,
+        is_private_or_component,
+        false,
+        observation,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn stream_physical_body_for_unit_fixture(
+    target: TargetLoweringOutput,
+    entry_execution: Option<provider_admission::AdmittedInstalledEntryExecution>,
+    requirements: Vec<installation_conditions::InstalledInterruptStackRequirement>,
+    observation: &NativePipelineObservation,
+) -> Result<StreamedPhysicalBody, BodyEmissionError> {
+    stream_physical_body_inner(
+        target,
+        entry_execution,
+        requirements,
+        false,
+        true,
+        observation,
+    )
+}
+
+fn stream_physical_body_inner(
+    target: TargetLoweringOutput,
+    entry_execution: Option<provider_admission::AdmittedInstalledEntryExecution>,
+    requirements: Vec<installation_conditions::InstalledInterruptStackRequirement>,
+    is_private_or_component: bool,
+    force_retain_readback: bool,
+    observation: &NativePipelineObservation,
+) -> Result<StreamedPhysicalBody, BodyEmissionError> {
+    let (plan, target_operations) = checked_target(target).map_err(body_error)?;
+    let retain_stage_inputs = plan.semantic_facts().retains_stage_inputs();
+    let collect_traffic_metrics =
+        std::env::var_os("OMEGA_LOOP_OPT_TIER3_TRIAL").is_some_and(|value| value == "1");
+
+    observation.enter(NativePipelineStage::InstructionSelection);
+    let mut selection_session =
+        instruction_selection::streaming::PreparedSelectionSession::prepare::<super::RegisterWorkers>(
+            instruction_selection::SelectionInput {
+                body: plan,
+                entry_execution,
+                stack: requirements,
+            },
+        )
+        .map_err(map_selection_error)?;
+
+    let native_target = selection_session.target();
+    let function_count = selection_session.function_count();
+    let ordered_machines = selection_session.ordered_machines().to_vec();
+    let check_installed_branches = selection_session
+        .installations()
+        .installed_entry_execution()
+        .is_some_and(|execution| !execution.scope().fatal_entries().is_empty());
+    let has_installed_interrupts = !selection_session
+        .installations()
+        .installed_interrupts()
+        .entries()
+        .is_empty();
+    let retain_readback = retain_stage_inputs
+        || is_private_or_component
+        || check_installed_branches
+        || has_installed_interrupts
+        || force_retain_readback;
+
+    let mut opt_session = selected_rewrites::streaming::PreparedSelectedOptimization::prepare(
+        native_target,
+        selection_session.psi(),
+        selection_session.entry(),
+        selection_session.work_schedule(),
+        selection_session.optimization_unit(),
+        selection_session.custody(),
+        selection_session.register_environment().clone(),
+        selection_session.selections().clone(),
+        selection_session.budget_per_pass(),
+        Arc::clone(selection_session.base_contracts()),
+        ordered_machines.clone(),
+        selection_session.has_any_x86_probe(),
+    )
+    .map_err(OptimizedVerifiedPhysicalPipelineError::SelectedOptimization)?;
+
+    let alloc_session = allocation::streaming::PreparedAllocationSession::prepare(
+        allocation::streaming::StreamingAllocationConfig {
+            psi: selection_session.psi(),
+            work_schedule: selection_session.work_schedule(),
+            entry: selection_session.entry(),
+            target: native_target,
+            optimization_unit: selection_session.optimization_unit(),
+            contracts: Arc::clone(selection_session.base_contracts()),
+            ordered_machines: ordered_machines.clone(),
+            environment: selection_session.register_environment().clone(),
+            selections: selection_session.selections().clone(),
+            budget_per_pass: selection_session.budget_per_pass(),
+            custody: selection_session.custody(),
+            installations: Arc::clone(selection_session.installations()),
+            retain_stage_inputs,
+            retain_readback,
+            has_fixed_activations: selection_session.has_fixed_activations(),
+            collect_traffic_metrics,
+        },
+    )
+    .map_err(map_allocation_error)?;
+
+    // Unified Pass 0: collect interprocedural caller ranges, x86 AVX dispatch,
+    // Stage 05 summaries (encoded scalar / VZeroUpper / x86 features), and IPRA
+    // call summaries without retaining any `SelectedFunction`.
+    let run_stage05_observer = opt_session.needs_pass0();
+    let need_call_summaries = alloc_session.ipra_enabled()
+        || (selection_session
+            .selections()
+            .contains(optimization_core::Optimization::PostAllocPeephole)
+            && selection_session
+                .selections()
+                .contains(optimization_core::Optimization::InterproceduralRegisterAllocation)
+            && function_count >= 2);
+    let (call_summaries, stage05_summaries) = if selection_session.needs_selection_prepass()
+        || run_stage05_observer
+        || need_call_summaries
+    {
+        selection_session
+            .run_prepass::<super::RegisterWorkers, _, _, SelectedInstructionOptimizationError>(
+                run_stage05_observer,
+                need_call_summaries,
+                opt_session.pass0_needs_materialized_contracts(),
+                || Ok(opt_session.new_pass0_worker()),
+                |worker, sorted_index, function, ranges| {
+                    opt_session.observe_pass0_function(worker, sorted_index, function, ranges)
+                },
+            )
+            .map_err(|outcome| match outcome {
+                Ok(sel_error) => map_selection_error(sel_error),
+                Err(opt_error) => {
+                    OptimizedVerifiedPhysicalPipelineError::SelectedOptimization(opt_error).into()
+                }
+            })?
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    if run_stage05_observer {
+        opt_session.finalize_pass0(stage05_summaries);
+    }
+
+    let emit_session = placement::streaming::PreparedEmissionSession::prepare(
+        placement::streaming::StreamingEmissionConfig {
+            target: native_target,
+            environment: selection_session.register_environment().clone(),
+            contracts: Arc::clone(selection_session.base_contracts()),
+            selections: selection_session.selections().clone(),
+            budget: selection_session.budget_per_pass(),
+            ordered_machines: ordered_machines.clone(),
+            code_layout_machines: selection_session.code_layout_machines().to_vec(),
+            call_summaries: call_summaries.clone(),
+            has_fixed_activations: selection_session.has_fixed_activations(),
+            retain_stage_inputs,
+            retain_readback,
+            check_installed_branches,
+        },
+    )
+    .map_err(map_streamed_emission_error)?;
+
+    let waves = alloc_session.compute_waves(&call_summaries);
+    drop(call_summaries);
+
+    let semantic_strictly_sorted = selection_session
+        .semantic()
+        .program
+        .functions
+        .windows(2)
+        .all(|pair| pair[0].machine < pair[1].machine);
+
+    let mut alloc_facts_slots: Vec<Option<allocation::streaming::StreamedFunctionAllocationFacts>> =
+        (0..function_count).map(|_| None).collect();
+    let mut emission_slots: Vec<Option<placement::streaming::StreamedFunctionEmission>> =
+        (0..function_count).map(|_| None).collect();
+    let mut projection_slots: Vec<Option<image_emission::StreamedFunctionProjection>> =
+        (0..function_count).map(|_| None).collect();
+    let mut snapshot_slots: Vec<
+        Option<selected_rewrites::streaming::RetainedFunctionStage05Snapshots>,
+    > = if retain_stage_inputs {
+        (0..function_count).map(|_| None).collect()
+    } else {
+        Vec::new()
+    };
+
+    let mut any_structural_changes = false;
+    let mut pair_rule_phase: Option<optimization_core::OptimizationExecutionPhase> = None;
+    let mut pair_rule_transformations = Vec::new();
+    let mut ipra_table = alloc_session.new_ipra_table();
+
+    observation.enter(NativePipelineStage::SelectedOptimization);
+    observation.enter(NativePipelineStage::RegisterAllocation);
+    observation.enter(NativePipelineStage::SelectedFormEncoding);
+
+    for wave in waves {
+        let wave_indices: Vec<usize> = wave.iter().map(|entry| entry.index).collect();
+        let wave_sources = selection_session.take_wave_sources(&wave_indices);
+        let wave_items: Vec<(
+            allocation::streaming::WaveFunctionSchedule,
+            instruction_selection::streaming::WaveFunctionSource,
+        )> = wave.into_iter().zip(wave_sources).collect();
+
+        let sel_ref = &selection_session;
+        let opt_ref = &opt_session;
+        let alloc_ref = &alloc_session;
+        let emit_ref = &emit_session;
+        let ipra_ref = &ipra_table;
+        let semantic_program = &sel_ref.semantic().program;
+        let publication_facts = sel_ref.base_contracts().publication();
+
+        let wave_chunks = legalized_operations::function_ranges::map_chunks_mut::<
+            super::RegisterWorkers,
+            _,
+            _,
+        >(
+            &mut wave_items.into_iter().map(Some).collect::<Vec<_>>(),
+            |chunk| {
+                let mut sel_scratch = sel_ref.new_worker_scratch().map_err(map_selection_error)?;
+                let mut opt_scratch = opt_ref.new_worker_scratch();
+                let mut alloc_scratch = alloc_ref.new_worker_scratch();
+                let mut emit_scratch = emit_ref.new_worker_scratch();
+                let timings = observation.timings.child();
+                let mut results = Vec::with_capacity(chunk.len());
+
+                for slot in chunk.iter_mut() {
+                    let (sched, source) = slot.take().expect("wave item populated");
+                    let sorted_index = sched.index;
+
+                    // Stage 04: TargetOperations -> SelectedInstructions (drops LegalizedScalarFunction)
+                    let sel_out = timings
+                        .measure_counted(
+                            StageMeta::new("Native 04", "TargetOperations", "SelectedInstructions"),
+                            || sel_ref.select_wave_function(sorted_index, source, &mut sel_scratch),
+                            |result| match result {
+                                Ok(output) => BoundaryCounts::new(
+                                    output.target_op_count,
+                                    "target_ops",
+                                    output.selected_instruction_count,
+                                    "machine_instructions",
+                                ),
+                                Err(_) => BoundaryCounts::input(0, "target_ops"),
+                            },
+                        )
+                        .map_err(map_selection_error)?;
+                    let selected_count = sel_out.selected_instruction_count;
+
+                    // Stage 05: SelectedInstructions -> OptimizedInstructions
+                    let opt_out = timings
+                        .measure_counted(
+                            StageMeta::new(
+                                "Native 05",
+                                "SelectedInstructions",
+                                "OptimizedInstructions",
+                            ),
+                            || {
+                                opt_ref.optimize_function(
+                                    sorted_index,
+                                    sel_out.function,
+                                    sel_out.selected_value_ranges,
+                                    retain_stage_inputs,
+                                    &mut opt_scratch,
+                                )
+                            },
+                            |result| match result {
+                                Ok(output) => BoundaryCounts::new(
+                                    selected_count,
+                                    "machine_instructions",
+                                    output.instruction_count,
+                                    "machine_instructions",
+                                ),
+                                Err(_) => {
+                                    BoundaryCounts::input(selected_count, "machine_instructions")
+                                }
+                            },
+                        )
+                        .map_err(OptimizedVerifiedPhysicalPipelineError::SelectedOptimization)?;
+                    let optimized_count = opt_out.instruction_count;
+
+                    // Stage 06: OptimizedInstructions -> FramedFunction
+                    let handoff = timings
+                        .measure_counted(
+                            StageMeta::new("Native 06", "OptimizedInstructions", "FramedBody"),
+                            || {
+                                alloc_ref.allocate_and_frame_function(
+                                    sorted_index,
+                                    Arc::new(opt_out.function),
+                                    opt_ref.use_vex_xmm_saves(sorted_index),
+                                    ipra_ref,
+                                    sched.ipra_eligible,
+                                    sched.has_direct_internal_nontail_caller,
+                                    semantic_program,
+                                    semantic_strictly_sorted,
+                                    &mut alloc_scratch,
+                                )
+                            },
+                            |result| match result {
+                                Ok(output) => BoundaryCounts::new(
+                                    optimized_count,
+                                    "machine_instructions",
+                                    output.machine_rows.instruction_count() as u64,
+                                    "machine_instructions",
+                                ),
+                                Err(_) => {
+                                    BoundaryCounts::input(optimized_count, "machine_instructions")
+                                }
+                            },
+                        )
+                        .map_err(map_allocation_error)?;
+                    let framed_count = handoff.machine_rows.instruction_count() as u64;
+
+                    // Stage 07+08 (+ image-emission projection while FunctionFragment is live)
+                    let machine = handoff.facts.machine;
+                    let pub_fn = publication_facts
+                        .function(machine)
+                        .ok_or_else(|| body_error("current function has no publication facts"))?;
+                    let (emission, projection) = timings
+                        .measure_counted(
+                            StageMeta::new("Native 07", "FramedBody", "EmittedFunction"),
+                            || {
+                                emit_ref.encode_and_emit_function(
+                                    sorted_index,
+                                    &handoff.function,
+                                    &handoff.machine_rows,
+                                    &handoff.facts.layout,
+                                    handoff.protocol.recipe(),
+                                    handoff.facts.is_private_windows_x64(),
+                                    &mut emit_scratch,
+                                    |fragment, _applied| {
+                                        image_emission::project_streamed_function(
+                                            native_target,
+                                            fragment,
+                                            &handoff.facts.layout,
+                                            pub_fn,
+                                            handoff.facts.internal_calls(),
+                                            handoff.facts.boundary_settlements(),
+                                            handoff.facts.port_writes(),
+                                        )
+                                    },
+                                )
+                            },
+                            |result| match result {
+                                Ok((emitted, _)) => BoundaryCounts::new(
+                                    framed_count,
+                                    "machine_instructions",
+                                    emitted.occupied_byte_count,
+                                    "emitted_bytes",
+                                ),
+                                Err(_) => {
+                                    BoundaryCounts::input(framed_count, "machine_instructions")
+                                }
+                            },
+                        )
+                        .map_err(|outcome| match outcome {
+                            Ok(emit_error) => map_streamed_emission_error(emit_error),
+                            Err(proj_error) => BodyEmissionError::Object(vec![
+                            diagnostics::Diagnostic::error(format!(
+                                "native artifact fragment object publication failed: {proj_error}"
+                            ))
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ObjectPublicationFailed,
+                            ),
+                        ]),
+                        })?;
+
+                    // Drop heavy per-function Stage 06 outputs immediately before next function!
+                    let allocation::streaming::AllocatedFunctionHandoff {
+                        function,
+                        machine_rows,
+                        protocol,
+                        ipra_clobbers,
+                        facts,
+                    } = handoff;
+                    drop(function);
+                    drop(machine_rows);
+                    drop(protocol);
+
+                    results.push((
+                        sorted_index,
+                        ipra_clobbers,
+                        facts,
+                        emission,
+                        projection,
+                        opt_out.has_structural_changes,
+                        opt_out.pair_rule_phase,
+                        opt_out.pair_rule_transformations,
+                        opt_out.snapshots,
+                    ));
+                }
+
+                Ok::<_, BodyEmissionError>((results, timings))
+            },
+        );
+
+        for chunk_outcome in wave_chunks {
+            let (results, timings) = chunk_outcome?;
+            observation.timings.include(timings);
+            for (
+                sorted_index,
+                ipra_clobbers,
+                facts,
+                emission,
+                projection,
+                structural_changed,
+                phase,
+                transformations,
+                snapshots,
+            ) in results
+            {
+                if let Some((callee_machine, clobbered_units)) = ipra_clobbers {
+                    ipra_table.insert(callee_machine, clobbered_units);
+                }
+                any_structural_changes |= structural_changed;
+                if pair_rule_phase.is_none() {
+                    pair_rule_phase = phase;
+                }
+                pair_rule_transformations.extend(transformations);
+                alloc_facts_slots[sorted_index] = Some(facts);
+                emission_slots[sorted_index] = Some(emission);
+                projection_slots[sorted_index] = Some(projection);
+                if let Some(snap) = snapshots {
+                    snapshot_slots[sorted_index] = Some(snap);
+                }
+            }
+        }
+    }
+
+    let collected_facts: Vec<_> = alloc_facts_slots
+        .into_iter()
+        .map(|slot| slot.expect("every function completed Stage 06"))
+        .collect();
+    let emissions: Vec<_> = emission_slots
+        .into_iter()
+        .map(|slot| slot.expect("every function completed Stage 07+08"))
+        .collect();
+    let projections: Vec<_> = projection_slots
+        .into_iter()
+        .map(|slot| slot.expect("every function completed object projection"))
+        .collect();
+
+    let opt_history = selected_instruction_analyses::SelectedOptimizationRecord {
+        transformations: pair_rule_transformations,
+        ..Default::default()
+    };
+
+    let audit_body_facts = retain_stage_inputs.then(|| selection_session.clone_body_facts());
+    let finalized_alloc = alloc_session
+        .finalize(
+            collected_facts,
+            &selection_session.semantic().program,
+            audit_body_facts,
+            opt_history,
+            any_structural_changes,
+            pair_rule_phase,
+        )
+        .map_err(map_allocation_error)?;
+
+    if collect_traffic_metrics {
+        let policy = super::tier3_trial::Tier3TrialPolicy::default();
+        if super::tier3_trial::should_run_tier3_trial(0, finalized_alloc.total_instructions, policy)
+        {
+            let metrics = finalized_alloc.traffic_metrics;
+            let verdict = super::tier3_trial::compare_allocation_metrics(metrics, metrics, policy);
+            eprintln!(
+                "OMEGA_LOOP_OPT_TIER3_TRIAL instructions={} spills={} copies={} verdict={verdict:?}",
+                metrics.total_instructions,
+                metrics.total_spills(),
+                metrics.register_copies,
+            );
+        }
+    }
+
+    let audit_originals = if retain_stage_inputs {
+        let snapshots: Vec<_> = snapshot_slots
+            .into_iter()
+            .map(|slot| slot.expect("retain_stage_inputs captured Stage 05 snapshots"))
+            .collect();
+        let optimized_plan = Arc::clone(
+            &finalized_alloc
+                .header_frame_program
+                .instructions
+                .machine
+                .selected,
+        );
+        let selection_replay = opt_session.assemble_retained_selection(snapshots, optimized_plan);
+        let target_ops = target_operations.ok_or_else(|| {
+            body_error("target replay is missing when stage retention was requested")
         })?;
+        Some(StreamedAuditOriginals {
+            target_operations: target_ops,
+            selection: selection_replay,
+        })
+    } else {
+        if target_operations.is_some() {
+            return Err(body_error(
+                "target replay present when stage retention was not requested",
+            ));
+        }
+        None
+    };
+
+    drop(opt_session);
+    // `alloc_session` was consumed by `finalize`, so `selection_session.installations`
+    // now has strong_count == 1 and unwraps with zero cloning.
+    let body_facts = selection_session.into_body_facts();
+
+    let stage =
+        entry_planning::streaming::prepare_streamed_function_body(finalized_alloc, body_facts)
+            .map_err(|error| match error {
+                entry_planning::BodyPreparationError::Imports(reason) => body_error(reason),
+            })?;
+
+    Ok(StreamedPhysicalBody {
+        stage,
+        emission_session: emit_session,
+        emissions,
+        projections,
+        audit_originals,
+    })
+}
+
+pub(crate) struct BodyObject {
+    pub projection: native_artifact::FragmentObjectProjection,
+    pub originals: Option<Arc<published_object_verification::RetainedPhysicalInputs>>,
+    #[cfg(test)]
+    pub pcc_witness: Arc<[u8]>,
+}
+
+pub(crate) fn publish_streamed_body_with_index(
+    bound: BoundStreamedBody,
+    pcc_index: &native_pcc_verifier::PsiVerificationIndex,
+    observation: &NativePipelineObservation,
+) -> Result<BodyObject, BodyEmissionError> {
+    publish_streamed_body_inner(bound, Some(pcc_index), observation)
+}
+
+#[cfg(test)]
+pub(crate) fn publish_streamed_body_for_unit_fixture(
+    bound: BoundStreamedBody,
+    observation: &NativePipelineObservation,
+) -> Result<BodyObject, BodyEmissionError> {
+    publish_streamed_body_inner(bound, None, observation)
+}
+
+fn publish_streamed_body_inner(
+    bound: BoundStreamedBody,
+    pcc_index: Option<&native_pcc_verifier::PsiVerificationIndex>,
+    observation: &NativePipelineObservation,
+) -> Result<BodyObject, BodyEmissionError> {
+    let BoundStreamedBody {
+        stage,
+        emission_session,
+        emissions,
+        projections,
+        audit_originals,
+        total_instructions,
+    } = bound;
+    let entry_planning::streaming::StreamedBoundBody {
+        bound: bound_body,
+        demands: _,
+        audit_allocation,
+        audit_machine,
+    } = stage;
+
+    observation.enter(NativePipelineStage::ResolvedLayout);
+    let placement::PublishedBodyResolution {
+        published,
+        encoding_for_audit,
+        baseline_for_audit,
+        pcc_witness,
+        ..
+    } = observation
+        .timings
+        .measure_counted(
+            StageMeta::new("Native 08", "StreamedBody", "BodyObjects"),
+            || {
+                emission_session.finalize_and_publish_streamed_body(
+                    bound_body,
+                    emissions,
+                    observation.counter(NativePipelineStage::FragmentEmission),
+                )
+            },
+            |result| match result {
+                Ok(resolution) => BoundaryCounts::new(
+                    total_instructions,
+                    "machine_instructions",
+                    resolution.published.sections().text_bytes.len() as u64,
+                    "emitted_bytes",
+                ),
+                Err(_) => BoundaryCounts::input(total_instructions, "machine_instructions"),
+            },
+        )
+        .map_err(map_streamed_emission_error)?;
+
     if let Some(pcc_index) = pcc_index {
         let function_code_len = published.publication().text().bytes.len();
         let function_text_bytes = &published.sections().text_bytes[..function_code_len];
@@ -719,49 +1095,55 @@ fn publish_encoded_body_inner(
                 },
             )
             .map_err(|error| {
-                BodyEmissionError::Object(vec![
-                    diagnostics::Diagnostic::error(format!(
-                        "independent native PCC verifier rejected emitted machine code: {error}"
-                    ))
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
-                ])
+                body_error(format!(
+                    "independent native PCC verifier rejected emitted machine code: {error}"
+                ))
             })?;
     }
-    let retained = match (originals, baseline_for_audit) {
-        (Some((earlier, encoding)), Some(baseline_layout)) => Some(std::sync::Arc::new(
-            published_object_verification::RetainedPhysicalInputs {
-                target_operations: earlier.target_operations,
-                selection: earlier.selection,
-                allocation: earlier.allocation,
-                machine: earlier.machine,
-                encoding,
-                baseline_layout,
-            },
-        )),
-        (None, None) => None,
+    let retained = match (
+        audit_originals,
+        audit_allocation,
+        audit_machine,
+        encoding_for_audit,
+        baseline_for_audit,
+    ) {
+        (Some(earlier), Some(allocation), Some(machine), Some(encoding), Some(baseline_layout)) => {
+            Some(Arc::new(
+                published_object_verification::RetainedPhysicalInputs {
+                    target_operations: earlier.target_operations,
+                    selection: earlier.selection,
+                    allocation,
+                    machine,
+                    encoding: Arc::unwrap_or_clone(encoding),
+                    baseline_layout,
+                },
+            ))
+        }
+        (None, None, None, None, None) => None,
         _ => {
-            return Err(BodyEmissionError::Object(vec![
-                diagnostics::Diagnostic::error(
-                    "layout and encoding disagree on independent replay custody",
-                )
-                .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
-            ]));
+            return Err(body_error(
+                "layout and encoding disagree on independent replay custody",
+            ));
         }
     };
+
     if let Some(originals) = retained.as_ref()
         && published
             .relaxed_layout_for_audit()
             .is_none_or(|layout| !originals.belongs_to(layout))
     {
-        return Err(BodyEmissionError::Object(vec![
-            diagnostics::Diagnostic::error(
-                "retained physical inputs belong to another relaxed layout",
-            )
-            .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
-        ]));
+        return Err(body_error(
+            "retained physical inputs belong to another relaxed layout",
+        ));
     }
-    let projection =
-        native_artifact::emit_fragment_object(published).map_err(BodyEmissionError::Object)?;
+
+    let projection = if retained.is_some() {
+        native_artifact::emit_fragment_object(published).map_err(BodyEmissionError::Object)?
+    } else {
+        native_artifact::emit_streamed_fragment_object(published, projections)
+            .map_err(BodyEmissionError::Object)?
+    };
+
     Ok(BodyObject {
         projection,
         originals: retained,

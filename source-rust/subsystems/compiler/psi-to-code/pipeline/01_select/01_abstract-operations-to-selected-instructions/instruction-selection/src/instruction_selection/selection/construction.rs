@@ -13,7 +13,7 @@ pub(crate) use selected_instructions::SelectedInstructionPlan;
 
 pub(crate) use crate::instruction_selection::selection::constraints::require_key_rows;
 
-mod caller_ranges;
+pub(crate) mod caller_ranges;
 
 #[cfg(feature = "test-support")]
 pub(super) fn build_plan(
@@ -396,7 +396,7 @@ pub(super) fn build_plan_with_deferral<Workers: crate::FunctionRanges>(
 /// Before dispatch entries are known, consider every feature possible.
 /// Once proved, test the same instruction and parameter requirements
 /// against the exact availability at each block.
-fn needs_wide_reselect(
+pub(crate) fn needs_wide_reselect(
     source: &legalized_operations::LegalizedScalarFunction,
     deployment: target::X86FeatureSet,
     proof: Option<&scalar_graph::WideFeatures<'_>>,
@@ -421,16 +421,21 @@ fn needs_wide_reselect(
     })
 }
 
-/// Selection also excludes installation handlers and address-taken machines
-/// from the direct-call convention, and checks whether explicit AVX feature
-/// probes require caller proofs before wide reselection.
-fn scan_entry_and_dispatch_facts(
+pub(crate) struct PlanStreamingFacts {
+    pub(crate) dispatch: bool,
+    pub(crate) has_any_x86_probe: bool,
+    pub(crate) has_fixed_activations: bool,
+    pub(crate) external_entries: Vec<semantic_vocabulary::MachineId>,
+    pub(crate) code_layout_machines: Vec<semantic_vocabulary::MachineId>,
+}
+
+pub(crate) fn scan_plan_streaming_facts(
     legalized: &BoundExecutionPlan<'_>,
-    sources: &[crate::input::FunctionSource<'_>],
-) -> (bool, Vec<semantic_vocabulary::MachineId>) {
+    sources: &[&legalized_operations::LegalizedScalarFunction],
+) -> PlanStreamingFacts {
     use legalized_operations::LegalizedScalarInstructionKind;
     let target = legalized.plan();
-    let check_avx_probe = target.target.architecture == target::Architecture::X86_64;
+    let check_x86_probe = target.target.architecture == target::Architecture::X86_64;
     let mut entries = vec![target.entry];
     let installations = legalized.installations();
     if let Some(entry) = installations.installed_entry {
@@ -447,47 +452,79 @@ fn scan_entry_and_dispatch_facts(
     for &(machine, _) in &target.installation_operations {
         entries.push(machine);
     }
-    let scan_function = |function: &legalized_operations::LegalizedScalarFunction| {
-        let mut has_avx_probe = false;
-        let mut local_entries = Vec::new();
+    let mut dispatch = false;
+    let mut has_any_x86_probe = false;
+    let mut has_fixed_activations = false;
+    let mut code_layout_machines = Vec::new();
+    for function in sources {
         for block in &function.blocks {
             for instruction in &block.instructions {
                 #[allow(
                     clippy::wildcard_enum_match_arm,
                     reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
                 )]
-                match instruction.kind {
-                    LegalizedScalarInstructionKind::MachineAddress { machine }
-                    | LegalizedScalarInstructionKind::EstablishNativeCodeLayout {
+                match &instruction.kind {
+                    LegalizedScalarInstructionKind::MachineAddress { machine } => {
+                        entries.push(*machine);
+                    }
+                    LegalizedScalarInstructionKind::EstablishNativeCodeLayout {
                         machine, ..
                     } => {
-                        local_entries.push(machine);
+                        entries.push(*machine);
+                        code_layout_machines.push(*machine);
+                    }
+                    LegalizedScalarInstructionKind::NormalizedForeignCall(call)
+                        if !has_fixed_activations =>
+                    {
+                        if call.binding.fixed_activation().is_some() {
+                            has_fixed_activations = true;
+                        }
                     }
                     LegalizedScalarInstructionKind::RegisterAccess { event, .. }
-                        if check_avx_probe && !has_avx_probe =>
+                        if check_x86_probe && !dispatch =>
                     {
-                        if matches!(
-                            event.operation(),
-                            terminal_psi::RegisterOperation::CpuFeatureProbe(
-                                target::CpuFeature::X86_64(feature)
-                            ) if target::X86FeatureSet::from_feature(feature)
+                        if let terminal_psi::RegisterOperation::CpuFeatureProbe(
+                            target::CpuFeature::X86_64(feature),
+                        ) = event.operation()
+                        {
+                            has_any_x86_probe = true;
+                            if target::X86FeatureSet::from_feature(feature)
                                 .with_implied()
                                 .contains(target::X86TargetFeature::Avx)
-                        ) {
-                            has_avx_probe = true;
+                            {
+                                dispatch = true;
+                            }
                         }
                     }
                     _ => {}
                 }
             }
         }
-        (has_avx_probe, local_entries)
-    };
-    let mut has_avx_probe = false;
-    for function in sources {
-        let (found_probe, local_entries) = scan_function(function.function());
-        has_avx_probe |= found_probe;
-        entries.extend(local_entries);
     }
-    (has_avx_probe, entries)
+    if code_layout_machines.len() > 1 {
+        code_layout_machines.sort_unstable();
+        code_layout_machines.dedup();
+    }
+    PlanStreamingFacts {
+        dispatch,
+        has_any_x86_probe,
+        has_fixed_activations,
+        external_entries: entries,
+        code_layout_machines,
+    }
+}
+
+/// Selection also excludes installation handlers and address-taken machines
+/// from the direct-call convention, and checks whether explicit AVX feature
+/// probes require caller proofs before wide reselection.
+fn scan_entry_and_dispatch_facts(
+    legalized: &BoundExecutionPlan<'_>,
+    sources: &[crate::input::FunctionSource<'_>],
+) -> (bool, Vec<semantic_vocabulary::MachineId>) {
+    let functions: Vec<_> = sources
+        .iter()
+        .map(crate::input::FunctionSource::function)
+        .collect();
+    let facts = scan_plan_streaming_facts(legalized, &functions);
+    (facts.dispatch, facts.external_entries)
 }

@@ -13,12 +13,12 @@ use machine_code::{
 use selected_instructions::SelectedBoundarySettlementPayload;
 use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, ScalarType};
 
-pub(super) fn settlement(
-    container: &ObjectEmissionInput,
+pub(super) fn settlement_record(
+    native: target::NativeTarget,
     fragment: &machine_code::FunctionFragment,
-    machine: MachineId,
+    publication: &target_vocabulary::NativeFunctionPublication,
     located: &machine_code::boundary_settlements::PhysicalBoundarySettlement,
-) -> Result<ObjectBoundarySettlement, Error> {
+) -> Result<BoundarySettlementRecord, Error> {
     let SelectedBoundarySettlementPayload::HostedExitProcessI32 {
         edge,
         execution,
@@ -40,7 +40,7 @@ pub(super) fn settlement(
     }
     let register =
         crate::object_artifact::replay::boundary::runtime_scalar_custody::process_exit::decode(
-            container.text_section().target,
+            native,
             &span.bytes,
         )
         .ok_or(Error::Mismatch("process exit encoding"))?;
@@ -48,7 +48,7 @@ pub(super) fn settlement(
     let scalar_type = ScalarType::Integer(
         IntegerType::new(IntegerSign::Signed, 32).map_err(|_| Error::Mismatch("i32"))?,
     );
-    let settlement = BoundarySettlementRecord {
+    Ok(BoundarySettlementRecord {
         invocation_site: semantic_vocabulary::InvocationSite::ExternalCompletion(edge),
         boundary,
         execution: execution.into(),
@@ -72,17 +72,29 @@ pub(super) fn settlement(
         completion_receipts: std::sync::Arc::from([]),
         completion_provider_custody: std::sync::Arc::from([]),
         native_result: BoundaryResultRecord::Unit,
-        operation_ordinal: attribution::ordinal(
-            source::publication_function(container, machine)?,
-            SemanticCodeSite::Edge(edge),
-        )?,
+        operation_ordinal: attribution::ordinal(publication, SemanticCodeSite::Edge(edge))?,
         code_offset,
         byte_count: span.bytes.len(),
-    };
+    })
+}
+
+pub(super) fn settlement(
+    container: &ObjectEmissionInput,
+    fragment: &machine_code::FunctionFragment,
+    machine: MachineId,
+    located: &machine_code::boundary_settlements::PhysicalBoundarySettlement,
+) -> Result<ObjectBoundarySettlement, Error> {
+    let settlement = settlement_record(
+        container.text_section().target,
+        fragment,
+        source::publication_function(container, machine)?,
+        located,
+    )?;
     let placed = container
         .text_section()
         .function(machine)
         .ok_or(Error::Mismatch("process exit placed function"))?;
+    let code_offset = settlement.code_offset;
     Ok(ObjectBoundarySettlement {
         machine,
         text_offset: placed_text_offset(placed.section_offset, code_offset)?,
